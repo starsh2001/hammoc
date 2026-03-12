@@ -1,0 +1,316 @@
+/**
+ * Streaming Types for StreamHandler
+ * Types for processing SDK streaming responses
+ */
+
+import type { StreamChunk, ToolCall, ChatResponse, ChatUsage } from './sdk.js';
+
+// ===== Message Type Enums =====
+
+/**
+ * SDK message types (top-level SDKMessage.type)
+ */
+export enum SDKMessageType {
+  INIT = 'init',
+  ASSISTANT = 'assistant',
+  USER = 'user',
+  RESULT = 'result',
+  SYSTEM = 'system',
+  STREAM_EVENT = 'stream_event',
+  TOOL_PROGRESS = 'tool_progress',
+  TOOL_USE_SUMMARY = 'tool_use_summary',
+}
+
+/**
+ * Content block types (within assistant/user messages)
+ */
+export enum ContentBlockType {
+  TEXT = 'text',
+  TOOL_USE = 'tool_use',
+  TOOL_RESULT = 'tool_result',
+  THINKING = 'thinking',
+}
+
+// ===== Content Block Interfaces =====
+
+/**
+ * Base interface for parsed content blocks
+ */
+interface ParsedContentBlockBase {
+  type: ContentBlockType;
+}
+
+/**
+ * Parsed text content block
+ */
+export interface ParsedTextBlock extends ParsedContentBlockBase {
+  type: ContentBlockType.TEXT;
+  text: string;
+}
+
+/**
+ * Parsed tool_use content block
+ */
+export interface ParsedToolUseBlock extends ParsedContentBlockBase {
+  type: ContentBlockType.TOOL_USE;
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * Parsed tool_result content block
+ */
+export interface ParsedToolResultBlock extends ParsedContentBlockBase {
+  type: ContentBlockType.TOOL_RESULT;
+  toolUseId: string;
+  content: string;
+  isError: boolean;
+}
+
+/**
+ * Parsed thinking content block
+ */
+export interface ParsedThinkingBlock extends ParsedContentBlockBase {
+  type: ContentBlockType.THINKING;
+  thinking: string;
+  signature: string;
+}
+
+/**
+ * Union type for all parsed content blocks
+ */
+export type ParsedContentBlock =
+  | ParsedTextBlock
+  | ParsedToolUseBlock
+  | ParsedToolResultBlock
+  | ParsedThinkingBlock;
+
+// ===== Parsed Message Interfaces =====
+
+/**
+ * Base interface for parsed SDK messages
+ */
+export interface ParsedSDKMessageBase {
+  type: SDKMessageType;
+  rawMessage: unknown;
+}
+
+/**
+ * Parsed init message
+ */
+export interface ParsedInitMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.INIT;
+  sessionId: string;
+  model?: string;
+  cwd?: string;
+}
+
+/**
+ * Parsed assistant message
+ */
+export interface ParsedAssistantMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.ASSISTANT;
+  contentBlocks: ParsedContentBlock[];
+  /** Usage from assistant message (main chain only, for context tracking) */
+  messageUsage?: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheCreationInputTokens: number;
+    cacheReadInputTokens: number;
+  };
+}
+
+/**
+ * Parsed user message
+ */
+export interface ParsedUserMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.USER;
+  contentBlocks: ParsedContentBlock[];
+}
+
+/**
+ * Parsed result message
+ */
+export interface ParsedResultMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.RESULT;
+  subtype: 'success' | 'error_max_turns' | 'error_during_execution' | 'error_max_budget_usd' | 'error_max_structured_output_retries';
+  result: string;
+  sessionId: string;
+  uuid: string;
+  isError: boolean;
+  usage?: ChatUsage;
+  /** Error details (for error subtypes) */
+  errors?: string[];
+  /** Total cost for this session */
+  totalCostUSD?: number;
+  /** Number of turns used */
+  numTurns?: number;
+}
+
+/**
+ * Parsed system message
+ */
+/** Task notification data from system subtype */
+export interface TaskNotificationData {
+  taskId: string;
+  status: 'completed' | 'failed' | 'stopped';
+  outputFile?: string;
+  summary?: string;
+  toolUseId?: string;
+}
+
+export interface ParsedSystemMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.SYSTEM;
+  subtype?: 'init' | 'compact_boundary' | 'task_notification';
+  compactMetadata?: CompactMetadata;
+  taskNotification?: TaskNotificationData;
+}
+
+/**
+ * Parsed stream event message (real-time streaming)
+ */
+export interface ParsedStreamEventMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.STREAM_EVENT;
+  eventType: string;
+  textDelta?: string;
+  /** Thinking delta from thinking_delta event */
+  thinkingDelta?: string;
+  /** Tool use info from content_block_start event */
+  toolUse?: {
+    id: string;
+    name: string;
+  };
+  /** Partial JSON for tool input from input_json_delta event */
+  inputJsonDelta?: {
+    index: number;
+    partialJson: string;
+  };
+}
+
+/**
+ * Parsed tool_progress message
+ */
+export interface ParsedToolProgressMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.TOOL_PROGRESS;
+  toolUseId: string;
+  toolName: string;
+  parentToolUseId?: string;
+  elapsedTimeSeconds: number;
+}
+
+/**
+ * Parsed tool_use_summary message
+ */
+export interface ParsedToolUseSummaryMessage extends ParsedSDKMessageBase {
+  type: SDKMessageType.TOOL_USE_SUMMARY;
+  summary: string;
+  precedingToolUseIds: string[];
+}
+
+/**
+ * Union type for all parsed SDK messages
+ */
+export type ParsedSDKMessage =
+  | ParsedInitMessage
+  | ParsedAssistantMessage
+  | ParsedUserMessage
+  | ParsedResultMessage
+  | ParsedSystemMessage
+  | ParsedStreamEventMessage
+  | ParsedToolProgressMessage
+  | ParsedToolUseSummaryMessage;
+
+// ===== Streaming State =====
+
+/**
+ * Tool call status for tracking
+ */
+type ToolCallStatus = 'pending' | 'completed';
+
+/**
+ * Extended tool call with status tracking
+ */
+export interface TrackedToolCall extends ToolCall {
+  status: ToolCallStatus;
+  result?: ToolResult;
+}
+
+/**
+ * Tool execution result
+ */
+export interface ToolResult {
+  success: boolean;
+  output?: string;
+  error?: string;
+}
+
+/**
+ * Session metadata from init message
+ */
+export interface SessionMetadata {
+  model?: string;
+  cwd?: string;
+}
+
+/**
+ * Streaming state for tracking session progress
+ */
+export interface StreamingState {
+  sessionId: string | null;
+  metadata: SessionMetadata;
+  accumulatedText: string;
+  pendingToolCalls: Map<string, TrackedToolCall>;
+  completedToolCalls: Map<string, TrackedToolCall>;
+  isComplete: boolean;
+  error?: Error;
+}
+
+// ===== Callback Interfaces =====
+
+/**
+ * Callbacks for stream processing events
+ */
+export interface StreamCallbacks {
+  onSessionInit?: (sessionId: string, metadata: SessionMetadata) => void;
+  onTextChunk?: (chunk: StreamChunk) => void;
+  onThinking?: (content: string) => void;
+  onToolUse?: (toolCall: TrackedToolCall) => void;
+  onToolInputUpdate?: (toolCallId: string, input: Record<string, unknown>) => void;
+  onToolResult?: (toolCallId: string, result: ToolResult) => void;
+  onComplete?: (response: ChatResponse) => void;
+  onError?: (error: Error) => void;
+  onCompact?: (metadata: CompactMetadata) => void;
+  onToolProgress?: (toolUseId: string, elapsedTimeSeconds: number, toolName: string) => void;
+  onTaskNotification?: (data: TaskNotificationData) => void;
+  onToolUseSummary?: (summary: string, precedingToolUseIds: string[]) => void;
+  onResultError?: (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => void;
+  /** Assistant message usage (main chain only) for context window tracking */
+  onAssistantUsage?: (usage: { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number }) => void;
+  /** Estimated running context token count (updates between assistant messages, e.g. after tool results) */
+  onContextEstimate?: (estimatedTokens: number, contextWindow: number) => void;
+  /** Fired for every SDK message received — used for activity-based timeout reset */
+  onActivity?: (messageType: string) => void;
+}
+
+/**
+ * Compaction metadata from SDK compact_boundary system message
+ */
+export interface CompactMetadata {
+  trigger: 'manual' | 'auto';
+  preTokens: number;
+}
+
+/**
+ * Create initial streaming state
+ */
+export function createInitialStreamingState(): StreamingState {
+  return {
+    sessionId: null,
+    metadata: {},
+    accumulatedText: '',
+    pendingToolCalls: new Map(),
+    completedToolCalls: new Map(),
+    isComplete: false,
+  };
+}

@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+.npmrc
+
+# TLS certificates
+*.pem
+
+# Reference folder (external examples)
+ref/
+
+# Windows special files
+nul
+
+# Claude Code
+.claude/
+.qlaude/
+
+# AI tools
+.codex-*
+.gemini/
+.hammoc/
+.hammok/
+.plan
+.tmp-codex-*
+cookies.txt
+query
+
+# IDE
+.idea/
+.vscode/*
+!.vscode/settings.json
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+
+# Debug
+.ai/debug-log.md
+# BMAD (local only)
+.bmad-core/
+.bmad-*/
+
+# Docs (except MANUAL)
+docs/*
+!docs/MANUAL.md

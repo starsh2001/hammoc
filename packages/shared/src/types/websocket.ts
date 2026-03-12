@@ -1,0 +1,137 @@
+/**
+ * WebSocket Types for Socket.io communication
+ * Story 1.4: WebSocket Server Setup
+ * Story 1.6: Session Management - Added session events
+ */
+
+import type { StreamChunk, ToolCall, Message, PermissionRequest, PermissionMode, ChatUsage, SubscriptionRateLimit, ApiHealthStatus } from './sdk.js';
+import type { PermissionSyncPolicy } from './preferences.js';
+import type { ToolResult, CompactMetadata, TaskNotificationData } from './streaming.js';
+import type { SessionInfo } from './session.js';
+import type { ImageAttachment } from './message.js';
+import type { QueueItem, QueueProgressEvent, QueueItemCompleteEvent, QueueErrorEvent, QueueItemsUpdatedEvent } from './queue.js';
+import type { TerminalCreateRequest, TerminalListRequest, TerminalListResponse, TerminalInputEvent, TerminalResizeEvent, TerminalCreatedResponse, TerminalOutputEvent, TerminalExitEvent, TerminalErrorEvent, TerminalAccessInfo } from './terminal.js';
+import type { DashboardStatusChangeEvent } from './dashboard.js';
+
+// ===== Connection Status =====
+
+/**
+ * WebSocket connection status
+ */
+export type ConnectionStatus = 'connected' | 'disconnected' | 'reconnecting';
+
+// ===== Client to Server Events =====
+
+/**
+ * Events emitted from client to server
+ */
+export interface ClientToServerEvents {
+  'chat:send': (data: {
+    content: string;
+    workingDirectory: string;
+    sessionId?: string;
+    resume?: boolean;
+    permissionMode?: PermissionMode;
+    model?: string;
+    images?: ImageAttachment[];
+  }) => void;
+  'chat:abort': () => void;
+  'permission:respond': (data: {
+    requestId: string;
+    approved: boolean;
+    interactionType: 'permission' | 'question';
+    response?: string | string[] | Record<string, string | string[]>;
+  }) => void;
+  'permission:mode-change': (data: { mode: PermissionMode; syncPolicy?: PermissionSyncPolicy }) => void;
+  'session:join': (sessionId: string) => void;
+  'session:leave': (sessionId: string) => void;
+  // Story 15.2: Queue runner events
+  'queue:start': (data: { items: QueueItem[]; sessionId?: string; projectSlug: string; permissionMode?: PermissionMode }) => void;
+  'queue:pause': (data: { projectSlug: string }) => void;
+  'queue:resume': (data: { projectSlug: string }) => void;
+  'queue:abort': (data: { projectSlug: string }) => void;
+  'queue:removeItem': (data: { projectSlug: string; itemIndex: number }) => void;
+  'queue:addItem': (data: { projectSlug: string; rawLine: string }) => void;
+  'queue:reorderItems': (data: { projectSlug: string; newOrder: number[] }) => void;
+  'project:join': (projectSlug: string) => void;
+  'project:leave': (projectSlug: string) => void;
+  // Story 17.1: Terminal PTY events
+  'terminal:create': (data: TerminalCreateRequest) => void;
+  'terminal:input': (data: TerminalInputEvent) => void;
+  'terminal:resize': (data: TerminalResizeEvent) => void;
+  'terminal:close': (data: { terminalId: string }) => void;
+  'terminal:list': (data: TerminalListRequest) => void;
+  // Story 20.1: Dashboard subscription events
+  'dashboard:subscribe': () => void;
+  'dashboard:unsubscribe': () => void;
+}
+
+// ===== Server to Client Events =====
+
+/**
+ * Events emitted from server to client
+ */
+export interface ServerToClientEvents {
+  'message:chunk': (data: StreamChunk) => void;
+  'message:complete': (data: Message) => void;
+  'tool:call': (data: ToolCall) => void;
+  'tool:input-update': (data: { toolCallId: string; input: Record<string, unknown> }) => void;
+  'tool:result': (data: { toolCallId: string; result: ToolResult }) => void;
+  'permission:request': (data: PermissionRequest) => void;
+  'error': (data: { code: string; message: string }) => void;
+  'session:created': (data: { sessionId: string; model?: string }) => void;
+  'session:resumed': (data: { sessionId: string; model?: string }) => void;
+  'context:usage': (data: ChatUsage) => void;
+  'assistant:usage': (data: { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number }) => void;
+  'context:estimate': (data: { estimatedTokens: number; contextWindow: number }) => void;
+  'thinking:chunk': (data: { content: string }) => void;
+  'system:compact': (data: CompactMetadata) => void;
+  'tool:progress': (data: { toolUseId: string; elapsedTimeSeconds: number; toolName: string }) => void;
+  'system:task-notification': (data: TaskNotificationData) => void;
+  'tool:summary': (data: { summary: string; precedingToolUseIds: string[] }) => void;
+  'result:error': (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => void;
+  'stream:status': (data: { active: boolean; sessionId: string }) => void;
+  'stream:detached': (data: { sessionId: string; reason: string }) => void;
+  'permission:already-resolved': (data: { requestId: string }) => void;
+  'permission:resolved': (data: { requestId: string; approved: boolean; interactionType: 'permission' | 'question'; response?: string | string[] | Record<string, string | string[]> }) => void;
+  'session:stream-change': (data: { sessionId: string; active: boolean }) => void;
+  'user:message': (data: { content: string; sessionId: string }) => void;
+  // Story 15.2: Queue runner events
+  'queue:progress': (data: QueueProgressEvent) => void;
+  'queue:itemComplete': (data: QueueItemCompleteEvent) => void;
+  'queue:error': (data: QueueErrorEvent) => void;
+  'queue:itemsUpdated': (data: QueueItemsUpdatedEvent) => void;
+  'rateLimit:update': (data: SubscriptionRateLimit) => void;
+  'permission:mode-change': (data: { mode: PermissionMode }) => void;
+  'apiHealth:update': (data: ApiHealthStatus) => void;
+  // Story 17.1: Terminal PTY events
+  'terminal:created': (data: TerminalCreatedResponse) => void;
+  'terminal:data': (data: TerminalOutputEvent) => void;
+  'terminal:exit': (data: TerminalExitEvent) => void;
+  'terminal:error': (data: TerminalErrorEvent) => void;
+  'terminal:list': (data: TerminalListResponse) => void;
+  // Story 17.5: Terminal security — access info sent on connection
+  'terminal:access': (data: TerminalAccessInfo) => void;
+  // Story 20.1: Dashboard status change event
+  'dashboard:status-change': (data: DashboardStatusChangeEvent) => void;
+}
+
+// ===== Inter-server Events =====
+
+/**
+ * Events for server-to-server communication (if needed)
+ */
+export interface InterServerEvents {
+  ping: () => void;
+}
+
+// ===== Socket Data =====
+
+/**
+ * Data associated with each socket connection
+ */
+export interface SocketData {
+  userId?: string;
+  sessionId?: string;
+  language?: string;
+}

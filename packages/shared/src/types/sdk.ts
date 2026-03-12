@@ -1,0 +1,194 @@
+/**
+ * SDK Types for ChatService
+ * These types wrap the @anthropic-ai/claude-agent-sdk types for use in the application
+ */
+
+import type { ImageAttachment } from './message.js';
+
+/**
+ * Configuration for initializing ChatService
+ */
+export interface ChatServiceConfig {
+  /** Working directory for the Claude session */
+  workingDirectory?: string;
+  /** Permission mode for tool usage */
+  permissionMode?: PermissionMode;
+}
+
+/**
+ * Options for sending a chat message
+ */
+export interface ChatOptions {
+  /** List of tools that are allowed to be used */
+  allowedTools?: string[];
+  /** List of tools that are disallowed */
+  disallowedTools?: string[];
+  /** Maximum number of turns before stopping */
+  maxTurns?: number;
+  /** Abort controller for cancellation */
+  abortController?: AbortController;
+  /** Model to use for the query */
+  model?: string;
+  /** Session ID to resume (pass the session ID string to resume) */
+  resume?: string;
+  /** Pre-allocated session ID for new sessions (must be a valid UUID) */
+  sessionId?: string;
+  /** Image attachments to include in the message (Story 5.5) */
+  images?: ImageAttachment[];
+  /** Custom system prompt (replaces Claude Code default when set) */
+  customSystemPrompt?: string;
+  /** Max thinking tokens for reasoning */
+  maxThinkingTokens?: number;
+  /** Max budget in USD per query */
+  maxBudgetUsd?: number;
+}
+
+/**
+ * Response from a chat message
+ */
+export interface ChatResponse {
+  /** Unique identifier for the response */
+  id: string;
+  /** Session ID */
+  sessionId: string;
+  /** Response content */
+  content: string;
+  /** Whether the response is complete */
+  done: boolean;
+  /** Whether this is an error response */
+  isError: boolean;
+  /** Usage statistics */
+  usage?: ChatUsage;
+}
+
+/**
+ * Rate limit window info (for subscription users via OAuth beta header)
+ */
+interface RateLimitWindow {
+  utilization: number;
+  reset: string | null;
+  status: string;
+}
+
+/**
+ * Subscription rate limit info from anthropic-ratelimit-unified-* headers
+ */
+export interface SubscriptionRateLimit {
+  fiveHour?: RateLimitWindow;
+  sevenDay?: RateLimitWindow;
+  overallStatus?: string;
+}
+
+/**
+ * API health status from periodic probe
+ */
+export interface ApiHealthStatus {
+  /** Whether the Anthropic API is reachable */
+  healthy: boolean;
+  /** ISO timestamp of last health check */
+  lastCheckedAt: string;
+  /** Human-readable error message if unhealthy */
+  error?: string;
+}
+
+/**
+ * Usage statistics for a chat response
+ */
+export interface ChatUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
+  totalCostUSD: number;
+  contextWindow: number;
+  /** Primary model used (extracted from result modelUsage) */
+  model?: string;
+  /** Subscription rate limit info (optional, only available with OAuth) */
+  rateLimit?: SubscriptionRateLimit;
+}
+
+/**
+ * Context usage thresholds for visual indicators (percentage)
+ */
+export const CONTEXT_USAGE_THRESHOLDS = {
+  WARNING: 50,
+  DANGER: 80,
+  CRITICAL: 90,
+} as const;
+
+/**
+ * Token reserves for effective context limit calculation.
+ * effectiveLimit = contextWindow - OUTPUT_TOKEN_RESERVE - SAFETY_BUFFER
+ */
+export const CONTEXT_TOKEN_RESERVES = {
+  OUTPUT_TOKEN_RESERVE: 20000,
+  SAFETY_BUFFER: 13000,
+} as const;
+
+/**
+ * Calculate effective context limit (usable input tokens after reserves)
+ */
+export function getEffectiveContextLimit(contextWindow: number): number {
+  return Math.max(1, contextWindow - CONTEXT_TOKEN_RESERVES.OUTPUT_TOKEN_RESERVE - CONTEXT_TOKEN_RESERVES.SAFETY_BUFFER);
+}
+
+/**
+ * Calculate context usage percentage based on effective limit
+ */
+export function getContextUsagePercent(totalInputTokens: number, contextWindow: number): number {
+  const effectiveLimit = getEffectiveContextLimit(contextWindow);
+  if (effectiveLimit <= 0) return 0;
+  return Math.min(100, Math.round((totalInputTokens / effectiveLimit) * 100));
+}
+
+
+/**
+ * Permission modes for tool usage
+ */
+export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk';
+
+/**
+ * Stream chunk for real-time message streaming
+ */
+export interface StreamChunk {
+  sessionId: string;
+  messageId: string;
+  content: string;
+  done: boolean;
+}
+
+/**
+ * Tool call information
+ */
+export interface ToolCall {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  /** Server timestamp (ms) for timer preservation on reconnect */
+  startedAt?: number;
+}
+
+/**
+ * Permission request for tool approval
+ */
+export interface PermissionRequest {
+  id: string;
+  sessionId: string;
+  toolCall: ToolCall;
+  requiresApproval: boolean;
+}
+
+/**
+ * Message in a chat session
+ */
+export interface Message {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: Date;
+  toolCalls?: ToolCall[];
+  streaming?: boolean;
+  /** Usage data included in message:complete for reliable delivery */
+  usage?: ChatUsage;
+}

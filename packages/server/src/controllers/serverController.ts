@@ -1,0 +1,207 @@
+import { Request, Response } from 'express';
+import { exec, execFile, execSync, spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { isLocalIP } from '../utils/networkUtils.js';
+import { config } from '../config/index.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Monorepo root: packages/server/src/controllers → ../../../..  (also works from dist/controllers)
+const MONOREPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
+
+// Resolve npm absolute path once at startup to avoid intermittent PATH issues on Windows
+let npmPath = 'npm';
+try {
+  const cmd = process.platform === 'win32' ? 'where npm' : 'which npm';
+  npmPath = execSync(cmd, { encoding: 'utf-8', timeout: 5000 }).trim().split(/\r?\n/)[0];
+} catch {
+  // Fallback to bare 'npm' and rely on shell PATH
+}
+
+function getLocalNetworkIP(): string | null {
+  const interfaces = os.networkInterfaces();
+  for (const addrs of Object.values(interfaces)) {
+    for (const addr of addrs || []) {
+      if (addr.family === 'IPv4' && !addr.internal) return addr.address;
+    }
+  }
+  return null;
+}
+
+// Detect dev mode: .git AND packages/server/src must both exist
+const isDevMode = fs.existsSync(path.join(MONOREPO_ROOT, '.git'))
+  && fs.existsSync(path.join(MONOREPO_ROOT, 'packages', 'server', 'src'));
+
+// Read version from root package.json
+function getPackageInfo(): { name: string; version: string } {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(MONOREPO_ROOT, 'package.json'), 'utf-8'));
+    return { name: pkg.name || 'hammoc', version: pkg.version || '0.0.0' };
+  } catch {
+    return { name: 'hammoc', version: '0.0.0' };
+  }
+}
+
+// In-memory build/update state
+let buildState: { status: 'idle' | 'building' | 'updating' | 'failed'; error?: string } = { status: 'idle' };
+
+function spawnAndExit(): void {
+  // Write a temp script and launch it in its own console/shell.
+  // Direct detached spawn with stdio:'ignore' causes the inner npm process
+  // to inherit NUL handles, which can silently fail on both Windows and Unix.
+  const isWin = process.platform === 'win32';
+  const ext = isWin ? '.bat' : '.sh';
+  const scriptPath = path.join(os.tmpdir(), `hammoc-restart${ext}`);
+
+  if (isWin) {
+    fs.writeFileSync(scriptPath, [
+      '@echo off',
+      'timeout /t 2 /nobreak >nul',
+      `cd /d "${MONOREPO_ROOT}"`,
+      `"${npmPath}" run start`,
+    ].join('\r\n'));
+
+    const child = spawn('cmd.exe', ['/c', 'start', '""', scriptPath], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.on('error', (err) => {
+      console.error('[server] Failed to spawn restart process:', err.message);
+      buildState = { status: 'failed', error: `Spawn failed: ${err.message}` };
+    });
+    child.unref();
+  } else {
+    fs.writeFileSync(scriptPath, [
+      '#!/bin/sh',
+      'sleep 2',
+      `cd "${MONOREPO_ROOT}"`,
+      `"${npmPath}" run start`,
+    ].join('\n'));
+    fs.chmodSync(scriptPath, '755');
+
+    const child = spawn(scriptPath, [], {
+      cwd: MONOREPO_ROOT,
+      detached: true,
+      stdio: 'ignore',
+      shell: true,
+    });
+    child.on('error', (err) => {
+      console.error('[server] Failed to spawn restart process:', err.message);
+      buildState = { status: 'failed', error: `Spawn failed: ${err.message}` };
+    });
+    child.unref();
+  }
+
+  console.log('[server] Exiting old server process. New server will start in ~2s.');
+  setTimeout(() => process.exit(0), 500);
+}
+
+export const serverController = {
+  /** GET /api/server/info - server environment info */
+  async info(_req: Request, res: Response): Promise<void> {
+    const { name, version } = getPackageInfo();
+    const hostname = os.hostname();
+    const port = config.server.port;
+    const host = config.server.host;
+    // Detect LAN-accessible IPv4 address
+    const localIP = getLocalNetworkIP();
+    res.json({ isDevMode, version, packageName: name, hostname, host, port, localIP });
+  },
+
+  /** POST /api/server/restart - rebuild & restart (dev only, local only) */
+  async restart(req: Request, res: Response): Promise<void> {
+    const clientIP = req.socket.remoteAddress || '';
+    if (!isLocalIP(clientIP)) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+      return;
+    }
+    if (!isDevMode) {
+      res.status(403).json({ error: { code: 'DEV_ONLY', message: req.t!('server.error.rebuildDevOnly') } });
+      return;
+    }
+    if (buildState.status === 'building' || buildState.status === 'updating') {
+      res.status(409).json({ error: { code: 'BUILD_IN_PROGRESS', message: req.t!('server.error.buildInProgress') } });
+      return;
+    }
+
+    buildState = { status: 'building' };
+    res.json({ message: req.t!('server.info.buildStarted') });
+
+    exec(`"${npmPath}" run build`, { cwd: MONOREPO_ROOT, timeout: 300_000, env: { ...process.env, NODE_ENV: 'development' } }, (err, _stdout, stderr) => {
+      if (err) {
+        const errorMsg = stderr?.trim() || err.message;
+        console.error('[restart] Build failed:', errorMsg);
+        buildState = { status: 'failed', error: errorMsg };
+        return;
+      }
+      console.log('[restart] Build complete. Spawning new server...');
+      spawnAndExit();
+    });
+  },
+
+  /** GET /api/server/check-update - check npm registry for newer version (local only) */
+  async checkUpdate(req: Request, res: Response): Promise<void> {
+    const clientIP = req.socket.remoteAddress || '';
+    if (!isLocalIP(clientIP)) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+      return;
+    }
+    if (isDevMode) {
+      res.status(501).json({ error: { code: 'NOT_APPLICABLE', message: req.t!('server.error.updateCheckDevOnly') } });
+      return;
+    }
+
+    const { name, version: currentVersion } = getPackageInfo();
+    execFile(npmPath, ['view', name, 'version'], { timeout: 30_000, shell: true }, (err, stdout) => {
+      if (err) {
+        res.status(502).json({ error: { code: 'REGISTRY_ERROR', message: req.t!('server.error.npmCheckFailed') } });
+        return;
+      }
+      const latestVersion = stdout.trim();
+      res.json({
+        currentVersion,
+        latestVersion,
+        updateAvailable: latestVersion !== currentVersion,
+      });
+    });
+  },
+
+  /** POST /api/server/update - npm update & restart (non-dev only, local only) */
+  async update(req: Request, res: Response): Promise<void> {
+    const clientIP = req.socket.remoteAddress || '';
+    if (!isLocalIP(clientIP)) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+      return;
+    }
+    if (isDevMode) {
+      res.status(403).json({ error: { code: 'DEV_ONLY', message: req.t!('server.error.useRebuildInDev') } });
+      return;
+    }
+    if (buildState.status === 'building' || buildState.status === 'updating') {
+      res.status(409).json({ error: { code: 'UPDATE_IN_PROGRESS', message: req.t!('server.error.operationInProgress') } });
+      return;
+    }
+
+    const { name } = getPackageInfo();
+    buildState = { status: 'updating' };
+    res.json({ message: req.t!('server.info.updateStarted') });
+
+    execFile(npmPath, ['install', '-g', `${name}@latest`], { timeout: 300_000, shell: true }, (err, _stdout, stderr) => {
+      if (err) {
+        const errorMsg = stderr?.trim() || err.message;
+        console.error('[update] npm install failed:', errorMsg);
+        buildState = { status: 'failed', error: errorMsg };
+        return;
+      }
+      console.log('[update] Update complete. Spawning new server...');
+      spawnAndExit();
+    });
+  },
+
+  /** GET /api/server/build-status - poll build/update progress */
+  async buildStatus(_req: Request, res: Response): Promise<void> {
+    res.json(buildState);
+  },
+};

@@ -1,0 +1,362 @@
+<p align="center">
+  <img src="logo/Hammoc-Header.png" alt="Hammoc" width="480">
+</p>
+
+<p align="center">
+  <strong>Kick Back. Tap. Ship.</strong><br>
+  The web IDE built for AI-driven development workflows — starting with BMAD-METHOD.
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/hammoc"><img src="https://img.shields.io/npm/v/hammoc" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/hammoc"><img src="https://img.shields.io/npm/dm/hammoc" alt="npm downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/starsh2001/hammoc" alt="license"></a>
+</p>
+
+<p align="center">
+  <a href="docs/MANUAL.md"><strong>User Manual</strong></a> ·
+  <a href="#quick-start"><strong>Quick Start</strong></a> ·
+  <a href="#features"><strong>Features</strong></a>
+</p>
+
+---
+
+## What is Hammoc?
+
+Hammoc is a web IDE optimized for structured AI-driven development methodologies. It currently provides first-class support for the [BMAD-METHOD V4](https://github.com/bmad-code-org/BMAD-METHOD) workflow — with plans to support additional methodologies in the future.
+
+Built on top of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Hammoc provides everything you need to run a full BMAD workflow from your browser: agent switching, PRD-to-queue automation, epic/story tracking, and a Kanban board — all in one place. No terminal hopping, no context switching.
+
+Fully responsive and mobile-first. Kick back in your hammock, tap a command on your phone, and let the AI ship it. Inspired by Rich Hickey's *Hammock Driven Development* — the idea that real breakthroughs come when you step back, not when you're grinding at the terminal.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Node.js** >= 18.0.0 (v22 LTS recommended)
+- **Claude Code CLI** installed and authenticated (`claude --version`)
+
+### Install & Run
+
+```bash
+# Run directly (no install needed)
+npx hammoc
+
+# Or install globally
+npm install -g hammoc
+hammoc
+```
+
+Open http://localhost:3000 in your browser. First launch guides you through password setup and CLI verification.
+
+### CLI Options
+
+```
+hammoc [options]
+
+Options:
+  --port <number>   Port to listen on (default: 3000, env: PORT)
+  --host <string>   Host to bind to (default: 0.0.0.0, env: HOST)
+  --reset-password  Reset the admin password
+  -h, --help        Show this help message
+  -v, --version     Show version number
+```
+
+### Mobile Access
+
+Fully responsive. Access from your phone or tablet at `http://<your-ip>:3000` on the same network.
+
+### PWA (Progressive Web App)
+
+Hammoc can be installed as a standalone app on your PC or mobile device.
+
+- **PC (localhost):** Open `http://localhost:3000` in Chrome → click the install icon in the address bar. No extra setup needed.
+- **Mobile (local network):** Requires HTTPS. See the [HTTPS Setup](#https-setup-for-mobile-pwa) section below.
+
+> ⚠️ **Security Notice**
+>
+> Hammoc has not undergone a formal security audit. Always run it on a **trusted local network** or behind a **trusted VPN** (e.g., Tailscale, WireGuard). Do **not** expose Hammoc to the public internet.
+
+---
+
+## Features
+
+### Why Hammoc?
+
+| | Hammoc | Terminal-based IDE | Generic Web IDE |
+|---|:---:|:---:|:---:|
+| BMAD-METHOD workflow | **Built-in** | Manual | N/A |
+| Agent switching (SM, PM, Dev, QA...) | **One tap** | CLI commands | N/A |
+| PRD → Queue automation | **Auto-generate** | Copy-paste | N/A |
+| Mobile development | **Full support** | Limited | Partial |
+| Kanban + Epic tracking | **Integrated** | Separate tool | Separate tool |
+
+### Chat Interface
+
+Real-time conversations with Claude through a rich web UI.
+
+- **Streaming responses** — Messages appear progressively as Claude generates them
+- **Markdown rendering** — Full markdown support with syntax-highlighted code blocks and copy buttons
+- **Image attachments** — Attach up to 5 images (PNG, JPEG, GIF, WebP) per message
+- **Tool call visualization** — See what tools Claude uses, with inputs, outputs, and execution time
+- **Diff viewer** — Side-by-side file diff display for code changes
+- **Extended thinking** — View Claude's reasoning process in collapsible blocks
+- **Prompt history** — Navigate previous inputs with arrow keys
+- **Prompt chaining** — Queue up to 5 prompts for sequential execution
+- **Context usage monitor** — Track token usage and cost in real-time
+- **Abort generation** — Stop responses with the abort button or ESC key
+
+### Session Management
+
+- **Session list** — Browse past conversations with preview, message count, and date
+- **Session search** — Search by name or conversation content (server-side)
+- **Session renaming & deletion** — Keep conversations organized
+- **Quick session panel** — Access sessions without leaving the chat
+- **Active streaming indicator** — See which sessions are currently active
+
+### Slash Commands & Favorites
+
+- **Command palette** — Type `/` to browse available commands with autocomplete
+- **Favorites bar** — Pin up to 20 frequently used commands above the input
+- **Star favorites** — Mark up to 10 star commands for quick access
+- **Drag-to-reorder** — Customize favorite command order
+- **Agent-specific commands** — Context-aware commands per BMad agent
+
+### Model & Permission Control
+
+- **Model selector** — Choose between Claude Sonnet, Opus, and Haiku variants
+- **Permission modes** — Plan, Ask (default), Auto, or Bypass
+- **Per-project overrides** — Different settings per project
+
+### Project Management
+
+- **Project list** — Browse all projects with session counts and last activity
+- **Project dashboard** — Real-time status: active chats, queue runners, terminals
+- **Project creation** — Create new projects with optional BMad Method initialization
+- **Project settings** — Per-project model, permission, system prompt, and budget configuration
+- **Hide/unhide projects** — Keep the list clean
+
+### File Explorer & Editor
+
+- **Grid & List views** — Finder-style grid or traditional list layout
+- **Tree navigation** — Directory hierarchy with breadcrumbs
+- **Text editor** — Syntax highlighting with save (Ctrl+S)
+- **Markdown preview** — Toggle between edit and preview modes
+- **Image viewer** — Full-screen image viewing with zoom controls
+- **File operations** — Create, rename, and delete files and folders
+
+### Git Integration
+
+- **Status panel** — Staged, unstaged, and untracked changes at a glance
+- **Stage & commit** — Stage files individually or all at once, write commit messages
+- **Branch management** — Create, switch, and view branches
+- **Pull & Push** — Sync with remote repositories
+- **Quick Git panel** — Lightweight Git access from the chat view
+
+### Terminal
+
+- **PTY emulation** — Full terminal emulation powered by xterm.js
+- **Multiple tabs** — Run several terminal sessions simultaneously
+- **Security** — Restricted to local network by default; configurable via settings
+
+### Queue Runner (Batch Automation)
+
+Automate repetitive prompt sequences.
+
+- **Queue editor** — Write prompt sequences line by line
+- **Special commands** — `@new`, `@save`, `@load`, `@pause`, `@model`, `@delay`, `@(/@)`, `#` comments
+- **Execution control** — Start, pause, resume, and abort queue runs
+- **Templates** — Save and load reusable queue scripts
+- **Story-based generation** — Auto-generate queue from PRD epics and stories
+- **Variable substitution** — Use `{{variables}}` in templates
+
+### Project Board (Issue Tracking)
+
+- **Kanban board** — Drag-and-drop cards across customizable columns
+- **List view** — Tabular alternative with sorting and filtering
+- **Issue types** — Bug, Improvement, Quick Action
+- **Severity levels** — Low, Medium, High, Critical
+- **Status workflow** — Open → Draft → Approved → In Progress → Blocked → Review → Done → Closed
+- **Mobile Kanban** — Touch-optimized board for small screens
+
+### Settings
+
+- **Theme** — Dark, Light, or System
+- **Language** — English, 中文, 日本語, 한국어, Español, Português
+- **Chat timeout** — 1m, 3m, 5m (default), 10m, 30m
+- **Telegram notifications** — Get notified on permission requests, completions, and errors
+- **System prompt editing** — Customize Claude's behavior per project
+- **Advanced** — Server restart, software updates, terminal toggle, reset all settings
+
+---
+
+## BMAD-METHOD V4 Integration
+
+Hammoc is the most convenient way to run a full [BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) (Breakthrough Method for Agile AI-Driven Development) workflow. Every step — from project inception to QA — is built into the IDE.
+
+- **One-click BMad setup** — Initialize `.bmad-core` in any project with version selection
+- **BMad Agent switching** — Instantly switch between agents (SM, PM, Architect, Dev, QA, PO, etc.) in chat with a single tap
+- **Slash commands per agent** — Context-aware `/commands` that change based on the active BMad agent
+- **PRD → Queue automation** — Auto-generate prompt queues directly from your PRD epics and stories
+- **Project overview dashboard** — Visual status showing PRD completion, epic progress, and story status
+- **Kanban board integration** — Track epics and stories with drag-and-drop, promote/validate workflows
+- **Story workflows** — Start development, request QA, and apply fixes — all through the board UI
+
+> **Methodology support roadmap:** Hammoc is designed to be methodology-agnostic. BMAD-METHOD V4 is the first supported workflow, with more development methodologies planned for future releases.
+
+For detailed BMAD-METHOD documentation, visit the [official repository](https://github.com/bmad-code-org/BMAD-METHOD).
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `Enter` | Send message (desktop) |
+| `Shift+Enter` | New line in message |
+| `ESC` | Abort generation |
+| `Ctrl+S` | Save file in editor |
+| `Ctrl+/` `Ctrl+-` | Terminal font size |
+| `Ctrl+0` | Reset terminal font size |
+| `↑` / `↓` | Navigate prompt history |
+
+---
+
+## Architecture
+
+Hammoc is a monorepo with three packages:
+
+```
+hammoc/
+├── bin/hammoc.js             # CLI entry point
+├── packages/
+│   ├── shared/                    # Shared types, constants, utilities
+│   ├── server/                    # Express + Socket.io backend
+│   └── client/                    # React + Vite frontend
+└── scripts/
+    └── postinstall.cjs            # Shared package linker
+```
+
+**Tech Stack:**
+- **Frontend:** React 18, Vite, Tailwind CSS, Zustand, Socket.io Client, xterm.js
+- **Backend:** Node.js, Express, Socket.io, node-pty, Claude Agent SDK
+- **Shared:** TypeScript, Zod validation
+
+---
+
+## Development
+
+```bash
+git clone https://github.com/starsh2001/hammoc.git
+cd hammoc
+npm install
+npm run dev
+```
+
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Start all packages in development mode |
+| `npm run build` | Build all packages for production |
+| `npm start` | Run server in production mode |
+| `npm test` | Run all tests |
+| `npm run lint` | Run ESLint on all packages |
+| `npm run typecheck` | Run TypeScript type checking |
+
+---
+
+## Data Storage
+
+| Data | Location |
+|------|----------|
+| App config & password | `~/.hammoc/config.json` |
+| User preferences | `~/.hammoc/preferences.json` |
+| Queue templates | `~/.hammoc/queue-templates.json` |
+| TLS certificates | `~/.hammoc/cert.pem`, `~/.hammoc/key.pem` |
+| Session data | `~/.claude/projects/` (managed by Claude Code CLI) |
+
+---
+
+## HTTPS Setup (for Mobile PWA)
+
+PWA installation on mobile devices requires HTTPS. Hammoc automatically starts in HTTPS mode when TLS certificates are found at `~/.hammoc/cert.pem` and `~/.hammoc/key.pem`. If no certificates are found, it falls back to HTTP.
+
+### Option 1: mkcert (Recommended)
+
+1. **Install mkcert:**
+
+   ```bash
+   # Windows
+   winget install FiloSottile.mkcert
+
+   # macOS
+   brew install mkcert
+
+   # Linux
+   # See https://github.com/FiloSottile/mkcert#installation
+   ```
+
+2. **Create a local CA and generate certificates:**
+
+   ```bash
+   mkcert -install
+   mkcert -key-file ~/.hammoc/key.pem -cert-file ~/.hammoc/cert.pem localhost 127.0.0.1 YOUR_LOCAL_IP
+   ```
+
+   Replace `YOUR_LOCAL_IP` with your PC's IP address (e.g., `192.168.0.10`).
+
+3. **Install the root CA on your mobile device:**
+
+   Find the CA certificate location:
+   ```bash
+   mkcert -CAROOT
+   ```
+
+   Transfer `rootCA.pem` to your mobile device, then:
+   - **Android:** Settings → Security → Install certificate
+   - **iOS:** Open the file → Install Profile → Settings → General → About → Certificate Trust Settings → Enable
+
+4. **Start Hammoc** — it will automatically detect the certificates and start in HTTPS mode:
+
+   ```
+   Hammoc Server running on:
+     Local:   https://localhost:3000
+     Network: https://192.168.0.10:3000
+     TLS:     enabled (certs from ~/.hammoc/)
+   ```
+
+5. **Open on mobile:** Navigate to `https://YOUR_LOCAL_IP:3000` and install the PWA.
+
+### Option 2: Reverse Proxy
+
+If you already have a reverse proxy (Nginx, Caddy, etc.) handling HTTPS, simply keep Hammoc running in HTTP mode (no certificates needed) and point your proxy to `http://localhost:3000`.
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PORT` | `3000` | Server port |
+| `HOST` | `0.0.0.0` | Bind address |
+| `NODE_ENV` | — | Set to `production` for optimized mode |
+| `CHAT_TIMEOUT_MS` | `300000` | Chat response timeout (ms) |
+| `CORS_ORIGIN` | `true` | CORS origin policy |
+| `LOG_LEVEL` | `INFO`/`DEBUG` | ERROR, WARN, INFO, DEBUG, VERBOSE |
+| `TERMINAL_ENABLED` | `true` | Enable/disable terminal feature |
+| `TELEGRAM_BOT_TOKEN` | — | Telegram bot token for notifications |
+| `TELEGRAM_CHAT_ID` | — | Telegram chat ID for notifications |
+
+---
+
+## License
+
+AGPL-3.0 — See [LICENSE](LICENSE) for details.
+
+---
+
+## Acknowledgments
+
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) by Anthropic — The AI coding assistant that powers Hammoc
+- [BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) by BMad Code — The agile AI-driven development methodology integrated into Hammoc
