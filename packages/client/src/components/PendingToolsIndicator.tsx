@@ -32,7 +32,7 @@ function ElapsedTime({ startedAt }: { startedAt: number }) {
   }, [startedAt]);
 
   return (
-    <span className="text-xs text-gray-400 dark:text-gray-400 tabular-nums whitespace-nowrap">
+    <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums whitespace-nowrap">
       {formatDuration(elapsed)}
     </span>
   );
@@ -63,6 +63,17 @@ export function PendingToolsIndicator({ segments }: { segments: StreamingSegment
     // This prevents: (1) mobile page-level scroll from scrollIntoView, and
     // (2) auto-scroll state corruption (isUserScrolledUp false positive).
     scrollCtx?.scrollToElement(`tool-${toolId}`, { block: 'center', smooth: true });
+
+    // Flash highlight on the actual tool card (not the full-width wrapper div)
+    const wrapper = document.getElementById(`tool-${toolId}`);
+    const el = wrapper?.querySelector<HTMLElement>('[data-tool-card]') ?? wrapper;
+    if (el) {
+      el.classList.remove('scroll-highlight');
+      // Force reflow so re-adding the class restarts the animation
+      void el.offsetWidth;
+      el.classList.add('scroll-highlight');
+      el.addEventListener('animationend', () => el.classList.remove('scroll-highlight'), { once: true });
+    }
   };
 
   return (
@@ -98,7 +109,7 @@ export function PendingToolsIndicator({ segments }: { segments: StreamingSegment
           );
         })}
         {remaining > 0 && (
-          <span className="text-xs text-gray-400 dark:text-gray-400 px-2">
+          <span className="text-xs text-gray-500 dark:text-gray-400 px-2">
             {t('pendingTools.moreCount', { count: remaining })}
           </span>
         )}

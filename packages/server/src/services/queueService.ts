@@ -157,13 +157,17 @@ export class QueueService {
     this.emitProgress('aborted');
   }
 
-  /** Dismiss the completed/errored terminal state banner */
+  /** Dismiss the completed/errored terminal state banner and release held data */
   dismiss(): void {
     log.info(`DISMISS: wasCompleted=${this._isCompleted}, wasErrored=${this._isErrored}`);
     this._isCompleted = false;
     this._isErrored = false;
     this.lastError = null;
     this._finalTotalItems = 0;
+    // Release memory held by completed run data
+    this.items = [];
+    this.completedSessionIds = new Map();
+    this.chatService = null;
   }
 
   getState() {
@@ -491,7 +495,7 @@ export class QueueService {
 
     try {
       // Emit user message to streaming buffer (identical to handleChatSend in websocket.ts)
-      emit('user:message', { content: item.prompt, sessionId: streamKey });
+      emit('user:message', { content: item.prompt, sessionId: streamKey, timestamp: new Date().toISOString() });
 
       // Build shared callbacks (common logic for browser & queue paths)
       const { callbacks, sessionIdRef } = buildStreamCallbacks(

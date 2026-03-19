@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RefreshCw, FileText, XOctagon, Database, Info } from 'lucide-react';
 import { StreamingMessage } from './StreamingMessage';
 import { StreamingErrorBoundary } from './StreamingErrorBoundary';
+import { LoadingSpinner } from './LoadingSpinner';
 import { StreamingIndicator } from './StreamingIndicator';
 import { ToolCard } from './ToolCard';
 import { InteractiveResponseCard } from './InteractiveResponseCard';
@@ -87,6 +88,58 @@ function useAutoScroll(
   // Track guard-reset timers for cleanup on unmount
   const guardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Track whether the user is physically touching/dragging the scroll area.
+  // Used to distinguish genuine user scroll from trackpad inertia events.
+  const userTouchActiveRef = useRef(false);
+
+  // Detect genuine user scroll interaction (wheel with meaningful delta, or
+  // active touch) to immediately override the programmatic scroll guard.
+  // Without this, user scroll attempts during the guard window (up to 600ms
+  // for smooth scroll) are silently ignored, making scroll seem "stuck".
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const cancelGuardOnUserInput = () => {
+      if (isProgrammaticScrollRef.current) {
+        isProgrammaticScrollRef.current = false;
+        // Bump epoch so any pending guard-reset callbacks become no-ops
+        scrollEpochRef.current++;
+      }
+    };
+
+    // For wheel: require meaningful deltaY to filter out trackpad inertia.
+    // Normalize deltaMode: 0=pixels, 1=lines (~16px), 2=pages (~800px)
+    const handleWheel = (e: WheelEvent) => {
+      const multiplier = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1;
+      if (Math.abs(e.deltaY) * multiplier > 2) {
+        cancelGuardOnUserInput();
+      }
+    };
+
+    // For touch: only cancel guard while finger is actively on screen
+    const handleTouchStart = () => { userTouchActiveRef.current = true; };
+    const handleTouchEnd = () => { userTouchActiveRef.current = false; };
+    const handleTouchMove = () => {
+      if (userTouchActiveRef.current) {
+        cancelGuardOnUserInput();
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: true });
+    container.addEventListener('touchstart', handleTouchStart, { passive: true });
+    container.addEventListener('touchmove', handleTouchMove, { passive: true });
+    container.addEventListener('touchend', handleTouchEnd, { passive: true });
+    container.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, []);
+
   // Helper: schedule guard reset after a programmatic scroll completes.
   // Uses epoch counter so that overlapping scrolls don't clear each other's guard.
   // Also tries `scrollend` event for accurate timing, with setTimeout fallback.
@@ -111,11 +164,13 @@ function useAutoScroll(
     // with a 600ms fallback for browsers that don't support it.
     const container = containerRef.current;
     let settled = false;
+    const localTimer = { id: null as ReturnType<typeof setTimeout> | null };
 
     const settle = () => {
       if (settled) return;
       settled = true;
-      if (guardTimerRef.current) { clearTimeout(guardTimerRef.current); guardTimerRef.current = null; }
+      // Only clear this call's own timer — avoid clearing a newer call's timer
+      if (localTimer.id !== null) { clearTimeout(localTimer.id); localTimer.id = null; }
       container?.removeEventListener('scrollend', onScrollEnd);
       doReset();
     };
@@ -125,7 +180,9 @@ function useAutoScroll(
     if (container) {
       container.addEventListener('scrollend', onScrollEnd, { once: true });
     }
-    guardTimerRef.current = setTimeout(settle, 600);
+    localTimer.id = setTimeout(settle, 600);
+    // Store latest timer for cleanup on unmount
+    guardTimerRef.current = localTimer.id;
   }, []);
 
   // Cleanup guard timer on unmount
@@ -383,6 +440,27 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
     adjustScrollBy,
   }), [scrollToElement, scrollToBottom, adjustScrollBy]);
 
+  // Detect buffer replay restoration (stream:status received but buffer not yet processed)
+  const streamingMessageId = useChatStore((s) => s.streamingMessageId);
+  const isRestoringStream = isStreaming && streamingMessageId === 'restoring';
+
+  // Show compaction hint when waiting too long with high context usage
+  const isWaitingWithNoContent = isStreaming && !isCompacting && !isRestoringStream && streamingSegments.length === 0;
+  const [showCompactionHint, setShowCompactionHint] = useState(false);
+  useEffect(() => {
+    if (!isWaitingWithNoContent) {
+      setShowCompactionHint(false);
+      return;
+    }
+    const ctx = useChatStore.getState().contextUsage;
+    const usagePct = ctx && ctx.contextWindow > 0
+      ? getContextUsagePercent(ctx.inputTokens + ctx.cacheCreationInputTokens + ctx.cacheReadInputTokens, ctx.contextWindow)
+      : 0;
+    if (usagePct < 95) return;
+    const timer = setTimeout(() => setShowCompactionHint(true), 10000);
+    return () => clearTimeout(timer);
+  }, [isWaitingWithNoContent]);
+
   // Determine whether to render streaming segments:
   // - Always render during active streaming
   // - Render while pending clear (post-streaming fallback until history loads)
@@ -437,11 +515,23 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         tabIndex={0}
       >
       <div className="content-container px-4 pt-4 pb-4 space-y-4">
-        {/* History messages - always show (segments append to history) */}
-        {children}
+        {/* History messages - kept mounted to preserve scroll/local state */}
+        <div className={`space-y-4${isRestoringStream ? ' invisible' : ''}`}>
+          {children}
+        </div>
 
-        {/* Streaming segments - rendered in order (hidden after pending permission) */}
-        {shouldRenderSegments && visibleSegments.map((seg, index) => {
+        {/* Stream restoring overlay — shown briefly while buffer replay is being processed */}
+        {isRestoringStream && (
+          <div className="flex items-center justify-center py-12">
+            <div className="flex items-center gap-3 px-5 py-3 bg-gray-50 dark:bg-[#263240] rounded-lg border border-gray-200 dark:border-[#253040] shadow-sm">
+              <LoadingSpinner size="sm" />
+              <span className="text-sm text-gray-500 dark:text-gray-300">{t('streaming.restoring')}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Streaming segments - rendered in order (hidden after pending permission, hidden during restore) */}
+        {!isRestoringStream && shouldRenderSegments && visibleSegments.map((seg, index) => {
           if (isThinkingSegment(seg)) {
             // Thinking is still streaming only if it's the last segment and overall streaming is active
             const isThinkingStillStreaming = isStreaming && isLastSegmentIndex(index);
@@ -661,12 +751,17 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         )}
 
         {/* Waiting indicator: streaming started but no content yet (not compacting) */}
-        {isStreaming && !isCompacting && streamingSegments.length === 0 && (
+        {isWaitingWithNoContent && (
           <div className="flex justify-start">
             <div className="max-w-[80%] bg-gray-50 dark:bg-[#263240] rounded-r-lg rounded-tl-lg border border-gray-200 dark:border-[#253040] p-3 shadow-sm">
               <div className="flex items-center gap-2">
                 <StreamingIndicator />
-                <span className="text-sm text-gray-500 dark:text-gray-300">{t('streaming.waiting')}</span>
+                <span className="text-sm text-gray-500 dark:text-gray-300">
+                  {t('streaming.waiting')}
+                  {showCompactionHint && (
+                    <span className="text-amber-600 dark:text-amber-400"> ({t('streaming.compactionHint')})</span>
+                  )}
+                </span>
               </div>
             </div>
           </div>

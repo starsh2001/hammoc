@@ -26,21 +26,23 @@ export interface UserPreferences {
   markdownDefaultMode?: 'edit' | 'preview'; // default editor mode for markdown files
   fileExplorerViewMode?: 'list' | 'grid'; // default file explorer view mode
   telegram?: TelegramSettings;
+  webPush?: WebPushSettings;
   // Advanced settings
   customSystemPrompt?: string;      // replaces default Claude Code system prompt
   maxThinkingTokens?: number;       // SDK maxThinkingTokens
   maxTurns?: number;                // SDK maxTurns (conversation turn limit)
   maxBudgetUsd?: number;            // SDK maxBudgetUsd (cost limit per query)
-  // Terminal settings (Story 17.5)
-  terminalEnabled?: boolean;        // Enable/disable terminal feature (default: true)
   // i18n settings (Epic 22)
   language?: SupportedLanguage;     // User's preferred language
   // Permission sync policy across browsers
   permissionSyncPolicy?: PermissionSyncPolicy;
+  // Allowed read paths outside project root (absolute paths only)
+  // Default: [~/.claude] — set broader paths (e.g. home dir) to expand access
+  allowedReadPaths?: string[];
 }
 
 /** Controls when permission mode changes are broadcast to other browsers viewing the same session */
-export type PermissionSyncPolicy = 'never' | 'streaming' | 'always';
+export type PermissionSyncPolicy = 'streaming' | 'always';
 
 /** Default values for global settings */
 export const DEFAULT_PREFERENCES: Required<Pick<UserPreferences, 'theme' | 'defaultModel' | 'permissionMode' | 'chatTimeoutMs' | 'fileExplorerViewMode'>> = {
@@ -107,6 +109,30 @@ export interface UpdateTelegramSettingsRequest {
   notifyQueueError?: boolean;
   notifyQueueInputRequired?: boolean;
   alwaysNotify?: boolean;
+}
+
+/** Web Push notification settings stored in preferences */
+export interface WebPushSettings {
+  enabled?: boolean;
+}
+
+/** GET /api/preferences/webpush response type */
+export interface WebPushSettingsApiResponse {
+  enabled: boolean;
+  vapidPublicKey: string;
+  subscriptionCount: number;
+}
+
+/** POST /api/preferences/webpush/subscribe request body */
+export interface WebPushSubscribeRequest {
+  subscription: {
+    endpoint: string;
+    keys: {
+      p256dh: string;
+      auth: string;
+    };
+  };
+  userAgent?: string;
 }
 
 /**

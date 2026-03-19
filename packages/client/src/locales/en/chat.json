@@ -27,7 +27,7 @@
     "send": "Send",
     "lockedOtherBrowser": "In use from another browser — refresh to use",
     "queueControlled": "Queue runner is in control",
-    "chainFull": "Chain max 5",
+    "chainFull": "Chain max 10",
     "chainAdd": "Add to chain...",
     "ariaLabel": "Message input",
     "promptChainTitle": "Prompt chain",
@@ -160,6 +160,7 @@
     "assistantRole": "Claude",
     "assistantName": "Claude",
     "image": "Attached image {{index}}",
+    "imageAttached": "Image attached",
     "copiedLabel": "Copied",
     "copyLabel": "Copy message",
     "copiedTitle": "Copied!",
@@ -276,7 +277,9 @@
     "ariaLabel": "Claude is generating a response",
     "srText": "Claude is thinking...",
     "waiting": "Thinking...",
-    "generating": "Generating..."
+    "generating": "Generating...",
+    "restoring": "Restoring conversation...",
+    "compactionHint": "context compaction may be in progress"
   },
   "markdown": {
     "openFile": "Open file: {{href}}"

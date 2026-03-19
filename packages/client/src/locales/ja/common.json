@@ -235,7 +235,13 @@
     "qaReviewDesc": "{{label}}の実装結果をレビュー",
     "applyQaFixes": "QA修正を適用",
     "applyQaFixesDesc": "QAフィードバックをコードに反映",
-    "validateStory": "ストーリーを検証",
+    "markDone": "ストーリーを完了",
+    "markDoneDesc": "QA合格 — Doneにする",
+    "requestQAReview": "QA再レビューをリクエスト",
+    "validateStoryOnly": "ストーリー検証（修正なし）",
+    "validateAndFixStory": "ストーリー検証＆修正",
+    "validateFixPrompt": "上記の検証結果で発見されたすべてのCritical Issues、Should-Fix Issues、Nice-to-Have Issuesを修正してください。",
+    "approveAfterFixPrompt": "ストーリーのStatusがApprovedでない場合、Approvedに変更してください。",
     "startDev": "開発を開始",
     "createFirstStory": "最初のストーリーを作成",
     "createNextStory": "次のストーリーを作成",
@@ -463,7 +469,24 @@
       "templateSaveFailed": "テンプレートの保存に失敗しました",
       "templateUpdateFailed": "テンプレートの更新に失敗しました",
       "templateDeleteConfirm": "このテンプレートを削除しますか？",
-      "templateDeleteFailed": "テンプレートの削除に失敗しました"
+      "templateDeleteFailed": "テンプレートの削除に失敗しました",
+      "projectTemplates": "プロジェクト",
+      "globalTemplates": "グローバル",
+      "scopeProject": "プロジェクト",
+      "scopeGlobal": "グローバル",
+      "noProjectTemplates": "プロジェクトテンプレートがありません",
+      "noGlobalTemplates": "グローバルテンプレートがありません",
+      "loadFromFile": "ファイルから読み込む",
+      "savedTemplates": "保存済みテンプレート",
+      "saveAs": "名前を付けて保存",
+      "tabLoad": "読み込み",
+      "tabEditor": "エディター",
+      "editBtn": "編集",
+      "applyBtn": "適用",
+      "chooseFile": "ファイルを選択",
+      "overwriteConfirm": "同じ名前のテンプレートが既に存在します。上書きしますか？",
+      "saveSuccess": "保存しました",
+      "unsavedChanges": "保存されていない変更があります。破棄しますか？"
     },
     "locked": {
       "confirmAbort": "キューの実行を中止しますか？残りのアイテムはキューに保持されます。",
@@ -482,10 +505,7 @@
       "abortQueue": "キューを中止",
       "queueEditor": "キューエディタ"
     },
-    "fileReadError": "ファイルの読み込みに失敗：{{name}}",
-    "sourceInput": "手動入力",
-    "sourceFile": "ファイル",
-    "sourceSaved": "保存済み"
+    "fileReadError": "ファイルの読み込みに失敗：{{name}}"
   },
   "panel": {
     "sessions": "セッション一覧",
@@ -522,7 +542,8 @@
     "emptyHelpText": "新しいターミナルボタンを押してターミナルを起動してください",
     "openInTab": "ターミナルタブで開く",
     "disabledDescriptionShort": "設定でターミナルを有効にしてください。",
-    "securityDescriptionShort": "ローカルネットワークから接続してください。"
+    "securityDescriptionShort": "ローカルネットワークから接続してください。",
+    "imeInputPlaceholder": "非英語文字はここで入力して送信"
   },
   "agent": {
     "listAria": "BMadエージェント一覧",

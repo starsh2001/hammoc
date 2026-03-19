@@ -6,9 +6,9 @@
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import type { PermissionMode, Attachment, ChatUsage, HistoryMessage, ProjectSettings, SubscriptionRateLimit, ApiHealthStatus } from '@hammoc/shared';
-import { getContextUsagePercent, CONTEXT_USAGE_THRESHOLDS } from '@hammoc/shared';
 import { getSocket } from '../services/socket';
 import { useMessageStore } from './messageStore';
+import { useChainStore } from './chainStore';
 import { usePreferencesStore } from './preferencesStore';
 import { debugLog } from '../utils/debugLogger';
 import i18n from '../i18n';
@@ -330,20 +330,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     }
     // Set isStreaming true immediately (disables input), but delay the visual "waiting" UI.
     // If server responds (session:created/resumed) before the delay, startStreaming cancels it.
-    // Detect /compact command to show compaction-specific indicator early.
-    // Also pre-emptively show compacting indicator when context usage is high,
-    // because the SDK's compact_boundary event only arrives AFTER compaction completes.
-    // Use effectiveLimit (contextWindow minus reserves) to match donut display percentage.
+    // For /compact command, set isCompacting immediately. For auto-compaction,
+    // the compact_boundary event will set isCompacting when it actually occurs.
     const isCompactCommand = content.trim() === '/compact';
-    const ctx = get().contextUsage;
-    const totalInputTokens = ctx
-      ? ctx.inputTokens + ctx.cacheCreationInputTokens + ctx.cacheReadInputTokens
-      : 0;
-    const contextPct = ctx && ctx.contextWindow > 0
-      ? getContextUsagePercent(totalInputTokens, ctx.contextWindow)
-      : 0;
-    const likelyCompacting = isCompactCommand || contextPct >= CONTEXT_USAGE_THRESHOLDS.DANGER;
-    set({ isStreaming: true, isCompacting: likelyCompacting });
+    set({ isStreaming: true, isCompacting: isCompactCommand });
 
     // Show "waiting" UI after delay (optimistic — before server confirms)
     streamingDelayTimeoutId = setTimeout(() => {
@@ -744,9 +734,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingDelayTimeoutId = null;
     }
 
-    // Notify server to abort SDK request
+    // Notify server to abort SDK request (server also clears prompt chain)
     const socket = getSocket();
     socket.emit('chat:abort');
+
+    // Immediately clear local chain state so UI reflects the stop
+    useChainStore.getState().clearChainItems();
 
     // Mark pending tool segments as aborted (stop spinners/timers)
     const finalSegments = state.streamingSegments.map((seg) => {
@@ -844,13 +837,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     // Always persist the actual mode as lastPermissionMode so that switching
     // to 'latest' in the future correctly restores the most recently used mode.
     usePreferencesStore.getState().updatePreference('lastPermissionMode', mode);
-    // Notify server based on sync policy
-    const syncPolicy = usePreferencesStore.getState().preferences.permissionSyncPolicy ?? 'streaming';
-    if (syncPolicy === 'never' && !get().isStreaming) return;
+    // Notify server for SDK update and broadcast to other viewers
+    const rawPolicy = usePreferencesStore.getState().preferences.permissionSyncPolicy;
+    const syncPolicy = rawPolicy === 'always' ? 'always' : 'streaming'; // normalize legacy 'never'
     if (syncPolicy === 'streaming' && !get().isStreaming) return;
-    // 'always' → always emit; 'streaming'/'never' + isStreaming → emit for SDK update
+    // 'always' → always emit; 'streaming' + isStreaming → emit for SDK update
     const socket = getSocket();
-    socket.emit('permission:mode-change', { mode, syncPolicy });
+    const projectSlug = useMessageStore.getState().currentProjectSlug ?? undefined;
+    socket.emit('permission:mode-change', { mode, projectSlug });
   },
 
   setContextUsage: (usage: ChatUsage) => set({ contextUsage: usage }),

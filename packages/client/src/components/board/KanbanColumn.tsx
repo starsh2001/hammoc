@@ -24,8 +24,10 @@ export function KanbanColumn({
   onReopen,
   onDelete,
   onWorkflowAction,
+  onValidateAndFixAction,
+  onValidateOnlyAction,
   onViewEpicStories,
-  onNormalizeStatus,
+
   onCardClick,
 }: KanbanColumnProps) {
   return (
@@ -38,7 +40,7 @@ export function KanbanColumn({
         <span className="text-sm font-semibold text-gray-700 dark:text-gray-200">
           {columnConfig.label}
         </span>
-        <span className="text-xs font-medium text-gray-400 dark:text-gray-400 bg-gray-200 dark:bg-[#253040] px-1.5 py-0.5 rounded-full" data-testid={`column-count-${columnConfig.id}`}>
+        <span className="text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-200 dark:bg-[#253040] px-1.5 py-0.5 rounded-full" data-testid={`column-count-${columnConfig.id}`}>
           {items.length}
         </span>
       </div>
@@ -56,8 +58,10 @@ export function KanbanColumn({
             onReopen={onReopen}
             onDelete={onDelete}
             onWorkflowAction={onWorkflowAction}
+            onValidateAndFixAction={onValidateAndFixAction}
+            onValidateOnlyAction={onValidateOnlyAction}
             onViewEpicStories={onViewEpicStories}
-            onNormalizeStatus={onNormalizeStatus}
+
             onCardClick={onCardClick}
           />
         ))}

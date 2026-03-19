@@ -4,20 +4,30 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { isLocalIP } from '../utils/networkUtils.js';
+import { isLocalIP, extractRequestIP } from '../utils/networkUtils.js';
 import { config } from '../config/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Monorepo root: packages/server/src/controllers → ../../../..  (also works from dist/controllers)
 const MONOREPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 
-// Resolve npm absolute path once at startup to avoid intermittent PATH issues on Windows
+// Resolve npm absolute path once at startup.
+// Prefer deterministic process.execPath-based resolution (node and npm are co-located)
+// over shell-based 'where' which can fail in MINGW64 or return non-.cmd entries.
 let npmPath = 'npm';
-try {
-  const cmd = process.platform === 'win32' ? 'where npm' : 'which npm';
-  npmPath = execSync(cmd, { encoding: 'utf-8', timeout: 5000 }).trim().split(/\r?\n/)[0];
-} catch {
-  // Fallback to bare 'npm' and rely on shell PATH
+if (process.platform === 'win32') {
+  const candidate = path.join(path.dirname(process.execPath), 'npm.cmd');
+  if (fs.existsSync(candidate)) {
+    npmPath = candidate;
+  } else {
+    try {
+      npmPath = execSync('where npm.cmd', { encoding: 'utf-8', timeout: 5000 }).trim().split(/\r?\n/)[0];
+    } catch { /* keep bare 'npm' fallback */ }
+  }
+} else {
+  try {
+    npmPath = execSync('which npm', { encoding: 'utf-8', timeout: 5000 }).trim().split(/\r?\n/)[0];
+  } catch { /* keep bare 'npm' fallback */ }
 }
 
 function getLocalNetworkIP(): string | null {
@@ -52,18 +62,30 @@ function spawnAndExit(): void {
   // Direct detached spawn with stdio:'ignore' causes the inner npm process
   // to inherit NUL handles, which can silently fail on both Windows and Unix.
   const isWin = process.platform === 'win32';
-  const ext = isWin ? '.bat' : '.sh';
-  const scriptPath = path.join(os.tmpdir(), `hammoc-restart${ext}`);
+  const nodeDir = path.dirname(process.execPath);
 
   if (isWin) {
+    const scriptPath = path.join(os.tmpdir(), 'hammoc-restart.bat');
+    // Build a robust PATH: include node dir + full Windows system paths
+    // so the script works regardless of the parent shell (cmd, Git Bash, etc.)
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+    const robustPath = [
+      nodeDir,
+      `${systemRoot}\\System32`,
+      `${systemRoot}`,
+    ].join(';');
+
     fs.writeFileSync(scriptPath, [
       '@echo off',
+      `set "PATH=${robustPath};%PATH%"`,
       'timeout /t 2 /nobreak >nul',
       `cd /d "${MONOREPO_ROOT}"`,
       `"${npmPath}" run start`,
     ].join('\r\n'));
 
-    const child = spawn('cmd.exe', ['/c', 'start', '""', scriptPath], {
+    // Use COMSPEC (full path to cmd.exe) so spawn works from any shell env
+    const comspec = process.env.COMSPEC || path.join(systemRoot, 'System32', 'cmd.exe');
+    const child = spawn(comspec, ['/c', 'start', '""', scriptPath], {
       detached: true,
       stdio: 'ignore',
     });
@@ -73,8 +95,10 @@ function spawnAndExit(): void {
     });
     child.unref();
   } else {
+    const scriptPath = path.join(os.tmpdir(), 'hammoc-restart.sh');
     fs.writeFileSync(scriptPath, [
       '#!/bin/sh',
+      `export PATH="${nodeDir}:$PATH"`,
       'sleep 2',
       `cd "${MONOREPO_ROOT}"`,
       `"${npmPath}" run start`,
@@ -110,9 +134,9 @@ export const serverController = {
     res.json({ isDevMode, version, packageName: name, hostname, host, port, localIP });
   },
 
-  /** POST /api/server/restart - rebuild & restart (dev only, local only) */
+  /** POST /api/server/restart - rebuild & restart (dev only, local network only) */
   async restart(req: Request, res: Response): Promise<void> {
-    const clientIP = req.socket.remoteAddress || '';
+    const clientIP = extractRequestIP(req);
     if (!isLocalIP(clientIP)) {
       res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
       return;
@@ -141,9 +165,9 @@ export const serverController = {
     });
   },
 
-  /** GET /api/server/check-update - check npm registry for newer version (local only) */
+  /** GET /api/server/check-update - check npm registry for newer version (local network only) */
   async checkUpdate(req: Request, res: Response): Promise<void> {
-    const clientIP = req.socket.remoteAddress || '';
+    const clientIP = extractRequestIP(req);
     if (!isLocalIP(clientIP)) {
       res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
       return;
@@ -168,9 +192,9 @@ export const serverController = {
     });
   },
 
-  /** POST /api/server/update - npm update & restart (non-dev only, local only) */
+  /** POST /api/server/update - npm update & restart (non-dev only, local network only) */
   async update(req: Request, res: Response): Promise<void> {
-    const clientIP = req.socket.remoteAddress || '';
+    const clientIP = extractRequestIP(req);
     if (!isLocalIP(clientIP)) {
       res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
       return;

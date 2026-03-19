@@ -28,10 +28,14 @@ interface SessionState {
   isSearching: boolean;
   /** @internal monotonic counter to discard stale search responses */
   _searchVersion: number;
+  /** @internal monotonic counter to discard stale fetchSessions responses */
+  _fetchVersion: number;
+  /** @internal timestamp of last successful fetch */
+  _lastFetchedAt: number;
 }
 
 interface SessionActions {
-  fetchSessions: (projectSlug: string, options?: { limit?: number }) => Promise<void>;
+  fetchSessions: (projectSlug: string, options?: { limit?: number; skipIfFresh?: boolean }) => Promise<void>;
   /** Load more sessions (append to existing list) */
   loadMoreSessions: (projectSlug: string, options?: { limit?: number }) => Promise<void>;
   clearSessions: () => void;
@@ -74,15 +78,39 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   searchContent: false,
   isSearching: false,
   _searchVersion: 0,
+  _fetchVersion: 0,
+  _lastFetchedAt: 0,
 
   // Actions
-  fetchSessions: async (projectSlug: string, options?: { limit?: number }) => {
+  fetchSessions: async (projectSlug: string, options?: { limit?: number; skipIfFresh?: boolean }) => {
     const state = get();
 
-    // Clear sessions if switching projects
-    if (state.currentProjectSlug !== projectSlug) {
-      set({ sessions: [], currentProjectSlug: projectSlug });
+    // Skip fetch if data is fresh enough (same project, no error, fetched within 2 seconds)
+    const FRESH_THRESHOLD_MS = 2000;
+    if (
+      options?.skipIfFresh &&
+      state.currentProjectSlug === projectSlug &&
+      state.sessions.length > 0 &&
+      !state.error &&
+      Date.now() - state._lastFetchedAt < FRESH_THRESHOLD_MS
+    ) {
+      return;
     }
+
+    // Clear sessions and search state if switching projects
+    if (state.currentProjectSlug !== projectSlug) {
+      set({
+        sessions: [],
+        currentProjectSlug: projectSlug,
+        isSearching: false,
+        searchQuery: '',
+        searchContent: false,
+        _searchVersion: state._searchVersion + 1,
+      });
+    }
+
+    // Bump fetch version to discard any in-flight responses from previous calls
+    const fetchVersion = get()._fetchVersion + 1;
 
     // Only show loading skeleton when there are no cached sessions.
     // Otherwise keep stale data visible while revalidating.
@@ -92,7 +120,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       isRefreshing: hasCachedData,
       error: null,
       errorType: 'none',
+      _fetchVersion: fetchVersion,
     });
+    const fetchStartedAt = Date.now();
     try {
       const { includeEmpty, searchQuery, searchContent } = get();
       const apiOptions: { includeEmpty?: boolean; limit?: number; query?: string; searchContent?: boolean } = {
@@ -104,46 +134,46 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         apiOptions.searchContent = searchContent;
       }
       const response = await sessionsApi.list(projectSlug, apiOptions);
-      set({ sessions: response.sessions, hasMore: response.hasMore, total: response.total, isLoading: false, isRefreshing: false });
+      // Discard stale response if a newer fetch was issued or project changed
+      if (get()._fetchVersion !== fetchVersion || get().currentProjectSlug !== projectSlug) return;
+      // Prevent API response from overwriting fresher socket-based streaming state.
+      // If a socket event arrived after this fetch started, the socket value is authoritative.
+      // Reconcile first, then prune — so entries valid for this fetch aren't deleted prematurely.
+      const sessions = recentStreamChanges.size > 0
+        ? response.sessions.map(s => {
+          const change = recentStreamChanges.get(s.sessionId);
+          if (change && change.at >= fetchStartedAt && (!!s.isStreaming) !== change.active) {
+            return { ...s, isStreaming: change.active || undefined };
+          }
+          return s;
+        })
+        : response.sessions;
+      // Prune all stale entries from recentStreamChanges after reconciliation
+      if (recentStreamChanges.size > 0) {
+        const now = Date.now();
+        for (const [id, entry] of recentStreamChanges) {
+          if (now - entry.at > 10_000) recentStreamChanges.delete(id);
+        }
+      }
+      set({ sessions, hasMore: response.hasMore, total: response.total, isLoading: false, isRefreshing: false, _lastFetchedAt: Date.now() });
     } catch (err) {
+      // Discard stale error if a newer fetch was issued or project changed
+      if (get()._fetchVersion !== fetchVersion || get().currentProjectSlug !== projectSlug) return;
+      const setError = (error: string, errorType: ErrorType) =>
+        set({ error, errorType, isLoading: false, isRefreshing: false });
+
       if (err instanceof ApiError) {
         if (err.status === 404) {
-          set({
-            error: i18n.t('notification:session.notFound'),
-            errorType: 'not_found',
-            isLoading: false,
-            isRefreshing: false,
-          });
+          setError(i18n.t('notification:session.notFound'), 'not_found');
         } else if (err.status >= 500) {
-          set({
-            error: i18n.t('notification:session.serverError'),
-            errorType: 'server',
-            isLoading: false,
-            isRefreshing: false,
-          });
+          setError(i18n.t('notification:session.serverError'), 'server');
         } else {
-          set({
-            error: err.message,
-            errorType: 'unknown',
-            isLoading: false,
-            isRefreshing: false,
-          });
+          setError(err.message, 'unknown');
         }
       } else if (err instanceof TypeError && err.message.includes('fetch')) {
-        // Network error (fetch failed)
-        set({
-          error: i18n.t('notification:session.networkError'),
-          errorType: 'network',
-          isLoading: false,
-          isRefreshing: false,
-        });
+        setError(i18n.t('notification:session.networkError'), 'network');
       } else {
-        set({
-          error: i18n.t('notification:session.loadError'),
-          errorType: 'unknown',
-          isLoading: false,
-          isRefreshing: false,
-        });
+        setError(i18n.t('notification:session.loadError'), 'unknown');
       }
     }
   },
@@ -188,19 +218,25 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   clearSessions: () =>
-    set({ sessions: [], currentProjectSlug: null, hasMore: false, error: null, errorType: 'none' }),
+    set((prev) => ({
+      sessions: [],
+      currentProjectSlug: null,
+      hasMore: false,
+      error: null,
+      errorType: 'none',
+      _lastFetchedAt: 0,
+      _fetchVersion: prev._fetchVersion + 1,
+    })),
 
   clearError: () => set({ error: null, errorType: 'none' }),
 
   updateSessionStreaming: (sessionId: string, active: boolean) => {
     const { sessions } = get();
-    const updated = sessions.map((s) =>
-      s.sessionId === sessionId ? { ...s, isStreaming: active || undefined } : s,
-    );
-    // Only update if a matching session was found
-    if (updated !== sessions) {
-      set({ sessions: updated });
-    }
+    const idx = sessions.findIndex((s) => s.sessionId === sessionId);
+    if (idx === -1) return;
+    const updated = [...sessions];
+    updated[idx] = { ...updated[idx], isStreaming: active || undefined };
+    set({ sessions: updated });
   },
 
   deleteSession: async (projectSlug: string, sessionId: string) => {
@@ -233,8 +269,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         limit: 20,
         offset: 0,
       });
-      // Discard stale response if a newer search or clearSearch was issued
-      if (get()._searchVersion !== version) return;
+      // Discard stale response if a newer search or clearSearch was issued, or project changed
+      if (get()._searchVersion !== version || get().currentProjectSlug !== projectSlug) return;
       set({
         sessions: response.sessions,
         hasMore: response.hasMore,
@@ -242,7 +278,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         isSearching: false,
       });
     } catch (err) {
-      if (get()._searchVersion !== version) return;
+      if (get()._searchVersion !== version || get().currentProjectSlug !== projectSlug) return;
       const message = err instanceof ApiError ? err.message : i18n.t('chat:session.searchError');
       set({ error: message, errorType: 'unknown', isSearching: false });
     }
@@ -307,15 +343,51 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 // Module-level listener: subscribes once when this module is first imported.
 // Uses lazy initialization to avoid issues with socket not being ready at import time.
 let listenerRegistered = false;
+let listenerRetryCount = 0;
+const MAX_LISTENER_RETRIES = 20;
+const streamEndRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// Track sessions whose streaming state was recently updated via socket event.
+// Stores the timestamp of the most recent socket-based streaming state change
+// so fetchSessions can detect and discard stale API values.
+const recentStreamChanges = new Map<string, { active: boolean; at: number }>();
 
 function registerStreamChangeListener() {
   if (listenerRegistered) return;
-  listenerRegistered = true;
 
-  const socket = getSocket();
-  socket.on('session:stream-change', (data: { sessionId: string; active: boolean }) => {
-    useSessionStore.getState().updateSessionStreaming(data.sessionId, data.active);
-  });
+  try {
+    const socket = getSocket();
+
+    socket.on('session:stream-change', (data: { sessionId: string; active: boolean; projectSlug?: string | null }) => {
+      useSessionStore.getState().updateSessionStreaming(data.sessionId, data.active);
+
+      // Track socket-based streaming state changes (both start and end) with timestamp.
+      // fetchSessions uses this to avoid overwriting fresher local state with stale API data.
+      recentStreamChanges.set(data.sessionId, { active: data.active, at: Date.now() });
+
+      // When streaming ends, debounce-refresh session list to update messageCount and modified time.
+      // Debounce per project so concurrent multi-project streams each get their own refresh.
+      // Use server-provided projectSlug (authoritative); fall back to currentProjectSlug
+      // only when server didn't resolve the project (e.g., very short-lived session).
+      if (!data.active) {
+        const slug = data.projectSlug ?? useSessionStore.getState().currentProjectSlug;
+        if (slug) {
+          const prev = streamEndRefreshTimers.get(slug);
+          if (prev) clearTimeout(prev);
+          streamEndRefreshTimers.set(slug, setTimeout(() => {
+            streamEndRefreshTimers.delete(slug);
+            useSessionStore.getState().fetchSessions(slug);
+          }, 500));
+        }
+      }
+    });
+
+    listenerRegistered = true;
+  } catch {
+    // Socket not ready yet; retry with bounded attempts
+    if (++listenerRetryCount < MAX_LISTENER_RETRIES) {
+      setTimeout(registerStreamChangeListener, 100);
+    }
+  }
 }
 
 // Register on next tick to ensure socket is initialized

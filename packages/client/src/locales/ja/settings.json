@@ -25,14 +25,12 @@
     },
     "permissionSync": "権限モード同期",
     "permissionSyncOption": {
-      "never": "同期しない",
       "streaming": "ストリーミング中のみ",
       "always": "常に同期"
     },
     "permissionSyncDesc": {
-      "never": "権限モードの変更は他のブラウザに同期されません",
       "streaming": "ストリーミング中のみ他のブラウザに同期します（デフォルト）",
-      "always": "同じセッションを見ている他のブラウザに常に同期します"
+      "always": "常に同期し、セッションごとの権限モードを記憶します"
     },
     "markdownMode": "Markdownファイルの表示モード",
     "markdownOption": {
@@ -68,8 +66,6 @@
     "systemPromptSaved": "システムプロンプトが保存されました",
     "systemPromptRestored": "デフォルトのシステムプロンプトに復元されました",
     "settingChanged": "{{label}}が変更されました",
-    "terminalEnabled": "ターミナルが有効になりました",
-    "terminalDisabled": "ターミナルが無効になりました",
     "buildFailed": "失敗：{{error}}",
     "buildFailedUnknown": "不明なエラー",
     "serverTimeout": "サーバーの応答がタイムアウトしました。手動で確認してください。",
@@ -105,9 +101,6 @@
     "updateTo": "v{{version}}にアップデート",
     "updating": "アップデート中...（{{elapsed}}秒）",
     "latestVersion": "既に最新バージョンです",
-    "terminalFeature": "ターミナル",
-    "terminalDesc": "Webベースのターミナルシェル機能を有効にする",
-    "terminalOverrideWarning": "TERMINAL_ENABLED環境変数により無効化されています",
     "systemPrompt": "システムプロンプト",
     "restoreDefault": "デフォルトに復元",
     "systemPromptWarning": "警告：",
@@ -248,6 +241,7 @@
     "global": "グローバル設定",
     "project": "プロジェクト設定",
     "telegram": "Telegram通知",
+    "notifications": "通知",
     "advanced": "詳細設定",
     "help": "ヘルプ",
     "about": "バージョン情報"
@@ -268,6 +262,32 @@
   "theme": {
     "lightAria": "ライトモードに切り替え",
     "darkAria": "ダークモードに切り替え"
+  },
+  "webPush": {
+    "title": "Webプッシュ通知",
+    "description": "このデバイスでブラウザプッシュ通知を受信します。Android、デスクトップブラウザ、iOS PWA（16.4+）で動作します。",
+    "iosHint": "iOSでは、HammocをPWAとしてインストール（ホーム画面に追加）する必要があります。",
+    "notSupported": "このブラウザはWebプッシュをサポートしていません。",
+    "permissionDenied": "通知の許可が拒否されました。ブラウザの設定で許可してください。",
+    "enableNotifications": "Webプッシュ通知を有効にする",
+    "enableHint": "有効にすると、Telegramと併せてプッシュ通知が送信されます。",
+    "subscribed": "このブラウザは購読中です",
+    "notSubscribed": "このブラウザは購読されていません",
+    "subscribe": "このブラウザを購読",
+    "unsubscribe": "購読解除",
+    "subscribedDevices": "{{count}}台のデバイスが購読中",
+    "testSend": "テストプッシュを送信",
+    "testSending": "送信中...",
+    "testSuccess": "テストプッシュ通知が送信されました！",
+    "testFailure": "送信失敗: {{error}}",
+    "subscribeSuccess": "このブラウザでプッシュ通知が有効になりました。",
+    "subscribeError": "購読に失敗しました。もう一度お試しください。",
+    "unsubscribeSuccess": "このブラウザでプッシュ通知が無効になりました。",
+    "unsubscribeError": "購読解除に失敗しました。もう一度お試しください。",
+    "enabled": "Webプッシュ通知が有効になりました",
+    "disabled": "Webプッシュ通知が無効になりました",
+    "loadError": "Webプッシュ設定の読み込みに失敗しました。",
+    "retry": "再試行"
   },
   "page": {
     "title": "設定",

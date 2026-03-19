@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { MoreVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { BoardItem } from '@hammoc/shared';
+import { resolveBadge } from './constants';
 
 export interface CardContextMenuProps {
   item: BoardItem;
@@ -18,8 +19,11 @@ export interface CardContextMenuProps {
   onReopen?: (item: BoardItem) => void;
   onDelete?: (item: BoardItem) => void;
   onWorkflowAction?: (item: BoardItem) => void;
+  onValidateAndFixAction?: (item: BoardItem) => void;
+  onValidateOnlyAction?: (item: BoardItem) => void;
   onViewEpicStories?: (item: BoardItem) => void;
-  onNormalizeStatus?: (item: BoardItem) => void;
+  onRequestQAReview?: (item: BoardItem) => void;
+  onIssueStatusChange?: (item: BoardItem, status: string) => void;
   onMenuClose?: () => void;
 }
 
@@ -30,21 +34,67 @@ interface MenuItem {
   title?: string;
 }
 
-function getStoryWorkflowAction(
+function getStoryWorkflowActions(
   item: BoardItem,
+  badgeId: string,
   onWorkflowAction: ((item: BoardItem) => void) | undefined,
+  onValidateAndFixAction: ((item: BoardItem) => void) | undefined,
+  onValidateOnlyAction: ((item: BoardItem) => void) | undefined,
   t: (key: string) => string,
-): MenuItem | null {
-  if (!onWorkflowAction) return null;
-  const map: Record<string, string> = {
-    Draft: t('workflow.validateStory'),
-    Approved: t('workflow.startDevelopment'),
-    InProgress: t('workflow.requestQA'),
-    Review: t('workflow.applyQAFix'),
+): MenuItem[] {
+  // Draft — two options: validate+fix and validate-only (independent of each other)
+  if (badgeId === 'draft') {
+    const items: MenuItem[] = [];
+    if (onValidateAndFixAction) {
+      items.push({ label: t('workflow.validateAndFixStory'), action: () => onValidateAndFixAction(item) });
+    }
+    const validateOnly = onValidateOnlyAction ?? onWorkflowAction;
+    if (validateOnly) {
+      items.push({ label: t('workflow.validateStoryOnly'), action: () => validateOnly(item) });
+    }
+    return items;
+  }
+
+  // Approved — start dev first, then validate options
+  if (badgeId === 'approved') {
+    const items: MenuItem[] = [];
+    if (onWorkflowAction) {
+      items.push({ label: t('workflow.startDevelopment'), action: () => onWorkflowAction(item) });
+    }
+    if (onValidateAndFixAction) {
+      items.push({ label: t('workflow.validateAndFixStory'), action: () => onValidateAndFixAction(item) });
+    }
+    if (onValidateOnlyAction) {
+      items.push({ label: t('workflow.validateStoryOnly'), action: () => onValidateOnlyAction(item) });
+    }
+    return items;
+  }
+
+  if (!onWorkflowAction) return [];
+
+  // QA gate compound badges
+  if (badgeId === 'qa-passed' || badgeId === 'qa-waived') {
+    return [{ label: t('workflow.completeStory'), action: () => onWorkflowAction(item) }];
+  }
+  if (badgeId === 'qa-failed' || badgeId === 'qa-concerns') {
+    return [{ label: t('workflow.applyQAFix'), action: () => onWorkflowAction(item) }];
+  }
+  if (badgeId === 'qa-fixed') {
+    return [{ label: t('workflow.reviewStory'), action: () => onWorkflowAction(item) }];
+  }
+
+  // No gate — request QA review
+  if (badgeId === 'ready-for-review' || badgeId === 'ready-for-done') {
+    return [{ label: t('workflow.reviewStory'), action: () => onWorkflowAction(item) }];
+  }
+
+  const labelMap: Record<string, string> = {
+    'in-progress': t('workflow.resumeDevelopment'),
   };
-  const label = map[item.status];
-  if (!label) return null;
-  return { label, action: () => onWorkflowAction(item) };
+
+  const label = labelMap[badgeId];
+  if (!label) return [];
+  return [{ label, action: () => onWorkflowAction(item) }];
 }
 
 export function CardContextMenu({
@@ -56,8 +106,11 @@ export function CardContextMenu({
   onReopen,
   onDelete,
   onWorkflowAction,
+  onValidateAndFixAction,
+  onValidateOnlyAction,
   onViewEpicStories,
-  onNormalizeStatus,
+  onRequestQAReview,
+  onIssueStatusChange,
   onMenuClose,
 }: CardContextMenuProps) {
   const { t } = useTranslation('board');
@@ -69,9 +122,10 @@ export function CardContextMenu({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const menuItems: MenuItem[] = [];
+  const badge = resolveBadge(item);
 
   if (item.type === 'issue') {
-    if (item.status === 'Open') {
+    if (badge.id === 'open') {
       if (onQuickFix) {
         menuItems.push({ label: t('issue.quickFix'), action: () => onQuickFix(item) });
       }
@@ -95,7 +149,27 @@ export function CardContextMenu({
       if (onClose) {
         menuItems.push({ label: t('common:button.close'), action: () => onClose(item) });
       }
-    } else if ((item.status === 'Closed' || item.status === 'Done' || item.status === 'Promoted') && onReopen) {
+    } else if (badge.id === 'in-progress' && onWorkflowAction) {
+      menuItems.push({ label: t('issue.resumeDev'), action: () => onWorkflowAction(item) });
+    } else if ((badge.id === 'qa-failed' || badge.id === 'qa-concerns') && onWorkflowAction) {
+      // QA failed/concerns → apply fixes first (dev agent), then re-request via qa-fixed
+      menuItems.push({ label: t('issue.applyFix'), action: () => onWorkflowAction(item) });
+    } else if ((badge.id === 'qa-passed' || badge.id === 'qa-waived') && onIssueStatusChange) {
+      // QA passed/waived → mark done or re-request QA
+      menuItems.push({ label: t('issue.markDone'), action: () => onIssueStatusChange(item, 'Done') });
+      if (onRequestQAReview) {
+        menuItems.push({ label: t('issue.requestQAAgain'), action: () => onRequestQAReview(item) });
+      }
+    } else if ((badge.id === 'qa-fixed' || badge.id === 'ready-for-review') && onRequestQAReview) {
+      // Fixed or no gate → request QA review
+      menuItems.push({ label: t('issue.requestQA'), action: () => onRequestQAReview(item) });
+    } else if (badge.id === 'ready-for-done' && onIssueStatusChange) {
+      // Ready for Done → complete or re-request QA
+      menuItems.push({ label: t('issue.markDone'), action: () => onIssueStatusChange(item, 'Done') });
+      if (onRequestQAReview) {
+        menuItems.push({ label: t('issue.requestQAAgain'), action: () => onRequestQAReview(item) });
+      }
+    } else if ((badge.id === 'closed' || badge.id === 'done' || badge.id === 'promoted') && onReopen) {
       menuItems.push({ label: t('issue.reopen'), action: () => onReopen(item) });
     }
     if (onDelete) {
@@ -105,15 +179,19 @@ export function CardContextMenu({
       });
     }
   } else if (item.type === 'story') {
-    if (item.rawStatus && onNormalizeStatus) {
-      menuItems.push({
-        label: t('story.normalizeStatus', { rawStatus: item.rawStatus, status: item.status }),
-        action: () => onNormalizeStatus(item),
-      });
+    const workflowItems = getStoryWorkflowActions(item, badge.id, onWorkflowAction, onValidateAndFixAction, onValidateOnlyAction, t);
+    for (const wi of workflowItems) {
+      menuItems.push(wi);
     }
-    const workflowItem = getStoryWorkflowAction(item, onWorkflowAction, t);
-    if (workflowItem) {
-      menuItems.push(workflowItem);
+    // QA re-request: stories that passed/waived QA can re-request
+    if (
+      onRequestQAReview &&
+      (badge.id === 'qa-passed' || badge.id === 'qa-waived')
+    ) {
+      menuItems.push({
+        label: t('workflow.requestQAReview'),
+        action: () => onRequestQAReview(item),
+      });
     }
   } else if (item.type === 'epic') {
     if (onViewEpicStories) {
@@ -239,7 +317,7 @@ export function CardContextMenu({
               title={mi.title}
               className={`w-full text-left px-4 py-2 text-sm transition-colors ${
                 mi.disabled
-                  ? 'text-gray-400 dark:text-gray-400 cursor-not-allowed'
+                  ? 'text-gray-500 dark:text-gray-400 cursor-not-allowed'
                   : idx === focusIndex
                     ? 'bg-gray-100 dark:bg-[#253040] text-gray-900 dark:text-white'
                     : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040]'

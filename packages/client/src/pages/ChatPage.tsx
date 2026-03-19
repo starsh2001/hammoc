@@ -21,6 +21,7 @@ import { useMessageStore } from '../stores/messageStore';
 import { useChatStore } from '../stores/chatStore';
 import { useProjectStore } from '../stores/projectStore';
 import { useSessionStore } from '../stores/sessionStore';
+import { useChainStore } from '../stores/chainStore';
 import type { Attachment, HistoryMessage } from '@hammoc/shared';
 import { projectsApi } from '../services/api/projects';
 import { useStreaming } from '../hooks/useStreaming';
@@ -164,7 +165,7 @@ export function ChatPage() {
     addOptimisticMessage,
   } = useMessageStore();
 
-  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, segmentsPendingClear, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments, streamCompleteCount } = useChatStore();
+  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, segmentsPendingClear, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments } = useChatStore();
   const { projects, fetchProjects } = useProjectStore();
   const { sessions, renameSession } = useSessionStore();
   // Get session name from sessionStore (populated when coming from session list)
@@ -299,7 +300,7 @@ export function ChatPage() {
     adjustScrollBy: (dy) => messageAreaRef.current?.adjustScrollBy(dy),
   }), []);
 
-  // Chain mode toggle — when ON, sending during streaming queues to promptChain
+  // Chain mode toggle — when ON, sending during streaming queues to server chain
   const [chainMode, setChainMode] = useState(false);
 
   // Ctrl-hold temporary chain mode — activate while Ctrl is held, revert on release
@@ -334,11 +335,7 @@ export function ChatPage() {
     };
   }, [chainMode]);
 
-  // Timer ref for chain auto-send (allows cancellation on abort)
-  const chainSendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Internal send — bypasses chain buffer, sends directly to server.
-  // Used by drainChain and non-chain-mode sends.
+  // Internal send — sends directly to server (non-chain-mode sends).
   const internalSend = useCallback(
     (content: string, attachments?: Attachment[]) => {
       const currentMessages = useMessageStore.getState().messages;
@@ -358,64 +355,46 @@ export function ChatPage() {
     [sendMessage, addOptimisticMessage, workingDirectory, sessionId]
   );
 
-  // Drain chain: pop first item and send after 1s delay.
-  // This is the ONLY path that sends messages in chain mode.
-  const drainChain = useCallback(() => {
-    if (promptChainRef.current.length === 0) return;
-    if (useChatStore.getState().isStreaming) return;
-    if (chainSendTimerRef.current) return;
-
-    const next = promptChainRef.current[0];
-    const updated = promptChainRef.current.slice(1);
-    promptChainRef.current = updated;
-    setPromptChain([...updated]);
-
-    chainSendTimerRef.current = setTimeout(() => {
-      chainSendTimerRef.current = null;
-      internalSend(next);
-    }, 1000);
-  }, [internalSend]);
-
   // Handle message send
   const handleSendMessage = useCallback(
     (content: string, attachments?: Attachment[]) => {
-      if (!workingDirectory) {
-        debugLogger.error('Cannot send message: workingDirectory not found');
+      if (!workingDirectory || !sessionId) {
+        debugLogger.error('Cannot send message: workingDirectory or sessionId not found');
         return;
       }
 
-      // Chain mode: ALL user input goes to buffer. drainChain handles sending.
+      // Chain mode: send to server buffer. Server handles drain.
       if (chainMode) {
-        if (promptChainRef.current.length >= 5) {
+        if (useChainStore.getState().chainItems.length >= 10) {
           return;
         }
-        const updatedChain = [...promptChainRef.current, content];
-        promptChainRef.current = updatedChain;
-        setPromptChain(updatedChain);
-        // Try to drain immediately (will no-op if streaming or timer pending)
-        drainChain();
+        getSocket()?.emit('chain:add', {
+          sessionId,
+          content,
+          workingDirectory,
+          permissionMode,
+          model: selectedModel,
+        });
         return;
       }
 
       // Non-chain mode: send directly
       internalSend(content, attachments);
     },
-    [chainMode, internalSend, drainChain, workingDirectory]
+    [chainMode, internalSend, workingDirectory, sessionId, permissionMode, selectedModel]
   );
 
-  // Handle abort — also discard any prompt chain (Story 12.3)
+  // Handle abort — stops streaming and clears any pending chain items
   const handleAbort = useCallback(() => {
     if (useChatStore.getState().isStreaming) {
-      setPromptChain([]);
-      promptChainRef.current = [];
-      // Cancel any pending chain auto-send timer
-      if (chainSendTimerRef.current) {
-        clearTimeout(chainSendTimerRef.current);
-        chainSendTimerRef.current = null;
-      }
       abortResponse();
+    } else if (useChainStore.getState().chainItems.length > 0 && sessionId) {
+      // Not streaming but chain is pending (gap between chain items) —
+      // emit chain:clear so the server cancels the next scheduled drain.
+      getSocket()?.emit('chain:clear', { sessionId });
+      useChainStore.getState().clearChainItems();
     }
-  }, [abortResponse]);
+  }, [abortResponse, sessionId]);
 
   // Handle BMad agent selection (Story 8.3) - Quick Launch
   const handleAgentSelect = useCallback((agentCommand: string) => {
@@ -424,13 +403,9 @@ export function ChatPage() {
 
     if (currentMessages.length === 0 && !currentIsStreaming) {
       // Empty session: send agent command directly
-      setPromptChain([]); promptChainRef.current = [];
-      if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
       handleSendMessage(agentCommand);
     } else {
       // Active session: start new session immediately (no confirmation)
-      setPromptChain([]); promptChainRef.current = [];
-      if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
       abortResponse();
       clearMessages();
       clearStreamingSegments();
@@ -476,26 +451,10 @@ export function ChatPage() {
           msgTypes: msgState.messages.map(m => m.type),
         });
         if (chat.isStreaming) {
-          // During active streaming, trim all messages after the last user message
-          // to avoid duplication with buffer replay. The entire assistant turn
-          // will be recreated from streaming segments via completeStreaming.
-          // Exception: during compaction, don't trim — there's no assistant turn
-          // being replayed, trimming would remove legitimate history.
-          if (!chat.isCompacting) {
-            const msgs = useMessageStore.getState().messages;
-            let lastUserIdx = -1;
-            for (let i = msgs.length - 1; i >= 0; i--) {
-              if (msgs[i].type === 'user') {
-                lastUserIdx = i;
-                break;
-              }
-            }
-            if (lastUserIdx >= 0 && lastUserIdx < msgs.length - 1) {
-              useMessageStore.setState({ messages: msgs.slice(0, lastUserIdx + 1) });
-            }
-          }
+          // Server-side streamStartedAt filtering already excludes stream-period
+          // messages from fetchMessages response. No client-side trim needed.
           // If messages are empty during active streaming (SDK may be rewriting
-          // JSONL during compaction), schedule a retry to pick up flushed history
+          // JSONL during compaction), schedule a retry to pick up flushed history.
           if (useMessageStore.getState().messages.length === 0) {
             setTimeout(() => {
               useMessageStore.getState().fetchMessages(projectSlug, sessionId, { silent: true });
@@ -515,12 +474,24 @@ export function ChatPage() {
           const searchParams = new URLSearchParams(window.location.search);
           const agentParam = searchParams.get('agent');
           const taskParam = searchParams.get('task');
+          const chainPrompts = searchParams.getAll('chain');
           if (agentParam && useMessageStore.getState().messages.length === 0) {
             window.history.replaceState(null, '', window.location.pathname);
-            // Queue task command for prompt chain (sent after agent response completes)
-            if (taskParam) {
-              promptChainRef.current = [taskParam];
-              setPromptChain([taskParam]);
+            // Queue task command for prompt chain via server (sent after agent response completes)
+            const wd = currentProject?.originalPath;
+            if (sessionId && wd) {
+              const chatState = useChatStore.getState();
+              const chainOpts = {
+                workingDirectory: wd,
+                permissionMode: chatState.permissionMode,
+                model: chatState.selectedModel,
+              };
+              if (taskParam) {
+                getSocket()?.emit('chain:add', { sessionId, content: taskParam, ...chainOpts });
+              }
+              for (const prompt of chainPrompts) {
+                getSocket()?.emit('chain:add', { sessionId, content: prompt, ...chainOpts });
+              }
             }
             handleSendMessageRef.current(agentParam);
           }
@@ -528,31 +499,6 @@ export function ChatPage() {
       });
     }
   }, [projectSlug, sessionId, fetchMessages, clearStreamingSegments]);
-
-  // Prompt chain: drain after streaming completes (normal completion).
-  // streamCompleteCount is incremented only by completeStreaming, NOT by
-  // abortStreaming or error handlers.
-  // Fires when chainMode is ON, OR when promptChain has items (dashboard 2-step send).
-  const prevCompleteCountRef = useRef(streamCompleteCount);
-  useEffect(() => {
-    const prevCount = prevCompleteCountRef.current;
-    prevCompleteCountRef.current = streamCompleteCount;
-    if (streamCompleteCount > prevCount && (chainMode || promptChainRef.current.length > 0)) {
-      drainChain();
-    }
-  }, [streamCompleteCount, chainMode, drainChain]);
-
-  // Safety net: drain chain after unexpected streaming stop (abort/error).
-  // Only fires on genuine true→false transition (not initial mount).
-  // Fires when chainMode is ON, OR when promptChain has items (dashboard 2-step send).
-  const prevIsStreamingForChainRef = useRef(isStreaming);
-  useEffect(() => {
-    const wasStreaming = prevIsStreamingForChainRef.current;
-    prevIsStreamingForChainRef.current = isStreaming;
-    if (wasStreaming && !isStreaming && (chainMode || promptChainRef.current.length > 0)) {
-      drainChain();
-    }
-  }, [isStreaming, chainMode, drainChain]);
 
   // Clean up on component unmount (not on sessionId change):
   // - Clear messages
@@ -567,8 +513,7 @@ export function ChatPage() {
         msgCount: useMessageStore.getState().messages.length,
       });
       clearMessages();
-      // Cancel any pending chain auto-send timer before unmount
-      if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
+      useChainStore.getState().clearChainItems();
       const socket = getSocket();
       socket.emit('session:leave', sessionIdRef.current || '');
       if (useChatStore.getState().isStreaming) {
@@ -586,11 +531,15 @@ export function ChatPage() {
       // Leave the session room on the server so stale stream events stop arriving
       const socket = getSocket();
       socket.emit('session:leave', sessionId || '');
+      // Clear chain store immediately to avoid stale data during session switch
+      useChainStore.getState().clearChainItems();
       // Clear client-side streaming state (don't abort server stream — it continues in background)
       if (useChatStore.getState().isStreaming) {
         debugLog.chatpage('sessionId change cleanup → abortStreaming', { oldSessionId: sessionId });
         useChatStore.getState().abortStreaming();
       }
+      // Clear stale result error AFTER abort to prevent late events from re-setting it
+      useChatStore.setState({ lastResultError: null });
     };
   }, [sessionId]);
 
@@ -619,7 +568,7 @@ export function ChatPage() {
       // Prevent duplicate join for the same effect lifecycle
       if (hasJoined) return;
       hasJoined = true;
-      socket.emit('session:join', sessionId);
+      socket.emit('session:join', sessionId, projectSlug);
     };
 
     const handleConnect = () => {
@@ -723,14 +672,8 @@ export function ChatPage() {
   // Ref to store pending agent command for auto-send after navigation (Story 8.3)
   const pendingAgentCommandRef = useRef<string | null>(null);
 
-  // Prompt chain — client-side sequential execution (Story 12.3)
-  // State for UI rendering + ref for non-stale access in effect callbacks
-  const [promptChain, setPromptChain] = useState<string[]>([]);
-  const promptChainRef = useRef<string[]>([]);
-  useEffect(() => { promptChainRef.current = promptChain; }, [promptChain]);
-  // Stable callback for ChatInput to read fresh chain length from ref
-  // (bypasses React async render cycle — chainCount prop can be stale)
-  const getChainLength = useCallback(() => promptChainRef.current.length, []);
+  // Stable callback for ChatInput to read fresh chain length from store
+  const getChainLength = useCallback(() => useChainStore.getState().chainItems.length, []);
 
   // Keep latest sessionId in ref for cleanup (useEffect closures capture stale values)
   const sessionIdRef = useRef(sessionId);
@@ -755,9 +698,7 @@ export function ChatPage() {
   // Execute confirmed action (after user confirms in modal)
   const executeConfirmedAction = useCallback(() => {
     setConfirmModal({ isOpen: false, action: 'agentLaunch' });
-    // Clear chain state before navigating away
-    setPromptChain([]); promptChainRef.current = [];
-    if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
+    useChainStore.getState().clearChainItems();
     abortResponse();
 
     if (confirmModal.action === 'agentLaunch') {
@@ -776,8 +717,7 @@ export function ChatPage() {
     if (!projectSlug) return;
     // Don't navigate if selecting the current session
     if (selectedSessionId === sessionId) return;
-    setPromptChain([]); promptChainRef.current = [];
-    if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
+    useChainStore.getState().clearChainItems();
     clearMessages();
     clearStreamingSegments();
     resetSelectedModel();
@@ -787,8 +727,7 @@ export function ChatPage() {
 
   const handleNewSession = useCallback(() => {
     if (!projectSlug) return;
-    setPromptChain([]); promptChainRef.current = [];
-    if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
+    useChainStore.getState().clearChainItems();
     clearMessages();
     clearStreamingSegments();
     resetSelectedModel();
@@ -811,46 +750,10 @@ export function ChatPage() {
     window.location.reload();
   }, []);
 
-  // During active streaming (non-compaction), hide history messages after
-  // the last user message to prevent duplication with streaming segments.
-  // This render-level filter avoids timing races between fetchMessages (HTTP)
-  // and buffer replay (WebSocket) that state-based trims can't handle.
-  const displayMessages = useMemo(() => {
-    const segCount = useChatStore.getState().streamingSegments.length;
-    if (!isStreaming || isCompacting) {
-      debugLog.chatpage('DEDUP displayMessages: NO FILTER', {
-        isStreaming, isCompacting, msgCount: messages.length,
-        msgTypes: messages.map(m => m.type),
-        segCount,
-      });
-      return messages;
-    }
-    let lastUserIdx = -1;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].type === 'user') {
-        lastUserIdx = i;
-        break;
-      }
-    }
-    if (lastUserIdx >= 0 && lastUserIdx < messages.length - 1) {
-      const filtered = messages.slice(0, lastUserIdx + 1);
-      debugLog.chatpage('DEDUP displayMessages: FILTERED', {
-        isStreaming, isCompacting,
-        totalMsgCount: messages.length,
-        filteredMsgCount: filtered.length,
-        removedCount: messages.length - filtered.length,
-        removedTypes: messages.slice(lastUserIdx + 1).map(m => m.type),
-        segCount,
-      });
-      return filtered;
-    }
-    debugLog.chatpage('DEDUP displayMessages: NO TRIM NEEDED (user is last)', {
-      isStreaming, msgCount: messages.length,
-      msgTypes: messages.map(m => m.type),
-      segCount,
-    });
-    return messages;
-  }, [messages, isStreaming, isCompacting]);
+  // Server-side streamStartedAt filtering ensures fetchMessages only returns
+  // pre-stream history. Stream-period content comes exclusively from buffer
+  // replay (streaming segments). No client-side dedup filtering needed.
+  const displayMessages = messages;
 
   const handleLoadMore = useCallback(() => {
     fetchMoreMessages();
@@ -902,16 +805,15 @@ export function ChatPage() {
     />
   ) : null;
 
-  const promptChainBannerElement = promptChain.length > 0 ? (
+  const chainItems = useChainStore((state) => state.chainItems);
+  const promptChainBannerElement = chainItems.length > 0 ? (
     <PromptChainBanner
-      pendingPrompts={promptChain}
+      pendingPrompts={chainItems}
       onCancel={() => {
-        setPromptChain([]); promptChainRef.current = [];
-        if (chainSendTimerRef.current) { clearTimeout(chainSendTimerRef.current); chainSendTimerRef.current = null; }
+        if (sessionId) getSocket()?.emit('chain:clear', { sessionId });
       }}
-      onRemove={(index) => {
-        setPromptChain((prev) => prev.filter((_, i) => i !== index));
-        promptChainRef.current = promptChainRef.current.filter((_, i) => i !== index);
+      onRemove={(id) => {
+        if (sessionId) getSocket()?.emit('chain:remove', { sessionId, id });
       }}
     />
   ) : null;
@@ -1129,8 +1031,8 @@ export function ChatPage() {
 
             chainMode={chainMode}
             onChainModeToggle={() => { if (!ctrlChainRef.current) setChainMode((prev) => !prev); }}
-            chainCount={promptChain.length}
-            chainMax={5}
+            chainCount={chainItems.length}
+            chainMax={10}
             getChainLength={getChainLength}
           />
         </InputArea>
@@ -1231,8 +1133,8 @@ export function ChatPage() {
 
           chainMode={chainMode}
           onChainModeToggle={() => { if (!ctrlChainRef.current) setChainMode((prev) => !prev); }}
-          chainCount={promptChain.length}
-          chainMax={5}
+          chainCount={chainItems.length}
+          chainMax={10}
           getChainLength={getChainLength}
         />
       </InputArea>

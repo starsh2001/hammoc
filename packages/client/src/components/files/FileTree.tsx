@@ -18,6 +18,10 @@ import {
   FolderPlus,
   Pencil,
   Trash2,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  Download,
 } from 'lucide-react';
 import type { DirectoryEntry } from '@hammoc/shared';
 
@@ -97,17 +101,27 @@ export interface FileTreeContextMenuProps {
   onRename: () => void;
   onDelete: () => void;
   onClose: () => void;
+  onCopy?: () => void;
+  onCut?: () => void;
+  onPaste?: () => void;
+  onDownload?: () => void;
+  hasClipboard?: boolean;
 }
 
 export function FileTreeContextMenu({
   x,
   y,
-  targetType: _targetType,
+  targetType,
   onNewFile,
   onNewFolder,
   onRename,
   onDelete,
   onClose,
+  onCopy,
+  onCut,
+  onPaste,
+  onDownload,
+  hasClipboard = false,
 }: FileTreeContextMenuProps) {
   const { t } = useTranslation('common');
   const menuRef = useRef<HTMLDivElement>(null);
@@ -141,10 +155,18 @@ export function FileTreeContextMenu({
     };
   }, [onClose]);
 
-  const menuItems = [
+  type MenuItem = { icon: typeof FilePlus; label: string; action: () => void; danger: boolean; disabled?: boolean } | { type: 'separator' };
+
+  const menuItems: MenuItem[] = [
     { icon: FilePlus, label: t('files.newFile'), action: onNewFile, danger: false },
     { icon: FolderPlus, label: t('files.newFolder'), action: onNewFolder, danger: false },
     { type: 'separator' as const },
+    ...(onCopy ? [{ icon: Copy, label: t('files.copy'), action: onCopy, danger: false }] : []),
+    ...(onCut ? [{ icon: Scissors, label: t('files.cut'), action: onCut, danger: false }] : []),
+    ...(onPaste ? [{ icon: ClipboardPaste, label: t('files.paste'), action: onPaste, danger: false, disabled: !hasClipboard }] : []),
+    ...((onCopy || onCut || onPaste) ? [{ type: 'separator' as const }] : []),
+    ...(onDownload && targetType === 'file' ? [{ icon: Download, label: t('files.download'), action: onDownload, danger: false }] : []),
+    ...(onDownload && targetType === 'file' ? [{ type: 'separator' as const }] : []),
     { icon: Pencil, label: t('files.rename'), action: onRename, danger: false },
     { icon: Trash2, label: t('button.delete'), action: onDelete, danger: true },
   ];
@@ -184,20 +206,24 @@ export function FileTreeContextMenu({
           return <hr key={`sep-${i}`} className="border-t border-gray-200 dark:border-[#253040] my-1" />;
         }
         const Icon = item.icon;
+        const isDisabled = 'disabled' in item && item.disabled;
         return (
           <button
             key={item.label}
             role="menuitem"
-            tabIndex={0}
+            tabIndex={isDisabled ? -1 : 0}
             autoFocus={i === 0}
-            className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer w-full ${
-              item.danger
-                ? 'text-red-500 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-[#253040]'
-                : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040]'
+            disabled={isDisabled}
+            className={`flex items-center gap-2 px-3 py-1.5 text-sm w-full ${
+              isDisabled
+                ? 'text-gray-400 dark:text-gray-500 cursor-not-allowed'
+                : item.danger
+                  ? 'text-red-500 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-[#253040] cursor-pointer'
+                  : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] cursor-pointer'
             }`}
             onClick={(e) => {
               e.stopPropagation();
-              item.action();
+              if (!isDisabled) item.action();
             }}
           >
             <Icon className="w-4 h-4" />
@@ -346,6 +372,13 @@ interface FileTreeProps {
   onCreateEntry?: (parentPath: string, type: 'file' | 'directory', name: string) => Promise<void>;
   onDeleteEntry?: (path: string) => Promise<void>;
   onRenameEntry?: (path: string, newName: string) => Promise<void>;
+  onCopy?: (path: string) => void;
+  onCut?: (path: string) => void;
+  onPaste?: (targetDir: string) => Promise<{ sourceDir?: string }>;
+  onDownload?: (path: string) => void;
+  hasClipboard?: boolean;
+  cutPath?: string;
+  refreshTrigger?: number;
 }
 
 export function FileTree({
@@ -358,6 +391,13 @@ export function FileTree({
   onCreateEntry,
   onDeleteEntry,
   onRenameEntry,
+  onCopy,
+  onCut,
+  onPaste,
+  onDownload,
+  hasClipboard = false,
+  cutPath,
+  refreshTrigger,
 }: FileTreeProps) {
   const { t } = useTranslation('common');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
@@ -398,6 +438,14 @@ export function FileTree({
   useEffect(() => {
     loadDirectory(basePath);
   }, [basePath, loadDirectory]);
+
+  // Reload all cached directories when refreshTrigger changes (e.g. after upload)
+  useEffect(() => {
+    if (refreshTrigger === undefined || refreshTrigger === 0) return;
+    loadDirectory(basePath);
+    expandedDirs.forEach((dir) => loadDirectory(dir));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshTrigger]);
 
   const toggleDir = useCallback(
     (path: string) => {
@@ -702,6 +750,7 @@ export function FileTree({
             inlineInput={inlineInput}
             onInlineConfirm={handleInlineInputConfirm}
             onInlineCancel={handleInlineInputCancel}
+            cutPath={cutPath}
           />
         );
       })}
@@ -717,6 +766,17 @@ export function FileTree({
           onRename={() => handleStartRename()}
           onDelete={() => handleStartDelete()}
           onClose={() => setContextMenu(null)}
+          onCopy={onCopy ? () => { onCopy(contextMenu.targetPath); setContextMenu(null); } : undefined}
+          onCut={onCut ? () => { onCut(contextMenu.targetPath); setContextMenu(null); } : undefined}
+          onPaste={onPaste ? () => {
+            const pasteDir = contextMenu.targetType === 'directory' ? contextMenu.targetPath : contextMenu.parentPath;
+            onPaste(pasteDir).then((result) => {
+              if (result?.sourceDir) loadDirectory(result.sourceDir);
+            }).catch(() => {}).finally(() => loadDirectory(pasteDir));
+            setContextMenu(null);
+          } : undefined}
+          onDownload={onDownload ? () => { onDownload(contextMenu.targetPath); setContextMenu(null); } : undefined}
+          hasClipboard={hasClipboard}
         />
       )}
 
@@ -756,6 +816,7 @@ interface FileTreeNodeProps {
   inlineInput: InlineInputState | null;
   onInlineConfirm: (value: string) => void;
   onInlineCancel: () => void;
+  cutPath?: string;
 }
 
 function FileTreeNode({
@@ -779,6 +840,7 @@ function FileTreeNode({
   inlineInput,
   onInlineConfirm,
   onInlineCancel,
+  cutPath,
 }: FileTreeNodeProps) {
   const { t } = useTranslation('common');
   const isDirectory = entry.type === 'directory';
@@ -805,10 +867,12 @@ function FileTreeNode({
     }
   };
 
+  const isCut = cutPath === path;
   const highlightClass = isCurrentOpen
     ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400'
     : '';
   const focusClass = isFocused ? 'ring-2 ring-blue-500 ring-inset' : '';
+  const cutClass = isCut ? 'opacity-50' : '';
 
   if (isRenaming) {
     return (
@@ -847,6 +911,7 @@ function FileTreeNode({
                   inlineInput={inlineInput}
                   onInlineConfirm={onInlineConfirm}
                   onInlineCancel={onInlineCancel}
+                  cutPath={cutPath}
                 />
               );
             })}
@@ -862,7 +927,7 @@ function FileTreeNode({
         role="treeitem"
         aria-expanded={isDirectory ? isExpanded : undefined}
         aria-selected={!isDirectory ? isCurrentOpen : undefined}
-        className={`group flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer transition-colors hover:bg-gray-100 dark:hover:bg-[#253040]/50 ${highlightClass} ${focusClass}`}
+        className={`group flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer select-none transition-colors hover:bg-gray-100 dark:hover:bg-[#253040]/50 ${highlightClass} ${focusClass} ${cutClass}`}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
         onClick={handleClick}
         onContextMenu={(e) => onContextMenu(e, path, entry.type)}
@@ -872,7 +937,7 @@ function FileTreeNode({
             <Loader2 className="w-3.5 h-3.5 text-gray-400 animate-spin flex-shrink-0" />
           ) : (
             <ChevronRight
-              className={`w-3.5 h-3.5 text-gray-400 dark:text-gray-400 transition-transform flex-shrink-0 ${isExpanded ? 'rotate-90' : ''}`}
+              className={`w-3.5 h-3.5 text-gray-500 dark:text-gray-400 transition-transform flex-shrink-0 ${isExpanded ? 'rotate-90' : ''}`}
             />
           )
         )}
@@ -938,7 +1003,7 @@ function FileTreeNode({
 
           {childEntries && filteredChildren.length === 0 && !error && (
             <div
-              className="text-xs text-gray-400 dark:text-gray-400 italic py-1"
+              className="text-xs text-gray-500 dark:text-gray-400 italic py-1"
               style={{ paddingLeft: `${(depth + 1) * 16 + 8}px` }}
             >
               {t('files.emptyFolder')}
@@ -981,6 +1046,7 @@ function FileTreeNode({
                 inlineInput={inlineInput}
                 onInlineConfirm={onInlineConfirm}
                 onInlineCancel={onInlineCancel}
+                cutPath={cutPath}
               />
             );
           })}

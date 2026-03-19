@@ -202,10 +202,11 @@ export function GitTab() {
   }
 
   // Loading state before first status
-  if (!status && statusLoading) {
+  if (!status) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
+      <div className="flex items-center gap-2 justify-center h-full text-sm text-gray-500 dark:text-gray-300">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        <span>{t('loadingStatus')}</span>
       </div>
     );
   }
@@ -381,7 +382,7 @@ export function GitTab() {
           <div>
             <h3 className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">{t('git.commitHistory')}</h3>
             {commits.length === 0 ? (
-              <p className="text-sm text-gray-400 dark:text-gray-400">{t('git.noCommitHistory')}</p>
+              <p className="text-sm text-gray-500 dark:text-gray-400">{t('git.noCommitHistory')}</p>
             ) : (
               <ul className="space-y-1">
                 {commits.map((c) => (
@@ -394,7 +395,7 @@ export function GitTab() {
                     </span>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-gray-700 dark:text-gray-200 truncate">{c.message}</p>
-                      <p className="text-xs text-gray-400 dark:text-gray-400">
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
                         {c.author} · {formatRelativeDate(c.date, t)}
                       </p>
                     </div>
@@ -455,8 +456,9 @@ export function GitTab() {
             {/* Panel content */}
             <div className="flex-1 min-h-0 overflow-hidden">
               {diffLoading ? (
-                <div className="flex items-center justify-center h-full">
-                  <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                <div className="flex items-center gap-2 justify-center h-full text-sm text-gray-500 dark:text-gray-300">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{t('loadingStatus')}</span>
                 </div>
               ) : (
                 <DiffViewer

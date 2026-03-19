@@ -27,7 +27,7 @@
     "send": "Enviar",
     "lockedOtherBrowser": "En uso desde otro navegador — actualice para usar",
     "queueControlled": "El ejecutor de cola tiene el control",
-    "chainFull": "Cadena máx. 5",
+    "chainFull": "Cadena máx. 10",
     "chainAdd": "Agregar a cadena...",
     "ariaLabel": "Entrada de mensaje",
     "promptChainTitle": "Cadena de prompts"
@@ -272,7 +272,9 @@
     "ariaLabel": "Claude está generando una respuesta",
     "srText": "Claude está pensando...",
     "waiting": "Pensando...",
-    "generating": "Generando..."
+    "generating": "Generando...",
+    "restoring": "Restaurando conversación...",
+    "compactionHint": "es posible que se esté compactando el contexto"
   },
   "markdown": {
     "openFile": "Abrir archivo: {{href}}"

@@ -235,7 +235,13 @@
     "qaReviewDesc": "审查 {{label}} 的实现结果",
     "applyQaFixes": "应用 QA 修复",
     "applyQaFixesDesc": "将 QA 反馈应用到代码中",
-    "validateStory": "验证 Story",
+    "markDone": "完成 Story",
+    "markDoneDesc": "QA 通过 — 标记为 Done",
+    "requestQAReview": "重新请求 QA 审查",
+    "validateStoryOnly": "验证 Story（不修正）",
+    "validateAndFixStory": "验证并修正 Story",
+    "validateFixPrompt": "请修正以上验证结果中发现的所有 Critical Issues、Should-Fix Issues 和 Nice-to-Have Issues。",
+    "approveAfterFixPrompt": "如果Story的Status不是Approved，请将其更改为Approved。",
     "startDev": "开始开发",
     "createFirstStory": "创建第一个 Story",
     "createNextStory": "创建下一个 Story",
@@ -463,7 +469,24 @@
       "templateSaveFailed": "保存模板失败",
       "templateUpdateFailed": "更新模板失败",
       "templateDeleteConfirm": "确定要删除此模板吗？",
-      "templateDeleteFailed": "删除模板失败"
+      "templateDeleteFailed": "删除模板失败",
+      "projectTemplates": "项目",
+      "globalTemplates": "全局",
+      "scopeProject": "项目",
+      "scopeGlobal": "全局",
+      "noProjectTemplates": "没有项目模板",
+      "noGlobalTemplates": "没有全局模板",
+      "loadFromFile": "从文件加载",
+      "savedTemplates": "已保存模板",
+      "saveAs": "另存为",
+      "tabLoad": "加载",
+      "tabEditor": "编辑器",
+      "editBtn": "编辑",
+      "applyBtn": "应用",
+      "chooseFile": "选择文件",
+      "overwriteConfirm": "已存在同名模板。是否覆盖？",
+      "saveSuccess": "保存成功",
+      "unsavedChanges": "有未保存的更改。是否放弃？"
     },
     "locked": {
       "confirmAbort": "中止队列执行？剩余项目将保留在队列中。",
@@ -482,10 +505,7 @@
       "abortQueue": "中止队列",
       "queueEditor": "队列编辑器"
     },
-    "fileReadError": "文件读取失败：{{name}}",
-    "sourceInput": "手动输入",
-    "sourceFile": "文件",
-    "sourceSaved": "已保存"
+    "fileReadError": "文件读取失败：{{name}}"
   },
   "panel": {
     "sessions": "会话列表",
@@ -522,7 +542,8 @@
     "emptyHelpText": "按「新建终端」按钮启动终端",
     "openInTab": "在终端标签页中打开",
     "disabledDescriptionShort": "请在设置中启用终端。",
-    "securityDescriptionShort": "请从本地网络连接。"
+    "securityDescriptionShort": "请从本地网络连接。",
+    "imeInputPlaceholder": "在此输入非英文字符后发送"
   },
   "agent": {
     "listAria": "BMad 代理列表",

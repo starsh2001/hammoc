@@ -129,6 +129,7 @@ export const CONTEXT_TOKEN_RESERVES = {
  * Calculate effective context limit (usable input tokens after reserves)
  */
 export function getEffectiveContextLimit(contextWindow: number): number {
+  if (contextWindow <= 0) return 0;
   return Math.max(1, contextWindow - CONTEXT_TOKEN_RESERVES.OUTPUT_TOKEN_RESERVE - CONTEXT_TOKEN_RESERVES.SAFETY_BUFFER);
 }
 
@@ -136,11 +137,34 @@ export function getEffectiveContextLimit(contextWindow: number): number {
  * Calculate context usage percentage based on effective limit
  */
 export function getContextUsagePercent(totalInputTokens: number, contextWindow: number): number {
+  if (contextWindow <= 0) return 0;
   const effectiveLimit = getEffectiveContextLimit(contextWindow);
   if (effectiveLimit <= 0) return 0;
   return Math.min(100, Math.round((totalInputTokens / effectiveLimit) * 100));
 }
 
+
+/**
+ * Estimate token count from text content.
+ * Uses ~4 chars/token for ASCII and ~2 chars/token for non-ASCII (CJK, etc.)
+ */
+export function estimateTokenCount(text: string): number {
+  let asciiChars = 0;
+  let nonAsciiChars = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    if (cp <= 127) {
+      asciiChars++;
+    } else {
+      // Astral code points (emoji, etc.) use more bytes → weight as 2 non-ASCII units
+      nonAsciiChars += cp > 0xFFFF ? 2 : 1;
+    }
+  }
+  return Math.ceil(asciiChars / 4) + Math.ceil(nonAsciiChars / 2);
+}
+
+/** Approximate token cost per image attachment (~1600 tokens for typical image) */
+export const IMAGE_TOKEN_ESTIMATE = 1600;
 
 /**
  * Permission modes for tool usage

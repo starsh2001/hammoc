@@ -10,6 +10,7 @@ import { Plus, CheckSquare, Trash2, X, Eye, EyeOff, RefreshCw, Loader2, Search }
 import { useSessionStore } from '../stores/sessionStore';
 import { BackgroundRefreshIndicator } from '../components/BackgroundRefreshIndicator';
 import { useQueueStore } from '../stores/queueStore';
+import { getSocket } from '../services/socket';
 import { SessionListItem } from '../components/SessionListItem';
 import { SessionListItemSkeleton } from '../components/SessionListItemSkeleton';
 import { EmptyState } from '../components/EmptyState';
@@ -71,6 +72,39 @@ export function ProjectSessionsPage() {
     () => sessions.filter((s) => !s.firstPrompt || s.messageCount === 0).map((s) => s.sessionId),
     [sessions]
   );
+
+  // Join project room so session:stream-change events are received in real-time.
+  // Handles initial connection failure with retry and auto-rejoin on reconnect.
+  useEffect(() => {
+    if (!projectSlug) return;
+    let socket: ReturnType<typeof getSocket> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryCount = 0;
+    const MAX_RETRIES = 10;
+
+    const joinRoom = () => { socket?.emit('project:join', projectSlug); };
+
+    function tryConnect() {
+      try {
+        socket = getSocket();
+        joinRoom();
+        socket.on('connect', joinRoom);
+      } catch {
+        if (++retryCount < MAX_RETRIES) {
+          retryTimer = setTimeout(tryConnect, 200);
+        }
+      }
+    }
+    tryConnect();
+
+    return () => {
+      clearTimeout(retryTimer);
+      if (socket) {
+        socket.off('connect', joinRoom);
+        socket.emit('project:leave', projectSlug);
+      }
+    };
+  }, [projectSlug]);
 
   // Clear search and fetch sessions on mount/navigation/projectSlug change
   const includeEmptyInitialRef = useRef(true);
@@ -308,7 +342,7 @@ export function ProjectSessionsPage() {
       {!selectionMode && (
         <div className="px-4 pt-3 pb-1 bg-white dark:bg-[#1c2129]">
           <div role="search" className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 dark:text-gray-400 pointer-events-none" aria-hidden="true" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 dark:text-gray-400 pointer-events-none" aria-hidden="true" />
             <input
               type="text"
               value={localSearchQuery}
@@ -338,7 +372,7 @@ export function ProjectSessionsPage() {
                 />
                 {t('session.searchContent')}
               </label>
-              <span className="text-xs text-gray-400 dark:text-gray-400">
+              <span className="text-xs text-gray-500 dark:text-gray-400">
                 {searchContent ? t('session.searchContentCap') : t('session.searchContentHint')}
               </span>
             </div>

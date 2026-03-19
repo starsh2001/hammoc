@@ -55,7 +55,7 @@ export const MODEL_GROUPS: ModelGroup[] = [
     label: 'Claude 4.x',
     labelKey: 'model.claude4x',
     models: [
-      { value: 'claude-opus-4-6', label: 'Opus 4.6', description: 'Most capable' },
+      { value: 'claude-opus-4-6', label: 'Opus 4.6', description: 'Most capable · 1M ctx' },
       { value: 'claude-opus-4-5-20251101', label: 'Opus 4.5', description: '2025-11-01' },
       { value: 'claude-opus-4-1-20250805', label: 'Opus 4.1', description: '2025-08-05' },
       { value: 'claude-opus-4-20250514', label: 'Opus 4', description: '2025-05-14' },
@@ -200,7 +200,7 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel }: M
               {gi > 0 && <div className="border-t border-gray-200 dark:border-[#253040]" />}
 
               {/* Group header */}
-              <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-400">
+              <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
                 {groupLabel}
               </div>
 
@@ -229,7 +229,7 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel }: M
                       <span className={`text-sm ${isSelected ? 'font-semibold text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-gray-100'}`}>
                         {opt.label}
                       </span>
-                      <span className="ml-2 text-xs text-gray-400 dark:text-gray-400">
+                      <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
                         {opt.value === '' && activeModel
                           ? formatModelId(activeModel)
                           : opt.description}

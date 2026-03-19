@@ -235,7 +235,13 @@
     "qaReviewDesc": "Revisar resultados de implementación de {{label}}",
     "applyQaFixes": "Aplicar correcciones QA",
     "applyQaFixesDesc": "Aplicar retroalimentación QA al código",
-    "validateStory": "Validar historia",
+    "markDone": "Completar historia",
+    "markDoneDesc": "QA aprobado — marcar como Done",
+    "requestQAReview": "Volver a solicitar revisión QA",
+    "validateStoryOnly": "Validar historia (sin corrección)",
+    "validateAndFixStory": "Validar y corregir historia",
+    "validateFixPrompt": "Por favor, corrija todos los Critical Issues, Should-Fix Issues y Nice-to-Have Issues identificados en los resultados de validación anteriores.",
+    "approveAfterFixPrompt": "Si el Status del story no es Approved, por favor cámbielo a Approved.",
     "startDev": "Iniciar desarrollo",
     "createFirstStory": "Crear primera historia",
     "createNextStory": "Crear siguiente historia",
@@ -463,7 +469,24 @@
       "templateSaveFailed": "Error al guardar la plantilla",
       "templateUpdateFailed": "Error al actualizar la plantilla",
       "templateDeleteConfirm": "¿Eliminar esta plantilla?",
-      "templateDeleteFailed": "Error al eliminar la plantilla"
+      "templateDeleteFailed": "Error al eliminar la plantilla",
+      "projectTemplates": "Proyecto",
+      "globalTemplates": "Global",
+      "scopeProject": "Proyecto",
+      "scopeGlobal": "Global",
+      "noProjectTemplates": "No hay plantillas de proyecto",
+      "noGlobalTemplates": "No hay plantillas globales",
+      "loadFromFile": "Cargar desde archivo",
+      "savedTemplates": "Plantillas guardadas",
+      "saveAs": "Guardar como",
+      "tabLoad": "Cargar",
+      "tabEditor": "Editor",
+      "editBtn": "Editar",
+      "applyBtn": "Aplicar",
+      "chooseFile": "Elegir archivo",
+      "overwriteConfirm": "Ya existe una plantilla con este nombre. ¿Sobrescribir?",
+      "saveSuccess": "Guardado correctamente",
+      "unsavedChanges": "Tiene cambios sin guardar. ¿Descartarlos?"
     },
     "locked": {
       "confirmAbort": "¿Cancelar la ejecución de la cola? Los elementos restantes se conservarán en la cola.",
@@ -482,10 +505,7 @@
       "abortQueue": "Cancelar cola",
       "queueEditor": "Editor de cola"
     },
-    "fileReadError": "Error al leer el archivo: {{name}}",
-    "sourceInput": "Entrada manual",
-    "sourceFile": "Archivo",
-    "sourceSaved": "Guardado"
+    "fileReadError": "Error al leer el archivo: {{name}}"
   },
   "panel": {
     "sessions": "Lista de sesiones",
@@ -522,7 +542,8 @@
     "emptyHelpText": "Presiona el botón Nuevo terminal para iniciar un terminal",
     "openInTab": "Abrir en pestaña de terminal",
     "disabledDescriptionShort": "Habilitar terminal en configuración.",
-    "securityDescriptionShort": "Por favor, conéctate desde una red local."
+    "securityDescriptionShort": "Por favor, conéctate desde una red local.",
+    "imeInputPlaceholder": "Escribe texto no ASCII aquí y envía"
   },
   "agent": {
     "listAria": "Lista de agentes BMad",

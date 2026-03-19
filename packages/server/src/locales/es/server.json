@@ -241,7 +241,9 @@
       "terminalProjectNotFound": "No se encontró la ruta del proyecto para el terminal",
       "terminalAccessDenied": "El acceso al terminal no está disponible fuera de la red local por razones de seguridad",
       "terminalNotFound": "Terminal no encontrado",
-      "ptySpawnError": "Error al iniciar el proceso del terminal"
+      "ptySpawnError": "Error al iniciar el proceso del terminal",
+      "chainContentTooLong": "El contenido del prompt de la cadena excede la longitud máxima.",
+      "chainMaxExceeded": "Se permiten un máximo de 10 elementos en la cadena."
     }
   },
   "pathGuard": {

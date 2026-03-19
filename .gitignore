@@ -19,6 +19,7 @@ nul
 # Claude Code
 .claude/
 .qlaude/
+CLAUDE.md
 
 # AI tools
 .codex-*
@@ -50,6 +51,7 @@ dist/
 build/
 .next/
 out/
+coverage/
 
 # Debug
 .ai/debug-log.md

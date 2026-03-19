@@ -236,7 +236,13 @@
     "qaReviewDesc": "Review implementation results of {{label}}",
     "applyQaFixes": "Apply QA fixes",
     "applyQaFixesDesc": "Apply QA feedback to code",
-    "validateStory": "Validate story",
+    "markDone": "Complete story",
+    "markDoneDesc": "QA passed — mark as Done",
+    "requestQAReview": "Re-request QA review",
+    "validateStoryOnly": "Validate Story (No Fix)",
+    "validateAndFixStory": "Validate & Fix Story",
+    "validateFixPrompt": "Please fix all Critical Issues, Should-Fix Issues, and Nice-to-Have Issues identified in the validation results above.",
+    "approveAfterFixPrompt": "If the story status is not Approved, please change it to Approved now.",
     "startDev": "Start development",
     "createFirstStory": "Create first story",
     "createNextStory": "Create next story",
@@ -297,12 +303,20 @@
     "recentlyOpened": "Recently opened",
     "fileSearchPlaceholder": "Search files...",
     "parentDir": "..",
+    "copy": "Copy",
+    "cut": "Cut",
+    "paste": "Paste",
+    "download": "Download",
+    "upload": "Upload",
+    "dropHere": "Drop files here to upload",
+    "uploading": "Uploading…",
     "crudErrors": {
       "alreadyExists": "File or directory already exists.",
       "parentNotFound": "Parent directory does not exist.",
       "protectedPath": "Protected paths cannot be deleted.",
       "targetExists": "A file already exists at the target path.",
-      "outsideRoot": "Cannot access paths outside the project root."
+      "outsideRoot": "Cannot access paths outside the project root.",
+      "copyTooLarge": "Directory is too large to copy (max 1000 entries)."
     },
     "toast": {
       "folderCreated": "'{{name}}' folder created.",
@@ -311,7 +325,17 @@
       "deleted": "'{{name}}' deleted.",
       "deleteFailed": "Delete failed",
       "renamed": "Renamed to '{{name}}'.",
-      "renameFailed": "Rename failed"
+      "renameFailed": "Rename failed",
+      "copied": "'{{name}}' copied.",
+      "cut": "'{{name}}' cut.",
+      "pasted": "'{{name}}' pasted.",
+      "moved": "'{{name}}' moved.",
+      "pasteFailed": "Paste failed",
+      "uploaded": "'{{name}}' uploaded.",
+      "uploadedMultiple": "{{count}} files uploaded.",
+      "uploadFailed": "Upload failed",
+      "uploadInProgress": "Upload already in progress, please wait.",
+      "downloadFailed": "Download failed"
     }
   },
   "headerMenu": {
@@ -473,7 +497,24 @@
       "templateSaveFailed": "Failed to save template",
       "templateUpdateFailed": "Failed to update template",
       "templateDeleteConfirm": "Delete this template?",
-      "templateDeleteFailed": "Failed to delete template"
+      "templateDeleteFailed": "Failed to delete template",
+      "projectTemplates": "Project",
+      "globalTemplates": "Global",
+      "scopeProject": "Project",
+      "scopeGlobal": "Global",
+      "noProjectTemplates": "No project templates",
+      "noGlobalTemplates": "No global templates",
+      "loadFromFile": "Load from file",
+      "savedTemplates": "Saved templates",
+      "saveAs": "Save as",
+      "tabLoad": "Load",
+      "tabEditor": "Editor",
+      "editBtn": "Edit",
+      "applyBtn": "Apply",
+      "chooseFile": "Choose file",
+      "overwriteConfirm": "A template with this name already exists. Overwrite?",
+      "saveSuccess": "Saved successfully",
+      "unsavedChanges": "You have unsaved changes. Discard them?"
     },
     "locked": {
       "confirmAbort": "Abort queue execution? Remaining items will be preserved in the queue.",
@@ -491,10 +532,7 @@
       "resumeQueue": "Resume queue",
       "abortQueue": "Abort queue",
       "queueEditor": "Queue editor"
-    },
-    "sourceInput": "Manual input",
-    "sourceFile": "File",
-    "sourceSaved": "Saved"
+    }
   },
   "panel": {
     "sessions": "Session list",
@@ -531,7 +569,8 @@
     "emptyHelpText": "Press the New terminal button to start a terminal",
     "openInTab": "Open in terminal tab",
     "disabledDescriptionShort": "Enable terminal in settings.",
-    "securityDescriptionShort": "Please connect from a local network."
+    "securityDescriptionShort": "Please connect from a local network.",
+    "imeInputPlaceholder": "Type non-ASCII text here, then send"
   },
   "agent": {
     "listAria": "BMad agent list",

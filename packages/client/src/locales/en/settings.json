@@ -26,14 +26,12 @@
     },
     "permissionSync": "Permission Mode Sync",
     "permissionSyncOption": {
-      "never": "Never sync",
       "streaming": "During streaming only",
       "always": "Always sync"
     },
     "permissionSyncDesc": {
-      "never": "Permission mode changes are not synced to other browsers",
       "streaming": "Syncs only while actively streaming (default)",
-      "always": "Always syncs to other browsers viewing the same session"
+      "always": "Always syncs and remembers per-session permission mode"
     },
     "markdownMode": "Markdown File Open Mode",
     "markdownOption": {
@@ -69,8 +67,6 @@
     "systemPromptSaved": "System prompt saved",
     "systemPromptRestored": "Restored to default system prompt",
     "settingChanged": "{{label}} changed",
-    "terminalEnabled": "Terminal enabled",
-    "terminalDisabled": "Terminal disabled",
     "buildFailed": "Failed: {{error}}",
     "buildFailedUnknown": "Unknown error",
     "serverTimeout": "Server response timed out. Please check manually.",
@@ -106,9 +102,6 @@
     "updateTo": "Update to v{{version}}",
     "updating": "Updating... ({{elapsed}}s)",
     "latestVersion": "Already on the latest version",
-    "terminalFeature": "Terminal",
-    "terminalDesc": "Enable web-based terminal shell feature",
-    "terminalOverrideWarning": "Disabled by TERMINAL_ENABLED environment variable",
     "systemPrompt": "System Prompt",
     "restoreDefault": "Restore Default",
     "systemPromptWarning": "Warning:",
@@ -249,6 +242,7 @@
     "global": "Global Settings",
     "project": "Project Settings",
     "telegram": "Telegram Notifications",
+    "notifications": "Notifications",
     "advanced": "Advanced Settings",
     "help": "Help",
     "about": "About"
@@ -269,6 +263,32 @@
   "theme": {
     "lightAria": "Switch to light mode",
     "darkAria": "Switch to dark mode"
+  },
+  "webPush": {
+    "title": "Web Push Notifications",
+    "description": "Receive browser push notifications on this device. Works on Android, desktop browsers, and iOS PWA (16.4+).",
+    "iosHint": "On iOS, Web Push only works when Hammoc is installed as a PWA (Add to Home Screen).",
+    "notSupported": "Web Push is not available. A secure connection (HTTPS) is required and your browser must support Web Push.",
+    "permissionDenied": "Notification permission was denied. Please enable it in your browser settings.",
+    "enableNotifications": "Enable Web Push notifications",
+    "enableHint": "When enabled, push notifications are sent alongside Telegram (if configured).",
+    "subscribed": "This browser is subscribed",
+    "notSubscribed": "This browser is not subscribed",
+    "subscribe": "Subscribe this browser",
+    "unsubscribe": "Unsubscribe",
+    "subscribedDevices": "{{count}} device(s) subscribed",
+    "testSend": "Send Test Push",
+    "testSending": "Sending...",
+    "testSuccess": "Test push notification sent!",
+    "testFailure": "Failed to send: {{error}}",
+    "subscribeSuccess": "Push notifications enabled for this browser.",
+    "subscribeError": "Failed to subscribe. Please try again.",
+    "unsubscribeSuccess": "Push notifications disabled for this browser.",
+    "unsubscribeError": "Failed to unsubscribe. Please try again.",
+    "enabled": "Web Push notifications enabled",
+    "disabled": "Web Push notifications disabled",
+    "loadError": "Failed to load Web Push settings.",
+    "retry": "Retry"
   },
   "page": {
     "title": "Settings",

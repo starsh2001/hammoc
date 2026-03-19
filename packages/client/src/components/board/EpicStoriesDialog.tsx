@@ -7,7 +7,7 @@ import { useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import type { BoardItem } from '@hammoc/shared';
-import { STATUS_LABEL, STATUS_BADGE_COLOR } from './constants';
+import { resolveBadge } from './constants';
 
 interface EpicStoriesDialogProps {
   open: boolean;
@@ -98,18 +98,20 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
         {/* Stories list */}
         <div className="p-4 max-h-80 overflow-y-auto">
           {stories.length === 0 ? (
-            <p className="text-center text-sm text-gray-400 dark:text-gray-400 py-4">
+            <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-4">
               {t('epic.noSubStories')}
             </p>
           ) : (
             <ul className="space-y-2">
-              {stories.map((story) => (
+              {stories.map((story) => {
+                const badge = resolveBadge(story);
+                return (
                 <li
                   key={story.id}
                   className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-[#1c2129] rounded-lg"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-mono text-gray-400 dark:text-gray-400 flex-shrink-0">
+                    <span className="text-xs font-mono text-gray-500 dark:text-gray-400 flex-shrink-0">
                       {story.id.replace(/^story-/, '')}
                     </span>
                     <span className="text-sm text-gray-900 dark:text-white truncate">
@@ -117,12 +119,13 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
                     </span>
                   </div>
                   <span
-                    className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ml-2 ${STATUS_BADGE_COLOR[story.status] || ''}`}
+                    className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 ml-2 ${badge.colorClass}`}
                   >
-                    {STATUS_LABEL[story.status] || story.status}
+                    {badge.label}
                   </span>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>

@@ -110,7 +110,8 @@
       "contentRequired": "content must be a string in request body",
       "typeRequired": "type must be \"file\" or \"directory\"",
       "newPathRequired": "newPath query parameter is required",
-      "queryRequired": "query parameter is required"
+      "queryRequired": "query parameter is required",
+      "filesRequired": "Files are required for upload"
     },
     "error": {
       "pathTraversal": "Path traversal detected.",
@@ -122,7 +123,13 @@
       "fileAlreadyExists": "File already exists.",
       "protectedPath": "Protected path.",
       "renameTargetExists": "Rename target already exists.",
-      "parentNotFound": "Parent directory not found."
+      "parentNotFound": "Parent directory not found.",
+      "copyTargetExists": "Copy destination already exists.",
+      "copyTooLarge": "Directory is too large to copy (max 1000 entries).",
+      "uploadError": "File upload error.",
+      "uploadLimitFileSize": "File size exceeds the 10MB limit.",
+      "uploadLimitFileCount": "Too many files (max 10).",
+      "uploadLimitUnexpectedFile": "Unexpected file field."
     }
   },
   "git": {
@@ -241,7 +248,9 @@
       "terminalProjectNotFound": "Project path not found for terminal",
       "terminalAccessDenied": "Terminal access is not available from outside the local network for security reasons",
       "terminalNotFound": "Terminal not found",
-      "ptySpawnError": "Failed to spawn terminal process"
+      "ptySpawnError": "Failed to spawn terminal process",
+      "chainContentTooLong": "Chain prompt content exceeds maximum length.",
+      "chainMaxExceeded": "Maximum 10 chain items allowed."
     }
   },
   "pathGuard": {

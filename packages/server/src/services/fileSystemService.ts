@@ -4,11 +4,13 @@
  * [Source: Story 11.1 - Task 4]
  */
 
-import fs from 'fs/promises';
+import fs, { constants as fsConstants } from 'fs/promises';
 import { createReadStream } from 'fs';
 import type { ReadStream } from 'fs';
 import path from 'path';
-import { validateProjectPath } from '../middleware/pathGuard.js';
+import os from 'os';
+import { validateProjectPath, validateReadPath } from '../middleware/pathGuard.js';
+import { preferencesService } from './preferencesService.js';
 import { isBinaryFile, getMimeType, MAX_FILE_SIZE, isProtectedPath } from '../utils/pathUtils.js';
 import type {
   FileReadResponse,
@@ -21,6 +23,8 @@ import type {
   FileRenameResponse,
   FileSearchResult,
   FileSearchResponse,
+  FileCopyResponse,
+  FileUploadResponse,
 } from '@hammoc/shared';
 
 
@@ -28,6 +32,37 @@ import type {
  * FileSystemService - Read files and list directories within project roots
  */
 class FileSystemService {
+  private _cachedAllowedRoots: string[] | null = null;
+  private _cachedAllowedRootsExpiry = 0;
+  private static readonly CACHE_TTL_MS = 30_000; // 30 seconds
+
+  /**
+   * Get allowed read roots from preferences with caching.
+   * Default: ~/.claude (least-privilege; user can expand via preferences).
+   */
+  private async getAllowedReadRoots(): Promise<string[]> {
+    const now = Date.now();
+    if (this._cachedAllowedRoots && now < this._cachedAllowedRootsExpiry) {
+      return this._cachedAllowedRoots;
+    }
+
+    let roots: string[];
+    try {
+      const prefs = await preferencesService.readPreferences();
+      if (prefs.allowedReadPaths && prefs.allowedReadPaths.length > 0) {
+        roots = prefs.allowedReadPaths;
+      } else {
+        roots = [path.join(os.homedir(), '.claude')];
+      }
+    } catch {
+      roots = [path.join(os.homedir(), '.claude')];
+    }
+
+    this._cachedAllowedRoots = roots;
+    this._cachedAllowedRootsExpiry = now + FileSystemService.CACHE_TTL_MS;
+    return roots;
+  }
+
   /**
    * Read a file's content within a project root.
    * Binary files return metadata only (content: null).
@@ -37,8 +72,9 @@ class FileSystemService {
    * @returns FileReadResponse
    */
   async readFile(projectRoot: string, relativePath: string): Promise<FileReadResponse> {
-    // 1. Validate path stays within project root
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    // 1. Validate path (allows read access to whitelisted directories)
+    const allowedRoots = await this.getAllowedReadRoots();
+    const absolutePath = validateReadPath(projectRoot, relativePath, allowedRoots);
 
     // 2. Check file exists and get stats
     let stat;
@@ -509,6 +545,217 @@ class FileSystemService {
   }
 
   /**
+   * Copy a file or directory within a project root.
+   * @param projectRoot Absolute path to the project root
+   * @param sourcePath Source relative path
+   * @param destinationPath Destination relative path
+   * @returns FileCopyResponse
+   */
+  async copyEntry(projectRoot: string, sourcePath: string, destinationPath: string): Promise<FileCopyResponse> {
+    const sourceAbsolute = validateProjectPath(projectRoot, sourcePath);
+    const destAbsolute = validateProjectPath(projectRoot, destinationPath);
+
+    // Check source exists
+    let sourceStat;
+    try {
+      sourceStat = await fs.stat(sourceAbsolute);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        const err = new Error('Source not found');
+        (err as NodeJS.ErrnoException).code = 'FILE_NOT_FOUND';
+        throw err;
+      }
+      const err = new Error('File system write error');
+      (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
+      throw err;
+    }
+
+    // Directory-specific checks
+    if (sourceStat.isDirectory()) {
+      // Prevent copying a directory into itself or its subdirectory (infinite recursion)
+      const normalizedSrc = sourceAbsolute.replace(/\\/g, '/').replace(/\/$/, '');
+      const normalizedDest = destAbsolute.replace(/\\/g, '/').replace(/\/$/, '');
+      if (normalizedDest.startsWith(normalizedSrc + '/')) {
+        const err = new Error('Cannot copy a directory into itself');
+        (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
+        throw err;
+      }
+
+      // Limit directory copy size to prevent HTTP timeout on large trees
+      const MAX_COPY_ENTRIES = 1000;
+      let count = 0;
+      const countEntries = async (dir: string): Promise<void> => {
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          count++;
+          if (count > MAX_COPY_ENTRIES) {
+            const err = new Error('Directory too large to copy (max 1000 entries)');
+            (err as NodeJS.ErrnoException).code = 'COPY_TOO_LARGE';
+            throw err;
+          }
+          if (entry.isDirectory()) {
+            await countEntries(path.join(dir, entry.name));
+          }
+        }
+      };
+      await countEntries(sourceAbsolute);
+    }
+
+    // Check destination parent directory exists
+    const destParentDir = path.dirname(destAbsolute);
+    try {
+      const parentStat = await fs.stat(destParentDir);
+      if (!parentStat.isDirectory()) {
+        const err = new Error('Destination parent path is not a directory');
+        (err as NodeJS.ErrnoException).code = 'PARENT_NOT_FOUND';
+        throw err;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        const err = new Error('Destination parent directory not found');
+        (err as NodeJS.ErrnoException).code = 'PARENT_NOT_FOUND';
+        throw err;
+      }
+      if ((error as NodeJS.ErrnoException).code === 'PARENT_NOT_FOUND') {
+        throw error;
+      }
+      const err = new Error('File system write error');
+      (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
+      throw err;
+    }
+
+    // Use force: false to atomically prevent overwriting (no TOCTOU race)
+    // Skip symlinks that point outside the project root to prevent data exfiltration
+    const normalizedRoot = projectRoot.replace(/\\/g, '/').replace(/\/$/, '');
+    const symlinkFilter = async (src: string): Promise<boolean> => {
+      const srcStat = await fs.lstat(src);
+      if (srcStat.isSymbolicLink()) {
+        const realTarget = await fs.realpath(src);
+        const normalizedTarget = realTarget.replace(/\\/g, '/');
+        if (!normalizedTarget.startsWith(normalizedRoot + '/') && normalizedTarget !== normalizedRoot) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    try {
+      await fs.cp(sourceAbsolute, destAbsolute, { recursive: true, force: false, errorOnExist: true, filter: symlinkFilter });
+      return { success: true, sourcePath, destinationPath };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ERR_FS_CP_EEXIST') {
+        const err = new Error('Destination already exists');
+        (err as NodeJS.ErrnoException).code = 'COPY_TARGET_EXISTS';
+        throw err;
+      }
+      const err = new Error('File system write error');
+      (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
+      throw err;
+    }
+  }
+
+  /**
+   * Save uploaded files to a directory within a project root.
+   * @param projectRoot Absolute path to the project root
+   * @param targetDir Target directory relative path
+   * @param files Array of multer-uploaded files
+   * @returns FileUploadResponse
+   */
+  async uploadFiles(
+    projectRoot: string,
+    targetDir: string,
+    files: Array<{ originalname: string; path: string; size: number }>,
+  ): Promise<FileUploadResponse> {
+    // Collect temp paths upfront so finally always cleans up, even on early validation throws
+    const tempPaths = files.map(f => f.path);
+
+    try {
+      const targetAbsolute = validateProjectPath(projectRoot, targetDir);
+
+      // Check target directory exists
+      try {
+        const stat = await fs.stat(targetAbsolute);
+        if (!stat.isDirectory()) {
+          const err = new Error('Target is not a directory');
+          (err as NodeJS.ErrnoException).code = 'NOT_A_DIRECTORY';
+          throw err;
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          const err = new Error('Directory not found');
+          (err as NodeJS.ErrnoException).code = 'DIRECTORY_NOT_FOUND';
+          throw err;
+        }
+        if ((error as NodeJS.ErrnoException).code === 'NOT_A_DIRECTORY' ||
+            (error as NodeJS.ErrnoException).code === 'DIRECTORY_NOT_FOUND') {
+          throw error;
+        }
+        const err = new Error('File system write error');
+        (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
+        throw err;
+      }
+
+      // Pass 1: Validate all files before writing any
+      const filesToMove: Array<{ relativePath: string; destPath: string; tempPath: string; size: number }> = [];
+      const destPathSet = new Set<string>();
+
+      for (const file of files) {
+        // Sanitize filename: strip directory components to prevent path traversal
+        const safeName = path.basename(file.originalname);
+        const relativePath = targetDir === '.' ? safeName : `${targetDir}/${safeName}`;
+        // Validate each file path stays within project root and use the validated absolute path
+        const destPath = validateProjectPath(projectRoot, relativePath);
+
+        // Reject duplicate destinations within the same batch
+        if (destPathSet.has(destPath)) {
+          const err = new Error('File already exists');
+          (err as NodeJS.ErrnoException).code = 'FILE_ALREADY_EXISTS';
+          throw err;
+        }
+        destPathSet.add(destPath);
+
+        filesToMove.push({ relativePath, destPath, tempPath: file.path, size: file.size });
+      }
+
+      // Pass 2: Copy temp files to destination atomically (COPYFILE_EXCL prevents overwrite)
+      const uploadedFiles: Array<{ path: string; size: number }> = [];
+      const copiedPaths: string[] = [];
+
+      try {
+        for (const file of filesToMove) {
+          // COPYFILE_EXCL fails if dest exists (atomic create-or-fail, no TOCTOU race)
+          // copyFile works across filesystems unlike rename (avoids EXDEV)
+          // Note: concurrent readers may see partial content during write; full atomicity
+          // would require write-to-temp + link(), but cross-platform cost outweighs the risk.
+          await fs.copyFile(file.tempPath, file.destPath, fsConstants.COPYFILE_EXCL);
+          copiedPaths.push(file.destPath);
+          uploadedFiles.push({ path: file.relativePath, size: file.size });
+        }
+      } catch (error) {
+        // Rollback: remove files that were already copied
+        for (const copiedPath of copiedPaths) {
+          try { await fs.unlink(copiedPath); } catch { /* best-effort */ }
+        }
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          const err = new Error('File already exists');
+          (err as NodeJS.ErrnoException).code = 'FILE_ALREADY_EXISTS';
+          throw err;
+        }
+        const err = new Error('File upload error');
+        (err as NodeJS.ErrnoException).code = 'UPLOAD_ERROR';
+        throw err;
+      }
+
+      return { success: true, files: uploadedFiles };
+    } finally {
+      // Always clean up multer temp files
+      for (const tempPath of tempPaths) {
+        try { await fs.unlink(tempPath); } catch { /* already moved or doesn't exist */ }
+      }
+    }
+  }
+
+  /**
    * Get a readable stream for a file (for raw binary serving).
    * Returns the stream along with file size and MIME type.
    * @param projectRoot Absolute path to the project root
@@ -516,7 +763,8 @@ class FileSystemService {
    * @returns Object with stream, size, and mimeType
    */
   async readFileRaw(projectRoot: string, relativePath: string): Promise<{ stream: ReadStream; size: number; mimeType: string }> {
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    const allowedRoots = await this.getAllowedReadRoots();
+    const absolutePath = validateReadPath(projectRoot, relativePath, allowedRoots);
 
     let stat;
     try {

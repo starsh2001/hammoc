@@ -32,7 +32,7 @@ interface MessageActions {
   fetchMoreMessages: () => Promise<void>;
   clearMessages: () => void;
   /** Add user message optimistically (before server confirmation) */
-  addOptimisticMessage: (content: string, images?: ImageAttachment[]) => void;
+  addOptimisticMessage: (content: string, images?: ImageAttachment[], timestamp?: string) => void;
   /** Add multiple messages in batch (used by completeStreaming) */
   addMessages: (newMessages: HistoryMessage[]) => void;
 }
@@ -119,6 +119,23 @@ function reconcileOptimisticMessages(
   }
 
   return result;
+}
+
+/**
+ * Client-side image cache: preserves user-attached images across session
+ * re-entry during active streaming.
+ * - Keyed by sessionId + trimmed content to prevent cross-session collisions
+ * - Populated when sendMessage includes real image data
+ * - Read during buffer replay to restore images (server only sends imageCount)
+ * - NOT cleared on session change (must survive re-entry); bounded by entry count
+ * - Survives ChatPage unmount (module-level) but not page refresh
+ */
+const userImageCache = new Map<string, ImageAttachment[]>();
+const MAX_IMAGE_CACHE_ENTRIES = 5;
+
+/** Clear image cache (called on session change) */
+export function clearUserImageCache() {
+  userImageCache.clear();
 }
 
 export const useMessageStore = create<MessageStore>((set, get) => ({
@@ -272,6 +289,23 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
         paginationHasMore: response.pagination?.hasMore,
       });
 
+      // Silent fetch optimization: skip store update if messages haven't actually
+      // changed. Prevents new array reference → auto-scroll trigger on mobile
+      // resume where the same messages are re-fetched.
+      if (options?.silent && reconciledMessages.length === currentMessages.length) {
+        const isSame = reconciledMessages.every((msg, i) => {
+          const cur = currentMessages[i];
+          return cur && msg.type === cur.type && msg.timestamp === cur.timestamp && msg.content === cur.content;
+        });
+        if (isSame) {
+          debugLog.message('fetchMessages → silent skip (no change)', {
+            count: reconciledMessages.length,
+          });
+          set({ isLoading: false });
+          return;
+        }
+      }
+
       debugLog.message('DEDUP fetchMessages → setting messages', {
         serverCount: response.messages.length,
         reconciledCount: reconciledMessages.length,
@@ -331,7 +365,10 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
     }
   },
 
-  clearMessages: () =>
+  clearMessages: () => {
+    // Don't clear userImageCache here — it needs to survive ChatPage
+    // unmount/remount so buffer replay can restore images on re-entry.
+    // Cache is bounded by MAX_IMAGE_CACHE_ENTRIES and keyed by sessionId.
     set({
       messages: [],
       currentProjectSlug: null,
@@ -339,9 +376,10 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
       pagination: null,
       lastAgentCommand: null,
       error: null,
-    }),
+    });
+  },
 
-  addOptimisticMessage: (content: string, images?: ImageAttachment[]) => {
+  addOptimisticMessage: (content: string, images?: ImageAttachment[], timestamp?: string) => {
     const state = get();
     const { messages } = state;
 
@@ -356,13 +394,36 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
       return;
     }
 
+    const trimmed = content.trim();
+    const ts = timestamp ?? new Date().toISOString();
+    const cacheKey = `${state.currentSessionId ?? ''}:${ts}:${trimmed}`;
+
+    // Image cache: store real images, restore from cache for placeholders
+    let resolvedImages = images;
+    if (images && images.length > 0 && images.every(i => i.data)) {
+      // All images have real data — cache for buffer replay restoration
+      userImageCache.set(cacheKey, images);
+      // Evict oldest entries if cache exceeds limit
+      if (userImageCache.size > MAX_IMAGE_CACHE_ENTRIES) {
+        const firstKey = userImageCache.keys().next().value;
+        if (firstKey) userImageCache.delete(firstKey);
+      }
+    } else if (images && images.length > 0 && images.every(i => !i.data)) {
+      // All placeholder images (from buffer replay imageCount) — try cache
+      const cached = userImageCache.get(cacheKey);
+      if (cached) {
+        resolvedImages = cached;
+      }
+      // else keep placeholders — UI will show "image attached" indicator
+    }
+
     const optimisticMessage: OptimisticHistoryMessage = {
       id: `optimistic-${generateUUID()}`,
       type: 'user',
-      content: content.trim(),
-      timestamp: new Date().toISOString(),
+      content: trimmed,
+      timestamp: timestamp ?? new Date().toISOString(),
       _optimistic: true,
-      ...(images && images.length > 0 ? { images } : {}),
+      ...(resolvedImages && resolvedImages.length > 0 ? { images: resolvedImages } : {}),
     };
     set({ messages: [...messages, optimisticMessage] });
   },

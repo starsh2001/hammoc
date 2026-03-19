@@ -235,7 +235,13 @@
     "qaReviewDesc": "Revisar resultados da implementação de {{label}}",
     "applyQaFixes": "Aplicar correções de QA",
     "applyQaFixesDesc": "Aplicar feedback de QA ao código",
-    "validateStory": "Validar story",
+    "markDone": "Concluir story",
+    "markDoneDesc": "QA aprovado — marcar como Done",
+    "requestQAReview": "Ressolicitar revisão QA",
+    "validateStoryOnly": "Validar story (sem correção)",
+    "validateAndFixStory": "Validar e corrigir story",
+    "validateFixPrompt": "Por favor, corrija todos os Critical Issues, Should-Fix Issues e Nice-to-Have Issues identificados nos resultados de validação acima.",
+    "approveAfterFixPrompt": "Se o Status da story não for Approved, por favor altere para Approved.",
     "startDev": "Iniciar desenvolvimento",
     "createFirstStory": "Criar primeira story",
     "createNextStory": "Criar próxima story",
@@ -463,7 +469,24 @@
       "templateSaveFailed": "Falha ao salvar modelo",
       "templateUpdateFailed": "Falha ao atualizar modelo",
       "templateDeleteConfirm": "Excluir este modelo?",
-      "templateDeleteFailed": "Falha ao excluir modelo"
+      "templateDeleteFailed": "Falha ao excluir modelo",
+      "projectTemplates": "Projeto",
+      "globalTemplates": "Global",
+      "scopeProject": "Projeto",
+      "scopeGlobal": "Global",
+      "noProjectTemplates": "Nenhum modelo de projeto",
+      "noGlobalTemplates": "Nenhum modelo global",
+      "loadFromFile": "Carregar do arquivo",
+      "savedTemplates": "Modelos salvos",
+      "saveAs": "Salvar como",
+      "tabLoad": "Carregar",
+      "tabEditor": "Editor",
+      "editBtn": "Editar",
+      "applyBtn": "Aplicar",
+      "chooseFile": "Escolher arquivo",
+      "overwriteConfirm": "Já existe um modelo com este nome. Sobrescrever?",
+      "saveSuccess": "Salvo com sucesso",
+      "unsavedChanges": "Você tem alterações não salvas. Descartá-las?"
     },
     "locked": {
       "confirmAbort": "Abortar execução da fila? Os itens restantes serão preservados na fila.",
@@ -482,10 +505,7 @@
       "abortQueue": "Abortar fila",
       "queueEditor": "Editor de fila"
     },
-    "fileReadError": "Falha ao ler o arquivo: {{name}}",
-    "sourceInput": "Entrada manual",
-    "sourceFile": "Arquivo",
-    "sourceSaved": "Salvo"
+    "fileReadError": "Falha ao ler o arquivo: {{name}}"
   },
   "panel": {
     "sessions": "Lista de sessões",
@@ -522,7 +542,8 @@
     "emptyHelpText": "Pressione o botão Novo terminal para iniciar um terminal",
     "openInTab": "Abrir na aba de terminal",
     "disabledDescriptionShort": "Habilite o terminal nas configurações.",
-    "securityDescriptionShort": "Por favor, conecte-se a partir de uma rede local."
+    "securityDescriptionShort": "Por favor, conecte-se a partir de uma rede local.",
+    "imeInputPlaceholder": "Digite texto não ASCII aqui e envie"
   },
   "agent": {
     "listAria": "Lista de agentes BMad",

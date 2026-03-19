@@ -25,14 +25,12 @@
     },
     "permissionSync": "Sincronización del modo de permisos",
     "permissionSyncOption": {
-      "never": "No sincronizar",
       "streaming": "Solo durante la transmisión",
       "always": "Siempre sincronizar"
     },
     "permissionSyncDesc": {
-      "never": "Los cambios del modo de permisos no se sincronizan con otros navegadores",
       "streaming": "Solo se sincroniza durante la transmisión activa (predeterminado)",
-      "always": "Siempre se sincroniza con otros navegadores que ven la misma sesión"
+      "always": "Siempre sincroniza y recuerda el modo de permiso por sesión"
     },
     "markdownMode": "Modo de apertura de archivos Markdown",
     "markdownOption": {
@@ -68,8 +66,6 @@
     "systemPromptSaved": "Prompt del sistema guardado",
     "systemPromptRestored": "Prompt del sistema restaurado al predeterminado",
     "settingChanged": "{{label}} cambiado",
-    "terminalEnabled": "Terminal habilitado",
-    "terminalDisabled": "Terminal deshabilitado",
     "buildFailed": "Falló: {{error}}",
     "buildFailedUnknown": "Error desconocido",
     "serverTimeout": "El servidor no respondió a tiempo. Por favor, verifica manualmente.",
@@ -105,9 +101,6 @@
     "updateTo": "Actualizar a v{{version}}",
     "updating": "Actualizando... ({{elapsed}}s)",
     "latestVersion": "Ya tienes la última versión",
-    "terminalFeature": "Terminal",
-    "terminalDesc": "Habilitar la función de terminal web",
-    "terminalOverrideWarning": "Deshabilitado por la variable de entorno TERMINAL_ENABLED",
     "systemPrompt": "Prompt del sistema",
     "restoreDefault": "Restaurar predeterminado",
     "systemPromptWarning": "Advertencia:",
@@ -248,6 +241,7 @@
     "global": "Configuración global",
     "project": "Configuración del proyecto",
     "telegram": "Notificaciones de Telegram",
+    "notifications": "Notificaciones",
     "advanced": "Configuración avanzada",
     "help": "Ayuda",
     "about": "Acerca de"
@@ -268,6 +262,32 @@
   "theme": {
     "lightAria": "Cambiar a modo claro",
     "darkAria": "Cambiar a modo oscuro"
+  },
+  "webPush": {
+    "title": "Notificaciones Web Push",
+    "description": "Recibe notificaciones push del navegador en este dispositivo. Funciona en Android, navegadores de escritorio e iOS PWA (16.4+).",
+    "iosHint": "En iOS, Web Push solo funciona cuando Hammoc está instalado como PWA (Añadir a pantalla de inicio).",
+    "notSupported": "Web Push no está disponible. Se requiere una conexión segura (HTTPS) y el navegador debe soportar Web Push.",
+    "permissionDenied": "El permiso de notificaciones fue denegado. Habilítalo en la configuración del navegador.",
+    "enableNotifications": "Habilitar notificaciones Web Push",
+    "enableHint": "Cuando está habilitado, las notificaciones push se envían junto con Telegram (si está configurado).",
+    "subscribed": "Este navegador está suscrito",
+    "notSubscribed": "Este navegador no está suscrito",
+    "subscribe": "Suscribir este navegador",
+    "unsubscribe": "Cancelar suscripción",
+    "subscribedDevices": "{{count}} dispositivo(s) suscrito(s)",
+    "testSend": "Enviar push de prueba",
+    "testSending": "Enviando...",
+    "testSuccess": "¡Notificación push de prueba enviada!",
+    "testFailure": "Error al enviar: {{error}}",
+    "subscribeSuccess": "Notificaciones push habilitadas para este navegador.",
+    "subscribeError": "Error al suscribir. Inténtalo de nuevo.",
+    "unsubscribeSuccess": "Notificaciones push deshabilitadas para este navegador.",
+    "unsubscribeError": "Error al cancelar suscripción. Inténtalo de nuevo.",
+    "enabled": "Notificaciones Web Push habilitadas",
+    "disabled": "Notificaciones Web Push deshabilitadas",
+    "loadError": "Error al cargar la configuración de Web Push.",
+    "retry": "Reintentar"
   },
   "page": {
     "title": "Configuración",

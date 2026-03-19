@@ -5,13 +5,25 @@
  */
 
 import type { StreamChunk, ToolCall, Message, PermissionRequest, PermissionMode, ChatUsage, SubscriptionRateLimit, ApiHealthStatus } from './sdk.js';
-import type { PermissionSyncPolicy } from './preferences.js';
 import type { ToolResult, CompactMetadata, TaskNotificationData } from './streaming.js';
 import type { SessionInfo } from './session.js';
 import type { ImageAttachment } from './message.js';
 import type { QueueItem, QueueProgressEvent, QueueItemCompleteEvent, QueueErrorEvent, QueueItemsUpdatedEvent } from './queue.js';
 import type { TerminalCreateRequest, TerminalListRequest, TerminalListResponse, TerminalInputEvent, TerminalResizeEvent, TerminalCreatedResponse, TerminalOutputEvent, TerminalExitEvent, TerminalErrorEvent, TerminalAccessInfo } from './terminal.js';
 import type { DashboardStatusChangeEvent } from './dashboard.js';
+
+// ===== Prompt Chain =====
+
+/**
+ * Story 24.1: Prompt chain item for server-side chain state management
+ */
+export interface PromptChainItem {
+  id: string;
+  content: string;
+  status: 'pending' | 'sending' | 'sent' | 'failed';
+  createdAt: number;
+  retryCount?: number;
+}
 
 // ===== Connection Status =====
 
@@ -42,8 +54,8 @@ export interface ClientToServerEvents {
     interactionType: 'permission' | 'question';
     response?: string | string[] | Record<string, string | string[]>;
   }) => void;
-  'permission:mode-change': (data: { mode: PermissionMode; syncPolicy?: PermissionSyncPolicy }) => void;
-  'session:join': (sessionId: string) => void;
+  'permission:mode-change': (data: { mode: PermissionMode; projectSlug?: string }) => void;
+  'session:join': (sessionId: string, projectSlug?: string) => void;
   'session:leave': (sessionId: string) => void;
   // Story 15.2: Queue runner events
   'queue:start': (data: { items: QueueItem[]; sessionId?: string; projectSlug: string; permissionMode?: PermissionMode }) => void;
@@ -64,6 +76,10 @@ export interface ClientToServerEvents {
   // Story 20.1: Dashboard subscription events
   'dashboard:subscribe': () => void;
   'dashboard:unsubscribe': () => void;
+  // Story 24.1: Prompt chain events
+  'chain:add': (data: { sessionId: string; content: string; workingDirectory: string; permissionMode?: PermissionMode; model?: string }) => void;
+  'chain:remove': (data: { sessionId: string; id: string }) => void;
+  'chain:clear': (data: { sessionId: string }) => void;
 }
 
 // ===== Server to Client Events =====
@@ -90,12 +106,12 @@ export interface ServerToClientEvents {
   'system:task-notification': (data: TaskNotificationData) => void;
   'tool:summary': (data: { summary: string; precedingToolUseIds: string[] }) => void;
   'result:error': (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => void;
-  'stream:status': (data: { active: boolean; sessionId: string }) => void;
+  'stream:status': (data: { active: boolean; sessionId: string; permissionMode?: PermissionMode }) => void;
   'stream:detached': (data: { sessionId: string; reason: string }) => void;
   'permission:already-resolved': (data: { requestId: string }) => void;
   'permission:resolved': (data: { requestId: string; approved: boolean; interactionType: 'permission' | 'question'; response?: string | string[] | Record<string, string | string[]> }) => void;
-  'session:stream-change': (data: { sessionId: string; active: boolean }) => void;
-  'user:message': (data: { content: string; sessionId: string }) => void;
+  'session:stream-change': (data: { sessionId: string; active: boolean; projectSlug?: string | null }) => void;
+  'user:message': (data: { content: string; sessionId: string; timestamp?: string; imageCount?: number }) => void;
   // Story 15.2: Queue runner events
   'queue:progress': (data: QueueProgressEvent) => void;
   'queue:itemComplete': (data: QueueItemCompleteEvent) => void;
@@ -114,6 +130,10 @@ export interface ServerToClientEvents {
   'terminal:access': (data: TerminalAccessInfo) => void;
   // Story 20.1: Dashboard status change event
   'dashboard:status-change': (data: DashboardStatusChangeEvent) => void;
+  // Story 24.1: Prompt chain update
+  'chain:update': (data: { sessionId: string; items: PromptChainItem[] }) => void;
+  // Buffer replay: send entire buffer as a single batch for fast session join
+  'stream:buffer-replay': (data: { sessionId: string; events: Array<{ event: string; data: unknown }> }) => void;
 }
 
 // ===== Inter-server Events =====

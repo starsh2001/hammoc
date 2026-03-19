@@ -28,8 +28,10 @@ export function KanbanBoard({
   onReopen,
   onDelete,
   onWorkflowAction,
+  onValidateAndFixAction,
+  onValidateOnlyAction,
   onViewEpicStories,
-  onNormalizeStatus,
+
   onCardClick,
 }: KanbanBoardProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -88,8 +90,10 @@ export function KanbanBoard({
             onReopen={onReopen}
             onDelete={onDelete}
             onWorkflowAction={onWorkflowAction}
+            onValidateAndFixAction={onValidateAndFixAction}
+            onValidateOnlyAction={onValidateOnlyAction}
             onViewEpicStories={onViewEpicStories}
-            onNormalizeStatus={onNormalizeStatus}
+
             onCardClick={onCardClick}
           />
         ))}
