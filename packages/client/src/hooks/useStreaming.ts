@@ -48,11 +48,38 @@ export function useStreaming() {
   // Track seen permission request IDs to avoid duplicates on reconnect
   const seenPermissionIds = useRef(new Set<string>());
 
+  // Track pending fetch generation to prevent duplicate fetches for the same
+  // stream completion (e.g. message:complete + stream:status for same stream).
+  const pendingFetchGenRef = useRef<number | null>(null);
+
+  /** Fetch authoritative history from server after stream completion/abort.
+   *  Uses generation counter to deduplicate and prevent stale clears. */
+  const fetchAndClearSegments = useCallback(() => {
+    const gen = useChatStore.getState().segmentClearGeneration;
+    // Deduplicate: skip if a fetch is already in progress for this generation
+    if (pendingFetchGenRef.current === gen) return;
+    const { currentProjectSlug, currentSessionId } = useMessageStore.getState();
+    if (!currentProjectSlug || !currentSessionId) {
+      // No session context — clear segments immediately to avoid permanent freeze
+      useChatStore.getState().clearStreamingSegments(gen);
+      return;
+    }
+    pendingFetchGenRef.current = gen;
+    useMessageStore.getState().fetchMessages(currentProjectSlug, currentSessionId, { silent: true, force: true }).then(() => {
+      useChatStore.getState().clearStreamingSegments(gen);
+      if (pendingFetchGenRef.current === gen) pendingFetchGenRef.current = null;
+    }).catch(() => {
+      // On fetch failure, keep segments visible (don't lose user's data).
+      // Segments will be cleared naturally on next send, session switch, or refresh.
+      if (pendingFetchGenRef.current === gen) pendingFetchGenRef.current = null;
+    });
+  }, []);
+
   // Handle keyboard shortcuts to abort streaming (Story 5.4)
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
     if (!useChatStore.getState().isStreaming) return;
 
-    // Escape key → abort
+    // Escape key → abort (abortResponse handles fetch+clear internally)
     if (event.key === 'Escape') {
       event.preventDefault();
       abortResponse();
@@ -63,7 +90,6 @@ export function useStreaming() {
     if (event.key === 'c' && (event.ctrlKey || event.metaKey)) {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) {
-        // No text selected — treat as abort
         event.preventDefault();
         abortResponse();
       }
@@ -347,21 +373,9 @@ export function useStreaming() {
         }
       }
 
-      // Complete streaming: converts segments to messages and clears them
-      // No need to fetch from JSONL - data is already in memory
-      debugLog.stream('DEDUP message:complete → before completeStreaming', {
-        segCount: useChatStore.getState().streamingSegments.length,
-        segTypes: useChatStore.getState().streamingSegments.map(s => s.type),
-        msgCount: useMessageStore.getState().messages.length,
-        msgTypes: useMessageStore.getState().messages.map(m => m.type),
-      });
+      // Freeze segments and fetch authoritative history from server
       completeStreaming();
-      debugLog.stream('DEDUP message:complete → after completeStreaming', {
-        msgCount: useMessageStore.getState().messages.length,
-        msgTypes: useMessageStore.getState().messages.map(m => m.type),
-        isStreaming: useChatStore.getState().isStreaming,
-        segCount: useChatStore.getState().streamingSegments.length,
-      });
+      fetchAndClearSegments();
     };
 
     // Handle tool call start - add tool segment (skip AskUserQuestion — handled via permission:request)
@@ -735,25 +749,9 @@ export function useStreaming() {
             sessionId: data.sessionId,
             hadSegments,
           });
-          // Complete streaming: converts segments to messages and clears them
+          // Freeze segments and fetch authoritative history from server
           completeStreaming();
-
-          // Always fetch authoritative history from JSONL when stream completed during
-          // disconnect. When hadSegments is true, completeStreaming() converted partial
-          // segments to messages — but these may be incomplete (stream continued after
-          // disconnect, e.g. mobile sleep). JSONL has the full completed response.
-          // The stale-data guard in fetchMessages will correctly allow updates when
-          // the server returns more messages than we have locally.
-          const msgState = useMessageStore.getState();
-          const { currentProjectSlug, currentSessionId } = msgState;
-          if (currentProjectSlug && currentSessionId) {
-            debugLog.stream('stream:status → fetching messages after stale stream completion', {
-              projectSlug: currentProjectSlug,
-              sessionId: currentSessionId,
-              hadSegments,
-            });
-            msgState.fetchMessages(currentProjectSlug, currentSessionId, { silent: true, force: true });
-          }
+          fetchAndClearSegments();
         } else {
           debugLog.stream('stream:status → inactive, no-op (not streaming)');
         }
@@ -789,6 +787,7 @@ export function useStreaming() {
       if (wasStreaming) {
         flushChunkQueue();
         completeStreaming();
+        fetchAndClearSegments();
       }
 
       if (data.reason === 'user-abort') {

@@ -7,7 +7,7 @@
 
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { existsSync } from 'fs';
+import { existsSync, unlinkSync } from 'fs';
 import type {
   ClientToServerEvents,
   ServerToClientEvents,
@@ -26,7 +26,7 @@ import { isLocalIP, extractClientIP } from '../utils/networkUtils.js';
 import type { CanUseTool, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import { ChatService } from '../services/chatService.js';
 import { SessionService } from '../services/sessionService.js';
-import { parseSDKError, AbortedError } from '../utils/errors.js';
+import { parseSDKError, AbortedError, SDKErrorCode } from '../utils/errors.js';
 import { createSessionMiddleware } from '../middleware/session.js';
 import { config } from '../config/index.js';
 import { notificationService, formatAskQuestionPrompt } from '../services/notificationService.js';
@@ -124,7 +124,7 @@ interface ActiveStream {
   sessionId: string;
   sockets: Set<SocketType>;
   abortController: AbortController;
-  buffer: Array<{ event: string; data: unknown }>;
+  buffer: Array<{ event: string; data: unknown; ts: number }>;
   pendingPermissions: Map<string, PendingPermission>;
   status: 'running' | 'completed' | 'error';
   startedAt: number;
@@ -413,7 +413,7 @@ let permissionRequestCounter = 0;
 /** Create a buffered emit function that buffers and broadcasts to all connected sockets */
 function createStreamEmit(stream: ActiveStream) {
   return (event: string, data: unknown) => {
-    stream.buffer.push({ event, data });
+    stream.buffer.push({ event, data, ts: Date.now() });
     for (const sock of stream.sockets) {
       if (sock.connected) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -455,7 +455,7 @@ export function isSessionStreaming(sessionId: string): boolean {
  *  This is separate from activeStreams so new streams can be created immediately
  *  without losing the completed buffer. */
 const completedBuffers = new Map<string, {
-  events: Array<{ event: string; data: unknown }>;
+  events: Array<{ event: string; data: unknown; ts: number }>;
   startedAt: number;
 }>();
 
@@ -487,7 +487,7 @@ export function getRunningStreamStartedAt(sessionId: string): number | null {
 }
 
 /** Get the completed buffer for a session (null if none or expired). */
-export function getCompletedBuffer(sessionId: string): Array<{ event: string; data: unknown }> | null {
+export function getCompletedBuffer(sessionId: string): Array<{ event: string; data: unknown; ts: number }> | null {
   const completed = completedBuffers.get(sessionId);
   return completed ? completed.events : null;
 }
@@ -1121,20 +1121,14 @@ export async function initializeWebSocket(
             const bufSnapshot = [...freshStream.buffer];
             const freshMode = freshStream.chatService?.getPermissionMode();
             socket.emit('stream:status', { active: true, sessionId, permissionMode: freshMode });
-            const completedBuf = getCompletedBuffer(sessionId);
-            if (completedBuf) {
-              socket.emit('stream:buffer-replay', { sessionId, events: completedBuf });
-            }
+            // Only replay active buffer — completedBuffer is served via fetchMessages API
             socket.emit('stream:buffer-replay', { sessionId, events: bufSnapshot });
             freshStream.sockets.add(socket);
             return;
           }
           socket.emit('stream:status', { active: false, sessionId, permissionMode });
-          // Replay recently completed stream buffer so the client has the finished turn
-          const completed = getCompletedBuffer(sessionId);
-          if (completed) {
-            socket.emit('stream:buffer-replay', { sessionId, events: completed });
-          }
+          // completedBuffer is NOT replayed here — fetchMessages API already merges
+          // completedBuffer data into its response, so the client gets it via HTTP.
         };
 
         // For 'always' sync policy, restore per-session permission mode from disk
@@ -1168,17 +1162,11 @@ export async function initializeWebSocket(
 
       // Emit order matters for the client:
       // 1. stream:status { active: true } → client calls restoreStreaming + trimMessagesAfterLastUser
-      // 2. completed buffer replay → client calls addMessages (trim already ran, won't remove these)
-      // 3. active buffer replay → client sets streaming segments for the current turn
+      // 2. active buffer replay → client sets streaming segments for the current turn
+      // Note: completedBuffer (previous chain turn) is NOT replayed here — the client's
+      // fetchMessages API already merges completedBuffer data into its response. Sending
+      // it as buffer-replay too would cause duplicate user messages on session entry.
       socket.emit('stream:status', { active: true, sessionId, permissionMode });
-
-      // Replay recently completed stream buffer (e.g., previous chain turn) AFTER
-      // stream:status so the client has already trimmed stale messages.
-      const completedBuf = getCompletedBuffer(sessionId);
-      if (completedBuf) {
-        socket.emit('stream:buffer-replay', { sessionId, events: completedBuf });
-      }
-
       socket.emit('stream:buffer-replay', { sessionId, events: bufferSnapshot });
 
       // NOW add to broadcast set — live events flow from here
@@ -1638,20 +1626,6 @@ function validateImages(images: ImageAttachment[], lang: string): { valid: boole
 }
 
 /**
- * Check if error message indicates a session not found error
- */
-function isSessionNotFoundError(error: Error): boolean {
-  const message = error.message.toLowerCase();
-  return (
-    message.includes('session not found') ||
-    message.includes('session does not exist') ||
-    message.includes('invalid session') ||
-    message.includes('no such session') ||
-    message.includes('no conversation found')
-  );
-}
-
-/**
  * Handle chat:send event from client
  * Processes user message through ChatService and streams response back
  * All emit calls are buffered via createStreamEmit for reconnect support.
@@ -1827,6 +1801,16 @@ async function handleChatSend(
       },
     );
 
+    // Track whether SDK has started producing user-visible output.
+    // Used to guard resume-retry: if output was already emitted, retrying
+    // would cause duplicate content / tool side-effects.
+    let hasEmittedOutput = false;
+    const origOnSessionInit = callbacks.onSessionInit;
+    callbacks.onSessionInit = (sid, metadata) => {
+      hasEmittedOutput = true;
+      origOnSessionInit?.(sid, metadata);
+    };
+
     // Browser-only callbacks
     callbacks.onActivity = (messageType: string) => {
       resetTimeout(`onActivity:${messageType}`);
@@ -1854,16 +1838,99 @@ async function handleChatSend(
       }
     };
 
-    // Attempt to send — if resume fails with session-not-found, retry without resume
+    // Attempt to send — if resume fails, retry without resume (create fresh session).
+    // This handles cases where the first send was aborted before SDK created the session file,
+    // leaving the client with messages (from partial response) but no actual SDK session on disk.
+    //
+    // When resuming, gate error-related emissions so the client never sees a flash of error
+    // if the retry succeeds. The gate is released (flushed or discarded) after the decision.
+    const isResumeAttempt = !!isResuming;
+    const origOnResultError = callbacks.onResultError;
+    const origOnComplete = callbacks.onComplete;
+    const origOnError = callbacks.onError;
+    let gatedResultError: unknown = null;
+    let gatedComplete: unknown = null;
+
+    /** Restore all callbacks to their original (ungated) versions */
+    const ungateCallbacks = () => {
+      callbacks.onResultError = origOnResultError;
+      callbacks.onComplete = origOnComplete;
+      callbacks.onError = origOnError;
+    };
+
+    if (isResumeAttempt) {
+      callbacks.onResultError = (data) => {
+        if (!hasEmittedOutput) {
+          gatedResultError = data;
+        } else {
+          origOnResultError?.(data);
+        }
+      };
+      callbacks.onComplete = (response) => {
+        if (!hasEmittedOutput && gatedResultError) {
+          gatedComplete = response;
+        } else {
+          origOnComplete?.(response);
+        }
+      };
+      // Also gate onError (thrown errors call onError before re-throwing)
+      callbacks.onError = (error) => {
+        if (!hasEmittedOutput) {
+          // Swallow — the catch block below handles retry or re-throws
+          return;
+        }
+        origOnError?.(error);
+      };
+    }
+
     try {
-      await chatService.sendMessageWithCallbacks(content, callbacks, chatOptions, canUseTool, (messageType: string) => {
+      const sendResult = await chatService.sendMessageWithCallbacks(content, callbacks, chatOptions, canUseTool, (messageType: string) => {
         resetTimeout(`raw:${messageType}`);
       });
+      // SDK may return "No conversation found" as an error result (not a thrown exception).
+      // Convert to a thrown error so the retry logic below can handle it.
+      if (sendResult.isError && isResumeAttempt && !abortController.signal.aborted && !hasEmittedOutput) {
+        log.info(`[RESUME-RETRY] SDK returned error result while resuming, converting to thrown error for retry`);
+        throw new Error(sendResult.content || 'Resume returned error result');
+      }
+      // Resume succeeded or non-resume — flush any gated events
+      ungateCallbacks();
+      if (gatedResultError) origOnResultError?.(gatedResultError as never);
+      if (gatedComplete) origOnComplete?.(gatedComplete as never);
     } catch (sendError) {
-      // Resume failed because session doesn't exist (e.g., first send was aborted before SDK created it).
-      // Retry once without resume so SDK creates a fresh session.
-      if (isResuming && sendError instanceof Error && isSessionNotFoundError(sendError)) {
-        log.info(`[CHAIN-DRAIN] resume failed (session not found), retrying without resume: sessionId=${sessionId}`);
+      // Resume failed — retry once without resume so SDK creates a fresh session.
+      // Guards:
+      //  1. Only when resuming (not a fresh session send)
+      //  2. Skip if intentionally aborted (user-abort / another-client / timeout)
+      //  3. Skip if SDK already emitted output (onSessionInit fired) — retrying would duplicate side-effects
+      //  4. Skip for non-session errors (rate-limit / auth / network / service-unavailable)
+      const parsedError = parseSDKError(sendError, lang);
+      const isNonSessionError = !!parsedError.code && parsedError.code !== SDKErrorCode.UNKNOWN;
+      if (
+        isResumeAttempt
+        && !abortController.signal.aborted
+        && !hasEmittedOutput
+        && !isNonSessionError
+      ) {
+        log.info(`[RESUME-RETRY] resume failed, retrying without resume: sessionId=${sessionId}, error=${parsedError.message.slice(0, 120)}`);
+        // Discard gated events and restore original callbacks for the retry
+        gatedResultError = null;
+        gatedComplete = null;
+        ungateCallbacks();
+        // Delete stale session file from the aborted first send so the SDK
+        // can create a fresh session with the same ID (avoids "Session ID already in use").
+        if (sessionId) {
+          const encoded = sessionService.encodeProjectPath(workingDirectory);
+          const staleFile = sessionService.getSessionFilePath(encoded, sessionId);
+          try {
+            if (existsSync(staleFile)) {
+              unlinkSync(staleFile);
+              log.info(`[RESUME-RETRY] deleted stale session file: ${staleFile}`);
+            }
+          } catch (e) {
+            log.warn(`[RESUME-RETRY] failed to delete stale session file: ${staleFile}`, e);
+          }
+        }
         const retryOptions = { ...chatOptions, resume: undefined, sessionId };
         delete retryOptions.resume;
         resetTimeout('resume-retry');
@@ -1871,6 +1938,10 @@ async function handleChatSend(
           resetTimeout(`raw:${messageType}`);
         });
       } else {
+        // Not retrying — flush gated error events before re-throwing
+        ungateCallbacks();
+        if (gatedResultError) origOnResultError?.(gatedResultError as never);
+        if (gatedComplete) origOnComplete?.(gatedComplete as never);
         throw sendError;
       }
     }

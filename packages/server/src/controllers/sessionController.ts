@@ -8,7 +8,8 @@ import { Request, Response } from 'express';
 import { SESSION_ERRORS, SessionListResponse, HistoryMessagesResponse, DeleteSessionsBatchRequest, UpdateSessionNameRequest } from '@hammoc/shared';
 import { sessionService } from '../services/sessionService.js';
 import { projectService } from '../services/projectService.js';
-import { getActiveStreamSessionIds, getStreamStartedAt, getRunningStreamStartedAt } from '../handlers/websocket.js';
+import { getActiveStreamSessionIds, getStreamStartedAt, getRunningStreamStartedAt, getCompletedBuffer } from '../handlers/websocket.js';
+import { transformBufferToHistoryMessages } from '../services/historyParser.js';
 
 export const sessionController = {
   /**
@@ -116,11 +117,20 @@ export const sessionController = {
       const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 50, 1), 100);
       const offset = Math.max(parseInt(req.query.offset as string) || 0, 0);
 
+      // Snapshot stream state atomically BEFORE the async JSONL read.
+      // completedBuffer has a 5s TTL — if we read it after the await, it may
+      // have expired while streamStartedAt (captured here) still includes its
+      // startedAt, causing the JSONL filter to exclude messages that the merge
+      // can no longer provide.
+      const streamStartedAt = getStreamStartedAt(sessionId);
+      const runningStreamStartedAt = getRunningStreamStartedAt(sessionId);
+      const completedBuffer = getCompletedBuffer(sessionId);
+
       const result = await sessionService.getSessionMessages(projectSlug, sessionId, {
         limit,
         offset,
-        streamStartedAt: getStreamStartedAt(sessionId),
-        runningStreamStartedAt: getRunningStreamStartedAt(sessionId),
+        streamStartedAt,
+        runningStreamStartedAt,
       });
 
       // Return empty messages for non-existent sessions (e.g., pre-allocated UUID with no messages yet)
@@ -129,6 +139,22 @@ export const sessionController = {
         pagination: { total: 0, limit, offset, hasMore: false },
         lastAgentCommand: null,
       };
+
+      // Merge completed buffer messages when available (stream finished but
+      // JSONL may not yet be flushed). Only for the latest page (offset 0).
+      if (completedBuffer && offset === 0) {
+        const bufferMessages = transformBufferToHistoryMessages(completedBuffer);
+        if (bufferMessages.length > 0) {
+          const existingIds = new Set(response.messages.map(m => m.id));
+          const unique = bufferMessages.filter(m => !existingIds.has(m.id));
+          response.messages = [...response.messages, ...unique];
+          response.messages.sort((a, b) =>
+            new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          );
+          response.pagination.total += unique.length;
+        }
+      }
+
       res.json(response);
     } catch {
       res.status(SESSION_ERRORS.SESSION_PARSE_ERROR.httpStatus).json({

@@ -238,11 +238,13 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
         epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Draft' }] }],
       }),
     );
-    const validateRec = recommendations.find((r) => r.id === 'validate-story');
-    expect(validateRec).toBeDefined();
-    expect(validateRec!.variant).toBe('primary');
-    expect(validateRec!.agentCommand).toBe('/BMad:agents:po');
-    expect(validateRec!.taskCommand).toBe('*validate-story-draft 1.1');
+    // validate-fix-story is primary (validate + auto-fix)
+    const validateFixRec = recommendations.find((r) => r.id === 'validate-fix-story');
+    expect(validateFixRec).toBeDefined();
+    expect(validateFixRec!.variant).toBe('primary');
+    expect(validateFixRec!.agentCommand).toBe('/BMad:agents:po');
+    expect(validateFixRec!.taskCommand).toBe('*validate-story-draft 1.1');
+
   });
 
   it('recommends starting dev when Approved stories exist', () => {
@@ -312,9 +314,14 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
         epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Review', gateResult: 'PASS' }] }],
       }),
     );
+    // commit-and-mark-done is primary
+    const commitDoneRec = recommendations.find((r) => r.id === 'commit-and-mark-done');
+    expect(commitDoneRec).toBeDefined();
+    expect(commitDoneRec!.variant).toBe('primary');
+    // mark-done is secondary
     const doneRec = recommendations.find((r) => r.id === 'mark-done');
     expect(doneRec).toBeDefined();
-    expect(doneRec!.variant).toBe('primary');
+    expect(doneRec!.variant).toBe('secondary');
     expect(doneRec!.agentCommand).toBe('/BMad:agents:dev');
     expect(doneRec!.taskCommand).toContain('Done');
     // Should also include re-request QA as secondary
@@ -333,9 +340,9 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
         epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Review', gateResult: 'WAIVED' }] }],
       }),
     );
-    const doneRec = recommendations.find((r) => r.id === 'mark-done');
-    expect(doneRec).toBeDefined();
-    expect(doneRec!.variant).toBe('primary');
+    const commitDoneRec2 = recommendations.find((r) => r.id === 'commit-and-mark-done');
+    expect(commitDoneRec2).toBeDefined();
+    expect(commitDoneRec2!.variant).toBe('primary');
   });
 
   it('recommends applying QA fixes when Review + FAIL gate', () => {
@@ -437,16 +444,12 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
     const continueRec = recommendations.find((r) => r.id === 'continue-dev');
     expect(continueRec!.variant).toBe('primary');
 
-    // validate-story should be secondary (In Progress takes priority)
-    const validateRec = recommendations.find((r) => r.id === 'validate-story');
-    expect(validateRec!.variant).toBe('secondary');
-
     // start-dev should be secondary
     const devRec = recommendations.find((r) => r.id === 'start-dev');
     expect(devRec!.variant).toBe('secondary');
   });
 
-  it('also suggests creating next story as secondary when Draft exists and more are planned', () => {
+  it('does not suggest creating next story when non-Done stories exist (even if more are planned)', () => {
     const { recommendations } = computeNextSteps(
       makeData({
         ...baseOpts,
@@ -460,13 +463,14 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
         ],
       }),
     );
-    const validateRec = recommendations.find((r) => r.id === 'validate-story');
-    expect(validateRec).toBeDefined();
-    expect(validateRec!.variant).toBe('primary');
+    // validate-fix-story is primary
+    const validateFixRec = recommendations.find((r) => r.id === 'validate-fix-story');
+    expect(validateFixRec).toBeDefined();
+    expect(validateFixRec!.variant).toBe('primary');
 
+    // create-story should NOT appear — finish current story first
     const createRec = recommendations.find((r) => r.id === 'create-story');
-    expect(createRec).toBeDefined();
-    expect(createRec!.variant).toBe('secondary');
+    expect(createRec).toBeUndefined();
   });
 
   it('recommends creating next story when all done but more are planned', () => {
@@ -589,6 +593,68 @@ describe('computeNextSteps — Phase 4 (completed)', () => {
     const addStory = recommendations.find((r) => r.id === 'add-brownfield-story');
     expect(addStory).toBeDefined();
     expect(addStory!.variant).toBe('secondary');
+  });
+
+  it('advances to next epic when current epic stories are exhausted', () => {
+    const { recommendations } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 5,
+            name: 'E5',
+            stories: [
+              { file: '5.1.story.md', status: 'Done' },
+              { file: '5.2.story.md', status: 'Done' },
+              { file: '5.3.story.md', status: 'Done' },
+              { file: '5.4.story.md', status: 'Done' },
+              { file: '5.5.story.md', status: 'Done' },
+            ],
+            plannedStories: 5,
+          },
+          {
+            number: 6,
+            name: 'E6',
+            stories: [],
+            plannedStories: 3,
+          },
+        ],
+      }),
+    );
+    const createRec = recommendations.find((r) => r.id === 'create-story');
+    expect(createRec).toBeDefined();
+    // Should suggest 6.1, not 5.6
+    expect(createRec!.taskCommand).toBe('*draft 6.1');
+  });
+
+  it('stays in current epic when planned stories remain', () => {
+    const { recommendations } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 5,
+            name: 'E5',
+            stories: [
+              { file: '5.1.story.md', status: 'Done' },
+              { file: '5.2.story.md', status: 'Done' },
+              { file: '5.3.story.md', status: 'Done' },
+            ],
+            plannedStories: 5,
+          },
+          {
+            number: 6,
+            name: 'E6',
+            stories: [],
+            plannedStories: 3,
+          },
+        ],
+      }),
+    );
+    const createRec = recommendations.find((r) => r.id === 'create-story');
+    expect(createRec).toBeDefined();
+    // Should suggest 5.4, not 6.1
+    expect(createRec!.taskCommand).toBe('*draft 5.4');
   });
 
   it('does NOT recommend creating a story with *draft command', () => {

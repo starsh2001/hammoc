@@ -106,6 +106,13 @@ export function ProjectBoardPage() {
       const taskName = targetType === 'story' ? '*create-brownfield-story' : '*create-brownfield-epic';
       const taskWithContext = `${taskName}\n\n## ${t('promote.originalIssueHeader', { id: item.id })}\n**${t('issue.titlePlain')}**: ${item.title}\n**${t('issue.description')}**: ${desc}\n**${t('issue.severity')}**: ${item.severity || t('promote.none')}\n**${t('issue.type')}**: ${item.issueType || t('promote.none')}`;
       const params = new URLSearchParams({ agent: '/BMad:agents:pm', task: taskWithContext });
+
+      // Get next BS/BE number from server (authoritative filesystem scan) and append doc-out chain
+      const bfType = targetType === 'story' ? 'BS' : 'BE';
+      const { nextNum } = await boardApi.getNextBrownfieldNum(projectSlug, bfType);
+      const chainKey = targetType === 'story' ? 'promote.docOutStoryChain' : 'promote.docOutEpicChain';
+      params.append('chain', t(chainKey, { nextNum }));
+
       navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
     } catch {
       setActionErrorWithClear(t('errors.promoteFailed'));
@@ -193,14 +200,6 @@ export function ProjectBoardPage() {
         // Resume development — same prompt as quick fix
         agent = '/BMad:agents:dev';
         task = `${t('workflow.quickFixIntro')}\n\n# ${item.title}\n\n${desc}\n\n${t('issue.severityLabel')} ${item.severity || t('promote.none')}\n${t('issue.typeLabel')} ${item.issueType || t('promote.none')}\n\n${t('workflow.issueFileLabel')} ${issueFile}\n\n${t('workflow.quickFixOutro')}`;
-      } else if (badge.id === 'qa-failed' || badge.id === 'qa-concerns') {
-        // QA fix for rejected Ready for Review issues
-        const normalizedFile = issueFile.replace(/\\/g, '/');
-        const lastSlash = normalizedFile.lastIndexOf('/');
-        const issueDir = lastSlash >= 0 ? normalizedFile.substring(0, lastSlash) : 'docs/issues';
-        const reviewFile = `${issueDir}/reviews/${item.id}-review.yml`;
-        agent = '/BMad:agents:dev';
-        task = `${t('workflow.issueFixIntro')}\n\n# ${item.title}\n\n${desc}\n\n${t('workflow.issueFileLabel')} ${issueFile}\n${t('workflow.reviewFileLabel')} ${reviewFile}\n\n${t('workflow.quickFixOutro')}`;
       } else {
         return;
       }
@@ -246,17 +245,17 @@ export function ProjectBoardPage() {
     navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
   }, [projectSlug, navigate, t, setActionErrorWithClear]);
 
-  // Validate only — validate story without auto-fix
+  // Validate only — validate story without auto-fix, approve after user fixes
   const handleValidateOnly = useCallback((item: BoardItem) => {
     if (!projectSlug || item.type !== 'story') return;
     const sessionId = generateUUID();
     const storyNum = item.id.replace(/^story-/, '');
     const params = new URLSearchParams({
       agent: '/BMad:agents:po',
-      task: `*validate-story-draft ${storyNum}`,
+      task: `*validate-story-draft ${storyNum} ${t('board:workflow.validateOnlyApproveHint')}`,
     });
     navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
-  }, [projectSlug, navigate]);
+  }, [projectSlug, navigate, t]);
 
   // Validate and fix — validate draft story then auto-fix all issues
   const handleValidateAndFix = useCallback((item: BoardItem) => {
@@ -272,29 +271,29 @@ export function ProjectBoardPage() {
     navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
   }, [projectSlug, navigate, t]);
 
-  // QA review for stories (re-request) and issues (Ready for Review)
-  const handleRequestQAReview = useCallback((item: BoardItem) => {
+  // Commit and complete — commit changes then update status to Done
+  const handleCommitAndComplete = useCallback((item: BoardItem) => {
     if (!projectSlug) return;
     const sessionId = generateUUID();
-    const agent = '/BMad:agents:qa';
-    let task: string;
-
-    if (item.type === 'issue') {
-      const issueFile = item.externalRef || `docs/issues/${item.id}.md`;
-      const issueDir = issueFile.substring(0, issueFile.lastIndexOf('/'));
-      const reviewFile = `${issueDir}/reviews/${item.id}-review.yml`;
-      const desc = item.description
-        ? (item.description.length > 500 ? item.description.slice(0, 500) + t('truncated') : item.description)
-        : t('noDescription');
-      task = `${t('workflow.issueQAIntro')}\n\n# ${item.title}\n\n${desc}\n\n${t('issue.severityLabel')} ${item.severity || t('promote.none')}\n${t('issue.typeLabel')} ${item.issueType || t('promote.none')}\n\n${t('workflow.issueFileLabel')} ${issueFile}\n${t('workflow.reviewFileLabel')} ${reviewFile}\n\n${t('workflow.issueQAOutro')}`;
-    } else {
-      const storyNum = item.id.replace(/^story-/, '');
-      task = `*review ${storyNum}`;
-    }
-
+    const agent = '/BMad:agents:dev';
+    const id = item.id.replace(/^(story|issue)-/, '');
+    const typeLabel = item.type === 'story' ? 'story' : 'issue';
+    const task = `Please review the current changes with git diff, commit only the files related to ${typeLabel} ${id}, then update the ${typeLabel} status to Done.`;
     const params = new URLSearchParams({ agent, task });
     navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
-  }, [projectSlug, navigate, t]);
+  }, [projectSlug, navigate]);
+
+  // QA review for stories (re-request)
+  const handleRequestQAReview = useCallback((item: BoardItem) => {
+    if (!projectSlug || item.type !== 'story') return;
+    const sessionId = generateUUID();
+    const storyNum = item.id.replace(/^story-/, '');
+    const params = new URLSearchParams({
+      agent: '/BMad:agents:qa',
+      task: `*review ${storyNum}`,
+    });
+    navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
+  }, [projectSlug, navigate]);
 
   // View epic stories
   const handleViewEpicStories = useCallback((item: BoardItem) => {
@@ -333,6 +332,7 @@ export function ProjectBoardPage() {
     onViewEpicStories: handleViewEpicStories,
     onRequestQAReview: handleRequestQAReview,
     onIssueStatusChange: handleIssueStatusChange,
+    onCommitAndComplete: handleCommitAndComplete,
     onCardClick: handleCardClick,
   };
 
