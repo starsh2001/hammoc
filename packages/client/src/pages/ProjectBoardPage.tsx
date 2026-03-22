@@ -100,11 +100,9 @@ export function ProjectBoardPage() {
     try {
       await boardApi.updateIssue(projectSlug, item.id, { status: 'Promoted' });
       const sessionId = generateUUID();
-      const desc = item.description
-        ? (item.description.length > 500 ? item.description.slice(0, 500) + t('truncated') : item.description)
-        : t('promote.none');
+      const issueFile = item.externalRef || `docs/issues/${item.id}.md`;
       const taskName = targetType === 'story' ? '*create-brownfield-story' : '*create-brownfield-epic';
-      const taskWithContext = `${taskName}\n\n## ${t('promote.originalIssueHeader', { id: item.id })}\n**${t('issue.titlePlain')}**: ${item.title}\n**${t('issue.description')}**: ${desc}\n**${t('issue.severity')}**: ${item.severity || t('promote.none')}\n**${t('issue.type')}**: ${item.issueType || t('promote.none')}`;
+      const taskWithContext = `${taskName}\n\n## ${t('promote.originalIssueHeader', { id: item.id })}\n**${t('issue.titlePlain')}**: ${item.title}\n**${t('issue.severity')}**: ${item.severity || t('promote.none')}\n**${t('issue.type')}**: ${item.issueType || t('promote.none')}\n\n${t('promote.issueFileRef', { file: issueFile })}`;
       const params = new URLSearchParams({ agent: '/BMad:agents:pm', task: taskWithContext });
 
       // Get next BS/BE number from server (authoritative filesystem scan) and append doc-out chain
@@ -395,30 +393,6 @@ export function ProjectBoardPage() {
           <RefreshCw className="w-4 h-4" />
           {t('common:button.retry')}
         </button>
-      </div>
-    );
-  }
-
-  // Empty state
-  if (items.length === 0) {
-    return (
-      <div className="p-4 flex flex-col items-center justify-center min-h-[300px] text-center">
-        <Kanban className="w-12 h-12 text-gray-400 dark:text-gray-500 mb-4" />
-        <p className="text-gray-500 dark:text-gray-300 mb-4">
-          {t('empty.message')}
-        </p>
-        <button
-          onClick={() => setIsFormOpen(true)}
-          className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg flex items-center gap-2 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          {t('issue.add')}
-        </button>
-        <IssueFormDialog
-          open={isFormOpen}
-          onClose={() => setIsFormOpen(false)}
-          onSubmit={handleCreateIssue}
-        />
       </div>
     );
   }
