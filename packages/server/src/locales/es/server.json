@@ -28,7 +28,9 @@
       "alreadySet": "La contraseña ya está configurada.",
       "mismatch": "Las contraseñas no coinciden.",
       "setSuccess": "Contraseña establecida.",
-      "setError": "Error del servidor al establecer la contraseña."
+      "setError": "Error del servidor al establecer la contraseña.",
+      "changeSuccess": "Contraseña cambiada. Inicie sesión de nuevo.",
+      "changeError": "Error del servidor al cambiar la contraseña."
     },
     "logout": {
       "success": "Cierre de sesión exitoso",
@@ -55,6 +57,8 @@
       "settingsLoadFailed": "Error al cargar la configuración.",
       "settingsSaveFailed": "Error al guardar la configuración.",
       "systemPromptFailed": "Error al obtener el prompt del sistema.",
+      "openExplorerLocalOnly": "Abrir el explorador de archivos solo está disponible desde localhost.",
+      "openExplorerFailed": "Error al abrir el explorador de archivos.",
       "scanError": "Error al escanear proyectos.",
       "dirNotFound": "Directorio no encontrado.",
       "permissionDenied": "Permiso denegado.",

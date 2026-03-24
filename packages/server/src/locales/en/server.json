@@ -28,7 +28,9 @@
       "alreadySet": "Password is already configured.",
       "mismatch": "Passwords do not match.",
       "setSuccess": "Password has been set.",
-      "setError": "Server error while setting password."
+      "setError": "Server error while setting password.",
+      "changeSuccess": "Password has been changed. Please sign in again.",
+      "changeError": "Server error while changing password."
     },
     "logout": {
       "success": "Logout successful",
@@ -55,6 +57,8 @@
       "settingsLoadFailed": "Error loading settings.",
       "settingsSaveFailed": "Error saving settings.",
       "systemPromptFailed": "Error fetching system prompt.",
+      "openExplorerLocalOnly": "Opening file explorer is only available from localhost.",
+      "openExplorerFailed": "Failed to open file explorer.",
       "scanError": "Error scanning projects.",
       "dirNotFound": "Directory not found.",
       "permissionDenied": "Permission denied.",

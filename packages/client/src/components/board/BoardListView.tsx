@@ -39,6 +39,7 @@ export function BoardListView({
   onValidateAndFixAction,
   onValidateOnlyAction,
   onViewEpicStories,
+  onCreateNextStory,
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
@@ -84,7 +85,7 @@ export function BoardListView({
         return (
           <div
             key={col.id}
-            className="border border-gray-200 dark:border-[#253040] rounded-lg overflow-hidden"
+            className="border border-gray-300 dark:border-[#3a4d5e] rounded-lg overflow-hidden"
           >
             {/* Accordion header */}
             <button
@@ -124,6 +125,7 @@ export function BoardListView({
                     onValidateAndFixAction={onValidateAndFixAction}
                     onValidateOnlyAction={onValidateOnlyAction}
                     onViewEpicStories={onViewEpicStories}
+                    onCreateNextStory={onCreateNextStory}
                     onRequestQAReview={onRequestQAReview}
                     onIssueStatusChange={onIssueStatusChange}
                     onCommitAndComplete={onCommitAndComplete}

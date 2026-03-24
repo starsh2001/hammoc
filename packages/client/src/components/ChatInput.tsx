@@ -31,7 +31,7 @@ import { FavoritesChipBar } from './FavoritesChipBar';
 import { ContextUsageDisplay } from './ContextUsageDisplay';
 import { UsageStatusBar } from './UsageStatusBar';
 import { useSpeechRecognition, getSpeechLang } from '../hooks/useSpeechRecognition';
-import type { SlashCommand, StarCommand, Attachment, PermissionMode, ChatUsage, CommandFavoriteEntry } from '@hammoc/shared';
+import type { SlashCommand, StarCommand, Attachment, PermissionMode, ChatUsage, CommandFavoriteEntry, ThinkingEffort } from '@hammoc/shared';
 import { IMAGE_CONSTRAINTS } from '@hammoc/shared';
 import { generateUUID } from '../utils/uuid';
 import { debugLogger } from '../utils/debugLogger';
@@ -117,6 +117,10 @@ interface ChatInputProps {
   onModelChange?: (model: string) => void;
   /** Actual model reported by SDK */
   activeModel?: string | null;
+  /** Currently selected thinking effort */
+  selectedEffort?: ThinkingEffort;
+  /** Effort change callback */
+  onEffortChange?: (effort: ThinkingEffort | undefined) => void;
   /** Whether current project is a BMad project */
   isBmadProject?: boolean;
   /** Callback when a BMad agent is selected */
@@ -181,6 +185,8 @@ export function ChatInput({
   selectedModel,
   onModelChange,
   activeModel,
+  selectedEffort,
+  onEffortChange,
   isBmadProject,
   onAgentSelect,
   agentListOpenTrigger,
@@ -211,6 +217,7 @@ export function ChatInput({
   // Session lock state (another browser took over this session)
   const isSessionLocked = useChatStore((s) => s.isSessionLocked);
   const subscriptionRateLimit = useChatStore((s) => s.subscriptionRateLimit);
+  const isSubscriber = useChatStore((s) => s.isSubscriber);
 
   // Local state
   const [content, setContent] = useState('');
@@ -831,7 +838,7 @@ export function ChatInput({
                 <img
                   src={attachment.preview}
                   alt={attachment.name}
-                  className="w-16 h-16 object-cover rounded border border-gray-300 dark:border-[#2d3a4a]"
+                  className="w-16 h-16 object-cover rounded border border-gray-300 dark:border-[#455568]"
                   onError={(e) => {
                     const target = e.currentTarget;
                     target.style.display = 'none';
@@ -840,7 +847,7 @@ export function ChatInput({
                   }}
                 />
                 <div
-                  className="w-16 h-16 rounded border border-gray-300 dark:border-[#2d3a4a] items-center justify-center text-xs text-gray-500 dark:text-gray-300 bg-gray-100 dark:bg-[#253040] p-1 text-center break-all"
+                  className="w-16 h-16 rounded border border-gray-300 dark:border-[#455568] items-center justify-center text-xs text-gray-500 dark:text-gray-300 bg-gray-100 dark:bg-[#253040] p-1 text-center break-all"
                   style={{ display: 'none' }}
                 >
                   {attachment.name}
@@ -976,7 +983,7 @@ export function ChatInput({
           className={`relative flex items-center rounded-lg transition-colors duration-150
                      ${chainMode
                        ? 'bg-violet-50 dark:bg-violet-950/30 border border-violet-300 dark:border-violet-700 focus-within:ring-2 focus-within:ring-violet-500 dark:focus-within:ring-violet-400'
-                       : `bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#2d3a4a] focus-within:ring-2 ${modeColors.ring} ${modeColors.border}`}`}
+                       : `bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#455568] focus-within:ring-2 ${modeColors.ring} ${modeColors.border}`}`}
           onClick={() => { if (!isTouchDevice) textareaRef.current?.focus(); }}
         >
           <textarea
@@ -1071,7 +1078,10 @@ export function ChatInput({
             model={selectedModel}
             onModelChange={onModelChange}
             activeModel={activeModel}
+            effort={selectedEffort}
+            onEffortChange={onEffortChange}
             disabled={queueLocked}
+            isSubscriber={isSubscriber}
           />
         )}
 

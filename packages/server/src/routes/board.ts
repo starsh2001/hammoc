@@ -4,11 +4,13 @@ import { boardController, attachmentUpload } from '../controllers/boardControlle
 const router = Router();
 
 router.get('/:projectSlug/board', boardController.getBoard);
-router.get('/:projectSlug/board/next-brownfield-num', boardController.getNextBrownfieldNum);
+router.get('/:projectSlug/board/next-num', boardController.getNextNum);
 router.get('/:projectSlug/board/issues', boardController.listIssues);
 router.post('/:projectSlug/board/issues', boardController.createIssue);
 router.patch('/:projectSlug/board/issues/:issueId', boardController.updateIssue);
 router.delete('/:projectSlug/board/issues/:issueId', boardController.deleteIssue);
+// Story status update
+router.patch('/:projectSlug/board/stories/:storyId', boardController.updateStoryStatus);
 // Issue attachments
 router.post('/:projectSlug/board/issues/:issueId/attachments', attachmentUpload, boardController.uploadAttachment);
 router.get('/:projectSlug/board/issues/:issueId/attachments', boardController.listAttachments);

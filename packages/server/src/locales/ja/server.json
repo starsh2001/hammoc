@@ -28,7 +28,9 @@
       "alreadySet": "パスワードは既に設定されています。",
       "mismatch": "パスワードが一致しません。",
       "setSuccess": "パスワードが設定されました。",
-      "setError": "パスワード設定中にサーバーエラーが発生しました。"
+      "setError": "パスワード設定中にサーバーエラーが発生しました。",
+      "changeSuccess": "パスワードが変更されました。再度ログインしてください。",
+      "changeError": "パスワード変更中にサーバーエラーが発生しました。"
     },
     "logout": {
       "success": "ログアウト成功",
@@ -55,6 +57,8 @@
       "settingsLoadFailed": "設定の読み込みでエラーが発生しました。",
       "settingsSaveFailed": "設定の保存でエラーが発生しました。",
       "systemPromptFailed": "システムプロンプトの取得でエラーが発生しました。",
+      "openExplorerLocalOnly": "ファイルエクスプローラーの起動はlocalhostからのみ利用可能です。",
+      "openExplorerFailed": "ファイルエクスプローラーの起動に失敗しました。",
       "scanError": "プロジェクトスキャンでエラーが発生しました。",
       "dirNotFound": "ディレクトリが見つかりません。",
       "permissionDenied": "アクセスが拒否されました。",

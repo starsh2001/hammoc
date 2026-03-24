@@ -416,6 +416,68 @@ class IssueService {
   }
 
   /**
+   * Update a story's status by modifying its markdown file.
+   * @param projectPath - absolute path to the project root
+   * @param storyId - story ID (e.g. "story-1.1")
+   * @param status - new status string
+   * @throws Error with code 'STORY_NOT_FOUND' if story file doesn't exist
+   */
+  async updateStoryStatus(projectPath: string, storyId: string, status: string): Promise<void> {
+    // Get the board to find the story's filePath
+    const board = await this.getBoard(projectPath);
+    const story = board.items.find((item) => item.id === storyId && item.type === 'story');
+    if (!story || !story.filePath) {
+      const err = new Error(`Story not found: ${storyId}`);
+      (err as NodeJS.ErrnoException).code = 'STORY_NOT_FOUND';
+      throw err;
+    }
+
+    const filePath = path.join(projectPath, story.filePath);
+    let content: string;
+    try {
+      content = await fs.readFile(filePath, 'utf-8');
+    } catch {
+      const err = new Error(`Story file not found: ${story.filePath}`);
+      (err as NodeJS.ErrnoException).code = 'STORY_NOT_FOUND';
+      throw err;
+    }
+
+    // Replace status in the markdown content using the same formats extractStoryMeta recognizes
+    let updated = content;
+    const replacements: [RegExp, string][] = [
+      [/^(## Status\s*\n\s*\n\s*).+/m, `$1${status}`],        // format 1: heading + blank + value
+      [/^(## Status\s*\n\s*)([^\n#].+)/m, `$1${status}`],      // format 2: heading + value
+      [/^(## Status\s*:\s*).+/m, `$1${status}`],                // format 3: heading with inline
+      [/^(\*{0,2}Status\*{0,2}\s*:\s*).+/m, `$1${status}`],    // format 4 & 5: key-value
+    ];
+
+    let replaced = false;
+    for (const [pattern, replacement] of replacements) {
+      if (pattern.test(content)) {
+        updated = content.replace(pattern, replacement);
+        replaced = true;
+        break;
+      }
+    }
+
+    if (!replaced) {
+      // No status found — insert after the first heading
+      const headingMatch = content.match(/^#\s+.+$/m);
+      if (headingMatch) {
+        const insertPos = (headingMatch.index ?? 0) + headingMatch[0].length;
+        updated = content.slice(0, insertPos) + `\n\n## Status: ${status}` + content.slice(insertPos);
+      } else {
+        updated = `## Status: ${status}\n\n${content}`;
+      }
+    }
+
+    // Atomic write
+    const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.writeFile(tmpPath, updated, 'utf-8');
+    await fs.rename(tmpPath, filePath);
+  }
+
+  /**
    * Delete an issue.
    * @throws Error with code 'ISSUE_NOT_FOUND' if issue doesn't exist
    * @throws Error with code 'INVALID_ISSUE_ID' if issueId contains path traversal
@@ -490,7 +552,6 @@ class IssueService {
     for (const epic of statusResponse.epics) {
       // Determine epic key prefix for ID extraction
       const epicKey = epic.number;
-      const isBfEpic = typeof epicKey === 'string' && epicKey.startsWith('BE-');
       const isBfStandalone = epicKey === 'BS';
 
       // Convert stories to BoardItems — raw status preserved directly
@@ -500,14 +561,10 @@ class IssueService {
           let storyId: string;
           let epicNumber: number | string | undefined;
 
-          const bfEpicMatch = story.file.match(/^BE-(\d+)\.(\d+)/);
           const bfStandaloneMatch = story.file.match(/^BS-(\d+)/);
           const regularMatch = story.file.match(/^(\d+\.\d+)/);
 
-          if (bfEpicMatch) {
-            storyId = `BE-${bfEpicMatch[1]}.${bfEpicMatch[2]}`;
-            epicNumber = `BE-${bfEpicMatch[1]}`;
-          } else if (bfStandaloneMatch) {
+          if (bfStandaloneMatch) {
             storyId = `BS-${bfStandaloneMatch[1]}`;
             epicNumber = 'BS';
           } else if (regularMatch) {
@@ -548,10 +605,11 @@ class IssueService {
       if (aggregated.length === 0) {
         epicStatus = 'Open';
       } else {
+        const allStoriesCreated = !epic.plannedStories || aggregated.length >= epic.plannedStories;
         const allDone = aggregated.every((s) => s === 'done');
         const allOpen = aggregated.every((s) => s === 'open');
 
-        if (allDone) {
+        if (allDone && allStoriesCreated) {
           epicStatus = 'Done';
         } else if (allOpen) {
           epicStatus = 'Open';
@@ -585,33 +643,44 @@ class IssueService {
   }
 
   /**
-   * Get the next available BS/BE number by scanning the story files directory.
+   * Get the next available number for backlog stories (BS) or epics.
    */
-  async getNextBrownfieldNum(projectPath: string, type: 'BS' | 'BE'): Promise<number> {
-    let storyLocation = 'docs/stories';
-    try {
-      const configPath = path.join(projectPath, '.bmad-core', 'core-config.yaml');
-      const content = await fs.readFile(configPath, 'utf-8');
-      const parsed = yaml.load(content) as Record<string, unknown>;
-      if (parsed && typeof parsed.devStoryLocation === 'string') {
-        storyLocation = parsed.devStoryLocation;
-      }
-    } catch { /* use default */ }
+  async getNextNum(projectPath: string, type: 'BS' | 'epic'): Promise<number> {
+    if (type === 'BS') {
+      let storyLocation = 'docs/stories';
+      try {
+        const configPath = path.join(projectPath, '.bmad-core', 'core-config.yaml');
+        const content = await fs.readFile(configPath, 'utf-8');
+        const parsed = yaml.load(content) as Record<string, unknown>;
+        if (parsed && typeof parsed.devStoryLocation === 'string') {
+          storyLocation = parsed.devStoryLocation;
+        }
+      } catch { /* use default */ }
 
-    const storiesDir = path.join(projectPath, storyLocation);
-    const regex = type === 'BS'
-      ? /^BS-(\d+)\./
-      : /^BE-(\d+)\./;
+      const storiesDir = path.join(projectPath, storyLocation);
+      const regex = /^BS-(\d+)\./;
+      const nums: number[] = [];
+      try {
+        const files = await fs.readdir(storiesDir);
+        for (const file of files) {
+          const match = file.match(regex);
+          if (match) nums.push(parseInt(match[1], 10));
+        }
+      } catch { /* directory not found */ }
+      return nums.length > 0 ? Math.max(...nums) + 1 : 1;
+    }
 
+    // epic: scan docs/prd/ for epic-{number}-*.md files
+    const prdDir = path.join(projectPath, 'docs', 'prd');
+    const regex = /^epic-(\d+)-/;
     const nums: number[] = [];
     try {
-      const files = await fs.readdir(storiesDir);
+      const files = await fs.readdir(prdDir);
       for (const file of files) {
         const match = file.match(regex);
         if (match) nums.push(parseInt(match[1], 10));
       }
     } catch { /* directory not found */ }
-
     return nums.length > 0 ? Math.max(...nums) + 1 : 1;
   }
 

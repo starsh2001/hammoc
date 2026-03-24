@@ -5,6 +5,9 @@
  * - CPU/chip icon button that opens a grouped model list
  * - Checkmark on currently selected model
  * - All supported Claude models grouped by generation
+ * - Signal-strength bar control for thinking effort
+ *   · 4 bars when Max is available (Opus 4.6 + API key user)
+ *   · 3 bars when Max is unavailable (non-Opus or subscriber)
  * - Opens upward (input area is at bottom)
  * - Outside click / Escape to close
  * - Disabled during streaming
@@ -13,6 +16,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Cpu, Check } from 'lucide-react';
+import type { ThinkingEffort } from '@hammoc/shared';
 
 interface ModelSelectorProps {
   model: string;
@@ -20,6 +24,12 @@ interface ModelSelectorProps {
   disabled?: boolean;
   /** Actual model reported by SDK (shown in Default option description) */
   activeModel?: string | null;
+  /** Currently selected thinking effort */
+  effort?: ThinkingEffort;
+  /** Effort change callback */
+  onEffortChange?: (effort: ThinkingEffort | undefined) => void;
+  /** Whether the user is a Claude.ai subscriber (Max effort unavailable) */
+  isSubscriber?: boolean;
 }
 
 interface ModelOption {
@@ -102,10 +112,46 @@ function formatModelId(modelId: string): string {
     .replace(/-/g, ' ');
 }
 
-export function ModelSelector({ model, onModelChange, disabled, activeModel }: ModelSelectorProps) {
+/** Check if model ID indicates Opus 4.6 */
+function isOpus46(model: string | null | undefined, activeModel: string | null | undefined): boolean {
+  if (!model && !activeModel) return false;
+  const check = (m: string) => m === 'claude-opus-4-6' || m === 'opus' || m.includes('opus-4-6');
+  return (model ? check(model) : false) || (activeModel ? check(activeModel) : false);
+}
+
+/** Bar config: level + active/default gradient colors */
+interface BarDef {
+  level: ThinkingEffort;
+  color: string;        // explicit selection
+  defaultColor: string; // SDK default (muted)
+}
+
+// Gradient via lightness only — hue & saturation constant per palette
+// Active:  hsl(217, 91%, L)  — blue
+// Default: hsl(152, 68%, L)  — green/emerald
+const BARS_3: BarDef[] = [
+  { level: 'low', color: 'hsl(217,91%,62%)', defaultColor: 'hsl(152,68%,50%)' },
+  { level: 'medium', color: 'hsl(217,91%,53%)', defaultColor: 'hsl(152,68%,42%)' },
+  { level: 'high', color: 'hsl(217,91%,44%)', defaultColor: 'hsl(152,68%,34%)' },
+];
+const BARS_4: BarDef[] = [
+  { level: 'low', color: 'hsl(217,91%,62%)', defaultColor: 'hsl(152,68%,50%)' },
+  { level: 'medium', color: 'hsl(217,91%,56%)', defaultColor: 'hsl(152,68%,45%)' },
+  { level: 'high', color: 'hsl(217,91%,50%)', defaultColor: 'hsl(152,68%,39%)' },
+  { level: 'max', color: 'hsl(217,91%,44%)', defaultColor: 'hsl(152,68%,34%)' },
+];
+
+const BAR_HEIGHT = 14; // uniform height for all bars
+
+/** Index lookup for determining "active up to" fill */
+const LEVEL_INDEX: Record<ThinkingEffort, number> = { low: 0, medium: 1, high: 2, max: 3 };
+
+export function ModelSelector({ model, onModelChange, disabled, activeModel, effort, onEffortChange, isSubscriber }: ModelSelectorProps) {
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const maxAvailable = isOpus46(model, activeModel) && !isSubscriber;
 
   // Close on outside click
   useEffect(() => {
@@ -135,6 +181,13 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel }: M
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen]);
 
+  // Auto-clear max effort when it becomes unavailable (model change or subscriber detection)
+  useEffect(() => {
+    if (effort === 'max' && !maxAvailable && onEffortChange) {
+      onEffortChange(undefined);
+    }
+  }, [effort, maxAvailable, onEffortChange]);
+
   const handleToggle = useCallback(() => {
     if (disabled) return;
     setIsOpen((prev) => !prev);
@@ -148,12 +201,33 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel }: M
     [onModelChange]
   );
 
+  const handleEffortClick = useCallback(
+    (level: ThinkingEffort) => {
+      if (!onEffortChange) return;
+      // Toggle off if clicking the already-selected effort
+      onEffortChange(effort === level ? undefined : level);
+      // Do NOT close dropdown
+    },
+    [effort, onEffortChange]
+  );
+
   // Prevent focus from moving to button on both desktop and mobile.
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
   }, []);
 
   const displayLabel = getModelDisplayLabel(model);
+  // Clamp effort at render time: treat 'max' as undefined when unavailable (fail-closed)
+  const effectiveEffort = (effort === 'max' && !maxAvailable) ? undefined : effort;
+  // SDK default is 'high' when no effort is explicitly set
+  const isDefault = !effectiveEffort;
+  const displayEffort = effectiveEffort ?? 'high';
+  const effortLabel = isDefault
+    ? `Default (${t(`effort.tooltipFull.${displayEffort}`)})`
+    : t(`effort.tooltipFull.${displayEffort}`);
+  const tooltip = t('effort.tooltip', { model: displayLabel, effort: effortLabel });
+  const bars = maxAvailable ? BARS_4 : BARS_3;
+  const selectedIdx = LEVEL_INDEX[displayEffort];
 
   return (
     <div ref={containerRef} className="relative">
@@ -164,14 +238,14 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel }: M
         onClick={handleToggle}
         onPointerDown={handlePointerDown}
         disabled={disabled}
-        title={`Model: ${displayLabel}`}
+        title={tooltip}
         aria-label={t('model.selectorAria', { label: displayLabel })}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         className={`
           w-[28px] h-[28px] rounded-md transition-all
           flex items-center justify-center
-          border border-gray-300 dark:border-[#2d3a4a]
+          border border-gray-300 dark:border-[#455568]
           bg-white dark:bg-[#263240]
           text-gray-600 dark:text-gray-200
           focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-gray-400
@@ -190,14 +264,66 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel }: M
         <div
           role="listbox"
           aria-label={t('model.selectAria')}
-          className="absolute bottom-full left-0 mb-1 w-64 max-h-96 overflow-y-auto bg-white dark:bg-[#263240] border border-gray-200 dark:border-[#253040] rounded-lg shadow-lg z-50"
+          className="absolute bottom-full left-0 mb-1 w-64 max-h-96 overflow-y-auto bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg z-50"
         >
+          {/* Effort intensity bar */}
+          {onEffortChange && (
+            <div
+              className="border-b border-gray-300 dark:border-[#3a4d5e]"
+              aria-label={t('effort.selectorAria', { level: effortLabel ?? '' })}
+            >
+              {/* Group header — same style as model group headers */}
+              <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                {t('effort.label')}
+              </div>
+
+              {/* Bar + level label row — indented to align with model item labels */}
+              <div className="px-3 py-2.5 flex items-center gap-2">
+                {/* Spacer matching checkmark column (w-4) in model items */}
+                <span className="w-4 shrink-0" />
+                <div className="flex items-center gap-[3px]" role="radiogroup" aria-label={t('effort.groupAria')}>
+                  {bars.map((bar, i) => {
+                    const isActive = selectedIdx >= 0 && i <= selectedIdx;
+                    return (
+                      <button
+                        key={bar.level}
+                        type="button"
+                        role="radio"
+                        aria-checked={effectiveEffort === bar.level}
+                        onClick={() => handleEffortClick(bar.level)}
+                        title={t(`effort.tooltipFull.${bar.level}`)}
+                        className={`w-[7px] rounded-[1.5px] transition-all cursor-pointer
+                          ${!isActive ? 'bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500' : ''}
+                        `}
+                        style={{
+                          height: `${BAR_HEIGHT}px`,
+                          ...(isActive ? { backgroundColor: isDefault ? bar.defaultColor : bar.color } : {}),
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                <span className="text-xs text-gray-500 dark:text-gray-400 select-none">
+                  {effortLabel}
+                </span>
+                {!maxAvailable && isOpus46(model, activeModel) && (
+                  <span
+                    className="text-[10px] text-gray-400 dark:text-gray-500 ml-auto"
+                    title={t('effort.maxSubscriberOnly')}
+                  >
+                    {t('effort.maxUnavailable')}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {MODEL_GROUPS.map((group, gi) => {
             const groupLabel = group.labelKey ? t(group.labelKey) : group.label;
             return (
             <div key={group.label}>
               {/* Group divider (not on first group) */}
-              {gi > 0 && <div className="border-t border-gray-200 dark:border-[#253040]" />}
+              {gi > 0 && <div className="border-t border-gray-300 dark:border-[#3a4d5e]" />}
 
               {/* Group header */}
               <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">

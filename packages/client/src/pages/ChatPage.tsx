@@ -50,6 +50,7 @@ import { ErrorState } from '../components/ErrorState';
 import { EmptyState } from '../components/EmptyState';
 import { QuickPanel } from '../components/panel/QuickPanel';
 import { usePanelStore } from '../stores/panelStore';
+import { usePreferencesStore } from '../stores/preferencesStore';
 import { usePanelShortcuts } from '../hooks/usePanelShortcuts';
 import { useTerminalStore } from '../stores/terminalStore';
 import { useGitStatus } from '../hooks/useGitStatus';
@@ -57,6 +58,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ThinkingBlock } from '../components/ThinkingBlock';
 import { PromptChainBanner } from '../components/PromptChainBanner';
+import { useEdgeSwipe } from '../hooks/useEdgeSwipe';
 
 /**
  * Render a single history message as the appropriate component.
@@ -165,7 +167,7 @@ export function ChatPage() {
     addOptimisticMessage,
   } = useMessageStore();
 
-  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, segmentsPendingClear, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments } = useChatStore();
+  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, segmentsPendingClear, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, selectedEffort, setSelectedEffort, resetSelectedEffort, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments } = useChatStore();
   const { projects, fetchProjects } = useProjectStore();
   const { sessions, renameSession } = useSessionStore();
   // Get session name from sessionStore (populated when coming from session list)
@@ -378,6 +380,7 @@ export function ChatPage() {
           workingDirectory,
           permissionMode,
           model: selectedModel,
+          effort: selectedEffort,
         });
         return;
       }
@@ -385,7 +388,7 @@ export function ChatPage() {
       // Non-chain mode: send directly
       internalSend(content, attachments);
     },
-    [chainMode, internalSend, workingDirectory, sessionId, permissionMode, selectedModel]
+    [chainMode, internalSend, workingDirectory, sessionId, permissionMode, selectedModel, selectedEffort]
   );
 
   // Handle abort — abortResponse handles fetch+clear internally
@@ -414,12 +417,13 @@ export function ChatPage() {
       clearMessages();
       clearStreamingSegments();
       resetSelectedModel();
+      resetSelectedEffort();
       resetPermissionMode();
       pendingAgentCommandRef.current = agentCommand;
       const newSessionId = generateUUID();
       navigate(`/project/${projectSlug}/session/${newSessionId}`);
     }
-  }, [handleSendMessage, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetPermissionMode, navigate, projectSlug]);
+  }, [handleSendMessage, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
   // Ref to keep latest handleSendMessage for use in fetchMessages callback (Story 8.3)
   const handleSendMessageRef = useRef(handleSendMessage);
@@ -492,6 +496,7 @@ export function ChatPage() {
                 workingDirectory: wd,
                 permissionMode: chatState.permissionMode,
                 model: chatState.selectedModel,
+                effort: chatState.selectedEffort,
               };
               if (taskParam) {
                 getSocket()?.emit('chain:add', { sessionId, content: taskParam, ...chainOpts });
@@ -635,9 +640,31 @@ export function ChatPage() {
 
   // Unified panel state (Story 19.1, 19.3, 19.4)
   const { activePanel, lastActivePanel, openPanel, togglePanel, closePanel,
-          panelWidth, setPanelWidth, isDragging } = usePanelStore();
+          panelWidth, setPanelWidth, isDragging, panelSide, togglePanelSide, swipeFrom, applyDefaults: applyPanelDefaults } = usePanelStore();
+  const panelDefaultOpen = usePreferencesStore((s) => s.preferences.panelDefaultOpen);
+  const panelDefaultSide = usePreferencesStore((s) => s.preferences.panelDefaultSide);
+  const prefsLoaded = usePreferencesStore((s) => s.loaded);
+  useEffect(() => {
+    if (!prefsLoaded) return;
+    applyPanelDefaults({ panelDefaultOpen, panelDefaultSide });
+  }, [applyPanelDefaults, panelDefaultOpen, panelDefaultSide, prefsLoaded]);
   usePanelShortcuts();
   const isMobile = useIsMobile();
+
+  // Edge swipe to open/close panel on mobile
+  const { openPanelWithSwipe, closePanelWithSwipe } = usePanelStore();
+  const handleEdgeSwipeOpen = useCallback((from: 'left' | 'right') => {
+    openPanelWithSwipe(lastActivePanel, from);
+  }, [openPanelWithSwipe, lastActivePanel]);
+  const handleEdgeSwipeClose = useCallback((toward: 'left' | 'right') => {
+    closePanelWithSwipe(toward);
+  }, [closePanelWithSwipe]);
+  useEdgeSwipe({
+    isOpen: activePanel !== null,
+    enabled: isMobile,
+    onOpen: handleEdgeSwipeOpen,
+    onClose: handleEdgeSwipeClose,
+  });
 
   // Track viewport width for panel overlay detection
   const MIN_CONTENT_WIDTH = 480;
@@ -662,10 +689,10 @@ export function ChatPage() {
   }, [openPanel, lastActivePanel]);
 
   const chatAreaStyle = !panelOverlay && activePanel
-    ? { paddingRight: `${panelWidth}px` }
+    ? { [panelSide === 'right' ? 'paddingRight' : 'paddingLeft']: `${panelWidth}px` }
     : undefined;
   const chatAreaTransition = !panelOverlay && !isDragging
-    ? 'transition-[padding-right] duration-300 ease-in-out'
+    ? 'transition-[padding-left,padding-right] duration-300 ease-in-out'
     : '';
 
 
@@ -693,14 +720,14 @@ export function ChatPage() {
   const isTerminalAccessible = terminalAccess?.allowed ?? true;
 
   const handleNavigateToGitTab = useCallback(() => {
-    closePanel();
-    navigate(`/project/${projectSlug}/git`);
-  }, [closePanel, navigate, projectSlug]);
+    navigate(`/project/${projectSlug}/git`, { replace: true });
+    usePanelStore.setState({ activePanel: null });
+  }, [navigate, projectSlug]);
 
   const handleNavigateToTerminalTab = useCallback(() => {
-    closePanel();
-    navigate(`/project/${projectSlug}/terminal`);
-  }, [closePanel, navigate, projectSlug]);
+    navigate(`/project/${projectSlug}/terminal`, { replace: true });
+    usePanelStore.setState({ activePanel: null });
+  }, [navigate, projectSlug]);
 
   // Execute confirmed action (after user confirms in modal)
   const executeConfirmedAction = useCallback(() => {
@@ -712,12 +739,13 @@ export function ChatPage() {
       clearMessages();
       clearStreamingSegments();
       resetSelectedModel();
+      resetSelectedEffort();
       resetPermissionMode();
       pendingAgentCommandRef.current = confirmModal.agentCommand ?? null;
       const newSessionId = generateUUID();
       navigate(`/project/${projectSlug}/session/${newSessionId}`);
     }
-  }, [confirmModal.action, confirmModal.agentCommand, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetPermissionMode, navigate, projectSlug]);
+  }, [confirmModal.action, confirmModal.agentCommand, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
   const handleSessionSelect = useCallback((selectedSessionId: string) => {
     if (panelOverlay) closePanel();
@@ -728,9 +756,10 @@ export function ChatPage() {
     clearMessages();
     clearStreamingSegments();
     resetSelectedModel();
+    resetSelectedEffort();
     resetPermissionMode();
     navigate(`/project/${projectSlug}/session/${selectedSessionId}`, { replace: true });
-  }, [panelOverlay, closePanel, sessionId, clearMessages, clearStreamingSegments, resetSelectedModel, resetPermissionMode, navigate, projectSlug]);
+  }, [panelOverlay, closePanel, sessionId, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
   const handleNewSession = useCallback(() => {
     if (!projectSlug) return;
@@ -738,10 +767,11 @@ export function ChatPage() {
     clearMessages();
     clearStreamingSegments();
     resetSelectedModel();
+    resetSelectedEffort();
     resetPermissionMode();
     const newSessionId = generateUUID();
     navigate(`/project/${projectSlug}/session/${newSessionId}`);
-  }, [clearMessages, clearStreamingSegments, resetSelectedModel, resetPermissionMode, navigate, projectSlug]);
+  }, [clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
   const handleCancelConfirm = useCallback(() => {
     setConfirmModal({ isOpen: false, action: 'agentLaunch' });
@@ -787,6 +817,9 @@ export function ChatPage() {
       onWidthChange={handlePanelWidthChange}
       isMobile={panelOverlay}
       gitChangedCount={changedFileCount}
+      panelSide={panelSide}
+      onToggleSide={togglePanelSide}
+      swipeFrom={swipeFrom}
     />
   );
 
@@ -849,7 +882,7 @@ export function ChatPage() {
         className={`h-dvh flex flex-col overflow-hidden bg-white dark:bg-[#1c2129] ${chatAreaTransition}`}
         style={chatAreaStyle}
       >
-        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
+        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} panelSide={panelSide} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
         {queueBannerElement}
         {promptChainBannerElement}
         <main
@@ -883,6 +916,8 @@ export function ChatPage() {
             selectedModel={selectedModel}
             onModelChange={setSelectedModel}
             activeModel={activeModel}
+            selectedEffort={selectedEffort}
+            onEffortChange={setSelectedEffort}
             isBmadProject={isBmadProject}
             onAgentSelect={handleAgentSelect}
             agentListOpenTrigger={agentListOpenTrigger}
@@ -917,7 +952,7 @@ export function ChatPage() {
         className={`h-dvh flex flex-col overflow-hidden bg-white dark:bg-[#1c2129] ${chatAreaTransition}`}
         style={chatAreaStyle}
       >
-        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
+        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} panelSide={panelSide} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
         {queueBannerElement}
         {promptChainBannerElement}
         <main
@@ -948,6 +983,8 @@ export function ChatPage() {
             selectedModel={selectedModel}
             onModelChange={setSelectedModel}
             activeModel={activeModel}
+            selectedEffort={selectedEffort}
+            onEffortChange={setSelectedEffort}
             isBmadProject={isBmadProject}
             onAgentSelect={handleAgentSelect}
             agentListOpenTrigger={agentListOpenTrigger}
@@ -982,7 +1019,7 @@ export function ChatPage() {
         className={`h-dvh flex flex-col overflow-hidden bg-white dark:bg-[#1c2129] ${chatAreaTransition}`}
         style={chatAreaStyle}
       >
-        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
+        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} panelSide={panelSide} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
         {queueBannerElement}
         {promptChainBannerElement}
         <main
@@ -1020,6 +1057,8 @@ export function ChatPage() {
             selectedModel={selectedModel}
             onModelChange={setSelectedModel}
             activeModel={activeModel}
+            selectedEffort={selectedEffort}
+            onEffortChange={setSelectedEffort}
             isBmadProject={isBmadProject}
             onAgentSelect={handleAgentSelect}
             agentListOpenTrigger={agentListOpenTrigger}
@@ -1068,6 +1107,7 @@ export function ChatPage() {
         activePanel={activePanel}
         lastActivePanel={lastActivePanel}
         onTogglePanel={togglePanel}
+        panelSide={panelSide}
         gitChangedCount={changedFileCount}
         terminalAccessible={isTerminalAccessible}
         onRefresh={handleRefresh}
@@ -1121,6 +1161,8 @@ export function ChatPage() {
           selectedModel={selectedModel}
           onModelChange={setSelectedModel}
           activeModel={activeModel}
+          selectedEffort={selectedEffort}
+          onEffortChange={setSelectedEffort}
           isBmadProject={isBmadProject}
           onAgentSelect={handleAgentSelect}
           agentListOpenTrigger={agentListOpenTrigger}

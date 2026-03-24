@@ -14,6 +14,42 @@ import { preferencesApi } from '../../services/api/preferences';
 import { projectsApi } from '../../services/api/projects';
 import { api } from '../../services/api/client.js';
 
+/**
+ * Poll server health after restart/update.
+ * Runs outside React lifecycle so it survives component unmounts
+ * (e.g. when auth redirect unmounts the settings page).
+ * Uses /health (not /api/*) to bypass service worker NetworkFirst cache.
+ */
+function pollServerHealth(successMessage: string, onServerDown?: () => void): void {
+  let consecutiveErrors = 0;
+  let serverWentDown = false;
+
+  const poll = setInterval(async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`/health?_=${Date.now()}`, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error('not ok');
+      if (!serverWentDown) return;
+      clearInterval(poll);
+      toast.success(successMessage);
+      setTimeout(() => window.location.reload(), 1500);
+    } catch {
+      clearTimeout(timeout);
+      if (!serverWentDown) {
+        serverWentDown = true;
+        onServerDown?.();
+      }
+      consecutiveErrors++;
+      if (consecutiveErrors > 60) {
+        clearInterval(poll);
+        toast.error('Server restart timed out');
+      }
+    }
+  }, 3000);
+}
+
 interface TemplateVariable {
   name: string;
   description: string;
@@ -129,8 +165,8 @@ export function AdvancedSettingsSection() {
 
   // Build/update progress state
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processPhase, setProcessPhase] = useState<'building' | 'restarting'>('building');
   const [buildElapsed, setBuildElapsed] = useState(0);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Update check state
@@ -138,62 +174,22 @@ export function AdvancedSettingsSection() {
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
-  // Cleanup on unmount
+  // Cleanup elapsed timer on unmount
   useEffect(() => {
     return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, []);
 
-  const stopPolling = useCallback(() => {
-    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-  }, []);
-
-  /** Shared polling logic: start timer + poll build-status until idle/failed */
-  const startPollingBuildStatus = useCallback((successMessage: string) => {
-    setBuildElapsed(0);
-    timerRef.current = setInterval(() => {
-      setBuildElapsed((prev) => prev + 1);
-    }, 1000);
-
-    let consecutiveErrors = 0;
-    pollRef.current = setInterval(async () => {
-      try {
-        const result = await api.get<{ status: string; error?: string }>('/server/build-status');
-        consecutiveErrors = 0;
-        if (result.status === 'failed') {
-          stopPolling();
-          toast.error(t('toast.buildFailed', { error: result.error?.slice(0, 200) ?? t('toast.buildFailedUnknown') }));
-          setIsProcessing(false);
-        } else if (result.status === 'idle') {
-          stopPolling();
-          toast.success(successMessage);
-          setTimeout(() => window.location.reload(), 1500);
-        }
-      } catch {
-        consecutiveErrors++;
-        if (consecutiveErrors > 40) {
-          stopPolling();
-          toast.error(t('toast.serverTimeout'));
-          setIsProcessing(false);
-        }
-      }
-    }, 3000);
-  }, [stopPolling]);
-
-  const handleServerRestart = useCallback(async () => {
+  const handleServerRestart = useCallback(() => {
     if (!window.confirm(t('confirm.serverRestart'))) return;
     setIsProcessing(true);
-    try {
-      await api.post('/server/restart');
-      startPollingBuildStatus(t('toast.buildComplete'));
-    } catch {
-      toast.error(t('toast.serverRestartFailed'));
-      setIsProcessing(false);
-    }
-  }, [startPollingBuildStatus]);
+    setProcessPhase('building');
+    setBuildElapsed(0);
+    timerRef.current = setInterval(() => setBuildElapsed((prev) => prev + 1), 1000);
+    api.post('/server/restart').catch(() => {});
+    pollServerHealth(t('toast.buildComplete'), () => setProcessPhase('restarting'));
+  }, []);
 
   const handleCheckUpdate = useCallback(async () => {
     setIsCheckingUpdate(true);
@@ -211,17 +207,15 @@ export function AdvancedSettingsSection() {
     }
   }, []);
 
-  const handleUpdate = useCallback(async () => {
+  const handleUpdate = useCallback(() => {
     if (!window.confirm(t('confirm.updateVersion', { version: latestVersion }))) return;
     setIsProcessing(true);
-    try {
-      await api.post('/server/update');
-      startPollingBuildStatus(t('toast.updateComplete'));
-    } catch {
-      toast.error(t('toast.updateFailed'));
-      setIsProcessing(false);
-    }
-  }, [latestVersion, startPollingBuildStatus]);
+    setProcessPhase('building');
+    setBuildElapsed(0);
+    timerRef.current = setInterval(() => setBuildElapsed((prev) => prev + 1), 1000);
+    api.post('/server/update').catch(() => {});
+    pollServerHealth(t('toast.updateComplete'), () => setProcessPhase('restarting'));
+  }, [latestVersion]);
 
   return (
     <div className="space-y-8">
@@ -256,7 +250,7 @@ export function AdvancedSettingsSection() {
                 }`}
             >
               <RefreshCw className={`w-4 h-4 ${isProcessing ? 'animate-spin' : ''}`} />
-              {isProcessing ? t('advanced.building', { elapsed: buildElapsed }) : t('advanced.serverRebuild')}
+              {isProcessing ? t(`advanced.${processPhase}`, { elapsed: buildElapsed }) : t('advanced.serverRebuild')}
             </button>
           ) : (
             /* User mode: check update & apply */
@@ -266,7 +260,7 @@ export function AdvancedSettingsSection() {
                 onClick={handleCheckUpdate}
                 disabled={isProcessing || isCheckingUpdate}
                 className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors
-                  border border-gray-300 dark:border-[#2d3a4a]
+                  border border-gray-300 dark:border-[#455568]
                   ${isCheckingUpdate
                     ? 'bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed'
                     : 'bg-white dark:bg-[#263240] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#253040]'
@@ -289,7 +283,7 @@ export function AdvancedSettingsSection() {
                 >
                   <Download className={`w-4 h-4 ${isProcessing ? 'animate-bounce' : ''}`} />
                   {isProcessing
-                    ? t('advanced.updating', { elapsed: buildElapsed })
+                    ? t(`advanced.${processPhase === 'restarting' ? 'restarting' : 'updating'}`, { elapsed: buildElapsed })
                     : t('advanced.updateTo', { version: latestVersion })
                   }
                 </button>
@@ -344,7 +338,7 @@ export function AdvancedSettingsSection() {
         )}
 
         {isLoadingPrompt ? (
-          <div className="w-full h-[260px] rounded-lg border border-gray-300 dark:border-[#2d3a4a] bg-gray-50 dark:bg-[#263240] flex items-center justify-center">
+          <div className="w-full h-[260px] rounded-lg border border-gray-300 dark:border-[#455568] bg-gray-50 dark:bg-[#263240] flex items-center justify-center">
             <span className="text-sm text-gray-400">{t('advanced.promptLoading')}</span>
           </div>
         ) : (
@@ -353,7 +347,7 @@ export function AdvancedSettingsSection() {
             value={promptText}
             onChange={(e) => handlePromptChange(e.target.value)}
             rows={16}
-            className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+            className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                        bg-white dark:bg-[#263240] text-gray-900 dark:text-white font-mono text-sm
                        focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
           />
@@ -373,7 +367,7 @@ export function AdvancedSettingsSection() {
 
         {/* Available template variables */}
         {variables.length > 0 && (
-          <div className="mt-3 p-3 bg-gray-50 dark:bg-[#263240]/50 border border-gray-200 dark:border-[#253040] rounded-lg">
+          <div className="mt-3 p-3 bg-gray-50 dark:bg-[#263240]/50 border border-gray-300 dark:border-[#3a4d5e] rounded-lg">
             <p className="text-xs font-medium text-gray-700 dark:text-gray-200 mb-2">
               {t('advanced.templateVariables')}
             </p>
@@ -401,7 +395,7 @@ export function AdvancedSettingsSection() {
               {t(showPreview ? 'advanced.previewClose' : 'advanced.previewOpen')}
             </button>
             {showPreview && (
-              <pre className="mt-2 p-3 text-xs font-mono bg-gray-100 dark:bg-[#1c2129] border border-gray-200 dark:border-[#253040] rounded-lg overflow-x-auto whitespace-pre-wrap text-gray-600 dark:text-gray-300 max-h-60 overflow-y-auto">
+              <pre className="mt-2 p-3 text-xs font-mono bg-gray-100 dark:bg-[#1c2129] border border-gray-300 dark:border-[#3a4d5e] rounded-lg overflow-x-auto whitespace-pre-wrap text-gray-600 dark:text-gray-300 max-h-60 overflow-y-auto">
                 {resolvedPreview}
               </pre>
             )}
@@ -426,7 +420,7 @@ export function AdvancedSettingsSection() {
           value={preferences.maxThinkingTokens ?? ''}
           onChange={(e) => handleNumberChange('maxThinkingTokens', e.target.value, t('advanced.maxThinkingTokens'))}
           placeholder={t('advanced.sdkDefault')}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
@@ -452,7 +446,7 @@ export function AdvancedSettingsSection() {
           value={preferences.maxTurns ?? ''}
           onChange={(e) => handleNumberChange('maxTurns', e.target.value, t('advanced.maxTurns'))}
           placeholder={t('advanced.unlimited')}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
@@ -478,7 +472,7 @@ export function AdvancedSettingsSection() {
           value={preferences.maxBudgetUsd ?? ''}
           onChange={(e) => handleNumberChange('maxBudgetUsd', e.target.value, t('advanced.maxBudget'))}
           placeholder={t('advanced.unlimited')}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
@@ -486,6 +480,8 @@ export function AdvancedSettingsSection() {
           {t('advanced.maxBudgetDesc')}
         </p>
       </div>
+
+      {/* Default Thinking Effort — moved to GlobalSettingsSection */}
     </div>
   );
 }

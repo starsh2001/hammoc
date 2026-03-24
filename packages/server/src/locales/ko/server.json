@@ -28,7 +28,9 @@
       "alreadySet": "패스워드가 이미 설정되어 있습니다.",
       "mismatch": "패스워드가 일치하지 않습니다.",
       "setSuccess": "패스워드가 설정되었습니다.",
-      "setError": "패스워드 설정 중 서버 오류가 발생했습니다."
+      "setError": "패스워드 설정 중 서버 오류가 발생했습니다.",
+      "changeSuccess": "패스워드가 변경되었습니다. 다시 로그인해주세요.",
+      "changeError": "패스워드 변경 중 서버 오류가 발생했습니다."
     },
     "logout": {
       "success": "로그아웃 성공",
@@ -55,6 +57,8 @@
       "settingsLoadFailed": "설정을 불러오는 중 오류가 발생했습니다.",
       "settingsSaveFailed": "설정 저장 중 오류가 발생했습니다.",
       "systemPromptFailed": "시스템 프롬프트를 가져오는 중 오류가 발생했습니다.",
+      "openExplorerLocalOnly": "파일 탐색기 열기는 localhost에서만 사용할 수 있습니다.",
+      "openExplorerFailed": "파일 탐색기를 여는 데 실패했습니다.",
       "scanError": "프로젝트 검색 중 오류가 발생했습니다.",
       "dirNotFound": "디렉토리를 찾을 수 없습니다.",
       "permissionDenied": "접근이 거부되었습니다.",

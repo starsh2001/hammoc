@@ -28,7 +28,9 @@
       "alreadySet": "A senha já está configurada.",
       "mismatch": "As senhas não coincidem.",
       "setSuccess": "Senha definida.",
-      "setError": "Erro do servidor ao definir a senha."
+      "setError": "Erro do servidor ao definir a senha.",
+      "changeSuccess": "Senha alterada. Faça login novamente.",
+      "changeError": "Erro do servidor ao alterar a senha."
     },
     "logout": {
       "success": "Logout realizado com sucesso",
@@ -55,6 +57,8 @@
       "settingsLoadFailed": "Erro ao carregar configurações.",
       "settingsSaveFailed": "Erro ao salvar configurações.",
       "systemPromptFailed": "Erro ao obter o prompt do sistema.",
+      "openExplorerLocalOnly": "Abrir o explorador de arquivos está disponível apenas no localhost.",
+      "openExplorerFailed": "Falha ao abrir o explorador de arquivos.",
       "scanError": "Erro ao escanear projetos.",
       "dirNotFound": "Diretório não encontrado.",
       "permissionDenied": "Permissão negada.",

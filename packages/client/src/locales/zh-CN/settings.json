@@ -44,6 +44,18 @@
       "list": "列表视图"
     },
     "fileExplorerDesc": "打开文件浏览器时的默认视图模式。",
+    "panelDefaultOpen": "快捷面板自动打开",
+    "panelOpenOption": {
+      "on": "桌面端自动打开",
+      "off": "默认关闭"
+    },
+    "panelDefaultOpenDesc": "在桌面端进入会话时自动打开快捷面板。",
+    "panelDefaultSide": "快捷面板默认位置",
+    "panelSideOption": {
+      "left": "左侧",
+      "right": "右侧"
+    },
+    "panelDefaultSideDesc": "快捷面板的默认显示位置。",
     "chatTimeout": "聊天超时",
     "chatTimeoutOverride": "（由环境变量设置）",
     "chatTimeoutDesc": "未收到响应时自动中止请求的时间。",
@@ -95,6 +107,7 @@
     "softwareUpdate": "软件更新",
     "currentVersion": "当前版本：v{{version}}",
     "building": "正在构建...（{{elapsed}}秒）",
+    "restarting": "正在重启...（{{elapsed}}秒）",
     "serverRebuild": "重新构建并重启服务器",
     "checking": "正在检查...",
     "checkUpdate": "检查更新",
@@ -118,8 +131,17 @@
     "maxTurnsDesc": "每次对话允许的最大轮次（1 ~ 100）",
     "maxBudget": "最大预算（美元）",
     "maxBudgetDesc": "每次查询的最大费用限额（美元，0.01 ~ 100）",
-    "sdkDefault": "SDK 默认值",
-    "unlimited": "无限制"
+    "sdkDefault": "Default (High)",
+    "unlimited": "无限制",
+    "defaultEffort": "默认思考级别",
+    "defaultEffortDesc": "新会话的默认思考级别。未设置时，使用 SDK 默认值（High）。",
+    "effortOption": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "max": "Max"
+    },
+    "effortMaxSubscriber": "订阅用户不可用"
   },
   "confirm": {
     "serverRestart": "这将重新构建并重启服务器。确定要继续吗？",
@@ -237,12 +259,27 @@
       "slash": "打开斜杠命令面板"
     }
   },
+  "account": {
+    "changePassword": "修改密码",
+    "currentPassword": "当前密码",
+    "newPassword": "新密码",
+    "confirmNewPassword": "确认新密码",
+    "passwordMismatch": "两次输入的新密码不一致。",
+    "changePasswordButton": "修改密码",
+    "changing": "修改中...",
+    "changeSuccess": "密码已更改。请重新登录。",
+    "changeFailed": "修改密码失败。",
+    "session": "会话",
+    "logout": "退出登录",
+    "logoutDesc": "从此设备退出登录。"
+  },
   "tabs": {
     "global": "全局设置",
     "project": "项目设置",
     "telegram": "Telegram 通知",
     "notifications": "通知",
     "advanced": "高级设置",
+    "account": "账户",
     "help": "帮助",
     "about": "关于"
   },

@@ -26,6 +26,9 @@ export const boardApi = {
   deleteIssue: (projectSlug: string, issueId: string) =>
     api.delete<{ message: string }>(`/projects/${projectSlug}/board/issues/${issueId}`),
 
+  updateStoryStatus: (projectSlug: string, storyId: string, status: string) =>
+    api.patch<{ message: string }>(`/projects/${projectSlug}/board/stories/${storyId}`, { status }),
+
   uploadAttachment: (projectSlug: string, issueId: string, file: File) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -41,6 +44,6 @@ export const boardApi = {
   getAttachmentUrl: (projectSlug: string, issueId: string, filename: string) =>
     `/api/projects/${projectSlug}/board/issues/${issueId}/attachments/${filename}`,
 
-  getNextBrownfieldNum: (projectSlug: string, type: 'BS' | 'BE') =>
-    api.get<{ nextNum: number }>(`/projects/${projectSlug}/board/next-brownfield-num?type=${type}`),
+  getNextNum: (projectSlug: string, type: 'BS' | 'epic') =>
+    api.get<{ nextNum: number }>(`/projects/${projectSlug}/board/next-num?type=${type}`),
 };

@@ -4,15 +4,23 @@
  * Epic 22: i18n support with useTranslation
  */
 
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { usePreferencesStore } from '../../stores/preferencesStore';
+import { usePanelStore } from '../../stores/panelStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useTheme, type Theme } from '../../hooks/useTheme';
 import { MODEL_GROUPS } from '../ModelSelector';
-import type { PermissionMode, PermissionSyncPolicy, SupportedLanguage } from '@hammoc/shared';
+import type { PermissionMode, PermissionSyncPolicy, SupportedLanguage, ThinkingEffort } from '@hammoc/shared';
 import { SUPPORTED_LANGUAGES } from '@hammoc/shared';
+
+const EFFORT_OPTIONS: { value: ThinkingEffort; labelKey: string }[] = [
+  { value: 'low', labelKey: 'advanced.effortOption.low' },
+  { value: 'medium', labelKey: 'advanced.effortOption.medium' },
+  { value: 'high', labelKey: 'advanced.effortOption.high' },
+  { value: 'max', labelKey: 'advanced.effortOption.max' },
+];
 
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: 'English',
@@ -29,6 +37,14 @@ export function GlobalSettingsSection() {
   const { theme, setTheme } = useTheme();
   const permissionModePref = preferences.permissionMode ?? 'default';
   const setPermissionMode = useChatStore((s) => s.setPermissionMode);
+  const isSubscriber = useChatStore((s) => s.isSubscriber);
+
+  // Auto-clear invalid 'max' default effort for subscribers
+  useEffect(() => {
+    if (isSubscriber && preferences.defaultEffort === 'max') {
+      updatePreference('defaultEffort', undefined);
+    }
+  }, [isSubscriber, preferences.defaultEffort, updatePreference]);
 
   const isOverridden = useCallback((field: string) => overrides.includes(field), [overrides]);
 
@@ -83,7 +99,7 @@ export function GlobalSettingsSection() {
                 flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${theme === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#2d3a4a] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
                 }
               `}
             >
@@ -119,7 +135,7 @@ export function GlobalSettingsSection() {
           id="default-model"
           value={preferences.defaultModel ?? ''}
           onChange={(e) => handleModelChange(e.target.value)}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
@@ -135,6 +151,38 @@ export function GlobalSettingsSection() {
         </select>
       </div>
 
+      {/* Default Thinking Effort */}
+      <div>
+        <label
+          htmlFor="default-effort"
+          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
+        >
+          {t('advanced.defaultEffort')}
+        </label>
+        <select
+          id="default-effort"
+          value={preferences.defaultEffort ?? ''}
+          onChange={(e) => {
+            const val = e.target.value;
+            updatePreference('defaultEffort', val === '' ? undefined : val as ThinkingEffort);
+            toast.success(t('toast.settingChanged', { label: t('advanced.defaultEffort') }));
+          }}
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
+                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <option value="">{t('advanced.sdkDefault')}</option>
+          {EFFORT_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value} disabled={opt.value === 'max' && isSubscriber}>
+              {t(opt.labelKey)}{opt.value === 'max' && isSubscriber ? ` (${t('advanced.effortMaxSubscriber')})` : ''}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('advanced.defaultEffortDesc')}
+        </p>
+      </div>
+
       {/* Language Setting (Epic 22) */}
       <div>
         <label
@@ -147,7 +195,7 @@ export function GlobalSettingsSection() {
           id="language"
           value={preferences.language ?? i18n.language ?? 'en'}
           onChange={(e) => handleLanguageChange(e.target.value)}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
@@ -178,7 +226,7 @@ export function GlobalSettingsSection() {
                 flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors
                 ${permissionModePref === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                  : 'border-gray-300 dark:border-[#2d3a4a] hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240]'
                 }
               `}
             >
@@ -233,7 +281,7 @@ export function GlobalSettingsSection() {
                 flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.permissionSyncPolicy === 'always' ? 'always' : 'streaming') === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#2d3a4a] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
                 }
               `}
             >
@@ -270,7 +318,7 @@ export function GlobalSettingsSection() {
                 flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.markdownDefaultMode ?? 'edit') === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#2d3a4a] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
                 }
               `}
             >
@@ -311,7 +359,7 @@ export function GlobalSettingsSection() {
                 flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.fileExplorerViewMode ?? 'grid') === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#2d3a4a] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
                 }
               `}
             >
@@ -336,6 +384,87 @@ export function GlobalSettingsSection() {
         </p>
       </fieldset>
 
+      {/* Quick Panel Default Open */}
+      <fieldset>
+        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
+          {t('global.panelDefaultOpen')}
+        </legend>
+        <div className="flex flex-wrap gap-3">
+          {([
+            { value: true, labelKey: 'global.panelOpenOption.on' },
+            { value: false, labelKey: 'global.panelOpenOption.off' },
+          ]).map((opt) => (
+            <label
+              key={String(opt.value)}
+              className={`
+                flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
+                ${(preferences.panelDefaultOpen !== false) === opt.value
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
+                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                }
+              `}
+            >
+              <input
+                type="radio"
+                name="panelDefaultOpen"
+                value={String(opt.value)}
+                checked={(preferences.panelDefaultOpen !== false) === opt.value}
+                onChange={() => {
+                  updatePreference('panelDefaultOpen', opt.value);
+                  toast.success(t('toast.settingSaved'));
+                }}
+                className="sr-only"
+              />
+              {t(opt.labelKey)}
+            </label>
+          ))}
+        </div>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.panelDefaultOpenDesc')}
+        </p>
+      </fieldset>
+
+      {/* Quick Panel Default Side */}
+      <fieldset>
+        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
+          {t('global.panelDefaultSide')}
+        </legend>
+        <div className="flex flex-wrap gap-3">
+          {([
+            { value: 'left' as const, labelKey: 'global.panelSideOption.left' },
+            { value: 'right' as const, labelKey: 'global.panelSideOption.right' },
+          ]).map((opt) => (
+            <label
+              key={opt.value}
+              className={`
+                flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
+                ${(preferences.panelDefaultSide ?? 'right') === opt.value
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
+                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                }
+              `}
+            >
+              <input
+                type="radio"
+                name="panelDefaultSide"
+                value={opt.value}
+                checked={(preferences.panelDefaultSide ?? 'right') === opt.value}
+                onChange={() => {
+                  updatePreference('panelDefaultSide', opt.value);
+                  usePanelStore.getState().setPanelSide(opt.value);
+                  toast.success(t('toast.settingSaved'));
+                }}
+                className="sr-only"
+              />
+              {t(opt.labelKey)}
+            </label>
+          ))}
+        </div>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.panelDefaultSideDesc')}
+        </p>
+      </fieldset>
+
       {/* Chat Timeout Setting */}
       <div>
         <label
@@ -355,7 +484,7 @@ export function GlobalSettingsSection() {
           onChange={(e) => handleTimeoutChange(Number(e.target.value))}
           disabled={isOverridden('chatTimeoutMs')}
           aria-disabled={isOverridden('chatTimeoutMs')}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#2d3a4a]
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500
                      disabled:opacity-50 disabled:cursor-not-allowed"

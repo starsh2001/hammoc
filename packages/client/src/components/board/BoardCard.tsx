@@ -19,6 +19,7 @@ export interface CardActionCallbacks {
   onValidateAndFixAction?: (item: BoardItem) => void;
   onValidateOnlyAction?: (item: BoardItem) => void;
   onViewEpicStories?: (item: BoardItem) => void;
+  onCreateNextStory?: (item: BoardItem) => void;
   onRequestQAReview?: (item: BoardItem) => void;
   onIssueStatusChange?: (item: BoardItem, status: string) => void;
   onCommitAndComplete?: (item: BoardItem) => void;
@@ -64,6 +65,7 @@ export function BoardCard({
   onValidateAndFixAction,
   onValidateOnlyAction,
   onViewEpicStories,
+  onCreateNextStory,
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
@@ -76,7 +78,7 @@ export function BoardCard({
 
   return (
     <div
-      className={`p-3 min-w-0 bg-white dark:bg-[#263240] border border-gray-200 dark:border-[#253040] rounded-lg shadow-sm relative ${
+      className={`p-3 min-w-0 bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-sm relative ${
         isClickable
           ? 'cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-md transition-all'
           : 'cursor-default'
@@ -102,9 +104,7 @@ export function BoardCard({
           )}
           {item.type === 'epic' && /^Epic\s+\d+$/.test(item.title)
             ? null
-            : item.type === 'epic' && /^Brownfield Epic\s+BE-\d+$/.test(item.title)
-              ? null
-              : item.title}
+            : item.title}
         </span>
         <CardContextMenu
           item={item}
@@ -118,6 +118,7 @@ export function BoardCard({
           onValidateAndFixAction={onValidateAndFixAction}
           onValidateOnlyAction={onValidateOnlyAction}
           onViewEpicStories={onViewEpicStories}
+          onCreateNextStory={onCreateNextStory}
           onRequestQAReview={onRequestQAReview}
           onIssueStatusChange={onIssueStatusChange}
           onCommitAndComplete={onCommitAndComplete}
