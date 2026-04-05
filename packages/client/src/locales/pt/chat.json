@@ -8,7 +8,9 @@
     "refresh": "Atualizar",
     "settings": "Configurações",
     "logout": "Sair",
-    "panelToggle": "Alternar painel"
+    "panelToggle": "Alternar painel",
+    "branchViewer": "Ver histórico de ramificações",
+    "exitBranchViewer": "Sair do visualizador de ramificações"
   },
   "sessionTitle": {
     "placeholder": "Insira o nome da sessão...",
@@ -79,6 +81,7 @@
     "emptySession": "(Sessão vazia)",
     "streaming": "Transmitindo",
     "waiting": "Aguardando",
+    "waitingStatus": "Conectado",
     "queueActive": "Executor de fila ativo",
     "queue": "Fila",
     "messageCount": "{{count}} mensagens",
@@ -94,7 +97,8 @@
   "compaction": {
     "complete": "Compactação de contexto concluída — Regenerando resposta...",
     "inProgress": "Compactando contexto... ({{percent}}%)",
-    "inProgressNoPercent": "Compactando contexto..."
+    "inProgressNoPercent": "Compactando contexto...",
+    "boundary": "Conversa compactada"
   },
   "inputArea": {
     "ariaLabel": "Entrada de mensagem",
@@ -172,6 +176,15 @@
     "copyAriaLabel": "Copiar mensagem para a área de transferência",
     "copiedAriaLabel": "Mensagem copiada"
   },
+  "messageEdit": {
+    "accept": "Aceitar",
+    "cancel": "Cancelar",
+    "restoreCode": "Também restaurar o código para este ponto",
+    "acceptAriaLabel": "Aceitar mensagem editada",
+    "cancelAriaLabel": "Cancelar edição",
+    "textareaAriaLabel": "Editar texto da mensagem",
+    "emptyWarning": "A mensagem não pode estar vazia"
+  },
   "messageListSkeleton": {
     "ariaLabel": "Carregando mensagens",
     "srText": "Carregando mensagens..."
@@ -213,6 +226,8 @@
     },
     "streaming": "Respondendo...",
     "default": "Digite uma mensagem...",
+    "oldBranch": "Visualizando um ramo anterior (somente leitura)",
+    "branchViewer": "Modo visualizador de ramificações (somente leitura)",
     "loadingMore": "Carregando...",
     "loadMore": "Carregar mais mensagens"
   },
@@ -314,6 +329,11 @@
     "selectorAria": "Modelo: {{label}}. Clique para alterar o modelo",
     "selectAria": "Selecionar modelo"
   },
+  "branch": {
+    "prev": "Ramo anterior",
+    "next": "Próximo ramo",
+    "indicator": "Ramo {{current}} de {{total}}"
+  },
   "message": {
     "taskStatus": "Tarefa de Agent {{status}}",
     "taskStatusWithSummary": "Tarefa de Agent {{status}}: {{summary}}",
@@ -322,5 +342,37 @@
     "error": "Erro: {{label}}",
     "cost": "Custo: ${{amount}}",
     "turns": "Turnos: {{count}}"
+  },
+  "rewind": {
+    "button": "Rewind code",
+    "confirmTitle": "Rewind Code",
+    "confirmMessage": "Rewind code to this point?",
+    "confirm": "Rewind",
+    "cancel": "Cancel",
+    "success": "Code restored. {{count}} file(s) changed.",
+    "error": "Code rewind failed: {{error}}",
+    "noCheckpoint": "No checkpoint available for this message.",
+    "noChanges": "Code is already at this point.",
+    "dryRunSummary": "{{count}} file(s) will be changed ({{insertions}} insertions, {{deletions}} deletions)",
+    "fileList": "Files to be changed:"
+  },
+  "fork": {
+    "button": "Bifurcar sessão",
+    "tooltip": "Bifurcar para nova sessão a partir daqui",
+    "success": "Bifurcado para nova sessão",
+    "error": "Falha ao bifurcar sessão",
+    "prompt": "Continuar a partir daqui",
+    "promptPlaceholder": "Digite uma mensagem para iniciar a sessão bifurcada (deixe vazio para o padrão)",
+    "dialogTitle": "Bifurcar sessão",
+    "dialogConfirm": "Bifurcar",
+    "dialogCancel": "Cancelar"
+  },
+  "summarize": {
+    "button": "Resumir e continuar",
+    "generating": "Gerando resumo...",
+    "error": "Falha ao gerar resumo",
+    "noMessages": "Sem mensagens para resumir",
+    "tooFewMessages": "Conversa muito curta para resumir",
+    "editHint": "Resumo gerado por IA. Revise e edite antes de aceitar."
   }
 }

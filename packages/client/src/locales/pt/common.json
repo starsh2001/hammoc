@@ -240,7 +240,7 @@
     "markDoneDesc": "QA aprovado — marcar como Done",
     "requestQAReview": "Ressolicitar revisão QA",
     "validateStoryOnly": "Validar story",
-    "validateAndFixStory": "Validar e autocorrigir story",
+    "validateAndFixStory": "Validar e corrigir story",
     "startDev": "Iniciar desenvolvimento",
     "createFirstStory": "Criar primeira story",
     "createNextStory": "Criar próxima story",
@@ -327,7 +327,9 @@
     "git": "Git",
     "terminal": "Terminal",
     "refreshing": "Atualizando...",
-    "refresh": "Atualizar"
+    "refresh": "Atualizar",
+    "branchViewer": "Ver histórico de ramificações",
+    "exitBranchViewer": "Sair do visualizador de ramificações"
   },
   "pullToRefresh": "Atualizando...",
   "editor": {
@@ -420,6 +422,7 @@
     "resume": "Retomar",
     "abort": "Abortar",
     "backToEditor": "Voltar ao editor",
+    "dismissFailed": "Falha ao limpar o estado da fila. Tente novamente.",
     "progress": "Progresso: {{current}} / {{total}}",
     "pauseReason": "Motivo: {{reason}}",
     "errorMessage": "Erro: {{error}}",

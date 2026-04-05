@@ -1,4 +1,4 @@
-import { query, type Query, type Options, type SDKMessage, type CanUseTool } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Query, type Options, type SDKMessage, type SDKUserMessage, type CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ChatServiceConfig,
   ChatOptions,
@@ -111,6 +111,8 @@ export class ChatService {
   private allowedTools: string[];
   private disallowedTools: string[];
   private currentQuery: Query | null = null;
+  /** Warning message from rewindFiles failure (non-fatal, streaming continues) */
+  rewindWarning: string | null = null;
 
   constructor(config: ChatServiceConfig = {}) {
     this.workingDirectory = config.workingDirectory;
@@ -196,6 +198,7 @@ export class ChatService {
     const queryOptions: Options = {
       cwd: this.workingDirectory,
       permissionMode: this.permissionMode,
+      allowDangerouslySkipPermissions: this.permissionMode === 'bypassPermissions',
       allowedTools: resolvedAllowed.length > 0 ? resolvedAllowed : undefined,
       disallowedTools: resolvedDisallowed.length > 0 ? resolvedDisallowed : undefined,
       maxTurns: options.maxTurns,
@@ -209,6 +212,9 @@ export class ChatService {
       maxThinkingTokens: options.maxThinkingTokens,
       maxBudgetUsd: options.maxBudgetUsd,
       effort: options.effort,
+      resumeSessionAt: options.resumeSessionAt,
+      forkSession: options.forkSession,
+      enableFileCheckpointing: options.enableFileCheckpointing,
       canUseTool,
       // Capture CLI stderr for debugging process exit errors
       stderr: (data: string) => {
@@ -223,7 +229,12 @@ export class ChatService {
       }
     });
 
-    log.debug(`SDK query cwd="${queryOptions.cwd}"${queryOptions.resume ? `, resume="${queryOptions.resume}"` : ''}${queryOptions.model ? `, model="${queryOptions.model}"` : ''}${queryOptions.sessionId ? `, sessionId="${queryOptions.sessionId}"` : ''}`);
+    log.debug(`SDK query cwd="${queryOptions.cwd}"${queryOptions.resume ? `, resume="${queryOptions.resume}"` : ''}${queryOptions.model ? `, model="${queryOptions.model}"` : ''}${queryOptions.sessionId ? `, sessionId="${queryOptions.sessionId}"` : ''}${queryOptions.resumeSessionAt ? `, resumeSessionAt="${queryOptions.resumeSessionAt}"` : ''}${queryOptions.forkSession ? `, forkSession=true` : ''}${options.enableFileCheckpointing ? `, checkpointing=true` : ''}`);
+
+    // Story 25.7: explicit log for resumeSessionAt branching
+    if (queryOptions.resumeSessionAt) {
+      log.info(`resumeSessionAt branch: assistantUuid="${queryOptions.resumeSessionAt}", resume="${queryOptions.resume}"`);
+    }
 
     // Use AsyncIterable prompt when images are present (Story 5.5)
     const { images } = options;
@@ -237,6 +248,27 @@ export class ChatService {
         prompt: content,
         options: queryOptions,
       });
+    }
+
+    // Story 25.7: rewind files to the specified user message checkpoint before streaming
+    this.rewindWarning = null;
+    if (options.rewindToMessageUuid && !this.currentQuery) {
+      log.error('rewindFiles requested but currentQuery is null');
+      this.rewindWarning = 'File rewind failed: query not initialized';
+    } else if (options.rewindToMessageUuid && this.currentQuery) {
+      try {
+        const rewindResult = await this.currentQuery.rewindFiles(options.rewindToMessageUuid);
+        log.info(`rewindFiles result: canRewind=${rewindResult.canRewind}, filesChanged=${rewindResult.filesChanged?.length ?? 0}, insertions=${rewindResult.insertions ?? 0}, deletions=${rewindResult.deletions ?? 0}`);
+        if (!rewindResult.canRewind) {
+          const reason = rewindResult.error ?? 'unknown reason';
+          log.warn(`rewindFiles failed: ${reason}`);
+          this.rewindWarning = `File rewind failed: ${reason}`;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        log.error(`rewindFiles threw: ${msg}`);
+        this.rewindWarning = `File rewind error: ${msg}`;
+      }
     }
 
     let finalResponse: ChatResponse = {
@@ -395,12 +427,7 @@ export class ChatService {
 async function* createMessageWithImages(
   text: string,
   images: ImageAttachment[]
-): AsyncGenerator<{
-  type: 'user';
-  session_id: string;
-  message: { role: 'user'; content: Array<{ type: string; [key: string]: unknown }> };
-  parent_tool_use_id: null;
-}> {
+): AsyncGenerator<SDKUserMessage> {
   yield {
     type: 'user' as const,
     session_id: '',
@@ -419,5 +446,5 @@ async function* createMessageWithImages(
       ],
     },
     parent_tool_use_id: null,
-  };
+  } as SDKUserMessage;
 }

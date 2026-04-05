@@ -9,7 +9,9 @@
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
-import { existsSync } from 'fs';
+import { existsSync, createReadStream } from 'fs';
+import readline from 'readline';
+import { createLogger } from '../utils/logger.js';
 import type {
   SessionInfo,
   SessionsIndex,
@@ -23,10 +25,16 @@ import type {
 import {
   parseJSONLFile,
   parseJSONLSessionMeta,
-  sortMessagesByParentUuid,
   transformToHistoryMessages,
   cleanCommandTags,
 } from './historyParser.js';
+import {
+  buildRawMessageTree,
+  getActiveRawBranch,
+  getDefaultRawBranchSelections,
+} from '../utils/messageTree.js';
+
+const log = createLogger('sessionService');
 
 /**
  * SessionService - Manages Claude Code session data
@@ -36,6 +44,9 @@ export class SessionService {
 
   // Per-project mutex for sessions-index.json writes to prevent concurrent read-modify-write races
   private static indexWriteLocks = new Map<string, Promise<void>>();
+
+  // Track in-flight index backfill operations to prevent duplicate fire-and-forget calls
+  private static pendingBackfills = new Set<string>();
 
   constructor() {
     this.claudeProjectsDir = path.join(os.homedir(), '.claude', 'projects');
@@ -322,21 +333,50 @@ export class SessionService {
         const files = await fs.readdir(projectDir);
         const jsonlFiles = files.filter(f => f.endsWith('.jsonl'));
 
-        // Stat all files (cheap) to get modified time
-        const fileStats = await Promise.all(
-          jsonlFiles.map(async (file) => {
-            const stat = await fs.stat(path.join(projectDir, file));
-            return { file, sessionId: file.replace('.jsonl', ''), stat };
-          })
-        );
+        // Build sortable entries using index timestamps where available.
+        // Only stat files missing from the index to avoid O(N) stat calls.
+        const unindexedFiles: string[] = [];
+        const fileEntries: { file: string; sessionId: string; mtimeMs: number }[] = [];
+        for (const file of jsonlFiles) {
+          const sessionId = file.replace('.jsonl', '');
+          const cached = indexMap.get(sessionId);
+          if (cached && cached.modified) {
+            fileEntries.push({ file, sessionId, mtimeMs: new Date(cached.modified).getTime() || 0 });
+          } else {
+            unindexedFiles.push(file);
+          }
+        }
+        // Stat only unindexed files
+        if (unindexedFiles.length > 0) {
+          const stats = await Promise.all(
+            unindexedFiles.map(async (file) => {
+              const stat = await fs.stat(path.join(projectDir, file));
+              return { file, sessionId: file.replace('.jsonl', ''), mtimeMs: stat.mtimeMs };
+            })
+          );
+          fileEntries.push(...stats);
 
-        // Sort by mtime descending
-        fileStats.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+          // Backfill index in background so future requests skip stat for these files.
+          // Deduplicate to prevent repeated fire-and-forget calls for the same session.
+          for (const file of unindexedFiles) {
+            const sid = file.replace('.jsonl', '');
+            const key = `${projectSlug}:${sid}`;
+            if (!SessionService.pendingBackfills.has(key)) {
+              SessionService.pendingBackfills.add(key);
+              this.updateSessionIndex(projectSlug, sid)
+                .catch(() => {})
+                .finally(() => SessionService.pendingBackfills.delete(key));
+            }
+          }
+        }
+
+        // Sort by modified time descending
+        fileEntries.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
         // When search is active, resolve cache misses for filtering
-        let candidates = fileStats;
+        let candidates = fileEntries;
         if (queryLower) {
-          const cacheMisses = fileStats.filter(({ sessionId }) => !indexMap.has(sessionId));
+          const cacheMisses = fileEntries.filter(({ sessionId }) => !indexMap.has(sessionId));
           if (cacheMisses.length > 0) {
             await this.pMapWithLimit(cacheMisses, async ({ file, sessionId }) => {
               const meta = await parseJSONLSessionMeta(path.join(projectDir, file));
@@ -354,7 +394,7 @@ export class SessionService {
 
           // Pre-filter empty sessions
           if (!includeEmpty) {
-            candidates = fileStats.filter(({ sessionId }) => {
+            candidates = fileEntries.filter(({ sessionId }) => {
               const cached = indexMap.get(sessionId);
               return cached ? !!cached.firstPrompt : false;
             });
@@ -394,14 +434,16 @@ export class SessionService {
             );
             candidates = [...metadataFiltered, ...contentHits];
             // Re-sort after merging
-            candidates.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+            candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
           } else {
             candidates = metadataFiltered;
           }
 
           const topFiles = candidates.slice(offset, offset + limit);
-          const sessions = topFiles.map(({ sessionId, stat }) => {
+          // Stat only the page result files for accurate timestamps
+          const sessions = await Promise.all(topFiles.map(async ({ file, sessionId }) => {
             const cached = indexMap.get(sessionId)!;
+            const stat = await fs.stat(path.join(projectDir, file));
             return {
               sessionId,
               firstPrompt: this.truncateFirstPrompt(cached.firstPrompt),
@@ -409,14 +451,14 @@ export class SessionService {
               created: stat.birthtime.toISOString(),
               modified: stat.mtime.toISOString(),
             };
-          });
+          }));
           return { sessions, total: candidates.length };
         }
 
         // No search: use streaming pagination — resolve only until page is filled
         // Pre-filter known-empty sessions from index cache
         if (!includeEmpty) {
-          candidates = fileStats.filter(({ sessionId }) => {
+          candidates = fileEntries.filter(({ sessionId }) => {
             const cached = indexMap.get(sessionId);
             // Known empty from cache → exclude
             if (cached && !cached.firstPrompt) return false;
@@ -432,7 +474,7 @@ export class SessionService {
         let skipped = 0;
         let scannedCount = 0;
 
-        for (const { file, sessionId, stat } of candidates) {
+        for (const { file, sessionId } of candidates) {
           scannedCount++;
           const cached = indexMap.get(sessionId);
           let firstPrompt: string;
@@ -455,6 +497,8 @@ export class SessionService {
 
           if (skipped < offset) { skipped++; continue; }
           if (sessions.length < limit) {
+            // Stat only page result files for accurate timestamps
+            const stat = await fs.stat(path.join(projectDir, file));
             sessions.push({
               sessionId,
               firstPrompt: firstPrompt ? this.truncateFirstPrompt(firstPrompt) : '',
@@ -627,6 +671,9 @@ export class SessionService {
   async deleteSession(projectSlug: string, sessionId: string): Promise<void> {
     const filePath = this.getSessionFilePath(projectSlug, sessionId);
     await fs.unlink(filePath);
+    // Story 27.2: Clean up stored images for the deleted session
+    const { imageStorageService } = await import('./imageStorageService.js');
+    await imageStorageService.deleteSessionImages(projectSlug, sessionId);
     await this.removeFromSessionsIndex(projectSlug, sessionId);
   }
 
@@ -647,6 +694,9 @@ export class SessionService {
       try {
         const filePath = this.getSessionFilePath(projectSlug, sessionId);
         await fs.unlink(filePath);
+        // Story 27.2: Clean up stored images for the deleted session
+        const { imageStorageService } = await import('./imageStorageService.js');
+        await imageStorageService.deleteSessionImages(projectSlug, sessionId);
         deleted++;
         deletedIds.add(sessionId);
       } catch {
@@ -733,6 +783,13 @@ export class SessionService {
   }
 
   /**
+   * Get the project directory path for a given project slug
+   */
+  getProjectDir(projectSlug: string): string {
+    return path.join(this.claudeProjectsDir, projectSlug);
+  }
+
+  /**
    * Check if a session file exists
    * @param projectSlug The project slug
    * @param sessionId The session ID
@@ -765,15 +822,20 @@ export class SessionService {
    * Get session messages with pagination
    * @param projectSlug The project slug
    * @param sessionId The session ID
-   * @param options Pagination options (limit, offset)
+   * @param options Pagination options (limit, offset, branchSelections)
    * @returns Messages with pagination info, or null if session not found
    */
   async getSessionMessages(
     projectSlug: string,
     sessionId: string,
     options: PaginationOptions = {}
-  ): Promise<{ messages: HistoryMessage[]; pagination: PaginationInfo; lastAgentCommand: string | null } | null> {
-    const { limit = 50, offset = 0, streamStartedAt, runningStreamStartedAt } = options;
+  ): Promise<{
+    messages: HistoryMessage[];
+    pagination: PaginationInfo;
+    lastAgentCommand: string | null;
+    branchPoints: Record<string, { total: number; current: number }>;
+  } | null> {
+    const { limit = 50, offset = 0, streamStartedAt, runningStreamStartedAt, branchSelections } = options;
 
     const filePath = this.getSessionFilePath(projectSlug, sessionId);
 
@@ -782,33 +844,31 @@ export class SessionService {
     }
 
     const rawMessages = await parseJSONLFile(filePath);
-    const sorted = sortMessagesByParentUuid(rawMessages);
-    let transformed = transformToHistoryMessages(sorted);
+
+    // Build tree and extract active branch (Story 25.4)
+    const tree = buildRawMessageTree(rawMessages);
+    const effectiveSelections = branchSelections && Object.keys(branchSelections).length > 0
+      ? branchSelections
+      : getDefaultRawBranchSelections(tree.roots);
+    const { messages: activeBranchRaw, branchPoints } = getActiveRawBranch(tree.roots, effectiveSelections);
+
+    // Transform only active branch messages to HistoryMessages
+    let transformed = transformToHistoryMessages(activeBranchRaw, projectSlug, sessionId);
+
+    // branchInfo is attached by SessionBufferManager.reloadFromJSONL()
+    // after building the active branch, so all delivery paths get it.
 
     // If session has an active stream, exclude messages from the stream period.
-    // Those messages are covered by the active stream's buffer replay or by
-    // completedBuffer merge in the getMessages API (sessionController).
-    // This prevents duplicate tool/message cards when the client loads both
-    // JSONL history and buffer replay simultaneously.
+    // Those messages are delivered via SessionBufferManager (stream:history).
+    // This prevents duplicate tool/message cards.
     //
-    // IMPORTANT: User messages from the *running* stream's period are preserved
-    // so that trimMessagesAfterLastUser() on the client correctly identifies the
-    // triggering user message as the "last" user message. Without this, the client
-    // trims the previous assistant reply because the SDK writes the user message
-    // to JSONL after the stream starts (timestamp >= streamStartedAt).
-    //
-    // Only runningStreamStartedAt is used for user preservation (not the combined
-    // streamStartedAt which may include a completed buffer's earlier start time).
-    // Completed turn messages from the buffer period are provided via the API's
-    // completedBuffer merge, not via WebSocket buffer replay.
+    // If session has an active stream, exclude messages from the stream period
+    // to prevent duplicates with SessionBufferManager data.
     if (streamStartedAt) {
       transformed = transformed.filter(
         (m) => {
           const ts = new Date(m.timestamp).getTime();
           if (ts < streamStartedAt) return true;
-          // When a stream is actively running, preserve user messages from
-          // that stream's period so trimMessagesAfterLastUser() works correctly.
-          // Not needed for completed-buffer-only (no trimming runs on inactive streams).
           if (runningStreamStartedAt && m.type === 'user' && ts >= runningStreamStartedAt) return true;
           return false;
         }
@@ -824,7 +884,7 @@ export class SessionService {
     const endIndex = Math.max(0, total - offset);
     const paginated = transformed.slice(startIndex, endIndex);
 
-    // Scan full message list (reverse) for last agent command in user messages.
+    // Scan active branch messages (reverse) for last agent command in user messages.
     // Must match agent command pattern (:agents:), not any slash command —
     // otherwise non-agent commands like /commit would shadow the real agent.
     let lastAgentCommand: string | null = null;
@@ -844,7 +904,93 @@ export class SessionService {
         hasMore: startIndex > 0, // There are older messages to load
       },
       lastAgentCommand,
+      branchPoints,
     };
+  }
+
+  /**
+   * Get the UUID of the first root message in a session JSONL.
+   * Currently unused — root-level edit branching is disabled because the SDK's
+   * resumeSessionAt only accepts assistant message UUIDs, and there is no
+   * assistant before the first user message.
+   */
+  async getRootMessageUuid(projectSlug: string, sessionId: string): Promise<string | null> {
+    const filePath = this.getSessionFilePath(projectSlug, sessionId);
+    if (!existsSync(filePath)) return null;
+
+    const stream = createReadStream(filePath, { encoding: 'utf-8' });
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+    try {
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (!obj.parentUuid && obj.uuid) {
+            return obj.uuid;
+          }
+        } catch {
+          // Skip malformed lines
+        }
+      }
+    } finally {
+      rl.close();
+      stream.destroy();
+    }
+    return null;
+  }
+
+  /**
+   * Delete phantom sessions — JSONL files that contain only metadata entries
+   * (e.g. file-history-snapshot) without any user/assistant conversation messages.
+   * These are created when SDK query() writes its initial checkpoint but fails
+   * before processing the user message (due to rate-limit, auth, abort, etc.).
+   *
+   * @returns Number of phantom sessions deleted
+   */
+  async cleanupPhantomSessions(projectSlug: string): Promise<number> {
+    const projectDir = path.join(this.claudeProjectsDir, projectSlug);
+    if (!existsSync(projectDir)) return 0;
+
+    const files = await fs.readdir(projectDir);
+    const jsonlFiles = files.filter(f => f.endsWith('.jsonl'));
+    let deleted = 0;
+
+    for (const file of jsonlFiles) {
+      const filePath = path.join(projectDir, file);
+      try {
+        const content = await fs.readFile(filePath, 'utf-8');
+        const hasConversation = content.includes('"type":"user"') || content.includes('"type":"assistant"');
+        if (!hasConversation) {
+          await fs.unlink(filePath);
+          deleted++;
+        }
+      } catch {
+        // Skip files that can't be read or deleted
+      }
+    }
+
+    // Rebuild index to remove stale entries for deleted files
+    if (deleted > 0) {
+      const indexPath = path.join(projectDir, 'sessions-index.json');
+      try {
+        const indexContent = await fs.readFile(indexPath, 'utf-8');
+        const index: SessionsIndex = JSON.parse(indexContent);
+        if (index.entries && Array.isArray(index.entries)) {
+          const before = index.entries.length;
+          index.entries = index.entries.filter(e =>
+            existsSync(path.join(projectDir, `${e.sessionId}.jsonl`))
+          );
+          if (index.entries.length < before) {
+            await fs.writeFile(indexPath, JSON.stringify(index, null, 2), 'utf-8');
+          }
+        }
+      } catch {
+        // Index may not exist or be corrupt — skip
+      }
+    }
+
+    return deleted;
   }
 }
 

@@ -8,7 +8,9 @@
     "refresh": "更新",
     "settings": "設定",
     "logout": "ログアウト",
-    "panelToggle": "パネルの切り替え"
+    "panelToggle": "パネルの切り替え",
+    "branchViewer": "ブランチ履歴を表示",
+    "exitBranchViewer": "ブランチビューアーを終了"
   },
   "sessionTitle": {
     "placeholder": "セッション名を入力...",
@@ -79,7 +81,8 @@
     "emptySession": "（空のセッション）",
     "streaming": "ストリーミング中",
     "waiting": "待機中",
-    "queueActive": "キューランナー実行中",
+    "waitingStatus": "接続中",
+    "queueActive": "��ューランナー実行中",
     "queue": "キュー",
     "messageCount": "{{count}}件のメッセージ",
     "menu": "セッションメニュー",
@@ -94,7 +97,8 @@
   "compaction": {
     "complete": "コンテキスト圧縮完了 — レスポンスを再生成しています...",
     "inProgress": "コンテキストを圧縮中...（{{percent}}%）",
-    "inProgressNoPercent": "コンテキストを圧縮中..."
+    "inProgressNoPercent": "コンテキストを圧縮中...",
+    "boundary": "会話が圧縮されました"
   },
   "inputArea": {
     "ariaLabel": "メッセージ入力",
@@ -172,6 +176,15 @@
     "copyAriaLabel": "メッセージをクリップボードにコピー",
     "copiedAriaLabel": "メッセージをコピーしました"
   },
+  "messageEdit": {
+    "accept": "承認",
+    "cancel": "キャンセル",
+    "restoreCode": "コードもこの時点に復元する",
+    "acceptAriaLabel": "編集したメッセージを承認",
+    "cancelAriaLabel": "編集をキャンセル",
+    "textareaAriaLabel": "メッセージテキストを編集",
+    "emptyWarning": "メッセージは空にできません"
+  },
   "messageListSkeleton": {
     "ariaLabel": "メッセージを読み込み中",
     "srText": "メッセージを読み込み中..."
@@ -213,6 +226,8 @@
     },
     "streaming": "応答中...",
     "default": "メッセージを入力...",
+    "oldBranch": "以前のブランチを表示中（読み取り専用）",
+    "branchViewer": "ブランチビューアーモード（読み取り専用）",
     "loadingMore": "読み込み中...",
     "loadMore": "メッセージをもっと読み込む"
   },
@@ -314,6 +329,11 @@
     "selectorAria": "モデル：{{label}}。クリックしてモデルを変更",
     "selectAria": "モデルを選択"
   },
+  "branch": {
+    "prev": "前のブランチ",
+    "next": "次のブランチ",
+    "indicator": "ブランチ {{current}} / {{total}}"
+  },
   "message": {
     "taskStatus": "Agentタスク {{status}}",
     "taskStatusWithSummary": "Agentタスク {{status}}: {{summary}}",
@@ -322,5 +342,37 @@
     "error": "エラー: {{label}}",
     "cost": "コスト: ${{amount}}",
     "turns": "ターン: {{count}}"
+  },
+  "rewind": {
+    "button": "Rewind code",
+    "confirmTitle": "Rewind Code",
+    "confirmMessage": "Rewind code to this point?",
+    "confirm": "Rewind",
+    "cancel": "Cancel",
+    "success": "Code restored. {{count}} file(s) changed.",
+    "error": "Code rewind failed: {{error}}",
+    "noCheckpoint": "No checkpoint available for this message.",
+    "noChanges": "Code is already at this point.",
+    "dryRunSummary": "{{count}} file(s) will be changed ({{insertions}} insertions, {{deletions}} deletions)",
+    "fileList": "Files to be changed:"
+  },
+  "fork": {
+    "button": "セッションをフォーク",
+    "tooltip": "ここから新しいセッションにフォーク",
+    "success": "新しいセッションにフォークしました",
+    "error": "セッションのフォークに失敗しました",
+    "prompt": "ここから続ける",
+    "promptPlaceholder": "フォークしたセッションで開始するメッセージを入力してください（空欄の場合はデフォルトメッセージを使用）",
+    "dialogTitle": "セッションをフォーク",
+    "dialogConfirm": "フォーク",
+    "dialogCancel": "キャンセル"
+  },
+  "summarize": {
+    "button": "要約して続行",
+    "generating": "要約を生成中...",
+    "error": "要約の生成に失敗しました",
+    "noMessages": "要約するメッセージがありません",
+    "tooFewMessages": "要約するには会話が短すぎます",
+    "editHint": "AIが生成した要約です。確認・編集してから承認してください。"
   }
 }

@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RefreshCw, FileText, XOctagon, Database, Info } from 'lucide-react';
 import { MessageBubble } from './MessageBubble';
 import { StreamingErrorBoundary } from './StreamingErrorBoundary';
-import { LoadingSpinner } from './LoadingSpinner';
+import { MessageListSkeleton } from './MessageListSkeleton';
 import { StreamingIndicator } from './StreamingIndicator';
 import { ToolCard } from './ToolCard';
 import { InteractiveResponseCard } from './InteractiveResponseCard';
@@ -49,10 +49,10 @@ interface MessageAreaProps {
   isStreaming?: boolean;
   /** Whether context compaction is in progress */
   isCompacting?: boolean;
+  /** Whether a fork operation is in progress */
+  isForking?: boolean;
   /** Whether currently loading older messages (for scroll position preservation) */
   isLoadingMore?: boolean;
-  /** Whether segments are pending clear (post-streaming, awaiting history fetch) */
-  segmentsPendingClear?: boolean;
 }
 
 /**
@@ -398,8 +398,8 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   streamingSegments = [],
   isStreaming = false,
   isCompacting = false,
+  isForking = false,
   isLoadingMore = false,
-  segmentsPendingClear = false,
 }, ref) {
   const { t } = useTranslation('chat');
   // Include streaming content changes in scroll dependencies for auto-scroll during streaming
@@ -461,11 +461,8 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
     return () => clearTimeout(timer);
   }, [isWaitingWithNoContent]);
 
-  // Determine whether to render streaming segments:
-  // - Always render during active streaming
-  // - Render while pending clear (post-streaming fallback until history loads)
-  // - Hide once segments have been cleared (history is authoritative)
-  const shouldRenderSegments = isStreaming || (segmentsPendingClear === true && streamingSegments.length > 0);
+  // Render streaming segments during active streaming or while awaiting confirmation (abort)
+  const shouldRenderSegments = isStreaming || streamingSegments.length > 0;
 
   const hasChildren = Array.isArray(children)
     ? children.length > 0
@@ -520,14 +517,9 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
           {children}
         </div>
 
-        {/* Stream restoring overlay — shown briefly while buffer replay is being processed */}
+        {/* Stream restoring overlay — skeleton shown briefly while buffer replay is being processed */}
         {isRestoringStream && (
-          <div className="flex items-center justify-center py-12">
-            <div className="flex items-center gap-3 px-5 py-3 bg-gray-50 dark:bg-[#263240] rounded-lg border border-gray-300 dark:border-[#3a4d5e] shadow-sm">
-              <LoadingSpinner size="sm" />
-              <span className="text-sm text-gray-500 dark:text-gray-300">{t('streaming.restoring')}</span>
-            </div>
-          </div>
+          <MessageListSkeleton count={3} />
         )}
 
         {/* Streaming segments - rendered in order (hidden after pending permission, hidden during restore) */}
@@ -545,9 +537,12 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
           }
 
           if (isSystemSegment(seg)) {
+            const isAbort = seg.subtype === 'abort';
             const isCompact = seg.subtype === 'compact';
-            const Icon = isCompact ? Database : Info;
-            const colorClasses = isCompact
+            const Icon = isAbort ? XOctagon : isCompact ? Database : Info;
+            const colorClasses = isAbort
+              ? 'bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 border-red-200 dark:border-red-800'
+              : isCompact
               ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
               : 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800';
             return (
@@ -762,8 +757,8 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
               <div className="flex items-center gap-2">
                 <StreamingIndicator />
                 <span className="text-sm text-gray-500 dark:text-gray-300">
-                  {t('streaming.waiting')}
-                  {showCompactionHint && (
+                  {isForking ? t('streaming.forking') : t('streaming.waiting')}
+                  {!isForking && showCompactionHint && (
                     <span className="text-amber-600 dark:text-amber-400"> ({t('streaming.compactionHint')})</span>
                   )}
                 </span>

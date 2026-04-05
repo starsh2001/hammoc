@@ -16,6 +16,22 @@ import i18n from '../i18n';
 /** Delay before showing "waiting" UI (ms) — both sender and passive viewers */
 const STREAMING_UI_DELAY_MS = 1000;
 
+// Story 27.3: Branch switch debounce timer — module-level to avoid circular import with useMessageTree
+let branchSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+export function cancelBranchSwitchTimer() {
+  if (branchSwitchTimer) {
+    clearTimeout(branchSwitchTimer);
+    branchSwitchTimer = null;
+  }
+}
+export function scheduleBranchSwitchEmit(fn: () => void, ms: number) {
+  cancelBranchSwitchTimer();
+  branchSwitchTimer = setTimeout(() => {
+    branchSwitchTimer = null;
+    fn();
+  }, ms);
+}
+
 /** Track the delay timeout so we can cancel if response arrives early */
 let streamingDelayTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -67,7 +83,7 @@ export interface ResultErrorData {
 export type StreamingSegment =
   | { type: 'text'; content: string }
   | { type: 'thinking'; content: string }
-  | { type: 'system'; subtype: 'compact' | 'info'; message: string }
+  | { type: 'system'; subtype: 'compact' | 'info' | 'abort'; message: string }
   | { type: 'tool'; toolCall: StreamingToolCall; status: 'pending' | 'completed' | 'error'; permissionId?: string; permissionStatus?: 'waiting' | 'approved' | 'denied' }
   | {
       type: 'interactive';
@@ -105,7 +121,7 @@ export function isToolSegment(
 /** Type guard for system segments */
 export function isSystemSegment(
   seg: StreamingSegment
-): seg is { type: 'system'; subtype: 'compact' | 'info'; message: string } {
+): seg is { type: 'system'; subtype: 'compact' | 'info' | 'abort'; message: string } {
   return seg.type === 'system';
 }
 
@@ -154,8 +170,6 @@ interface ChatState {
   contextUsage: ChatUsage | null;
   /** Subscription rate limit from OAuth polling (null for non-subscription users) */
   subscriptionRateLimit: SubscriptionRateLimit | null;
-  /** Whether the user is a Claude.ai subscriber (from auth:subscriber event) */
-  isSubscriber: boolean;
   /** Last result error (persisted after completeStreaming clears segments) */
   lastResultError: ResultErrorData | null;
   /** Selected model for next message */
@@ -170,14 +184,6 @@ interface ChatState {
   isCompacting: boolean;
   /** Whether this session was taken over by another browser (locks UI until refresh) */
   isSessionLocked: boolean;
-  /** Whether segments are being held pending history fetch (post-completeStreaming) */
-  segmentsPendingClear: boolean;
-  /** Generation counter for segment clearing — prevents stale fetch callbacks from
-   *  clearing segments that belong to a newer stream. Incremented on freeze and on
-   *  new stream start. */
-  segmentClearGeneration: number;
-  /** Timestamp when streaming completed (cooldown guard for fetchMessages) */
-  streamCompletedAt: number | null;
   /** Counter incremented only on normal streaming completion (not abort/error).
    *  Used by prompt chain to distinguish normal completion from error/abort. */
   streamCompleteCount: number;
@@ -185,6 +191,28 @@ interface ChatState {
   projectSettings: ProjectSettings | null;
   /** API health status from server polling */
   apiHealth: ApiHealthStatus | null;
+  /** Whether a rewind operation is in progress */
+  isRewinding: boolean;
+  /** Last dryRun result for rewind confirmation dialog */
+  lastDryRunResult: {
+    filesChanged?: string[];
+    insertions?: number;
+    deletions?: number;
+  } | null;
+  /** Story 25.9: Whether a summarize operation is in progress */
+  isSummarizing: boolean;
+  /** Story 25.9: UUID of the message being summarized */
+  summarizingMessageUuid: string | null;
+  /** Story 25.9: Result of a completed summary generation */
+  summaryResult: { messageUuid: string; summary: string } | null;
+  /** UUID of the message currently being edited (inline edit form open) */
+  editingMessageUuid: string | null;
+  /** Story 25.11: forked session ID from session:forked event (triggers navigation) */
+  forkedSessionId: string | null;
+  /** Story 27.3: Whether the user is in branch viewer (read-only) mode */
+  isBranchViewerMode: boolean;
+  /** Story 27.3: Accumulated branch selections for multi-level navigation */
+  viewerBranchSelections: Record<string, number>;
 }
 
 interface SendMessageOptions {
@@ -196,6 +224,14 @@ interface SendMessageOptions {
   resume?: boolean;
   /** Image attachments */
   attachments?: Attachment[];
+  /** Assistant UUID to branch from (Story 25.7) */
+  resumeSessionAt?: string;
+  /** User message UUID for file rewind (Story 25.7) */
+  rewindToMessageUuid?: string;
+  /** Expected total branch count after this edit */
+  expectedBranchTotal?: number;
+  /** Fork to a new session from the branch point (Story 25.11) */
+  forkSession?: boolean;
 }
 
 interface ChatActions {
@@ -229,8 +265,6 @@ interface ChatActions {
   resetContextUsage: () => void;
   /** Update subscription rate limit from polling */
   setSubscriptionRateLimit: (rateLimit: SubscriptionRateLimit) => void;
-  /** Update subscriber status from auth:subscriber event */
-  setIsSubscriber: (isSubscriber: boolean) => void;
   /** Update API health status from server */
   setApiHealth: (health: ApiHealthStatus) => void;
   /** Clear leftover streaming segments (on session switch) */
@@ -238,7 +272,7 @@ interface ChatActions {
   /** Update streaming sessionId without resetting segments (for late sessionId arrival) */
   updateStreamingSessionId: (sessionId: string) => void;
   /** Add a system segment (e.g., context compaction notification, info messages) */
-  addSystemSegment: (message: string, subtype?: 'compact' | 'info') => void;
+  addSystemSegment: (message: string, subtype?: 'compact' | 'info' | 'abort') => void;
   /** Add an interactive segment (permission request or AskUserQuestion) */
   addInteractiveSegment: (segment: {
     id: string;
@@ -285,6 +319,32 @@ interface ChatActions {
   toggleThinkingExpanded: () => void;
   /** Set project settings for override application */
   setProjectSettings: (settings: ProjectSettings | null) => void;
+  /** Emit session:rewind-files event to server */
+  rewindFiles: (sessionId: string, workingDirectory: string, messageUuid: string, dryRun?: boolean) => void;
+  /** Set isRewinding state */
+  setIsRewinding: (isRewinding: boolean) => void;
+  /** Set last dryRun result for confirmation dialog */
+  setLastDryRunResult: (result: ChatState['lastDryRunResult']) => void;
+  /** Clear last dryRun result (dialog close/cancel) */
+  clearLastDryRunResult: () => void;
+  /** Story 25.9: Set summarizing state */
+  setSummarizing: (isSummarizing: boolean, messageUuid?: string | null) => void;
+  /** Story 25.9: Set summary result */
+  setSummaryResult: (result: ChatState['summaryResult']) => void;
+  /** Story 25.9: Clear summary result */
+  clearSummaryResult: () => void;
+  /** Set the UUID of the message currently being edited */
+  setEditingMessageUuid: (uuid: string | null) => void;
+  /** Story 25.11: set forked session ID (triggers navigation) */
+  setForkedSessionId: (id: string) => void;
+  /** Story 25.11: clear forked session ID */
+  clearForkedSessionId: () => void;
+  /** Story 27.3: Enter branch viewer mode */
+  enterBranchViewer: () => void;
+  /** Story 27.3: Exit branch viewer mode */
+  exitBranchViewer: (skipEmit?: boolean) => void;
+  /** Story 27.3: Accumulate branch selection for multi-level navigation */
+  updateViewerSelection: (selectionKey: string, newIndex: number) => void;
 }
 
 type ChatStore = ChatState & ChatActions;
@@ -303,9 +363,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   thinkingExpanded: false,
   isCompacting: false,
   isSessionLocked: false,
-  segmentsPendingClear: false,
-  segmentClearGeneration: 0,
-  streamCompletedAt: null,
   streamCompleteCount: 0,
   projectSettings: null,
   permissionMode: (() => {
@@ -315,15 +372,23 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   })(),
   contextUsage: null,
   subscriptionRateLimit: null,
-  isSubscriber: true, // fail-closed: assume subscriber until server confirms via auth:subscriber
   apiHealth: null,
+  isRewinding: false,
+  lastDryRunResult: null,
+  isSummarizing: false,
+  summarizingMessageUuid: null,
+  summaryResult: null,
+  editingMessageUuid: null,
+  forkedSessionId: null,
+  isBranchViewerMode: false,
+  viewerBranchSelections: {},
 
   // Actions
   setStreaming: (streaming: boolean) => set({ isStreaming: streaming }),
 
   sendMessage: (content: string, options: SendMessageOptions) => {
     const socket = getSocket();
-    const { workingDirectory, sessionId, resume, attachments } = options;
+    const { workingDirectory, sessionId, resume, attachments, resumeSessionAt, rewindToMessageUuid, expectedBranchTotal, forkSession } = options;
 
     const msgState = useMessageStore.getState();
     debugLog.state('sendMessage', {
@@ -333,7 +398,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       currentMsgCount: msgState.messages.length,
       currentMsgTypes: msgState.messages.map(m => m.type),
       segmentCount: get().streamingSegments.length,
-      segmentsPendingClear: get().segmentsPendingClear,
     });
 
     // Clear any existing delay timeout
@@ -391,6 +455,10 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         name: a.name,
       })),
       ...(get().selectedEffort ? { effort: get().selectedEffort } : {}),
+      ...(resumeSessionAt ? { resumeSessionAt } : {}),
+      ...(forkSession ? { forkSession: true } : {}),
+      ...(rewindToMessageUuid ? { rewindToMessageUuid } : {}),
+      ...(expectedBranchTotal ? { expectedBranchTotal } : {}),
     });
   },
 
@@ -420,9 +488,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingSegments: [],
       streamingStartedAt: new Date(),
       lastResultError: null,
-      segmentsPendingClear: false,
-      segmentClearGeneration: get().segmentClearGeneration + 1,
-      streamCompletedAt: null,
     });
   },
 
@@ -557,19 +622,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingDelayTimeoutId = null;
     }
 
-    // Keep segments visible (segmentsPendingClear) while the caller fetches
-    // authoritative history from the server. The server API merges JSONL +
-    // completedBuffer so messages are available even before JSONL flush.
-    // Increment segmentClearGeneration so the fetch callback can target this
-    // specific freeze — a newer stream's startStreaming will bump it again.
     set({
       isStreaming: false,
       isCompacting: false,
       streamingSessionId: null,
       streamingMessageId: null,
-      segmentsPendingClear: true,
-      segmentClearGeneration: get().segmentClearGeneration + 1,
-      streamCompletedAt: Date.now(),
+      streamingSegments: [],
+      streamingStartedAt: null,
       streamCompleteCount: get().streamCompleteCount + 1,
     });
   },
@@ -594,8 +653,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingMessageId: null,
       streamingSegments: [],
       streamingStartedAt: null,
-      segmentsPendingClear: false,
-      streamCompletedAt: Date.now(),
     });
   },
 
@@ -603,58 +660,14 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     const state = get();
     if (!state.isStreaming) return;
 
-    pendingPermissionBuffer.clear();
-    pendingInputBuffer.clear();
-
-    // Clear delay timeout
-    if (streamingDelayTimeoutId) {
-      clearTimeout(streamingDelayTimeoutId);
-      streamingDelayTimeoutId = null;
-    }
-
-    // Notify server to abort SDK request (server also clears prompt chain)
+    // Notify server to abort SDK request. Server will broadcast
+    // stream:detached { reason: 'user-abort' } to ALL sockets,
+    // then stream:complete-messages { aborted: true } with confirmed data.
     const socket = getSocket();
     socket.emit('chat:abort');
 
     // Immediately clear local chain state so UI reflects the stop
     useChainStore.getState().clearChainItems();
-
-    // Mark pending tool segments as aborted (stop spinners/timers)
-    const finalSegments = state.streamingSegments.map((seg) => {
-      if (seg.type === 'tool' && seg.status === 'pending') {
-        return {
-          ...seg,
-          status: 'error' as const,
-          toolCall: { ...seg.toolCall, output: i18n.t('notification:chat.aborted') },
-        };
-      }
-      return seg;
-    });
-
-    // Freeze segments and fetch authoritative history from server.
-    set({
-      isStreaming: false,
-      isCompacting: false,
-      streamingSessionId: null,
-      streamingMessageId: null,
-      streamingSegments: finalSegments,
-      segmentsPendingClear: true,
-      segmentClearGeneration: get().segmentClearGeneration + 1,
-      streamCompletedAt: Date.now(),
-    });
-
-    // Fetch history + clear segments (same flow as completeStreaming callers)
-    const gen = get().segmentClearGeneration;
-    const { currentProjectSlug, currentSessionId } = useMessageStore.getState();
-    if (currentProjectSlug && currentSessionId) {
-      useMessageStore.getState().fetchMessages(currentProjectSlug, currentSessionId, { silent: true, force: true }).then(() => {
-        get().clearStreamingSegments(gen);
-      }).catch(() => {
-        // On fetch failure, keep segments visible
-      });
-    } else {
-      get().clearStreamingSegments(gen);
-    }
   },
 
   setPermissionMode: (mode: PermissionMode) => {
@@ -677,32 +690,22 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   resetContextUsage: () => set({ contextUsage: null }),
 
   setSubscriptionRateLimit: (rateLimit: SubscriptionRateLimit) => set({ subscriptionRateLimit: rateLimit }),
-  setIsSubscriber: (isSubscriber: boolean) => set({ isSubscriber }),
 
   setApiHealth: (health: ApiHealthStatus) => set({ apiHealth: health }),
 
-  clearStreamingSegments: (forGeneration?: number) => {
-    const prev = get();
-    // If a generation is specified, only clear if it matches the current generation.
-    // This prevents stale fetch callbacks from clearing segments of a newer stream.
-    if (forGeneration !== undefined && forGeneration !== prev.segmentClearGeneration) return;
+  clearStreamingSegments: () => {
     debugLog.state('clearStreamingSegments', {
-      clearedSegmentCount: prev.streamingSegments.length,
-      segmentTypes: prev.streamingSegments.map(s => s.type),
+      clearedSegmentCount: get().streamingSegments.length,
       msgCount: useMessageStore.getState().messages.length,
-      isStreaming: prev.isStreaming,
-      wasPending: prev.segmentsPendingClear,
-      generation: forGeneration,
-      currentGeneration: prev.segmentClearGeneration,
     });
     pendingPermissionBuffer.clear();
     pendingInputBuffer.clear();
-    set({ streamingSegments: [], segmentsPendingClear: false, streamingStartedAt: null });
+    set({ streamingSegments: [], streamingStartedAt: null });
   },
 
   updateStreamingSessionId: (sessionId: string) => set({ streamingSessionId: sessionId }),
 
-  addSystemSegment: (message: string, subtype: 'compact' | 'info' = 'compact') => {
+  addSystemSegment: (message: string, subtype: 'compact' | 'info' | 'abort' = 'compact') => {
     const segments = get().streamingSegments;
     // Don't auto-set isCompacting here — callers (handleCompact) manage it
     // conditionally based on whether real content has already arrived
@@ -929,8 +932,6 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingSegments: [],
       streamingStartedAt: new Date(),
       lastResultError: null,
-      segmentsPendingClear: false,
-      segmentClearGeneration: get().segmentClearGeneration + 1,
     });
   },
 
@@ -971,6 +972,53 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   toggleThinkingExpanded: () => set((state) => ({ thinkingExpanded: !state.thinkingExpanded })),
 
   setProjectSettings: (settings: ProjectSettings | null) => set({ projectSettings: settings }),
+
+  rewindFiles: (sessionId: string, workingDirectory: string, messageUuid: string, dryRun?: boolean) => {
+    // Allow the actual rewind call (dryRun=false) even when isRewinding is
+    // still true from the preceding dryRun — the guard only blocks new
+    // independent rewind requests, not the confirmation step.
+    if (get().isRewinding && dryRun) return;
+    set({ isRewinding: true });
+    const socket = getSocket();
+    socket.emit('session:rewind-files', { sessionId, workingDirectory, messageUuid, dryRun });
+  },
+
+  setIsRewinding: (isRewinding: boolean) => set({ isRewinding }),
+
+  setLastDryRunResult: (result: ChatState['lastDryRunResult']) => set({ lastDryRunResult: result }),
+
+  clearLastDryRunResult: () => set({ lastDryRunResult: null }),
+
+  // Story 25.9: Summarize actions
+  setSummarizing: (isSummarizing: boolean, messageUuid?: string | null) =>
+    set({ isSummarizing, summarizingMessageUuid: messageUuid ?? null }),
+  setSummaryResult: (result: ChatState['summaryResult']) => set({ summaryResult: result }),
+  clearSummaryResult: () => set({ summaryResult: null }),
+  setEditingMessageUuid: (uuid: string | null) => set({ editingMessageUuid: uuid }),
+  setForkedSessionId: (id: string) => set({ forkedSessionId: id }),
+  clearForkedSessionId: () => set({ forkedSessionId: null }),
+
+  enterBranchViewer: () => {
+    const { isStreaming, isCompacting } = get();
+    if (isStreaming || isCompacting) return;
+    set({ isBranchViewerMode: true, viewerBranchSelections: {} });
+  },
+  exitBranchViewer: (skipEmit?: boolean) => {
+    set({ isBranchViewerMode: false, viewerBranchSelections: {} });
+    cancelBranchSwitchTimer();
+    if (!skipEmit) {
+      const socket = getSocket();
+      const sessionId = useMessageStore.getState().currentSessionId;
+      if (socket && sessionId) {
+        socket.emit('messages:switch-branch', { sessionId, branchSelections: {} });
+      }
+    }
+  },
+  updateViewerSelection: (selectionKey: string, newIndex: number) => {
+    set((state) => ({
+      viewerBranchSelections: { ...state.viewerBranchSelections, [selectionKey]: newIndex },
+    }));
+  },
 
   addResultError: (data: ResultErrorData) => {
     const segments = get().streamingSegments;

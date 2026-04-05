@@ -11,6 +11,7 @@
  */
 
 import fs from 'fs/promises';
+import path from 'path';
 import { createReadStream, existsSync } from 'fs';
 import * as readline from 'node:readline';
 import type {
@@ -22,7 +23,15 @@ import type {
   ToolUseContentBlock,
   ToolResultContentBlock,
   ImageContentBlock,
+  ImageRef,
 } from '@hammoc/shared';
+import { sessionService } from './sessionService.js';
+import { createLogger } from '../utils/logger.js';
+import sharp from 'sharp';
+import { buildImageFilename, buildThumbnailFilename, buildImageUrl, getImageDir } from '../utils/imageUtils.js';
+
+const THUMBNAIL_MAX_WIDTH = 400;
+const THUMBNAIL_MAX_HEIGHT = 300;
 
 /**
  * Parse a JSONL file and return raw messages
@@ -209,21 +218,76 @@ function extractTextContent(content: string | ContentBlock[] | undefined): strin
   return '';
 }
 
-/**
- * Extract image attachments from message content
- * @param content The message content (array of ContentBlock)
- * @returns Array of image attachments in HistoryMessage format
- */
-function extractImages(content: ContentBlock[] | undefined): Array<{ mimeType: string; data: string; name: string }> | undefined {
-  if (!content || !Array.isArray(content)) return undefined;
+const extractImagesLog = createLogger('historyParser:extractImages');
 
-  const images = content
-    .filter((block): block is ImageContentBlock => block.type === 'image')
-    .map((block, index) => ({
-      mimeType: block.source.media_type,
-      data: block.source.data,
-      name: `image-${index + 1}`, // Generate name from index
-    }));
+/**
+ * Extract image attachments from message content as URL-based ImageRef[].
+ * Story 27.2: Computes SHA-256 hash of base64 data to generate deterministic URLs.
+ * Lazy backfill: writes image file to disk if not already present (for pre-existing sessions).
+ */
+function extractImages(content: ContentBlock[] | undefined, projectSlug?: string, sessionId?: string): ImageRef[] | undefined {
+  if (!content || !Array.isArray(content)) return undefined;
+  if (!projectSlug || !sessionId) return undefined;
+
+  const imageBlocks = content.filter((block): block is ImageContentBlock => block.type === 'image');
+  if (imageBlocks.length === 0) return undefined;
+
+  const projectDir = sessionService.getProjectDir(projectSlug);
+  const imageDir = getImageDir(projectDir, sessionId);
+  const images: ImageRef[] = [];
+
+  for (let i = 0; i < imageBlocks.length; i++) {
+    const block = imageBlocks[i];
+    try {
+      const filename = buildImageFilename(block.source.data, block.source.media_type);
+      if (!filename) continue;
+
+      const thumbFilename = buildThumbnailFilename(block.source.data, block.source.media_type);
+      const url = buildImageUrl(projectSlug, sessionId, filename);
+
+      // Lazy backfill: write image & thumbnail to disk if missing
+      const filePath = path.join(imageDir, filename);
+      const thumbPath = thumbFilename ? path.join(imageDir, thumbFilename) : null;
+      if (!existsSync(filePath)) {
+        const buffer = Buffer.from(block.source.data, 'base64');
+        // Fire-and-forget async write — next parse will find it on disk
+        fs.mkdir(imageDir, { recursive: true })
+          .then(async () => {
+            await fs.writeFile(filePath, buffer);
+            if (thumbPath && !existsSync(thumbPath)) {
+              await sharp(buffer)
+                .resize(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT, { fit: 'inside' })
+                .toFile(thumbPath);
+            }
+          })
+          .catch((err) => extractImagesLog.warn(`Lazy backfill failed for ${filename}: ${err}`));
+      } else if (thumbPath && !existsSync(thumbPath)) {
+        // Original exists but thumbnail missing — backfill thumbnail only
+        fs.readFile(filePath)
+          .then((buffer) =>
+            sharp(buffer)
+              .resize(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT, { fit: 'inside' })
+              .toFile(thumbPath),
+          )
+          .catch((err) => extractImagesLog.warn(`Thumbnail backfill failed for ${filename}: ${err}`));
+      }
+
+      // Only include thumbnailUrl when the file actually exists on disk
+      const thumbnailUrl =
+        thumbPath && existsSync(thumbPath)
+          ? buildImageUrl(projectSlug, sessionId, thumbFilename!)
+          : undefined;
+
+      images.push({
+        url,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+        mimeType: block.source.media_type,
+        name: `image-${i + 1}`,
+      });
+    } catch (err) {
+      extractImagesLog.warn(`Failed to process image block ${i}: ${err}`);
+    }
+  }
 
   return images.length > 0 ? images : undefined;
 }
@@ -288,15 +352,62 @@ export function cleanCommandTags(content: string): string {
  * @param raw Array of raw messages (sorted)
  * @returns Array of transformed HistoryMessages for display
  */
-export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessage[] {
+export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?: string, sessionId?: string): HistoryMessage[] {
   const results: HistoryMessage[] = [];
   // Map tool_use block id → index in results (for merging tool_results)
   const toolUseIndexMap = new Map<string, number>();
 
+  // Redirect map: when a message is skipped (non-display type, isMeta, empty
+  // content), record uuid → parentUuid so that its children's parentId resolves
+  // to the nearest included ancestor. Without this, children of skipped messages
+  // become orphan roots in the client tree, breaking the conversation chain.
+  const skippedRedirect = new Map<string, string | undefined>();
+
+  function resolveParentId(parentUuid: string | null | undefined): string | undefined {
+    if (!parentUuid) return undefined;
+    let id: string | undefined = parentUuid;
+    const visited = new Set<string>();
+    while (id && skippedRedirect.has(id)) {
+      if (visited.has(id)) return undefined; // cycle → treat as root
+      visited.add(id);
+      id = skippedRedirect.get(id);
+    }
+    return id;
+  }
+
   for (const m of raw) {
-    // Skip non-display types and meta messages
-    if (!['user', 'assistant', 'tool_use', 'tool_result', 'queue-operation'].includes(m.type)) continue;
-    if (m.isMeta) continue;
+    // Skip non-display types and meta messages, but record redirect so children
+    // can resolve to the nearest included ancestor.
+    const isDisplayType = ['user', 'assistant', 'tool_use', 'tool_result', 'queue-operation', 'system'].includes(m.type);
+    if (!isDisplayType || m.isMeta) {
+      skippedRedirect.set(m.uuid, m.parentUuid ?? undefined);
+      continue;
+    }
+
+    // Track whether this message produces any visible output.
+    const resultsBefore = results.length;
+
+    // Resolve parentId through redirect chain (handles skipped ancestors)
+    const parentId = resolveParentId(m.parentUuid);
+
+    // Handle system messages (e.g., compact_boundary)
+    if (m.type === 'system') {
+      if (m.subtype === 'compact_boundary') {
+        results.push({
+          id: m.uuid,
+          type: 'system',
+          subtype: 'compact_boundary',
+          content: m.content || 'Conversation compacted',
+          parentId,
+          timestamp: m.timestamp,
+        });
+      }
+      // Non-compact_boundary system messages: skip with redirect
+      if (results.length === resultsBefore) {
+        skippedRedirect.set(m.uuid, m.parentUuid ?? undefined);
+      }
+      continue;
+    }
 
     // Handle queue-operation task notifications
     if (m.type === 'queue-operation' && m.content) {
@@ -307,6 +418,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
           type: 'task_notification',
           content: taskNotif.summary,
           timestamp: m.timestamp,
+          parentId,
           taskStatus: taskNotif.status,
           taskSummary: taskNotif.summary,
           taskToolUseId: taskNotif.toolUseId,
@@ -319,8 +431,11 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
       const messageContent = m.message?.content;
 
       if (Array.isArray(messageContent)) {
-        // Split content blocks into separate HistoryMessages
+        // Split content blocks into separate HistoryMessages.
+        // The first emitted fragment uses m.uuid as its id so that child
+        // messages whose parentId references this raw uuid can resolve it.
         let thinkingContent: string | undefined;
+        let firstFragmentEmitted = false;
 
         for (const block of messageContent) {
           if (block.type === 'thinking') {
@@ -329,11 +444,14 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
             const text = (block as TextContentBlock).text;
             // Skip "(no content)" placeholder
             if (text.trim() && text.trim() !== '(no content)') {
+              const id = !firstFragmentEmitted ? m.uuid : `${m.uuid}-text-${results.length}`;
+              firstFragmentEmitted = true;
               results.push({
-                id: `${m.uuid}-text-${results.length}`,
+                id,
                 type: 'assistant',
                 content: text,
                 timestamp: m.timestamp,
+                parentId,
                 thinking: thinkingContent,
               });
               thinkingContent = undefined;
@@ -341,11 +459,14 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
           } else if (block.type === 'tool_use') {
             const toolBlock = block as ToolUseContentBlock;
             const idx = results.length;
+            const id = !firstFragmentEmitted ? m.uuid : `${m.uuid}-tool-${toolBlock.id}`;
+            firstFragmentEmitted = true;
             results.push({
-              id: `${m.uuid}-tool-${toolBlock.id}`,
+              id,
               type: 'tool_use',
               content: `Calling ${toolBlock.name}`,
               timestamp: m.timestamp,
+              parentId,
               toolName: toolBlock.name,
               toolInput: toolBlock.input,
               thinking: thinkingContent,
@@ -357,11 +478,13 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
 
         // If only thinking with no text/tool, create thinking-only message
         if (thinkingContent) {
+          const id = !firstFragmentEmitted ? m.uuid : `${m.uuid}-thinking`;
           results.push({
-            id: `${m.uuid}-thinking`,
+            id,
             type: 'assistant',
             content: '',
             timestamp: m.timestamp,
+            parentId,
             thinking: thinkingContent,
           });
         }
@@ -374,6 +497,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
             type: 'assistant',
             content: text,
             timestamp: m.timestamp,
+            parentId,
           });
         }
       }
@@ -419,6 +543,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
               type: 'task_notification',
               content: taskNotif.summary,
               timestamp: m.timestamp,
+              parentId,
               taskStatus: taskNotif.status,
               taskSummary: taskNotif.summary,
               taskToolUseId: taskNotif.toolUseId,
@@ -426,12 +551,13 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
           } else {
             const cleaned = cleanCommandTags(textContent);
             if (cleaned.trim()) {
-              const images = extractImages(messageContent);
+              const images = extractImages(messageContent, projectSlug, sessionId);
               results.push({
                 id: m.uuid,
                 type: 'user',
                 content: cleaned,
                 timestamp: m.timestamp,
+                parentId,
                 ...(images && { images }),
               });
             }
@@ -448,6 +574,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
             type: 'task_notification',
             content: taskNotif.summary,
             timestamp: m.timestamp,
+            parentId,
             taskStatus: taskNotif.status,
             taskSummary: taskNotif.summary,
             taskToolUseId: taskNotif.toolUseId,
@@ -460,6 +587,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
               type: 'user',
               content: cleaned,
               timestamp: m.timestamp,
+              parentId,
             });
           }
         }
@@ -472,6 +600,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
         type: 'tool_use',
         content: `Calling ${m.toolName}`,
         timestamp: m.timestamp,
+        parentId,
         toolName: m.toolName,
         toolInput: m.toolInput,
       });
@@ -506,6 +635,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
             type: 'tool_result',
             content,
             timestamp: m.timestamp,
+            parentId,
             toolResult: {
               success: !m.error,
               output: m.result,
@@ -515,167 +645,14 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[]): HistoryMessa
         }
       }
     }
+
+    // If this raw message produced no visible output (e.g., empty assistant,
+    // user consumed entirely by tool_result merging), register redirect so
+    // children's parentId resolves to this message's parent instead.
+    if (results.length === resultsBefore) {
+      skippedRedirect.set(m.uuid, m.parentUuid ?? undefined);
+    }
   }
 
   return results;
-}
-
-/**
- * Convert completed stream buffer events to HistoryMessages.
- * Used by getMessages API to merge recent stream data with JSONL history
- * when the SDK hasn't flushed to disk yet.
- */
-export function transformBufferToHistoryMessages(
-  events: Array<{ event: string; data: unknown; ts: number }>,
-): HistoryMessage[] {
-  const messages: HistoryMessage[] = [];
-  let messageId: string | null = null;
-  let pendingThinking: string | undefined;
-  let textAccumulator = '';
-  let lastTs = Date.now();
-  const toolResults = new Map<string, { result: { success: boolean; output?: string; error?: string } }>();
-  const toolInputUpdates = new Map<string, Record<string, unknown>>();
-
-  // First pass: collect tool results, input updates, and permission responses
-  const permissionResponses = new Map<string, { approved: boolean; response?: unknown }>();
-  for (const { event, data } of events) {
-    if (event === 'tool:result') {
-      const d = data as { toolCallId: string; result: { success: boolean; output?: string; error?: string } };
-      toolResults.set(d.toolCallId, { result: d.result });
-    } else if (event === 'tool:input-update') {
-      const d = data as { toolCallId: string; input: Record<string, unknown> };
-      toolInputUpdates.set(d.toolCallId, d.input);
-    } else if (event === 'permission:resolved') {
-      const d = data as { requestId: string; approved: boolean; response?: unknown };
-      permissionResponses.set(d.requestId, { approved: d.approved, response: d.response });
-    }
-  }
-
-  const flushText = () => {
-    if (textAccumulator && messageId) {
-      messages.push({
-        id: `${messageId}-text-${messages.length}`,
-        type: 'assistant',
-        content: textAccumulator,
-        timestamp: new Date(lastTs).toISOString(),
-        ...(pendingThinking && { thinking: pendingThinking }),
-      });
-      pendingThinking = undefined;
-      textAccumulator = '';
-    }
-  };
-
-  for (const { event, data, ts } of events) {
-    lastTs = ts;
-    switch (event) {
-      case 'user:message': {
-        const d = data as { content: string; sessionId?: string; imageCount?: number };
-        if (d.sessionId && !messageId) messageId = d.sessionId;
-        messages.push({
-          id: `${messageId || 'buf'}-user-${messages.length}`,
-          type: 'user',
-          content: d.content,
-          timestamp: new Date(ts).toISOString(),
-        });
-        break;
-      }
-      case 'system:task-notification': {
-        const d = data as { taskId: string; status: 'completed' | 'failed' | 'stopped'; summary?: string; toolUseId?: string };
-        messages.push({
-          id: `${messageId || 'buf'}-task-${d.taskId}`,
-          type: 'task_notification',
-          content: d.summary || '',
-          timestamp: new Date(ts).toISOString(),
-          taskStatus: d.status,
-          taskSummary: d.summary,
-          taskToolUseId: d.toolUseId,
-        });
-        break;
-      }
-      case 'session:created':
-      case 'session:resumed': {
-        const d = data as { sessionId: string };
-        if (!messageId) messageId = d.sessionId;
-        break;
-      }
-      case 'message:chunk': {
-        const d = data as { messageId?: string; content: string };
-        if (d.messageId) messageId = d.messageId;
-        textAccumulator += d.content;
-        break;
-      }
-      case 'thinking:chunk': {
-        flushText();
-        const d = data as { content: string };
-        pendingThinking = (pendingThinking ?? '') + d.content;
-        break;
-      }
-      case 'tool:call': {
-        const d = data as { id: string; name: string; input?: Record<string, unknown> };
-        flushText();
-        const finalInput = toolInputUpdates.get(d.id) ?? d.input;
-        const result = toolResults.get(d.id);
-        messages.push({
-          id: `${messageId}-tool-${d.id}`,
-          type: 'tool_use',
-          content: `Calling ${d.name}`,
-          timestamp: new Date(ts).toISOString(),
-          toolName: d.name,
-          toolInput: finalInput,
-          ...(pendingThinking && { thinking: pendingThinking }),
-          ...(result && { toolResult: result.result }),
-        });
-        pendingThinking = undefined;
-        break;
-      }
-      case 'permission:request': {
-        const d = data as { id: string; toolCall?: { id: string; name: string; input?: Record<string, unknown> } };
-        // Only handle AskUserQuestion here — other tools are already covered by tool:call
-        if (d.toolCall && d.toolCall.name === 'AskUserQuestion') {
-          flushText();
-          const resolved = permissionResponses.get(d.id);
-          // Format response as string for toolResult.output
-          let responseStr: string | undefined;
-          if (resolved?.response) {
-            if (typeof resolved.response === 'string') responseStr = resolved.response;
-            else if (Array.isArray(resolved.response)) responseStr = resolved.response.join(', ');
-            else if (typeof resolved.response === 'object') responseStr = Object.values(resolved.response as Record<string, unknown>).flat().join(', ');
-          }
-          messages.push({
-            id: `${messageId}-tool-${d.toolCall.id}`,
-            type: 'tool_use',
-            content: `Calling ${d.toolCall.name}`,
-            timestamp: new Date(ts).toISOString(),
-            toolName: d.toolCall.name,
-            toolInput: d.toolCall.input,
-            ...(pendingThinking && { thinking: pendingThinking }),
-            ...(resolved && responseStr && {
-              toolResult: { success: resolved.approved, output: responseStr },
-            }),
-          });
-          pendingThinking = undefined;
-        }
-        break;
-      }
-      case 'message:complete': {
-        const d = data as { id?: string };
-        if (d.id) messageId = d.id;
-        flushText();
-        if (pendingThinking && messageId) {
-          messages.push({
-            id: `${messageId}-thinking-${messages.length}`,
-            type: 'assistant',
-            content: '',
-            timestamp: new Date(ts).toISOString(),
-            thinking: pendingThinking,
-          });
-          pendingThinking = undefined;
-        }
-        break;
-      }
-    }
-  }
-
-  flushText();
-  return messages;
 }

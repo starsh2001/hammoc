@@ -240,7 +240,7 @@
     "markDoneDesc": "QA aprobado — marcar como Done",
     "requestQAReview": "Volver a solicitar revisión QA",
     "validateStoryOnly": "Validar historia",
-    "validateAndFixStory": "Validar y autocorregir historia",
+    "validateAndFixStory": "Validar y corregir historia",
     "startDev": "Iniciar desarrollo",
     "createFirstStory": "Crear primera historia",
     "createNextStory": "Crear siguiente historia",
@@ -327,7 +327,9 @@
     "git": "Git",
     "terminal": "Terminal",
     "refreshing": "Actualizando...",
-    "refresh": "Actualizar"
+    "refresh": "Actualizar",
+    "branchViewer": "Ver historial de ramas",
+    "exitBranchViewer": "Salir del visor de ramas"
   },
   "pullToRefresh": "Actualizando...",
   "editor": {
@@ -420,6 +422,7 @@
     "resume": "Reanudar",
     "abort": "Cancelar",
     "backToEditor": "Volver al editor",
+    "dismissFailed": "No se pudo limpiar el estado de la cola. Inténtelo de nuevo.",
     "progress": "Progreso: {{current}} / {{total}}",
     "pauseReason": "Motivo: {{reason}}",
     "errorMessage": "Se produjo un error",

@@ -8,7 +8,9 @@
     "refresh": "Refresh",
     "settings": "Settings",
     "logout": "Logout",
-    "panelToggle": "Toggle panel"
+    "panelToggle": "Toggle panel",
+    "branchViewer": "View branch history",
+    "exitBranchViewer": "Exit branch viewer"
   },
   "sessionTitle": {
     "placeholder": "Enter session name...",
@@ -83,6 +85,7 @@
     "emptySession": "(Empty session)",
     "streaming": "Streaming",
     "waiting": "Waiting",
+    "waitingStatus": "Connected",
     "queueActive": "Queue runner active",
     "queue": "Queue",
     "messageCount": "{{count}} messages",
@@ -98,7 +101,8 @@
   "compaction": {
     "complete": "Context compaction complete — Regenerating response...",
     "inProgress": "Compacting context... ({{percent}}%)",
-    "inProgressNoPercent": "Compacting context..."
+    "inProgressNoPercent": "Compacting context...",
+    "boundary": "Conversation compacted"
   },
   "inputArea": {
     "ariaLabel": "Message input",
@@ -176,6 +180,15 @@
     "copyAriaLabel": "Copy message to clipboard",
     "copiedAriaLabel": "Message copied"
   },
+  "messageEdit": {
+    "accept": "Accept",
+    "cancel": "Cancel",
+    "restoreCode": "Also restore code to this point",
+    "acceptAriaLabel": "Accept edited message",
+    "cancelAriaLabel": "Cancel editing",
+    "textareaAriaLabel": "Edit message text",
+    "emptyWarning": "Message cannot be empty"
+  },
   "messageListSkeleton": {
     "ariaLabel": "Loading messages",
     "srText": "Loading messages..."
@@ -217,6 +230,8 @@
     },
     "streaming": "Responding...",
     "default": "Type a message...",
+    "oldBranch": "Viewing a previous branch (read-only)",
+    "branchViewer": "Branch viewer mode (read-only)",
     "loadingMore": "Loading...",
     "loadMore": "Load more messages"
   },
@@ -279,6 +294,7 @@
     "ariaLabel": "Claude is generating a response",
     "srText": "Claude is thinking...",
     "waiting": "Thinking...",
+    "forking": "Forking session...",
     "generating": "Generating...",
     "restoring": "Restoring conversation...",
     "compactionHint": "context compaction may be in progress"
@@ -318,6 +334,11 @@
     "selectorAria": "Model: {{label}}. Click to change model",
     "selectAria": "Select model"
   },
+  "branch": {
+    "prev": "Previous branch",
+    "next": "Next branch",
+    "indicator": "Branch {{current}} of {{total}}"
+  },
   "message": {
     "taskStatus": "Agent task {{status}}",
     "taskStatusWithSummary": "Agent task {{status}}: {{summary}}",
@@ -326,5 +347,37 @@
     "error": "Error: {{label}}",
     "cost": "Cost: ${{amount}}",
     "turns": "Turns: {{count}}"
+  },
+  "rewind": {
+    "button": "Rewind code",
+    "confirmTitle": "Rewind Code",
+    "confirmMessage": "Rewind code to this point?",
+    "confirm": "Rewind",
+    "cancel": "Cancel",
+    "success": "Code restored. {{count}} file(s) changed.",
+    "error": "Code rewind failed: {{error}}",
+    "noCheckpoint": "No checkpoint available for this message.",
+    "noChanges": "Code is already at this point.",
+    "dryRunSummary": "{{count}} file(s) will be changed ({{insertions}} insertions, {{deletions}} deletions)",
+    "fileList": "Files to be changed:"
+  },
+  "fork": {
+    "button": "Fork session",
+    "tooltip": "Fork to new session from here",
+    "success": "Forked to new session",
+    "error": "Failed to fork session",
+    "prompt": "Continue from here",
+    "promptPlaceholder": "Enter a message to start the forked session (leave empty for default)",
+    "dialogTitle": "Fork session",
+    "dialogConfirm": "Fork",
+    "dialogCancel": "Cancel"
+  },
+  "summarize": {
+    "button": "Summarize & continue",
+    "generating": "Generating summary...",
+    "error": "Failed to generate summary",
+    "noMessages": "No messages to summarize",
+    "tooFewMessages": "Conversation is too short to summarize",
+    "editHint": "AI-generated summary. Review and edit before accepting."
   }
 }

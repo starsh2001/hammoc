@@ -8,7 +8,9 @@
     "refresh": "새로고침",
     "settings": "설정",
     "logout": "로그아웃",
-    "panelToggle": "패널 열기/닫기"
+    "panelToggle": "패널 열기/닫기",
+    "branchViewer": "분기 기록 보기",
+    "exitBranchViewer": "분기 뷰어 종료"
   },
   "sessionTitle": {
     "placeholder": "세션 이름 입력...",
@@ -83,6 +85,7 @@
     "emptySession": "(빈 세션)",
     "streaming": "스트리밍 중",
     "waiting": "대기 중",
+    "waitingStatus": "대기 중",
     "queueActive": "큐 러너 작업 중",
     "queue": "큐",
     "messageCount": "{{count}}개 메시지",
@@ -98,7 +101,8 @@
   "compaction": {
     "complete": "컨텍스트 압축 완료 — 응답 재생성 중...",
     "inProgress": "컨텍스트 압축 중... ({{percent}}%)",
-    "inProgressNoPercent": "컨텍스트 압축 중..."
+    "inProgressNoPercent": "컨텍스트 압축 중...",
+    "boundary": "대화가 요약되었습니다"
   },
   "inputArea": {
     "ariaLabel": "메시지 입력",
@@ -176,6 +180,15 @@
     "copyAriaLabel": "메시지를 클립보드에 복사",
     "copiedAriaLabel": "메시지 복사됨"
   },
+  "messageEdit": {
+    "accept": "수락",
+    "cancel": "취소",
+    "restoreCode": "코드도 이 시점으로 되돌리기",
+    "acceptAriaLabel": "편집된 메시지 수락",
+    "cancelAriaLabel": "편집 취소",
+    "textareaAriaLabel": "메시지 텍스트 편집",
+    "emptyWarning": "메시지는 비어있을 수 없습니다"
+  },
   "messageListSkeleton": {
     "ariaLabel": "메시지 로딩 중",
     "srText": "메시지를 불러오는 중입니다..."
@@ -217,6 +230,8 @@
     },
     "streaming": "응답 중...",
     "default": "메시지를 입력하세요...",
+    "oldBranch": "이전 브랜치를 보고 있습니다 (읽기 전용)",
+    "branchViewer": "분기 뷰어 모드 (읽기 전용)",
     "loadingMore": "로딩 중...",
     "loadMore": "이전 메시지 더 보기"
   },
@@ -279,6 +294,7 @@
     "ariaLabel": "Claude가 응답을 생성하고 있습니다",
     "srText": "Claude가 생각 중입니다...",
     "waiting": "생각 중...",
+    "forking": "세션 포크 중...",
     "generating": "응답 생성 중...",
     "restoring": "대화 복원 중...",
     "compactionHint": "컨텍스트 압축 중일 수 있음"
@@ -318,6 +334,11 @@
     "selectorAria": "모델: {{label}}. 클릭하여 모델 변경",
     "selectAria": "모델 선택"
   },
+  "branch": {
+    "prev": "이전 브랜치",
+    "next": "다음 브랜치",
+    "indicator": "브랜치 {{current}} / {{total}}"
+  },
   "message": {
     "taskStatus": "Agent 작업 {{status}}",
     "taskStatusWithSummary": "Agent 작업 {{status}}: {{summary}}",
@@ -326,5 +347,37 @@
     "error": "오류: {{label}}",
     "cost": "비용: ${{amount}}",
     "turns": "턴: {{count}}"
+  },
+  "rewind": {
+    "button": "코드 되돌리기",
+    "confirmTitle": "코드 되돌리기",
+    "confirmMessage": "이 시점의 코드로 되돌리시겠습니까?",
+    "confirm": "되돌리기",
+    "cancel": "취소",
+    "success": "코드가 복원되었습니다. {{count}}개 파일 변경.",
+    "error": "코드 되돌리기 실패: {{error}}",
+    "noCheckpoint": "이 메시지에 대한 체크포인트가 없습니다.",
+    "noChanges": "이미 해당 시점의 코드 상태입니다.",
+    "dryRunSummary": "{{count}}개 파일이 변경됩니다 ({{insertions}}개 삽입, {{deletions}}개 삭제)",
+    "fileList": "변경될 파일:"
+  },
+  "fork": {
+    "button": "세션 포크",
+    "tooltip": "여기서 새 세션으로 포크",
+    "success": "새 세션으로 포크되었습니다",
+    "error": "세션 포크에 실패했습니다",
+    "prompt": "여기서 이어서 시작",
+    "promptPlaceholder": "포크된 세션에서 시작할 메시지를 입력하세요 (비워두면 기본 메시지 사용)",
+    "dialogTitle": "세션 포크",
+    "dialogConfirm": "포크",
+    "dialogCancel": "취소"
+  },
+  "summarize": {
+    "button": "여기서부터 요약 후 다시 시작",
+    "generating": "요약 생성 중...",
+    "error": "요약 생성에 실패했습니다",
+    "noMessages": "요약할 메시지가 없습니다",
+    "tooFewMessages": "요약하기에 대화가 너무 짧습니다",
+    "editHint": "AI가 생성한 요약입니다. 수정 후 수락하세요."
   }
 }

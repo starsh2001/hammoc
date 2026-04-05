@@ -175,6 +175,37 @@ describe('useChatStore', () => {
       const emittedPayload = mockEmit.mock.calls[0][1];
       expect(emittedPayload.images).toBeUndefined();
     });
+
+    it('includes resumeSessionAt and rewindToMessageUuid when provided', () => {
+      const { sendMessage } = useChatStore.getState();
+
+      sendMessage('Edited message', {
+        workingDirectory: '/path/to/project',
+        sessionId: 'session-123',
+        resume: true,
+        resumeSessionAt: 'assistant-uuid-abc',
+        rewindToMessageUuid: 'user-uuid-def',
+      });
+
+      expect(mockEmit).toHaveBeenCalledWith('chat:send', expect.objectContaining({
+        content: 'Edited message',
+        resumeSessionAt: 'assistant-uuid-abc',
+        rewindToMessageUuid: 'user-uuid-def',
+        resume: true,
+      }));
+    });
+
+    it('omits resumeSessionAt and rewindToMessageUuid when not provided', () => {
+      const { sendMessage } = useChatStore.getState();
+
+      sendMessage('Normal message', {
+        workingDirectory: '/path/to/project',
+      });
+
+      const emittedPayload = mockEmit.mock.calls[0][1];
+      expect(emittedPayload.resumeSessionAt).toBeUndefined();
+      expect(emittedPayload.rewindToMessageUuid).toBeUndefined();
+    });
   });
 
   describe('startStreaming', () => {
@@ -376,7 +407,7 @@ describe('useChatStore', () => {
   });
 
   describe('completeStreaming', () => {
-    it('freezes segments with segmentsPendingClear on completion', () => {
+    it('clears segments immediately on completion (Story 27.1)', () => {
       const { startStreaming, appendStreamingContent, completeStreaming } =
         useChatStore.getState();
 
@@ -386,14 +417,12 @@ describe('useChatStore', () => {
 
       const state = useChatStore.getState();
       expect(state.isStreaming).toBe(false);
-      // Segments are kept for display while server fetch loads history
-      expect(state.streamingSegments).toHaveLength(1);
-      expect(state.segmentsPendingClear).toBe(true);
+      expect(state.streamingSegments).toHaveLength(0);
       expect(state.streamingSessionId).toBeNull();
       expect(state.streamingMessageId).toBeNull();
     });
 
-    it('does not convert segments to messages (server fetch handles that)', () => {
+    it('does not convert segments to messages (server delivers history via socket)', () => {
       const { startStreaming, appendStreamingContent, addStreamingToolCall, updateStreamingToolCall, completeStreaming } =
         useChatStore.getState();
 
@@ -404,10 +433,8 @@ describe('useChatStore', () => {
       appendStreamingContent('After tool');
       completeStreaming();
 
-      // No client-side conversion — server API provides history
       const messages = useMessageStore.getState().messages;
       expect(messages).toHaveLength(0);
-      expect(useChatStore.getState().segmentsPendingClear).toBe(true);
     });
 
     it('does nothing when not streaming', () => {
@@ -589,108 +616,6 @@ describe('useChatStore', () => {
     });
   });
 
-  describe('segmentsPendingClear lifecycle (Story 18.2)', () => {
-    it('TC-L1: completeStreaming freezes segments with segmentsPendingClear=true', () => {
-      const { startStreaming, appendStreamingContent, completeStreaming } =
-        useChatStore.getState();
-
-      startStreaming('session-1', 'msg-1');
-      appendStreamingContent('Hello');
-      completeStreaming();
-
-      const state = useChatStore.getState();
-      expect(state.isStreaming).toBe(false);
-      // Segments are frozen for display while server fetch loads history
-      expect(state.streamingSegments).toHaveLength(1);
-      expect(state.segmentsPendingClear).toBe(true);
-    });
-
-    it('TC-L2: clearStreamingSegments clears segments and sets segmentsPendingClear=false', () => {
-      useChatStore.setState({
-        streamingSegments: [{ type: 'text', content: 'hello' }],
-        segmentsPendingClear: true,
-      });
-
-      useChatStore.getState().clearStreamingSegments();
-
-      const state = useChatStore.getState();
-      expect(state.streamingSegments).toEqual([]);
-      expect(state.segmentsPendingClear).toBe(false);
-    });
-
-    it('TC-L3: abortStreaming clears segments and sets segmentsPendingClear=false', () => {
-      const { startStreaming, appendStreamingContent, abortStreaming } =
-        useChatStore.getState();
-
-      startStreaming('session-1', 'msg-1');
-      appendStreamingContent('partial');
-      abortStreaming();
-
-      const state = useChatStore.getState();
-      expect(state.streamingSegments).toEqual([]);
-      expect(state.segmentsPendingClear).toBe(false);
-    });
-
-    it('TC-L4: startStreaming sets segmentsPendingClear=false', () => {
-      // Simulate a state where segments are pending clear from previous completion
-      useChatStore.setState({
-        segmentsPendingClear: true,
-        streamingSegments: [{ type: 'text', content: 'old' }],
-      });
-
-      useChatStore.getState().startStreaming('session-2', 'msg-2');
-
-      const state = useChatStore.getState();
-      expect(state.segmentsPendingClear).toBe(false);
-      expect(state.streamingSegments).toEqual([]);
-      expect(state.isStreaming).toBe(true);
-    });
-
-    it('TC-L5: sendMessage clears existing stale segments', () => {
-      // Simulate stale segments from previous response
-      useChatStore.setState({
-        streamingSegments: [{ type: 'text', content: 'stale' }],
-        segmentsPendingClear: true,
-      });
-
-      useChatStore.getState().sendMessage('New message', {
-        workingDirectory: '/path',
-      });
-
-      const state = useChatStore.getState();
-      expect(state.streamingSegments).toEqual([]);
-      // sendMessage does not explicitly reset segmentsPendingClear;
-      // it will be reset by startStreaming when the server responds
-      expect(state.isStreaming).toBe(true);
-    });
-
-    it('TC-L6: abortResponse clears streaming and triggers fetch internally', () => {
-      const { startStreaming, appendStreamingContent, abortResponse } =
-        useChatStore.getState();
-
-      startStreaming('session-1', 'msg-1');
-      appendStreamingContent('content');
-      abortResponse();
-
-      const state = useChatStore.getState();
-      expect(state.isStreaming).toBe(false);
-    });
-
-    it('TC-L8: restoreStreaming resets segmentsPendingClear=false', () => {
-      useChatStore.setState({
-        segmentsPendingClear: true,
-        streamingSegments: [{ type: 'text', content: 'old' }],
-      });
-
-      useChatStore.getState().restoreStreaming('session-2');
-
-      const state = useChatStore.getState();
-      expect(state.segmentsPendingClear).toBe(false);
-      expect(state.isStreaming).toBe(true);
-      expect(state.streamingSegments).toEqual([]);
-    });
-  });
-
   describe('selectedEffort (Story 26.2)', () => {
     it('has initial selectedEffort set to undefined', () => {
       const { selectedEffort } = useChatStore.getState();
@@ -821,6 +746,104 @@ describe('useChatStore', () => {
       const state = useChatStore.getState();
       expect(state.isStreaming).toBe(false);
       expect(state.streamingSegments).toEqual([]);
+    });
+  });
+
+  // Story 25.8: rewindFiles tests
+  describe('rewindFiles', () => {
+    beforeEach(() => {
+      mockEmit.mockClear();
+      useChatStore.setState({ isRewinding: false, lastDryRunResult: null });
+    });
+
+    it('emits session:rewind-files event via WebSocket', () => {
+      const { rewindFiles } = useChatStore.getState();
+      rewindFiles('session-1', '/path', 'msg-uuid-1', true);
+
+      expect(mockEmit).toHaveBeenCalledWith('session:rewind-files', {
+        sessionId: 'session-1',
+        workingDirectory: '/path',
+        messageUuid: 'msg-uuid-1',
+        dryRun: true,
+      });
+    });
+
+    it('sets isRewinding to true when called', () => {
+      const { rewindFiles } = useChatStore.getState();
+      rewindFiles('session-1', '/path', 'msg-uuid-1');
+
+      expect(useChatStore.getState().isRewinding).toBe(true);
+    });
+
+    it('prevents duplicate calls when isRewinding is true', () => {
+      useChatStore.setState({ isRewinding: true });
+      const { rewindFiles } = useChatStore.getState();
+      rewindFiles('session-1', '/path', 'msg-uuid-1');
+
+      expect(mockEmit).not.toHaveBeenCalled();
+    });
+
+    it('setIsRewinding resets isRewinding state', () => {
+      useChatStore.setState({ isRewinding: true });
+      useChatStore.getState().setIsRewinding(false);
+
+      expect(useChatStore.getState().isRewinding).toBe(false);
+    });
+
+    it('clearLastDryRunResult clears the dryRun result', () => {
+      useChatStore.setState({
+        lastDryRunResult: { filesChanged: ['a.ts'], insertions: 1, deletions: 0 },
+      });
+      useChatStore.getState().clearLastDryRunResult();
+
+      expect(useChatStore.getState().lastDryRunResult).toBeNull();
+    });
+  });
+
+  // Story 25.11: Fork session tests
+  describe('forkSession', () => {
+    it('includes forkSession in chat:send payload when option is true', () => {
+      const { sendMessage } = useChatStore.getState();
+
+      sendMessage('Continue from here', {
+        workingDirectory: '/path/to/project',
+        sessionId: 'session-123',
+        resume: true,
+        resumeSessionAt: 'assistant-uuid',
+        forkSession: true,
+      });
+
+      expect(mockEmit).toHaveBeenCalledWith('chat:send', expect.objectContaining({
+        content: 'Continue from here',
+        forkSession: true,
+        resumeSessionAt: 'assistant-uuid',
+        resume: true,
+        sessionId: 'session-123',
+      }));
+    });
+
+    it('does not include forkSession when option is falsy', () => {
+      const { sendMessage } = useChatStore.getState();
+
+      sendMessage('Hello', {
+        workingDirectory: '/path/to/project',
+        sessionId: 'session-123',
+        resume: true,
+      });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.forkSession).toBeUndefined();
+    });
+
+    it('setForkedSessionId sets the forkedSessionId state', () => {
+      useChatStore.getState().setForkedSessionId('new-session-id');
+      expect(useChatStore.getState().forkedSessionId).toBe('new-session-id');
+    });
+
+    it('clearForkedSessionId resets forkedSessionId to null', () => {
+      useChatStore.setState({ forkedSessionId: 'some-id' });
+      useChatStore.getState().clearForkedSessionId();
+      expect(useChatStore.getState().forkedSessionId).toBeNull();
     });
   });
 });

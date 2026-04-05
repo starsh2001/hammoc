@@ -7,10 +7,11 @@
 import type { StreamChunk, ToolCall, Message, PermissionRequest, PermissionMode, ChatUsage, ThinkingEffort, SubscriptionRateLimit, ApiHealthStatus } from './sdk.js';
 import type { ToolResult, CompactMetadata, TaskNotificationData } from './streaming.js';
 import type { SessionInfo } from './session.js';
-import type { ImageAttachment } from './message.js';
+import type { ImageAttachment, ImageRef } from './message.js';
 import type { QueueItem, QueueProgressEvent, QueueItemCompleteEvent, QueueErrorEvent, QueueItemsUpdatedEvent } from './queue.js';
 import type { TerminalCreateRequest, TerminalListRequest, TerminalListResponse, TerminalInputEvent, TerminalResizeEvent, TerminalCreatedResponse, TerminalOutputEvent, TerminalExitEvent, TerminalErrorEvent, TerminalAccessInfo } from './terminal.js';
 import type { DashboardStatusChangeEvent } from './dashboard.js';
+import type { HistoryMessage } from './history.js';
 
 // ===== Prompt Chain =====
 
@@ -46,6 +47,11 @@ export interface ClientToServerEvents {
     permissionMode?: PermissionMode;
     model?: string;
     images?: ImageAttachment[];
+    effort?: ThinkingEffort;
+    resumeSessionAt?: string;
+    forkSession?: boolean;
+    rewindToMessageUuid?: string;
+    expectedBranchTotal?: number;
   }) => void;
   'chat:abort': () => void;
   'permission:respond': (data: {
@@ -84,6 +90,23 @@ export interface ClientToServerEvents {
   'chain:add': (data: { sessionId: string; content: string; workingDirectory: string; permissionMode?: PermissionMode; model?: string; effort?: ThinkingEffort }) => void;
   'chain:remove': (data: { sessionId: string; id: string }) => void;
   'chain:clear': (data: { sessionId: string }) => void;
+  // Story 25.8: Standalone file rewind
+  'session:rewind-files': (data: {
+    sessionId: string;
+    workingDirectory: string;
+    messageUuid: string;
+    dryRun?: boolean;
+  }) => void;
+  // Story 25.9: Summarize & continue
+  'session:generate-summary': (data: {
+    sessionId: string;
+    messageUuid: string;
+  }) => void;
+  'session:cancel-summary': (data: {
+    sessionId: string;
+  }) => void;
+  // Story 27.3: Branch viewer mode — switch branch via custom selections
+  'messages:switch-branch': (data: { sessionId: string; branchSelections: Record<string, number> }) => void;
 }
 
 // ===== Server to Client Events =====
@@ -101,6 +124,7 @@ export interface ServerToClientEvents {
   'error': (data: { code: string; message: string }) => void;
   'session:created': (data: { sessionId: string; model?: string }) => void;
   'session:resumed': (data: { sessionId: string; model?: string }) => void;
+  'session:forked': (data: { sessionId: string; originalSessionId: string; model?: string }) => void;
   'context:usage': (data: ChatUsage) => void;
   'assistant:usage': (data: { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number }) => void;
   'context:estimate': (data: { estimatedTokens: number; contextWindow: number }) => void;
@@ -115,7 +139,8 @@ export interface ServerToClientEvents {
   'permission:already-resolved': (data: { requestId: string }) => void;
   'permission:resolved': (data: { requestId: string; approved: boolean; interactionType: 'permission' | 'question'; response?: string | string[] | Record<string, string | string[]> }) => void;
   'session:stream-change': (data: { sessionId: string; active: boolean; projectSlug?: string | null }) => void;
-  'user:message': (data: { content: string; sessionId: string; timestamp?: string; imageCount?: number }) => void;
+  'session:waiting-change': (data: { sessionId: string; waiting: boolean; projectSlug: string }) => void;
+  'user:message': (data: { content: string; sessionId: string; timestamp?: string; images?: ImageRef[] }) => void;
   // Story 15.2: Queue runner events
   'queue:progress': (data: QueueProgressEvent) => void;
   'queue:itemComplete': (data: QueueItemCompleteEvent) => void;
@@ -123,7 +148,6 @@ export interface ServerToClientEvents {
   'queue:itemsUpdated': (data: QueueItemsUpdatedEvent) => void;
   'queue:editState': (data: { isEditing: boolean }) => void;
   'rateLimit:update': (data: SubscriptionRateLimit) => void;
-  'auth:subscriber': (data: { isSubscriber: boolean }) => void;
   'permission:mode-change': (data: { mode: PermissionMode }) => void;
   'apiHealth:update': (data: ApiHealthStatus) => void;
   // Story 17.1: Terminal PTY events
@@ -138,8 +162,28 @@ export interface ServerToClientEvents {
   'dashboard:status-change': (data: DashboardStatusChangeEvent) => void;
   // Story 24.1: Prompt chain update
   'chain:update': (data: { sessionId: string; items: PromptChainItem[] }) => void;
+  // Story 27.1: Session history — deliver buffer messages on session:join
+  'stream:history': (data: { sessionId: string; messages: HistoryMessage[] }) => void;
+  // Story 27.1: Confirmed messages after streaming completion (JSONL re-parsed)
+  'stream:complete-messages': (data: { sessionId: string; messages: HistoryMessage[]; usage?: ChatUsage; aborted?: boolean }) => void;
   // Buffer replay: send entire buffer as a single batch for fast session join
   'stream:buffer-replay': (data: { sessionId: string; events: Array<{ event: string; data: unknown }> }) => void;
+  // Story 25.8: Standalone file rewind result
+  'session:rewind-result': (data: {
+    success: boolean;
+    dryRun: boolean;
+    error?: string;
+    filesChanged?: string[];
+    insertions?: number;
+    deletions?: number;
+  }) => void;
+  // Story 25.9: Summarize result
+  'session:summary-result': (data: {
+    requestId?: string;
+    messageUuid: string;
+    summary?: string;
+    error?: string;
+  }) => void;
 }
 
 // ===== Inter-server Events =====

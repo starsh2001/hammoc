@@ -241,7 +241,7 @@
     "markDoneDesc": "QA 통과 — Done으로 완료",
     "requestQAReview": "QA 재요청",
     "validateStoryOnly": "스토리 검증",
-    "validateAndFixStory": "스토리 검증 및 자동 수정",
+    "validateAndFixStory": "스토리 검증 및 수정",
     "startDev": "개발 시작",
     "createFirstStory": "첫 스토리 생성",
     "createNextStory": "다음 스토리 생성",
@@ -352,7 +352,9 @@
     "git": "Git",
     "terminal": "터미널",
     "refreshing": "새로고침 중...",
-    "refresh": "새로고침"
+    "refresh": "새로고침",
+    "branchViewer": "분기 기록 보기",
+    "exitBranchViewer": "분기 뷰어 종료"
   },
   "pullToRefresh": "새로고침 중...",
   "editor": {
@@ -458,6 +460,7 @@
     "resume": "재개",
     "abort": "중단",
     "backToEditor": "에디터로 돌아가기",
+    "dismissFailed": "큐 상태를 정리하지 못했습니다. 다시 시도해 주세요.",
     "progress": "진행: {{current}} / {{total}}",
     "pauseReason": "사유: {{reason}}",
     "errorMessage": "오류: {{error}}",

@@ -18,8 +18,13 @@ import { getSocket } from '../services/socket';
 import { useChatStore } from '../stores/chatStore';
 import { useMessageStore } from '../stores/messageStore';
 import { debugLog } from '../utils/debugLogger';
+
+// Module-scoped cache: SDK returns filesChanged=0 for actual rewind,
+// so we remember the count from the preceding dryRun for the success toast.
+// Must live outside useEffect to survive re-renders that re-run the effect.
+let __dryRunFileCount = 0;
 import { useChainStore } from '../stores/chainStore';
-import type { StreamChunk, Message, ChatUsage, PermissionRequest, ToolResult, CompactMetadata, TaskNotificationData, SubscriptionRateLimit, ApiHealthStatus, PromptChainItem, PermissionMode, HistoryMessage, ImageAttachment } from '@hammoc/shared';
+import type { StreamChunk, Message, ChatUsage, PermissionRequest, ToolResult, CompactMetadata, TaskNotificationData, SubscriptionRateLimit, ApiHealthStatus, PromptChainItem, PermissionMode, HistoryMessage, ImageRef } from '@hammoc/shared';
 import type { InteractiveStatus, StreamingSegment, StreamingToolCall, ResultErrorData } from '../stores/chatStore';
 
 export function useStreaming() {
@@ -48,32 +53,6 @@ export function useStreaming() {
   // Track seen permission request IDs to avoid duplicates on reconnect
   const seenPermissionIds = useRef(new Set<string>());
 
-  // Track pending fetch generation to prevent duplicate fetches for the same
-  // stream completion (e.g. message:complete + stream:status for same stream).
-  const pendingFetchGenRef = useRef<number | null>(null);
-
-  /** Fetch authoritative history from server after stream completion/abort.
-   *  Uses generation counter to deduplicate and prevent stale clears. */
-  const fetchAndClearSegments = useCallback(() => {
-    const gen = useChatStore.getState().segmentClearGeneration;
-    // Deduplicate: skip if a fetch is already in progress for this generation
-    if (pendingFetchGenRef.current === gen) return;
-    const { currentProjectSlug, currentSessionId } = useMessageStore.getState();
-    if (!currentProjectSlug || !currentSessionId) {
-      // No session context — clear segments immediately to avoid permanent freeze
-      useChatStore.getState().clearStreamingSegments(gen);
-      return;
-    }
-    pendingFetchGenRef.current = gen;
-    useMessageStore.getState().fetchMessages(currentProjectSlug, currentSessionId, { silent: true, force: true }).then(() => {
-      useChatStore.getState().clearStreamingSegments(gen);
-      if (pendingFetchGenRef.current === gen) pendingFetchGenRef.current = null;
-    }).catch(() => {
-      // On fetch failure, keep segments visible (don't lose user's data).
-      // Segments will be cleared naturally on next send, session switch, or refresh.
-      if (pendingFetchGenRef.current === gen) pendingFetchGenRef.current = null;
-    });
-  }, []);
 
   // Handle keyboard shortcuts to abort streaming (Story 5.4)
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
@@ -150,45 +129,22 @@ export function useStreaming() {
       }
     };
 
-    // Handle user:message from buffer replay (restores the user's sent message
-    // when reconnecting before SDK has flushed the JSONL file)
-    const handleUserMessage = (data: { content: string; sessionId: string; timestamp?: string; imageCount?: number }) => {
+    // Handle user:message — server broadcasts to ALL sockets (including sender).
+    // No dedup needed — this is the single source of truth for user messages.
+    const handleUserMessage = (data: { content: string; sessionId: string; timestamp?: string; images?: ImageRef[] }) => {
       if (!data.content) return;
-      const msgs = useMessageStore.getState().messages;
-      const incomingTrimmed = data.content.trim();
-      // Check against the last user message with trimmed comparison
-      // (addOptimisticMessage stores content.trim(), so comparison must also trim).
-      // Note: JSONL timestamps and buffer timestamps differ (different sources), so
-      // timestamp-based dedup is unreliable here — content match is more robust.
-      const lastUserMsg = [...msgs].reverse().find(m => m.type === 'user');
-      const isDuplicate = !!lastUserMsg && lastUserMsg.content.trim() === incomingTrimmed;
-      debugLog.stream('DEDUP user:message received', {
+      debugLog.stream('user:message received', {
         sessionId: data.sessionId,
         contentPreview: data.content.slice(0, 50),
-        msgCount: msgs.length,
-        msgTypes: msgs.map(m => m.type),
-        isDuplicate,
-        lastUserContent: lastUserMsg?.content?.slice(0, 50),
-        isStreaming: useChatStore.getState().isStreaming,
+        msgCount: useMessageStore.getState().messages.length,
       });
-      debugLog.message('user:message', {
-        sessionId: data.sessionId,
-        contentPreview: data.content.slice(0, 50),
-        msgCount: msgs.length,
-        isDuplicate,
-        lastUserMsgId: lastUserMsg?.id,
-      });
-      if (!isDuplicate) {
-        const placeholderImages: ImageAttachment[] | undefined = data.imageCount
-          ? Array.from({ length: data.imageCount }, (_, i) => ({ mimeType: 'image/jpeg', data: '', name: `image-${i + 1}` }))
-          : undefined;
-        useMessageStore.getState().addOptimisticMessage(data.content, placeholderImages, data.timestamp);
-        debugLog.stream('DEDUP user:message → added optimistic', {
-          newMsgCount: useMessageStore.getState().messages.length,
-        });
+      // Auto-exit branch viewer when another browser sends a message (AC: 8)
+      if (useChatStore.getState().isBranchViewerMode) {
+        useChatStore.getState().exitBranchViewer(true);
       }
+      useMessageStore.getState().addUserMessage(data.content, data.images, data.timestamp);
       // Detect /compact command and restore compacting indicator
-      if (incomingTrimmed === '/compact') {
+      if (data.content.trim() === '/compact') {
         useChatStore.setState({ isCompacting: true });
       }
 
@@ -373,9 +329,8 @@ export function useStreaming() {
         }
       }
 
-      // Freeze segments and fetch authoritative history from server
-      completeStreaming();
-      fetchAndClearSegments();
+      // Don't call completeStreaming() — stream:complete-messages handles it
+      // after server confirms JSONL flush.
     };
 
     // Handle tool call start - add tool segment (skip AskUserQuestion — handled via permission:request)
@@ -543,13 +498,7 @@ export function useStreaming() {
     // Handle context compaction notification
     const handleCompact = (data: CompactMetadata) => {
       flushChunkQueue();
-      // Extend stale-data guard cooldown when compact arrives after streaming completed.
-      // Auto-compact rewrites the JSONL file — without this, the cooldown from the
-      // preceding message:complete could expire before the rewrite finishes, allowing
-      // fetchMessages to overwrite in-memory messages with stale/partial JSONL data.
-      if (!useChatStore.getState().isStreaming) {
-        useChatStore.setState({ streamCompletedAt: Date.now() });
-      }
+      // Story 27.1: cooldown guard removed — messages arrive via WebSocket only
       // Update context usage with actual pre-compact token count from SDK
       // This is the real context size when compact was triggered (more accurate than stale assistant:usage)
       if (data.preTokens > 0) {
@@ -702,6 +651,14 @@ export function useStreaming() {
         msgCount: useMessageStore.getState().messages.length,
       });
 
+      // Session join complete — clear loading indicator.
+      // stream:status always arrives after stream:history, so messages are already set.
+      // Only clear for the currently viewed session to avoid rapid-switch races.
+      const msgStore = useMessageStore.getState();
+      if (!msgStore.currentSessionId || msgStore.currentSessionId === data.sessionId) {
+        useMessageStore.setState({ isLoading: false });
+      }
+
       // Clear reconnect timeout if set (Task 3)
       if (reconnectTimeoutId) {
         clearTimeout(reconnectTimeoutId);
@@ -709,6 +666,10 @@ export function useStreaming() {
       }
 
       if (data.active) {
+        // Auto-exit branch viewer when streaming starts (AC: 8)
+        if (useChatStore.getState().isBranchViewerMode) {
+          useChatStore.getState().exitBranchViewer(true);
+        }
         // Clear seen permissions so replayed permission:request events are processed
         seenPermissionIds.current.clear();
         // Clear any pending text chunks from a previous buffer replay to prevent
@@ -726,26 +687,20 @@ export function useStreaming() {
         // fetch history to pick up intermediate turns completed while disconnected.
         // Without this, chain turns that completed in the background are never
         // loaded — only the active turn's buffer replay arrives via WebSocket.
-        if (chatState.isStreaming) {
-          const { currentProjectSlug } = useMessageStore.getState();
-          if (currentProjectSlug && data.sessionId) {
-            debugLog.stream('stream:status ACTIVE → fetching intermediate chain history', {
-              sessionId: data.sessionId,
-            });
-            useMessageStore.getState().fetchMessages(currentProjectSlug, data.sessionId, { silent: true });
-          }
-        }
+        // Only on RECONNECTION: streamingSessionId is already set to the real
+        // session ID from a prior restoreStreaming/startStreaming. On initial
+        // stream start (sendMessage → session:join), streamingSessionId is null
+        // or 'pending' — fetching now would get stale JSONL that doesn't yet
+        // reflect the new branch (e.g., edit creates branch but SDK hasn't written it).
+        // Story 27.1: stream:history already delivers buffer messages on session:join.
+        // No intermediate fetch needed — session:join handler sends current buffer state.
         restoreStreaming(data.sessionId);
         // Apply the stream's actual permission mode (overrides local preference)
         if (data.permissionMode) {
           useChatStore.setState({ permissionMode: data.permissionMode });
         }
-        // Trim all messages after the last user message to avoid duplication
-        // with buffer replay (which replays the entire assistant turn)
-        trimMessagesAfterLastUser();
-        debugLog.stream('DEDUP stream:status ACTIVE → after trim', {
+        debugLog.stream('stream:status ACTIVE → restored', {
           msgCount: useMessageStore.getState().messages.length,
-          msgTypes: useMessageStore.getState().messages.map(m => m.type),
         });
         debugLog.stream('stream:status → restored', { sessionId: data.sessionId });
       } else {
@@ -762,71 +717,53 @@ export function useStreaming() {
             sessionId: data.sessionId,
             hadSegments,
           });
-          // Freeze segments and fetch authoritative history from server
           completeStreaming();
-          fetchAndClearSegments();
         } else {
           debugLog.stream('stream:status → inactive, no-op (not streaming)');
         }
       }
     };
 
-    // Remove all messages after the last user message from the message store.
-    // Called when restoring a background stream to prevent overlap between
-    // fetched history (JSONL) and replayed buffer events. The entire assistant
-    // turn (multiple assistant/tool_use messages) will be recreated from
-    // streaming segments via completeStreaming.
-    const trimMessagesAfterLastUser = () => {
-      const msgs = useMessageStore.getState().messages;
-      let lastUserIdx = -1;
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].type === 'user') {
-          lastUserIdx = i;
-          break;
-        }
-      }
-      if (lastUserIdx >= 0 && lastUserIdx < msgs.length - 1) {
-        useMessageStore.setState({ messages: msgs.slice(0, lastUserIdx + 1) });
-      }
-    };
-
-    // Handle stream:detached — another browser took over or user aborted from another viewer
+    // Handle stream:detached — another browser took over or user aborted
     const handleStreamDetached = (data: { sessionId: string; reason: string }) => {
-      const wasStreaming = useChatStore.getState().isStreaming;
+      const chatState = useChatStore.getState();
+      const viewingSessionId = useMessageStore.getState().currentSessionId;
       debugLog.stream('stream:detached', {
         reason: data.reason,
-        isStreaming: wasStreaming,
+        isStreaming: chatState.isStreaming,
+        sessionId: data.sessionId,
+        viewingSessionId,
       });
-      if (wasStreaming) {
-        flushChunkQueue();
-        completeStreaming();
-        fetchAndClearSegments();
-      }
+      // Ignore detach from a different session (stale event after session switch)
+      if (viewingSessionId && data.sessionId !== viewingSessionId) return;
 
       if (data.reason === 'user-abort') {
-        // Abort initiated from another viewer — just complete streaming, no lock needed.
-        // If wasStreaming is false, this socket already called abortResponse() itself
-        // (i.e., the user who initiated the abort) — skip the redundant toast.
-        if (wasStreaming) {
-          toast.info(i18n.t('notification:streaming.abortedInOtherBrowser'));
-        }
+        // Keep streaming segments visible until stream:complete-messages arrives
+        // with confirmed JSONL data — avoids a flash where messages disappear
+        // during the polling window then reappear.
+        flushChunkQueue();
+        // Watchdog: if stream:complete-messages doesn't arrive within 10s
+        // (polling timeout 5s + generous margin), force-complete to avoid
+        // permanently stuck streaming state.
+        const abortWatchdog = setTimeout(() => {
+          if (useChatStore.getState().isStreaming) {
+            debugLog.stream('abort watchdog: force-completing after timeout');
+            completeStreaming();
+          }
+        }, 10_000);
+        // Clear watchdog when stream:complete-messages arrives
+        socket.once('stream:complete-messages', () => clearTimeout(abortWatchdog));
       } else {
-        // Another client took over (another-client) — lock this session
+        // Another client took over — finalize immediately and lock
+        if (chatState.isStreaming) {
+          flushChunkQueue();
+          completeStreaming();
+        }
         useChatStore.setState({ isSessionLocked: true });
         toast.warning(i18n.t('notification:streaming.sessionInUseWarning'), {
           id: 'session-locked',
           duration: Infinity,
         });
-      }
-
-      // Fetch latest messages from server so this client has up-to-date history
-      const msgState = useMessageStore.getState();
-      const { currentProjectSlug, currentSessionId } = msgState;
-      if (currentProjectSlug && currentSessionId) {
-        // Delay slightly to allow server JSONL to flush
-        setTimeout(() => {
-          useMessageStore.getState().fetchMessages(currentProjectSlug, currentSessionId, { silent: true });
-        }, 1000);
       }
     };
 
@@ -1064,21 +1001,17 @@ export function useStreaming() {
 
         switch (event) {
           case 'user:message': {
-            const d = eventData as { content: string; sessionId: string; timestamp?: string; imageCount?: number };
+            const d = eventData as { content: string; sessionId: string; timestamp?: string; images?: ImageRef[] };
             if (!d.content) break;
-            const msgs = useMessageStore.getState().messages;
-            const incomingTrimmed = d.content.trim();
-            const lastUserMsg = [...msgs].reverse().find(m => m.type === 'user');
-            if (!lastUserMsg || lastUserMsg.content.trim() !== incomingTrimmed) {
-              // Create placeholder images for buffer replay (full data not stored in buffer).
-              // addOptimisticMessage will try to restore from client-side cache first;
-              // if not cached, these placeholders render as "[image attached]" in the UI.
-              const placeholderImages: ImageAttachment[] | undefined = d.imageCount
-                ? Array.from({ length: d.imageCount }, (_, i) => ({ mimeType: 'image/jpeg', data: '', name: `image-${i + 1}` }))
-                : undefined;
-              useMessageStore.getState().addOptimisticMessage(d.content, placeholderImages, d.timestamp);
+            // Skip if this user message already exists in history (delivered via stream:history)
+            const existingMsgs = useMessageStore.getState().messages;
+            const alreadyExists = d.timestamp && existingMsgs.some(
+              m => m.type === 'user' && m.timestamp === d.timestamp && m.content === d.content.trim()
+            );
+            if (!alreadyExists) {
+              useMessageStore.getState().addUserMessage(d.content, d.images, d.timestamp);
             }
-            if (incomingTrimmed === '/compact') isCompacting = true;
+            if (d.content.trim() === '/compact') isCompacting = true;
             break;
           }
           case 'session:created':
@@ -1349,7 +1282,6 @@ export function useStreaming() {
         }
         chatStateUpdate.streamingMessageId = null;
         chatStateUpdate.streamingSegments = [];
-        chatStateUpdate.streamCompletedAt = Date.now();
       } else if (hasCompletedTurns) {
         // Buffer only had completed turns (all converted to messages via addMessages).
         // Don't set isStreaming — the stream may have already completed (server sent
@@ -1357,7 +1289,6 @@ export function useStreaming() {
         // be visible without displayMessages filtering them.
         chatStateUpdate.streamingMessageId = null;
         chatStateUpdate.streamingSegments = [];
-        chatStateUpdate.streamCompletedAt = Date.now();
       } else {
         // Empty/metadata-only buffer — clear 'restoring' sentinel so spinner disappears.
         chatStateUpdate.streamingMessageId = null;
@@ -1386,8 +1317,23 @@ export function useStreaming() {
 
     // Register socket event listeners
     socket.on('user:message', handleUserMessage);
+    // Story 25.11: Handle session:forked — set forkedSessionId for navigation
+    const handleSessionForked = (data: { sessionId: string; originalSessionId: string; model?: string }) => {
+      debugLog.stream('session:forked', { sessionId: data.sessionId, originalSessionId: data.originalSessionId });
+      // Only accept fork events matching the session we're currently viewing
+      const viewingSessionId = useMessageStore.getState().currentSessionId;
+      if (viewingSessionId && data.originalSessionId && data.originalSessionId !== viewingSessionId) {
+        debugLog.stream('session:forked dropped: originalSessionId mismatch', {
+          original: data.originalSessionId, viewing: viewingSessionId,
+        });
+        return;
+      }
+      useChatStore.getState().setForkedSessionId(data.sessionId);
+    };
+
     socket.on('session:created', handleSessionInit);
     socket.on('session:resumed', handleSessionInit);
+    socket.on('session:forked', handleSessionForked);
     socket.on('message:chunk', handleChunk);
     socket.on('thinking:chunk', handleThinkingChunk);
     socket.on('message:complete', handleComplete);
@@ -1414,11 +1360,6 @@ export function useStreaming() {
       }
     };
 
-    // Handle auth:subscriber — definitive subscriber status from server (credential file check)
-    const handleAuthSubscriber = (data: { isSubscriber: boolean }) => {
-      useChatStore.getState().setIsSubscriber(data.isSubscriber);
-    };
-
     // Handle rateLimit:update — subscription rate limit polling from server
     const handleRateLimitUpdate = (data: SubscriptionRateLimit) => {
       useChatStore.getState().setSubscriptionRateLimit(data);
@@ -1429,10 +1370,76 @@ export function useStreaming() {
       useChatStore.getState().setApiHealth(data);
     };
 
-    socket.on('auth:subscriber', handleAuthSubscriber);
     socket.on('permission:mode-change', handlePermissionModeChange);
     socket.on('rateLimit:update', handleRateLimitUpdate);
     socket.on('apiHealth:update', handleApiHealthUpdate);
+    // Story 27.1: Handle stream:history — session history delivered on session:join
+    const handleStreamHistory = (data: { sessionId: string; messages: HistoryMessage[] }) => {
+      debugLog.stream('stream:history received', {
+        sessionId: data.sessionId,
+        messageCount: data.messages.length,
+      });
+      const viewingSessionId = useMessageStore.getState().currentSessionId;
+      if (viewingSessionId && viewingSessionId !== data.sessionId) {
+        debugLog.stream('stream:history dropped: session mismatch', {
+          viewing: viewingSessionId, received: data.sessionId,
+        });
+        return;
+      }
+      if (data.messages.length > 0) {
+        useMessageStore.getState().setMessages(data.messages);
+      }
+    };
+
+    // Story 27.1: stream:complete-messages — single completion signal after JSONL flush.
+    // Replaces messages with confirmed data, processes usage, and ends streaming state.
+    // Abort is treated the same as normal completion — messages are replaced with
+    // confirmed data and a cancellation message card is appended.
+    const handleStreamCompleteMessages = (data: { sessionId: string; messages: HistoryMessage[]; usage?: ChatUsage; aborted?: boolean }) => {
+      debugLog.stream('stream:complete-messages received', {
+        sessionId: data.sessionId,
+        messageCount: data.messages.length,
+        hasUsage: !!data.usage,
+        aborted: !!data.aborted,
+      });
+      const viewingSessionId = useMessageStore.getState().currentSessionId;
+      const isCurrentSession = !viewingSessionId || viewingSessionId === data.sessionId;
+
+      if (isCurrentSession) {
+        // Process usage metadata (contextWindow, model, totalCostUSD)
+        if (data.usage) {
+          const existing = useChatStore.getState().contextUsage;
+          if (existing) {
+            setContextUsage({
+              ...existing,
+              contextWindow: data.usage.contextWindow,
+              totalCostUSD: data.usage.totalCostUSD,
+              model: data.usage.model ?? existing.model,
+            });
+          } else {
+            setContextUsage(data.usage as ChatUsage);
+          }
+          if (data.usage.model) {
+            useChatStore.getState().setActiveModel(data.usage.model);
+          }
+        }
+        // Append cancellation message card for aborted streams
+        const messages = data.aborted
+          ? [...data.messages, {
+              id: `abort-${data.sessionId}-${Date.now()}`,
+              type: 'system' as const,
+              subtype: 'abort',
+              content: i18n.t('notification:streaming.aborted'),
+              timestamp: new Date().toISOString(),
+            }]
+          : data.messages;
+        useMessageStore.getState().setMessages(messages);
+        completeStreaming();
+      }
+    };
+
+    socket.on('stream:history', handleStreamHistory);
+    socket.on('stream:complete-messages', handleStreamCompleteMessages);
     socket.on('stream:status', handleStreamStatus);
     socket.on('stream:buffer-replay', handleBufferReplay);
     socket.on('stream:detached', handleStreamDetached);
@@ -1447,6 +1454,63 @@ export function useStreaming() {
       useChainStore.getState().setChainItems(data.items);
     };
     socket.on('chain:update', handleChainUpdate);
+
+    // Story 25.8: Handle rewind result from server
+    const handleRewindResult = (data: { success: boolean; dryRun: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }) => {
+      const { setIsRewinding, setLastDryRunResult } = useChatStore.getState();
+
+      if (data.dryRun) {
+        if (data.success && data.filesChanged && data.filesChanged.length > 0) {
+          __dryRunFileCount = data.filesChanged.length;
+          // dryRun success with changes — show confirmation dialog via lastDryRunResult
+          setLastDryRunResult({
+            filesChanged: data.filesChanged,
+            insertions: data.insertions,
+            deletions: data.deletions,
+          });
+          // Keep isRewinding true — dialog is shown, user decides
+        } else if (data.success && (!data.filesChanged || data.filesChanged.length === 0)) {
+          // dryRun success but no changes
+          toast.info(i18n.t('chat:rewind.noChanges'));
+          setIsRewinding(false);
+        } else {
+          // dryRun failed
+          toast.error(i18n.t('chat:rewind.error', { error: data.error || 'Unknown error' }));
+          setIsRewinding(false);
+        }
+      } else {
+        if (data.success) {
+          const count = __dryRunFileCount || data.filesChanged?.length || 0;
+          toast.success(i18n.t('chat:rewind.success', { count }));
+        } else {
+          toast.error(i18n.t('chat:rewind.error', { error: data.error || 'Unknown error' }));
+        }
+        __dryRunFileCount = 0;
+        setIsRewinding(false);
+      }
+    };
+    socket.on('session:rewind-result', handleRewindResult);
+
+    // Story 25.9: Handle summary result from server
+    const handleSummaryResult = (data: { requestId?: string; messageUuid: string; summary?: string; error?: string }) => {
+      const { isSummarizing, summarizingMessageUuid, setSummarizing, setSummaryResult } = useChatStore.getState();
+
+      // Ignore stale/cancelled responses — requestId race is handled server-side,
+      // client matches by messageUuid only
+      if (!isSummarizing || summarizingMessageUuid !== data.messageUuid) return;
+
+      setSummarizing(false, null);
+
+      if (data.error) {
+        toast.error(i18n.t('chat:summarize.error') + ': ' + data.error);
+        return;
+      }
+
+      if (data.summary) {
+        setSummaryResult({ messageUuid: data.messageUuid, summary: data.summary });
+      }
+    };
+    socket.on('session:summary-result', handleSummaryResult);
 
     socket.io.on('reconnect_failed', handleReconnectFailed);
 
@@ -1467,6 +1531,7 @@ export function useStreaming() {
       socket.off('user:message', handleUserMessage);
       socket.off('session:created', handleSessionInit);
       socket.off('session:resumed', handleSessionInit);
+      socket.off('session:forked', handleSessionForked);
       socket.off('message:chunk', handleChunk);
       socket.off('thinking:chunk', handleThinkingChunk);
       socket.off('message:complete', handleComplete);
@@ -1484,10 +1549,11 @@ export function useStreaming() {
       socket.off('system:task-notification', handleTaskNotification);
       socket.off('tool:summary', handleToolSummary);
       socket.off('result:error', handleResultError);
-      socket.off('auth:subscriber', handleAuthSubscriber);
       socket.off('permission:mode-change', handlePermissionModeChange);
       socket.off('rateLimit:update', handleRateLimitUpdate);
       socket.off('apiHealth:update', handleApiHealthUpdate);
+      socket.off('stream:history', handleStreamHistory);
+      socket.off('stream:complete-messages', handleStreamCompleteMessages);
       socket.off('stream:status', handleStreamStatus);
       socket.off('stream:buffer-replay', handleBufferReplay);
       socket.off('stream:detached', handleStreamDetached);
@@ -1495,6 +1561,8 @@ export function useStreaming() {
       socket.off('connect', handleReconnect);
       socket.off('error', handleError);
       socket.off('chain:update', handleChainUpdate);
+      socket.off('session:rewind-result', handleRewindResult);
+      socket.off('session:summary-result', handleSummaryResult);
       socket.io.off('reconnect_failed', handleReconnectFailed);
       document.removeEventListener('keydown', handleKeyDown);
     };

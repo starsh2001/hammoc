@@ -240,7 +240,7 @@
     "markDoneDesc": "QA 通过 — 标记为 Done",
     "requestQAReview": "重新请求 QA 审查",
     "validateStoryOnly": "验证 Story",
-    "validateAndFixStory": "验证并自动修正 Story",
+    "validateAndFixStory": "验证并修正 Story",
     "startDev": "开始开发",
     "createFirstStory": "创建第一个 Story",
     "createNextStory": "创建下一个 Story",
@@ -327,7 +327,9 @@
     "git": "Git",
     "terminal": "终端",
     "refreshing": "正在刷新...",
-    "refresh": "刷新"
+    "refresh": "刷新",
+    "branchViewer": "查看分支历史",
+    "exitBranchViewer": "退出分支查看器"
   },
   "pullToRefresh": "正在刷新...",
   "editor": {
@@ -420,6 +422,7 @@
     "resume": "恢复",
     "abort": "中止",
     "backToEditor": "返回编辑器",
+    "dismissFailed": "无法清除队列状态，请重试。",
     "progress": "进度：{{current}} / {{total}}",
     "pauseReason": "原因：{{reason}}",
     "errorMessage": "错误：{{error}}",

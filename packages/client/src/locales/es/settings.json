@@ -23,6 +23,8 @@
       "bypass": "Omite todas las verificaciones de permisos (incluyendo Bash)",
       "latest": "Las nuevas sesiones mantienen el modo de permiso de la sesión anterior"
     },
+    "autoApproveSafetyChecks": "Aprobar automáticamente verificaciones de seguridad en modo Bypass",
+    "autoApproveSafetyChecksDesc": "Cuando está habilitado, las solicitudes de verificación de seguridad del CLI se aprueban automáticamente sin confirmación del usuario en modo Bypass.",
     "permissionSync": "Sincronización del modo de permisos",
     "permissionSyncOption": {
       "streaming": "Solo durante la transmisión",
@@ -53,9 +55,10 @@
     "panelDefaultSide": "Lado predeterminado del panel rápido",
     "panelSideOption": {
       "left": "Izquierda",
-      "right": "Derecha"
+      "right": "Derecha",
+      "last": "Última posición"
     },
-    "panelDefaultSideDesc": "Lado predeterminado del panel rápido.",
+    "panelDefaultSideDesc": "Lado predeterminado del panel rápido. 'Última posición' mantiene el lado de la sesión anterior.",
     "chatTimeout": "Tiempo de espera del chat",
     "chatTimeoutOverride": "(Establecido por variable de entorno)",
     "chatTimeoutDesc": "Tiempo para cancelar automáticamente la solicitud cuando no se recibe respuesta.",

@@ -49,8 +49,12 @@ export interface CallbackBuilderDeps {
   notificationService: NotificationRef;
   /** Initial sessionId before SDK resolves the actual one (used as fallback in emit payloads) */
   initialSessionId?: string;
+  /** Story 25.7: branch point UUID for edit — included in session:resumed so clients can truncate */
+  resumeSessionAt?: string;
   /** Returns current queue progress when running inside queue executor */
   getQueueProgress?: () => QueueProgress | undefined;
+  /** Story 25.11: when true, emit 'session:forked' instead of 'session:created'/'session:resumed' */
+  isFork?: boolean;
 }
 
 export interface CallbackBuilderHooks {
@@ -75,7 +79,7 @@ export function buildStreamCallbacks(
   deps: CallbackBuilderDeps,
   hooks?: CallbackBuilderHooks,
 ): BuildResult {
-  const { emit, stream, isResuming, rekeyStream, broadcastStreamChange, notificationService } = deps;
+  const { emit, stream, isResuming, resumeSessionAt, rekeyStream, broadcastStreamChange, notificationService, isFork } = deps;
   const activity = hooks?.onCallbackActivity;
   const sessionIdRef: SessionIdRef = { current: deps.initialSessionId };
 
@@ -86,8 +90,13 @@ export function buildStreamCallbacks(
 
       rekeyStream(sid);
 
-      if (isResuming) {
-        emit('session:resumed', { sessionId: sid, model: metadata?.model });
+      if (isFork) {
+        if (!deps.initialSessionId) {
+          log.warn('session:forked emitted without originalSessionId — fork request may be missing sessionId');
+        }
+        emit('session:forked', { sessionId: sid, originalSessionId: deps.initialSessionId || sid, model: metadata?.model });
+      } else if (isResuming) {
+        emit('session:resumed', { sessionId: sid, model: metadata?.model, ...(resumeSessionAt ? { resumeSessionAt } : {}) });
       } else {
         emit('session:created', { sessionId: sid, model: metadata?.model });
       }

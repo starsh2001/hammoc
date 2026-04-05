@@ -13,6 +13,7 @@
 
 import type { BmadStatusResponse, BmadSupplementaryDoc, BmadStoryStatus } from '@hammoc/shared';
 import i18n from '../i18n';
+import { statusMatches } from './statusMatch.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -72,7 +73,7 @@ function allStories(data: BmadStatusResponse): BmadStoryStatus[] {
 /** Find the first story matching a status (or any of multiple statuses) */
 function firstStoryByStatus(data: BmadStatusResponse, ...statuses: string[]): BmadStoryStatus | undefined {
   for (const epic of data.epics) {
-    const found = epic.stories.find((s) => statuses.includes(s.status));
+    const found = epic.stories.find((s) => statuses.some((st) => statusMatches(s.status, st)));
     if (found) return found;
   }
   return undefined;
@@ -80,7 +81,7 @@ function firstStoryByStatus(data: BmadStatusResponse, ...statuses: string[]): Bm
 
 /** Count stories by status */
 function countByStatus(data: BmadStatusResponse, status: string): number {
-  return data.epics.reduce((sum, e) => sum + e.stories.filter((s) => s.status === status).length, 0);
+  return data.epics.reduce((sum, e) => sum + e.stories.filter((s) => statusMatches(s.status, status)).length, 0);
 }
 
 /** Extract story number (e.g. "1.1") from file name (e.g. "1.1.story.md") */
@@ -96,7 +97,24 @@ function nextStoryNum(data: BmadStatusResponse): string {
     const firstEpic = data.epics[0];
     return firstEpic ? `${firstEpic.number}.1` : '1.1';
   }
-  // Find the highest story number and increment the minor part
+
+  // Check for epics with gaps (plannedStories > actual stories) first.
+  // An earlier epic with unfilled planned slots takes priority over the latest epic.
+  for (const epic of data.epics) {
+    const epicNum = typeof epic.number === 'number' ? epic.number : parseInt(String(epic.number), 10);
+    if (isNaN(epicNum)) continue;
+    if (epic.plannedStories && epic.stories.length < epic.plannedStories) {
+      // Find the highest existing story number in this epic
+      let maxInEpic = 0;
+      for (const s of epic.stories) {
+        const m = s.file.match(/^(\d+)\.(\d+)/);
+        if (m) maxInEpic = Math.max(maxInEpic, parseInt(m[2], 10));
+      }
+      return `${epicNum}.${maxInEpic + 1}`;
+    }
+  }
+
+  // No gaps found — find the highest story number and increment
   let maxEpic = 0;
   let maxStory = 0;
   for (const s of stories) {
@@ -146,7 +164,7 @@ export function detectPhase(data: BmadStatusResponse): PhaseInfo {
   // Check if all planned work is complete
   const stories = allStories(data);
   const totalPlanned = data.epics.reduce((s, e) => s + (e.plannedStories ?? e.stories.length), 0);
-  const nonDoneStories = stories.filter((s) => s.status !== 'Done');
+  const nonDoneStories = stories.filter((s) => !statusMatches(s.status, 'Done'));
   if (stories.length > 0 && nonDoneStories.length === 0 && totalPlanned <= stories.length) {
     return { phase: 'completed', label: i18n.t('common:phase.completed') };
   }
@@ -294,7 +312,7 @@ function firstReviewStoryByGate(data: BmadStatusResponse, ...gates: (string | un
   const reviewStatuses = ['Review', 'Ready for Review', 'Ready for Done'];
   for (const epic of data.epics) {
     const found = epic.stories.find(
-      (s) => reviewStatuses.includes(s.status) && gates.includes(s.gateResult),
+      (s) => reviewStatuses.some((rs) => statusMatches(s.status, rs)) && gates.includes(s.gateResult),
     );
     if (found) return found;
   }
@@ -316,7 +334,7 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
   const stories = allStories(data);
   const totalPlanned = data.epics.reduce((s, e) => s + (e.plannedStories ?? e.stories.length), 0);
   const doneCount = countByStatus(data, 'Done');
-  const nonDoneStories = stories.filter((s) => s.status !== 'Done');
+  const nonDoneStories = stories.filter((s) => !statusMatches(s.status, 'Done'));
 
   // Recommendations follow reverse workflow order (finish what's closest to done first)
 
@@ -447,7 +465,7 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
       storyFile: approvedStory.file,
     });
 
-    // 6b: Validate and fix — validate then auto-fix all issues
+    // 6b: Validate and fix — validate then fix all issues
     recs.push({
       id: 'validate-fix-approved-story',
       title: i18n.t('common:rec.validateAndFixStory'),
@@ -460,7 +478,7 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
       chainPrompts: ['Please fix all Critical Issues, Should-Fix Issues, and Nice-to-Have Issues identified in the validation results above.', 'If the story status is not Approved, please change it to Approved now.'],
     });
 
-    // 6c: Validate only — no auto-fix, approve after user fixes
+    // 6c: Validate only — no fix, approve after user fixes
     recs.push({
       id: 'validate-approved-story',
       title: i18n.t('common:rec.validateStoryOnly'),
@@ -479,7 +497,7 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
     const label = draftStory.title ? `${num}. ${draftStory.title}` : draftStory.file;
     const hasPrior = recs.length > 0;
 
-    // 7a: Validate and fix — validate then auto-fix all issues
+    // 7a: Validate and fix — validate then fix all issues
     recs.push({
       id: 'validate-fix-story',
       title: i18n.t('common:rec.validateAndFixStory'),
@@ -492,7 +510,7 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
       chainPrompts: ['Please fix all Critical Issues, Should-Fix Issues, and Nice-to-Have Issues identified in the validation results above.', 'If the story status is not Approved, please change it to Approved now.'],
     });
 
-    // 7b: Validate only — no auto-fix, approve after user fixes
+    // 7b: Validate only — no fix, approve after user fixes
     recs.push({
       id: 'validate-story',
       title: i18n.t('common:rec.validateStoryOnly'),
@@ -515,9 +533,7 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
     recs.push({
       id: 'create-story',
       title: stories.length === 0 ? i18n.t('common:rec.createFirstStory') : i18n.t('common:rec.createNextStory'),
-      description: hasMorePlanned
-        ? i18n.t('common:rec.storiesRemaining', { count: totalPlanned - doneCount })
-        : i18n.t('common:rec.createStoryDesc'),
+      description: `Story ${nextNum}`,
       agentCommand: '/BMad:agents:sm',
       taskCommand: `*draft ${nextNum}`,
       variant: hasActionable ? 'secondary' : 'primary',

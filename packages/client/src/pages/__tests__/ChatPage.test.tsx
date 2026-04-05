@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ChatPage } from '../ChatPage';
 import { useMessageStore } from '../../stores/messageStore';
@@ -138,8 +138,6 @@ describe('ChatPage', () => {
     hasMore: false,
   };
 
-  const mockFetchMessages = vi.fn().mockResolvedValue(undefined);
-  const mockFetchMoreMessages = vi.fn();
   const mockClearMessages = vi.fn();
 
   beforeEach(() => {
@@ -181,8 +179,6 @@ describe('ChatPage', () => {
       isLoadingMore: false,
       error: null,
       pagination: null,
-      fetchMessages: mockFetchMessages,
-      fetchMoreMessages: mockFetchMoreMessages,
       clearMessages: mockClearMessages,
     });
   });
@@ -397,18 +393,6 @@ describe('ChatPage', () => {
       expect(screen.getByRole('button', { name: '새로고침' })).toBeInTheDocument();
     });
 
-    it('should call fetchMessages on refresh click', () => {
-      useMessageStore.setState({
-        messages: mockMessages,
-        pagination: mockPagination,
-      });
-
-      renderChatPage();
-
-      fireEvent.click(screen.getByRole('button', { name: '새로고침' }));
-
-      expect(mockFetchMessages).toHaveBeenCalledWith('test-project', 'session-123');
-    });
   });
 
   describe('Pagination', () => {
@@ -1091,6 +1075,27 @@ describe('ChatPage', () => {
 
       expect(screen.getByTestId('interactive-response-card')).toBeInTheDocument();
       expect(screen.getByText('Y')).toBeInTheDocument();
+    });
+  });
+
+  // Story 25.11: Fork session tests
+  describe('fork session (Story 25.11)', () => {
+    it('navigates to forked session when forkedSessionId is set', async () => {
+      renderChatPage();
+
+      // Simulate forkedSessionId being set by useStreaming handler
+      act(() => {
+        useChatStore.setState({ forkedSessionId: 'new-forked-session-id' });
+      });
+
+      await waitFor(() => {
+        expect(mockNavigate).toHaveBeenCalledWith(
+          '/project/test-project/session/new-forked-session-id'
+        );
+      });
+
+      // forkedSessionId should be cleared after navigation
+      expect(useChatStore.getState().forkedSessionId).toBeNull();
     });
   });
 });

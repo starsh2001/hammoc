@@ -23,6 +23,7 @@ import { useProjectStore } from '../stores/projectStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useChainStore } from '../stores/chainStore';
 import type { Attachment, HistoryMessage } from '@hammoc/shared';
+import type { EditSubmitParams } from '../components/MessageBubble';
 import { projectsApi } from '../services/api/projects';
 import { useStreaming } from '../hooks/useStreaming';
 import { useSlashCommands } from '../hooks/useSlashCommands';
@@ -59,6 +60,9 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { ThinkingBlock } from '../components/ThinkingBlock';
 import { PromptChainBanner } from '../components/PromptChainBanner';
 import { useEdgeSwipe } from '../hooks/useEdgeSwipe';
+import { useMessageTree } from '../hooks/useMessageTree';
+import { getBaseUuid } from '../utils/messageTree';
+
 
 /**
  * Render a single history message as the appropriate component.
@@ -67,10 +71,55 @@ import { useEdgeSwipe } from '../hooks/useEdgeSwipe';
  */
 const COMPACT_MESSAGE_PREFIX = 'This session is being continued from a previous conversation';
 
-function renderHistoryMessage(message: HistoryMessage, index: number, messages: HistoryMessage[]) {
+function renderHistoryMessage(
+  message: HistoryMessage,
+  index: number,
+  messages: HistoryMessage[],
+  t?: (key: string) => string,
+  branchInfo?: { total: number; current: number },
+  onNavigateBranch?: (messageId: string, direction: 'prev' | 'next') => void,
+  isBranchNavigationDisabled?: boolean,
+  onEditSubmit?: (params: EditSubmitParams) => void,
+  isStreaming?: boolean,
+  onRewind?: (messageUuid: string) => void,
+  isRewinding?: boolean,
+  onSummarize?: (messageUuid: string) => void,
+  isSummarizing?: boolean,
+  summarizingMessageUuid?: string | null,
+  summaryResult?: { messageUuid: string; summary: string } | null,
+  onClearSummaryResult?: () => void,
+  actionsLocked?: boolean,
+  onFork?: (assistantMessageId: string) => void,
+) {
   // Render task notification as notification card (not user bubble)
   if (message.type === 'task_notification' && message.taskStatus) {
     return <TaskNotificationCard key={message.id} status={message.taskStatus} summary={message.taskSummary} toolUseId={message.taskToolUseId} />;
+  }
+
+  // Render abort system message as red divider + badge
+  if (message.type === 'system' && message.subtype === 'abort') {
+    return (
+      <div key={message.id} className="flex items-center gap-3 my-4 px-4">
+        <div className="flex-1 border-t border-red-300 dark:border-red-700" />
+        <span className="text-xs text-red-500 dark:text-red-400 whitespace-nowrap">
+          {message.content}
+        </span>
+        <div className="flex-1 border-t border-red-300 dark:border-red-700" />
+      </div>
+    );
+  }
+
+  // Render compact_boundary system message as divider + badge
+  if (message.type === 'system' && message.subtype === 'compact_boundary') {
+    return (
+      <div key={message.id} className="flex items-center gap-3 my-4 px-4">
+        <div className="flex-1 border-t border-zinc-300 dark:border-zinc-600" />
+        <span className="text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+          {t?.('compaction.boundary') ?? 'Conversation compacted'}
+        </span>
+        <div className="flex-1 border-t border-zinc-300 dark:border-zinc-600" />
+      </div>
+    );
   }
 
   // Render context compaction as a simple assistant "Compacted" bubble
@@ -138,12 +187,12 @@ function renderHistoryMessage(message: HistoryMessage, index: number, messages: 
             <ThinkingBlock content={message.thinking} />
           </div>
         </div>
-        {message.content && <MessageBubble message={message} />}
+        {message.content && <MessageBubble message={message} isStreaming={isStreaming} />}
       </Fragment>
     );
   }
 
-  return <MessageBubble key={message.id} message={message} />;
+  return <MessageBubble key={message.id} message={message} branchInfo={branchInfo} onNavigateBranch={onNavigateBranch} isBranchNavigationDisabled={isBranchNavigationDisabled} onEditSubmit={onEditSubmit} isStreaming={isStreaming} onRewind={onRewind} isRewinding={isRewinding} onSummarize={onSummarize} isSummarizing={isSummarizing && summarizingMessageUuid === getBaseUuid(message.id)} summaryResult={summaryResult} onClearSummaryResult={onClearSummaryResult} actionsLocked={actionsLocked} onFork={onFork} />;
 }
 
 export function ChatPage() {
@@ -156,18 +205,21 @@ export function ChatPage() {
 
   const {
     messages,
-    isLoading,
-    isLoadingMore,
+    isLoading: storeLoading,
+    currentProjectSlug: storeProjectSlug,
+    currentSessionId: storeSessionId,
     error,
-    pagination,
-    lastAgentCommand,
-    fetchMessages,
-    fetchMoreMessages,
     clearMessages,
-    addOptimisticMessage,
   } = useMessageStore();
 
-  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, segmentsPendingClear, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, selectedEffort, setSelectedEffort, resetSelectedEffort, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments } = useChatStore();
+  // Treat as loading when the store hasn't caught up with the new route params yet.
+  // useEffect sets isLoading=true after render, so the first frame would flash
+  // the EmptyState (new-session icon) before the skeleton appears.
+  // Guard with !!sessionId so initial null store state doesn't mismatch undefined params.
+  const isSessionMismatch = !!sessionId && (storeSessionId !== sessionId || storeProjectSlug !== projectSlug);
+  const isLoading = storeLoading || isSessionMismatch;
+
+  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, selectedEffort, setSelectedEffort, resetSelectedEffort, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments, rewindFiles, isRewinding, lastDryRunResult, setIsRewinding, clearLastDryRunResult, isSummarizing, summarizingMessageUuid, summaryResult, setSummarizing, clearSummaryResult, editingMessageUuid, isBranchViewerMode, enterBranchViewer, exitBranchViewer } = useChatStore();
   const { projects, fetchProjects } = useProjectStore();
   const { sessions, renameSession } = useSessionStore();
   // Get session name from sessionStore (populated when coming from session list)
@@ -247,7 +299,7 @@ export function ChatPage() {
   }, [isFavorite, addFavorite, removeFavorite, favoriteCommands, commands, t]);
 
   // Active agent detection (Story 8.5)
-  const { activeAgent } = useActiveAgent(messages, commands, lastAgentCommand);
+  const { activeAgent } = useActiveAgent(messages, commands, null);
 
   // Queue session lock detection (Story 15.4)
   const {
@@ -345,12 +397,6 @@ export function ChatPage() {
   const internalSend = useCallback(
     (content: string, attachments?: Attachment[]) => {
       const currentMessages = useMessageStore.getState().messages;
-      const images = attachments?.map((a) => ({
-        mimeType: a.mimeType,
-        data: a.data,
-        name: a.name,
-      }));
-      addOptimisticMessage(content, images);
       sendMessage(content, {
         workingDirectory: workingDirectory!,
         sessionId,
@@ -358,7 +404,7 @@ export function ChatPage() {
         attachments,
       });
     },
-    [sendMessage, addOptimisticMessage, workingDirectory, sessionId]
+    [sendMessage, workingDirectory, sessionId]
   );
 
   // Handle message send
@@ -425,57 +471,54 @@ export function ChatPage() {
     }
   }, [handleSendMessage, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
-  // Ref to keep latest handleSendMessage for use in fetchMessages callback (Story 8.3)
+  // Ref to keep latest handleSendMessage for use in callbacks
   const handleSendMessageRef = useRef(handleSendMessage);
   useEffect(() => { handleSendMessageRef.current = handleSendMessage; }, [handleSendMessage]);
 
   // Handle manual compaction
   const handleCompact = useCallback(() => {
     if (!workingDirectory || isStreaming || messages.length === 0) return;
-    addOptimisticMessage('/compact');
     sendMessage('/compact', {
       workingDirectory,
       sessionId,
       resume: true,
     });
-  }, [sendMessage, addOptimisticMessage, workingDirectory, sessionId, isStreaming]);
+  }, [sendMessage, workingDirectory, sessionId, isStreaming]);
 
-  // Fetch messages on mount (only for existing sessions)
-  // After fetch completes, clear any lingering streaming tool segments
-  // (handles new session → real session URL navigation case)
-  // If a background stream was restored during fetch, trim the last
-  // assistant message to avoid duplication with buffer replay.
+  // Story 27.1: Messages are now delivered via stream:history on session:join.
+  // On mount, set session context and handle auto-send from URL params.
   useEffect(() => {
     if (projectSlug && sessionId) {
-      fetchMessages(projectSlug, sessionId).then(() => {
-        const chat = useChatStore.getState();
-        const msgState = useMessageStore.getState();
-        debugLog.chatpage('DEDUP fetchMessages.then() callback', {
-          isStreaming: chat.isStreaming,
-          isCompacting: chat.isCompacting,
-          segCount: chat.streamingSegments.length,
-          segTypes: chat.streamingSegments.map(s => s.type),
-          msgCount: msgState.messages.length,
-          msgTypes: msgState.messages.map(m => m.type),
-        });
-        if (chat.isStreaming) {
-          // Server-side streamStartedAt filtering already excludes stream-period
-          // messages from fetchMessages response. No client-side trim needed.
-          // If messages are empty during active streaming (SDK may be rewriting
-          // JSONL during compaction), schedule a retry to pick up flushed history.
-          if (useMessageStore.getState().messages.length === 0) {
-            setTimeout(() => {
-              useMessageStore.getState().fetchMessages(projectSlug, sessionId, { silent: true });
-            }, 3000);
-          }
-        } else if (chat.streamingSegments.length > 0 && !chat.segmentsPendingClear) {
-          // Only clear non-frozen segments (e.g., leftover from navigation).
-          // Frozen segments (segmentsPendingClear) are cleared by fetchAndClearSegments
-          // after the completion/abort fetch completes.
-          clearStreamingSegments();
-        }
+      // Set session context so stream:history / stream:complete-messages can match.
+      // Set isLoading so a skeleton is shown until stream:history arrives.
+      useMessageStore.setState({
+        currentProjectSlug: projectSlug,
+        currentSessionId: sessionId,
+        isLoading: true,
+      });
 
-        // Auto-send pending agent command after navigation (Story 8.3)
+      // Fail-safe: clear loading after timeout if stream:status never arrives
+      // (e.g., server error, dropped connection, transport failure)
+      const loadingTimeoutId = setTimeout(() => {
+        const store = useMessageStore.getState();
+        if (store.isLoading && store.currentSessionId === sessionId) {
+          useMessageStore.setState({ isLoading: false });
+        }
+      }, 5000);
+
+      // Clear stale segments from previous session
+      const chat = useChatStore.getState();
+      if (chat.streamingSegments.length > 0 && !chat.isStreaming) {
+        clearStreamingSegments();
+      }
+      // Reset branch viewer on session switch
+      if (chat.isBranchViewerMode) {
+        exitBranchViewer(true);
+      }
+
+      // Auto-send pending agent command after navigation (Story 8.3)
+      // Use a short delay to allow stream:history to arrive first
+      setTimeout(() => {
         if (pendingAgentCommandRef.current) {
           const command = pendingAgentCommandRef.current;
           pendingAgentCommandRef.current = null;
@@ -488,7 +531,7 @@ export function ChatPage() {
           const chainPrompts = searchParams.getAll('chain');
           if (agentParam && useMessageStore.getState().messages.length === 0) {
             window.history.replaceState(null, '', window.location.pathname);
-            // Queue task command for prompt chain via server (sent after agent response completes)
+            handleSendMessageRef.current(agentParam);
             const wd = currentProject?.originalPath;
             if (sessionId && wd) {
               const chatState = useChatStore.getState();
@@ -505,12 +548,12 @@ export function ChatPage() {
                 getSocket()?.emit('chain:add', { sessionId, content: prompt, ...chainOpts });
               }
             }
-            handleSendMessageRef.current(agentParam);
           }
         }
-      });
+      }, 100);
+      return () => clearTimeout(loadingTimeoutId);
     }
-  }, [projectSlug, sessionId, fetchMessages, clearStreamingSegments]);
+  }, [projectSlug, sessionId, clearStreamingSegments]);
 
   // Clean up on component unmount (not on sessionId change):
   // - Clear messages
@@ -527,6 +570,11 @@ export function ChatPage() {
       clearMessages();
       useChainStore.getState().clearChainItems();
       const socket = getSocket();
+      // Story 25.9: Cancel in-progress summary on session leave
+      if (useChatStore.getState().isSummarizing) {
+        socket.emit('session:cancel-summary', { sessionId: sessionIdRef.current || '' });
+        useChatStore.getState().setSummarizing(false, null);
+      }
       socket.emit('session:leave', sessionIdRef.current || '');
       if (useChatStore.getState().isStreaming) {
         useChatStore.getState().abortStreaming();
@@ -600,20 +648,8 @@ export function ChatPage() {
       }
       emitJoin();
 
-      // On RECONNECTION (not initial load), do a silent history refresh
-      // to pick up any messages that arrived while disconnected.
-      // Skip during active streaming — useStreaming handles reconnection separately,
-      // and fetchMessages could replace messages with stale history (JSONL not yet flushed).
-      if (!isInitialConnect && projectSlug && sessionId && !useChatStore.getState().isStreaming) {
-        const msgState = useMessageStore.getState();
-        if (msgState.currentSessionId === sessionId && msgState.messages.length > 0) {
-          debugLog.chatpage('handleConnect → fetchMessages (reconnection)', {
-            currentSessionId: msgState.currentSessionId,
-            msgCount: msgState.messages.length,
-          });
-          msgState.fetchMessages(projectSlug, sessionId, { silent: true });
-        }
-      }
+      // Story 27.1: On reconnection, emitJoin() above re-joins the session room,
+      // which triggers stream:history from the server with current buffer data.
       isInitialConnect = false;
     };
 
@@ -627,7 +663,7 @@ export function ChatPage() {
     };
   }, [sessionId, projectSlug]);
 
-  // Reset context usage on session change (separate from fetchMessages useEffect)
+  // Reset context usage on session change
   useEffect(() => {
     resetContextUsage();
   }, [sessionId, resetContextUsage]);
@@ -778,23 +814,184 @@ export function ChatPage() {
   }, []);
 
   const handleRetry = useCallback(() => {
+    // Story 27.1: Re-join session to trigger stream:history from server
     if (projectSlug && sessionId) {
-      fetchMessages(projectSlug, sessionId);
+      const socket = getSocket();
+      socket.emit('session:join', sessionId, projectSlug);
     }
-  }, [projectSlug, sessionId, fetchMessages]);
+  }, [projectSlug, sessionId]);
 
   const handleRefresh = useCallback(() => {
     window.location.reload();
   }, []);
 
-  // Server-side streamStartedAt filtering ensures fetchMessages only returns
-  // pre-stream history. Stream-period content comes exclusively from buffer
-  // replay (streaming segments). No client-side dedup filtering needed.
-  const displayMessages = messages;
+  const { displayMessages, branchPoints, navigateBranch, isBranchNavigationDisabled } = useMessageTree(messages);
 
-  const handleLoadMore = useCallback(() => {
-    fetchMoreMessages();
-  }, [fetchMoreMessages]);
+  // True when viewing a non-latest (non-active) branch via pagination.
+  // SDK cannot operate on non-active branch messages, so all actions and input must be disabled.
+  const isOnOldBranch = useMemo(() =>
+    displayMessages.some((m) => m.branchInfo && m.branchInfo.current < m.branchInfo.total - 1),
+    [displayMessages]
+  );
+
+  const hasBranches = useMemo(() =>
+    displayMessages.some((m) => m.branchInfo && m.branchInfo.total > 1),
+    [displayMessages]
+  );
+
+  // Story 25.7: Edit submit handler — truncate old branch, add optimistic message,
+  // then send edit to server. Truncation also happens in handleSessionInit (useStreaming)
+  // for passive viewers receiving session:resumed with resumeSessionAt.
+  const handleEditSubmit = useCallback((params: EditSubmitParams) => {
+    if (!workingDirectory || !sessionId) {
+      debugLogger.error('Cannot edit message: workingDirectory or sessionId not found');
+      return;
+    }
+
+    const msgs = useMessageStore.getState().messages;
+    const editedMsg = msgs.find(
+      (m) => m.id === params.messageUuid || m.id.startsWith(params.messageUuid),
+    );
+    // Root-level edit branching is not supported — SDK's resumeSessionAt only
+    // accepts assistant UUIDs, and there is no assistant before the first user message.
+    if (!params.parentId) {
+      debugLogger.error('Cannot edit root message: root-level branching is not supported');
+      return;
+    }
+    const editedBranchInfo = editedMsg?.branchInfo;
+    const branchPointId = editedBranchInfo?.selectionKey ?? params.parentId;
+
+    // Truncate old branch messages at the branch point.
+    if (branchPointId) {
+      const bpId = branchPointId;
+      const branchIdx = msgs.findIndex((m) => m.id === bpId || m.id.startsWith(bpId));
+      if (branchIdx !== -1) {
+        let lastPartIdx = branchIdx;
+        for (let i = branchIdx + 1; i < msgs.length; i++) {
+          if (msgs[i].id.startsWith(bpId)) {
+            lastPartIdx = i;
+          } else {
+            break;
+          }
+        }
+        useMessageStore.setState({ messages: msgs.slice(0, lastPartIdx + 1) });
+      }
+    }
+
+    sendMessage(params.newText, {
+      workingDirectory,
+      sessionId,
+      resume: true,
+      resumeSessionAt: branchPointId,
+      expectedBranchTotal: editedBranchInfo ? editedBranchInfo.total + 1 : undefined,
+    });
+  }, [workingDirectory, sessionId, sendMessage]);
+
+  // Story 25.8: Rewind code — dryRun 2-step flow
+  const [rewindMessageUuid, setRewindMessageUuid] = useState<string | null>(null);
+
+  const handleRewind = useCallback((messageUuid: string) => {
+    if (!workingDirectory || !sessionId) return;
+    setRewindMessageUuid(messageUuid);
+    rewindFiles(sessionId, workingDirectory, messageUuid, true);
+  }, [workingDirectory, sessionId, rewindFiles]);
+
+  const handleRewindConfirm = useCallback(() => {
+    if (!workingDirectory || !sessionId || !rewindMessageUuid) return;
+    clearLastDryRunResult();
+    rewindFiles(sessionId, workingDirectory, rewindMessageUuid, false);
+    setRewindMessageUuid(null);
+  }, [workingDirectory, sessionId, rewindMessageUuid, rewindFiles, clearLastDryRunResult]);
+
+  const handleRewindCancel = useCallback(() => {
+    clearLastDryRunResult();
+    setIsRewinding(false);
+    setRewindMessageUuid(null);
+  }, [clearLastDryRunResult, setIsRewinding]);
+
+  // Story 25.9: Handle summarize button click (or cancel if already summarizing)
+  const handleSummarize = useCallback((messageUuid: string) => {
+    if (!sessionId) return;
+    const socket = getSocket();
+    // If already summarizing, cancel
+    if (isSummarizing) {
+      socket.emit('session:cancel-summary', { sessionId });
+      setSummarizing(false, null);
+      return;
+    }
+    setSummarizing(true, messageUuid);
+    socket.emit('session:generate-summary', { sessionId, messageUuid });
+  }, [sessionId, isSummarizing, setSummarizing]);
+
+  // Story 25.11: Fork session dialog state & handler
+  const [forkTargetMessageId, setForkTargetMessageId] = useState<string | null>(null);
+  const [forkPromptText, setForkPromptText] = useState('');
+  const isForkingRef = useRef(false);
+  const [isForking, setIsForking] = useState(false);
+
+  const handleForkClick = useCallback((assistantMessageId: string) => {
+    setForkTargetMessageId(assistantMessageId);
+    setForkPromptText('');
+  }, []);
+
+  const handleForkConfirm = useCallback(() => {
+    if (!workingDirectory || !sessionId || !forkTargetMessageId || isForkingRef.current) return;
+    const assistantUuid = getBaseUuid(forkTargetMessageId);
+    const prompt = forkPromptText.trim() || t('fork.prompt');
+    isForkingRef.current = true;
+    setIsForking(true);
+    sendMessage(prompt, {
+      workingDirectory,
+      sessionId,
+      resume: true,
+      resumeSessionAt: assistantUuid,
+      forkSession: true,
+    });
+    setForkTargetMessageId(null);
+  }, [workingDirectory, sessionId, forkTargetMessageId, forkPromptText, sendMessage, t]);
+
+  const handleForkCancel = useCallback(() => {
+    setForkTargetMessageId(null);
+    setForkPromptText('');
+  }, []);
+
+  // Story 25.11: Navigate to forked session when forkedSessionId is set
+  const forkedSessionId = useChatStore((s) => s.forkedSessionId);
+  const clearForkedSessionId = useChatStore((s) => s.clearForkedSessionId);
+
+  useEffect(() => {
+    if (forkedSessionId && projectSlug) {
+      clearForkedSessionId();
+      isForkingRef.current = false;
+      setIsForking(false);
+      navigate(`/project/${projectSlug}/session/${forkedSessionId}`);
+    }
+  }, [forkedSessionId, projectSlug, clearForkedSessionId, navigate]);
+
+  // Story 25.11: Clean up isForkingRef on error or unexpected stream end during fork
+  const lastResultError = useChatStore((s) => s.lastResultError);
+  useEffect(() => {
+    if (lastResultError && isForkingRef.current) {
+      isForkingRef.current = false;
+      setIsForking(false);
+      toast.error(t('fork.error'));
+    }
+  }, [lastResultError, t]);
+
+  // If streaming ended while forking but no forkedSessionId arrived, clean up
+  useEffect(() => {
+    if (!isStreaming && isForkingRef.current) {
+      // Give a brief window for session:forked to arrive after stream completes
+      const timeoutId = setTimeout(() => {
+        if (isForkingRef.current && !useChatStore.getState().forkedSessionId) {
+          isForkingRef.current = false;
+      setIsForking(false);
+          toast.error(t('fork.error'));
+        }
+      }, 2000);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [isStreaming, t]);
 
   // Redirect if required params are missing (MUST be after all hooks)
   if (!projectSlug || !sessionId) {
@@ -1011,87 +1208,12 @@ export function ChatPage() {
     );
   }
 
-  // Empty state (no messages)
-  if (messages.length === 0) {
-    return (
-      <div
-        data-testid="chat-page"
-        className={`h-dvh flex flex-col overflow-hidden bg-white dark:bg-[#1c2129] ${chatAreaTransition}`}
-        style={chatAreaStyle}
-      >
-        <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} panelSide={panelSide} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
-        {queueBannerElement}
-        {promptChainBannerElement}
-        <main
-          role="main"
-          aria-label={t('chatPage.ariaLabel')}
-          className="flex-1 flex flex-col min-h-0 overflow-hidden"
-        >
-          <MessageArea
-            streamingSegments={streamingSegments}
-            isStreaming={isStreaming && !!streamingSessionId}
-            isCompacting={isCompacting}
-            segmentsPendingClear={segmentsPendingClear}
-            emptyState={
-              !isStreaming && streamingSegments.length === 0 ? (
-                <EmptyState
-                  title={t('chatPage.empty.title')}
-                  description={t('chatPage.empty.description')}
-                />
-              ) : undefined
-            }
-          >
-            {null}
-          </MessageArea>
-        </main>
-        <InputArea>
-          <ChatInput
-            onSend={handleSendMessage}
-            isStreaming={isStreaming}
-            onAbort={handleAbort}
-            queueLocked={isQueueLocked}
-            placeholder={isStreaming ? t('chatPage.streaming') : t('chatPage.default')}
-            commands={commands}
-            permissionMode={permissionMode}
-            onPermissionModeChange={setPermissionMode}
-            selectedModel={selectedModel}
-            onModelChange={setSelectedModel}
-            activeModel={activeModel}
-            selectedEffort={selectedEffort}
-            onEffortChange={setSelectedEffort}
-            isBmadProject={isBmadProject}
-            onAgentSelect={handleAgentSelect}
-            agentListOpenTrigger={agentListOpenTrigger}
-            activeAgentCommand={activeAgent?.command}
-            starCommands={activeAgentStarCommands}
-            activeAgent={activeAgent}
+  // Unified messages / empty-session view.
+  // Both states share the same JSX tree so that ChatInput is never unmounted
+  // during the empty→messages transition (which would lose typed text and
+  // dismiss the mobile keyboard).
+  const isEmpty = messages.length === 0;
 
-            isFavorite={isFavorite}
-            onToggleFavorite={handleToggleFavorite}
-            favoriteCommands={favoriteCommands}
-            onReorderFavorites={reorderFavorites}
-            onRemoveFavorite={removeFavorite}
-
-            isStarFavorite={isStarFavorite}
-            onToggleStarFavorite={handleToggleStarFavorite}
-            starFavorites={starFavorites}
-            onReorderStarFavorites={reorderStarFavorites}
-            onRemoveStarFavorite={handleRemoveStarFavorite}
-
-            chainMode={chainMode}
-            onChainModeToggle={() => { if (!ctrlChainRef.current) setChainMode((prev) => !prev); }}
-            chainCount={chainItems.length}
-            chainMax={10}
-            getChainLength={getChainLength}
-          />
-        </InputArea>
-        {quickPanelElement}
-        {confirmModalElement}
-      </div>
-    );
-  }
-
-  // Messages view
   return (
     <ScrollProvider value={scrollContextValue}>
     <div
@@ -1115,6 +1237,11 @@ export function ChatPage() {
         activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null}
         onAgentIndicatorClick={handleAgentIndicatorClick}
         isBmadProject={isBmadProject}
+        hasBranches={hasBranches}
+        isBranchViewerMode={isBranchViewerMode}
+        onEnterBranchViewer={enterBranchViewer}
+        onExitBranchViewer={exitBranchViewer}
+        isStreaming={isStreaming}
       />
       {queueBannerElement}
       {promptChainBannerElement}
@@ -1124,25 +1251,50 @@ export function ChatPage() {
         aria-label={t('chatPage.ariaLabel')}
         className="flex-1 flex flex-col min-h-0 overflow-hidden"
       >
-        <MessageArea ref={messageAreaRef} scrollDependencies={[messages]} streamingSegments={streamingSegments} isStreaming={isStreaming && !!streamingSessionId} isCompacting={isCompacting} isLoadingMore={isLoadingMore} segmentsPendingClear={segmentsPendingClear}>
-          {/* Load older messages button */}
-          {pagination?.hasMore && (
-            <div className="flex justify-center py-4">
-              <button
-                onClick={handleLoadMore}
-                disabled={isLoadingMore}
-                className="px-4 py-2 text-sm text-blue-600 dark:text-blue-400
-                           hover:text-blue-700 dark:hover:text-blue-300
-                           disabled:opacity-50 focus:outline-none focus:ring-2
-                           focus:ring-blue-500 rounded-lg"
-              >
-                {isLoadingMore ? t('chatPage.loadingMore') : t('chatPage.loadMore')}
-              </button>
-            </div>
-          )}
-
+        <MessageArea
+          ref={isEmpty ? undefined : messageAreaRef}
+          scrollDependencies={isEmpty ? undefined : [messages]}
+          streamingSegments={streamingSegments}
+          isStreaming={isStreaming && !!streamingSessionId}
+          isCompacting={isCompacting}
+          isForking={isForking}
+          emptyState={
+            isEmpty && !isStreaming && streamingSegments.length === 0 ? (
+              <EmptyState
+                title={t('chatPage.empty.title')}
+                description={t('chatPage.empty.description')}
+              />
+            ) : undefined
+          }
+        >
           {/* Message list */}
-          {displayMessages.map((msg, idx) => renderHistoryMessage(msg, idx, displayMessages))}
+          {/* Disable all actions when viewing a non-latest branch (SDK limitation) */}
+          {(() => {
+            const actionsLocked = isRewinding || isSummarizing || !!editingMessageUuid || isOnOldBranch || isBranchViewerMode;
+            return displayMessages.map((msg, idx) => (
+            <Fragment key={msg.id}>
+              <div data-message-id={msg.id}>
+                {renderHistoryMessage(
+                  msg, idx, displayMessages, t,
+                  msg.branchInfo,
+                  isBranchViewerMode ? navigateBranch : undefined,
+                  isBranchNavigationDisabled || isRewinding || isSummarizing || !!editingMessageUuid,
+                  isOnOldBranch || isBranchViewerMode || (msg.type === 'user' && !msg.parentId) ? undefined : handleEditSubmit,
+                  isStreaming,
+                  isOnOldBranch || isBranchViewerMode ? undefined : handleRewind,
+                  isRewinding,
+                  isOnOldBranch || isBranchViewerMode || (msg.type === 'user' && !msg.parentId) ? undefined : handleSummarize,
+                  isSummarizing,
+                  summarizingMessageUuid,
+                  summaryResult,
+                  clearSummaryResult,
+                  actionsLocked,
+                  isOnOldBranch || isBranchViewerMode ? undefined : handleForkClick,
+                )}
+              </div>
+            </Fragment>
+          ));
+          })()}
         </MessageArea>
       </main>
 
@@ -1154,7 +1306,8 @@ export function ChatPage() {
           isStreaming={isStreaming}
           onAbort={handleAbort}
           queueLocked={isQueueLocked}
-          placeholder={isStreaming ? t('chatPage.streaming') : t('chatPage.default')}
+          actionsDisabled={isOnOldBranch || isBranchViewerMode}
+          placeholder={isStreaming ? t('chatPage.streaming') : isBranchViewerMode ? t('chatPage.branchViewer') : isOnOldBranch ? t('chatPage.oldBranch') : t('chatPage.default')}
           commands={commands}
           permissionMode={permissionMode}
           onPermissionModeChange={setPermissionMode}
@@ -1192,6 +1345,83 @@ export function ChatPage() {
       </InputArea>
       {quickPanelElement}
       {confirmModalElement}
+
+      {/* Story 25.8: Rewind confirmation dialog */}
+      <ConfirmModal
+        isOpen={!!lastDryRunResult}
+        title={t('rewind.confirmTitle')}
+        message={t('rewind.confirmMessage')}
+        confirmText={t('rewind.confirm')}
+        cancelText={t('rewind.cancel')}
+        onConfirm={handleRewindConfirm}
+        onCancel={handleRewindCancel}
+      >
+        {lastDryRunResult && (
+          <div className="text-sm text-gray-600 dark:text-gray-300">
+            <p className="mb-2 font-medium">
+              {t('rewind.dryRunSummary', {
+                count: lastDryRunResult.filesChanged?.length ?? 0,
+                insertions: lastDryRunResult.insertions ?? 0,
+                deletions: lastDryRunResult.deletions ?? 0,
+              })}
+            </p>
+            {lastDryRunResult.filesChanged && lastDryRunResult.filesChanged.length > 0 && (
+              <>
+                <p className="mb-1 text-xs text-gray-500 dark:text-gray-400">{t('rewind.fileList')}</p>
+                <ul className="max-h-60 overflow-y-auto text-xs font-mono space-y-0.5">
+                  {lastDryRunResult.filesChanged.map((file) => (
+                    <li key={file} className="truncate text-gray-700 dark:text-gray-200">{file}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+      </ConfirmModal>
+
+      {/* Story 25.11: Fork session prompt dialog */}
+      {forkTargetMessageId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={handleForkCancel}>
+          <div
+            className="w-full max-w-md mx-4 bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              {t('fork.dialogTitle')}
+            </h3>
+            <textarea
+              className="w-full h-24 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg
+                         bg-white dark:bg-gray-700 text-gray-900 dark:text-white
+                         placeholder-gray-400 dark:placeholder-gray-500
+                         focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+              placeholder={t('fork.promptPlaceholder')}
+              value={forkPromptText}
+              onChange={(e) => setForkPromptText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleForkConfirm();
+                }
+              }}
+              autoFocus
+            />
+            <div className="flex justify-end gap-2 mt-4">
+              <button
+                onClick={handleForkCancel}
+                className="px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
+              >
+                {t('fork.dialogCancel')}
+              </button>
+              <button
+                onClick={handleForkConfirm}
+                className="px-4 py-2 text-sm text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+              >
+                {t('fork.dialogConfirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
     </ScrollProvider>
   );

@@ -24,6 +24,8 @@
       "acceptEdits": "Automatically performs file edits",
       "bypass": "Skips all permission checks (including Bash)"
     },
+    "autoApproveSafetyChecks": "Auto-approve safety checks in Bypass mode",
+    "autoApproveSafetyChecksDesc": "When enabled, CLI safety check prompts are automatically approved without user confirmation in Bypass mode.",
     "permissionSync": "Permission Mode Sync",
     "permissionSyncOption": {
       "streaming": "During streaming only",
@@ -54,9 +56,10 @@
     "panelDefaultSide": "Quick Panel Default Side",
     "panelSideOption": {
       "left": "Left",
-      "right": "Right"
+      "right": "Right",
+      "last": "Last used"
     },
-    "panelDefaultSideDesc": "Default side for the quick panel.",
+    "panelDefaultSideDesc": "Default side for the quick panel. 'Last used' keeps the side from the previous session.",
     "chatTimeout": "Chat Timeout",
     "chatTimeoutOverride": "(Set by environment variable)",
     "chatTimeoutDesc": "Time to automatically abort request when no response is received.",

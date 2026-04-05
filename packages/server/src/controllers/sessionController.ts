@@ -5,11 +5,13 @@
  */
 
 import { Request, Response } from 'express';
-import { SESSION_ERRORS, SessionListResponse, HistoryMessagesResponse, DeleteSessionsBatchRequest, UpdateSessionNameRequest } from '@hammoc/shared';
+import { SESSION_ERRORS, SessionListResponse, DeleteSessionsBatchRequest, UpdateSessionNameRequest } from '@hammoc/shared';
 import { sessionService } from '../services/sessionService.js';
 import { projectService } from '../services/projectService.js';
-import { getActiveStreamSessionIds, getStreamStartedAt, getRunningStreamStartedAt, getCompletedBuffer } from '../handlers/websocket.js';
-import { transformBufferToHistoryMessages } from '../services/historyParser.js';
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('sessionController');
+import { getActiveStreamSessionIds, getJoinedSessionIdsByProject } from '../handlers/websocket.js';
 
 export const sessionController = {
   /**
@@ -67,14 +69,44 @@ export const sessionController = {
       // Note: Empty array is a valid response (project exists but no sessions)
       // Mark sessions that have an active background stream + merge session names
       const activeIds = new Set(getActiveStreamSessionIds());
+      const joinedIds = getJoinedSessionIdsByProject(projectSlug);
       const sessions = result.sessions;
       const total = result.total;
+
+      // Merge socket-connected sessions that have no JSONL file yet.
+      // Only include on the first page (offset=0) and exclude from total/hasMore
+      // so pagination math stays consistent across pages.
+      const waitingSessions: SessionListResponse['sessions'] = [];
+      if (offset === 0) {
+        const now = new Date().toISOString();
+        for (const id of joinedIds) {
+          if (!sessionService.sessionFileExists(projectSlug, id)) {
+            waitingSessions.push({
+              sessionId: id,
+              firstPrompt: '',
+              messageCount: 0,
+              created: now,
+              modified: now,
+              isWaiting: true,
+              ...(activeIds.has(id) && { isStreaming: true }),
+              ...(sessionNames[id] && { name: sessionNames[id] }),
+            });
+          }
+        }
+      }
+
+      // isWaiting: socket-connected and not streaming (applies to all sessions)
+      // isStreaming: active stream running (takes priority over isWaiting visually)
       const response: SessionListResponse = {
-        sessions: sessions.map(s => ({
-          ...s,
-          ...(activeIds.has(s.sessionId) && { isStreaming: true }),
-          ...(sessionNames[s.sessionId] && { name: sessionNames[s.sessionId] }),
-        })),
+        sessions: [
+          ...waitingSessions,
+          ...sessions.map(s => ({
+            ...s,
+            ...(activeIds.has(s.sessionId) && { isStreaming: true }),
+            ...(joinedIds.has(s.sessionId) && !activeIds.has(s.sessionId) && { isWaiting: true }),
+            ...(sessionNames[s.sessionId] && { name: sessionNames[s.sessionId] }),
+          })),
+        ],
         total,
         hasMore: limit > 0 ? (offset + sessions.length) < total : false,
       };
@@ -84,88 +116,6 @@ export const sessionController = {
         error: {
           code: SESSION_ERRORS.SESSION_LIST_ERROR.code,
           message: req.t!('session.error.listError'),
-        },
-      });
-    }
-  },
-
-  /**
-   * GET /api/projects/:projectSlug/sessions/:sessionId/messages
-   * Get session history messages with pagination
-   * [Source: Story 3.5 - Task 3]
-   *
-   * Query params:
-   * - limit: number (default: 50, max: 100)
-   * - offset: number (default: 0)
-   */
-  async getMessages(req: Request, res: Response): Promise<void> {
-    const { projectSlug, sessionId } = req.params;
-
-    // Security validation: prevent path traversal
-    if (!sessionService.isValidPathParam(projectSlug) || !sessionService.isValidPathParam(sessionId)) {
-      res.status(SESSION_ERRORS.INVALID_PATH.httpStatus).json({
-        error: {
-          code: SESSION_ERRORS.INVALID_PATH.code,
-          message: req.t!('session.error.invalidPath'),
-        },
-      });
-      return;
-    }
-
-    try {
-      // Parse and validate query params
-      const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 50, 1), 100);
-      const offset = Math.max(parseInt(req.query.offset as string) || 0, 0);
-
-      // Snapshot stream state atomically BEFORE the async JSONL read.
-      // completedBuffer has a 5s TTL — if we read it after the await, it may
-      // have expired while streamStartedAt (captured here) still includes its
-      // startedAt, causing the JSONL filter to exclude messages that the merge
-      // can no longer provide.
-      const streamStartedAt = getStreamStartedAt(sessionId);
-      const runningStreamStartedAt = getRunningStreamStartedAt(sessionId);
-      const completedBuffer = getCompletedBuffer(sessionId);
-
-      const result = await sessionService.getSessionMessages(projectSlug, sessionId, {
-        limit,
-        offset,
-        streamStartedAt,
-        runningStreamStartedAt,
-      });
-
-      // Return empty messages for non-existent sessions (e.g., pre-allocated UUID with no messages yet)
-      const response: HistoryMessagesResponse = result ?? {
-        messages: [],
-        pagination: { total: 0, limit, offset, hasMore: false },
-        lastAgentCommand: null,
-      };
-
-      // Merge completed buffer messages when available (stream finished but
-      // JSONL may not yet be flushed). Only for the latest page (offset 0).
-      if (completedBuffer && offset === 0) {
-        const bufferMessages = transformBufferToHistoryMessages(completedBuffer);
-        if (bufferMessages.length > 0) {
-          const existingIds = new Set(response.messages.map(m => m.id));
-          const unique = bufferMessages.filter(m => !existingIds.has(m.id));
-          response.messages = [...response.messages, ...unique];
-          response.messages.sort((a, b) =>
-            new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-          );
-          response.pagination.total += unique.length;
-          // Re-paginate: keep only latest `limit` messages and recalculate hasMore
-          if (response.messages.length > limit) {
-            response.messages = response.messages.slice(-limit);
-          }
-          response.pagination.hasMore = response.pagination.total > response.messages.length;
-        }
-      }
-
-      res.json(response);
-    } catch {
-      res.status(SESSION_ERRORS.SESSION_PARSE_ERROR.httpStatus).json({
-        error: {
-          code: SESSION_ERRORS.SESSION_PARSE_ERROR.code,
-          message: req.t!('session.error.parseError'),
         },
       });
     }
@@ -278,6 +228,37 @@ export const sessionController = {
       }
       res.status(500).json({
         error: { code: 'SESSION_NAME_UPDATE_ERROR', message: req.t!('session.error.saveNameFailed') },
+      });
+    }
+  },
+
+  /**
+   * POST /api/projects/:projectSlug/sessions/cleanup-phantom
+   * Delete phantom sessions (JSONL files with only metadata, no conversation messages)
+   */
+  async cleanupPhantom(req: Request, res: Response): Promise<void> {
+    const { projectSlug } = req.params;
+
+    if (!sessionService.isValidPathParam(projectSlug)) {
+      res.status(SESSION_ERRORS.INVALID_PATH.httpStatus).json({
+        error: {
+          code: SESSION_ERRORS.INVALID_PATH.code,
+          message: req.t!('session.error.invalidPath'),
+        },
+      });
+      return;
+    }
+
+    try {
+      const deleted = await sessionService.cleanupPhantomSessions(projectSlug);
+      log.info(`Phantom session cleanup: project=${projectSlug}, deleted=${deleted}`);
+      res.json({ deleted });
+    } catch {
+      res.status(500).json({
+        error: {
+          code: 'CLEANUP_ERROR',
+          message: req.t!('session.error.cleanupError', { defaultValue: 'Failed to clean up phantom sessions' }),
+        },
       });
     }
   },

@@ -3,6 +3,8 @@
  * Story 3.5: Session History Loading
  */
 
+import type { ImageRef } from './message.js';
+
 /**
  * Content block types used in Claude Code messages
  */
@@ -69,6 +71,8 @@ export interface RawJSONLMessage {
   // For tool_result (inline format)
   result?: string;
   error?: string;
+  // Subtype for system messages (e.g., 'compact_boundary')
+  subtype?: string;
   // Meta messages are system-injected (e.g., expanded slash commands) - should be hidden
   isMeta?: boolean;
 }
@@ -78,17 +82,17 @@ export interface RawJSONLMessage {
  */
 export interface HistoryMessage {
   id: string;
-  type: 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'task_notification';
+  type: 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'task_notification' | 'system';
   content: string;
   timestamp: string; // ISO 8601 format
+  // Parent message ID for conversation tree building
+  parentId?: string;
+  // Subtype for system messages (e.g., 'compact_boundary')
+  subtype?: string;
   // Thinking content (assistant messages only)
   thinking?: string;
-  // Image attachments (user messages only)
-  images?: Array<{
-    mimeType: string;
-    data: string; // Base64 raw data
-    name: string;
-  }>;
+  // Image attachments (user messages only) — URL-based references (Story 27.2)
+  images?: ImageRef[];
   // Tool-specific fields
   toolName?: string;
   toolInput?: Record<string, unknown>;
@@ -103,6 +107,8 @@ export interface HistoryMessage {
   taskStatus?: 'completed' | 'failed' | 'stopped';
   taskSummary?: string;
   taskToolUseId?: string;
+  /** Branch info attached directly by server — client renders as-is */
+  branchInfo?: { total: number; current: number; selectionKey: string };
 }
 
 /**
@@ -123,6 +129,8 @@ export interface HistoryMessagesResponse {
   pagination: PaginationInfo;
   /** Last slash command found in user messages (for agent detection across pagination) */
   lastAgentCommand?: string | null;
+  /** Branch points with total sibling count and current selection index */
+  branchPoints?: Record<string, { total: number; current: number; selectionKey?: string }>;
 }
 
 /**
@@ -135,7 +143,8 @@ export interface PaginationOptions {
    *  messages from an active stream period (covered by buffer replay). */
   streamStartedAt?: number | null;
   /** Start timestamp of the currently running stream only (excludes completed
-   *  buffer start). Used to preserve user messages from the active turn so
-   *  trimMessagesAfterLastUser() on the client works correctly. */
+   *  buffer start). Used to preserve user messages from the active turn. */
   runningStreamStartedAt?: number | null;
+  /** Branch selections for branch-aware pagination. Maps branch point UUID to selected branch index. */
+  branchSelections?: Record<string, number>;
 }
