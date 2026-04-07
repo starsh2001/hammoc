@@ -47,6 +47,7 @@ import { parseJSONLFile, transformToHistoryMessages } from '../services/historyP
 import { buildRawMessageTree, getActiveRawBranch, getDefaultRawBranchSelections, findBranchSelectionsForUuid } from '../utils/messageTree.js';
 import { sessionBufferManager } from '../services/sessionBufferManager.js';
 import { imageStorageService } from '../services/imageStorageService.js';
+import { isSnippetRef, resolveSnippet, listSnippets, SnippetError } from '../utils/snippetResolver.js';
 import type { HistoryMessage, ImageRef } from '@hammoc/shared';
 const log = createLogger('websocket');
 
@@ -1370,7 +1371,7 @@ export async function initializeWebSocket(
     });
 
     // Story 24.1: Prompt chain event handlers
-    socket.on('chain:add', (data) => {
+    socket.on('chain:add', async (data) => {
       if (!data || typeof data !== 'object') return;
       const { sessionId, content, workingDirectory, permissionMode, model, effort } = data;
       const lang = socket.data.language || 'en';
@@ -1389,6 +1390,56 @@ export async function initializeWebSocket(
       if (!socket.rooms.has(`session:${sessionId}`)) return;
 
       const items = chainState.get(sessionId) || [];
+
+      // BS-2: Snippet resolution
+      if (isSnippetRef(content)) {
+        let resolvedPrompts: string[];
+        try {
+          resolvedPrompts = await resolveSnippet(content, workingDirectory);
+        } catch (error) {
+          if (error instanceof SnippetError) {
+            const errKey = error.code === 'NOT_FOUND' ? 'snippetNotFound'
+              : error.code === 'SIZE_EXCEEDED' ? 'snippetSizeExceeded'
+              : 'snippetParseError';
+            socket.emit('error', {
+              code: ERROR_CODES.CHAT_ERROR,
+              message: t(`ws.error.${errKey}`, {
+                name: error.snippetName || error.message,
+                message: error.message,
+                defaultValue: error.message,
+              }),
+            });
+            return;
+          }
+          throw error;
+        }
+        if (items.length + resolvedPrompts.length > 10) {
+          socket.emit('error', {
+            code: ERROR_CODES.CHAIN_MAX_EXCEEDED,
+            message: t('ws.error.chainMaxExceeded'),
+          });
+          return;
+        }
+        for (const prompt of resolvedPrompts) {
+          items.push({
+            id: generateChainItemId(),
+            content: prompt,
+            status: 'pending',
+            createdAt: Date.now(),
+            workingDirectory,
+            permissionMode,
+            model,
+            effort,
+          });
+        }
+        chainState.set(sessionId, items);
+        broadcastChainUpdate(sessionId);
+        if (!activeStreams.has(sessionId)) {
+          scheduleChainDrain(sessionId, lang);
+        }
+        return;
+      }
+
       if (items.length >= 10) {
         socket.emit('error', {
           code: ERROR_CODES.CHAIN_MAX_EXCEEDED,
@@ -1733,6 +1784,17 @@ export async function initializeWebSocket(
     });
     socket.on('dashboard:unsubscribe', () => {
       socket.leave('dashboard');
+    });
+
+    // ISSUE-54: Snippet autocomplete — list available snippets
+    socket.on('snippets:list', async (data) => {
+      try {
+        const snippets = await listSnippets(data.workingDirectory);
+        socket.emit('snippets:list', { snippets });
+      } catch (err) {
+        log.error('Failed to list snippets:', err);
+        socket.emit('snippets:list', { snippets: [] });
+      }
     });
 
     // Handle project:join/leave — room for queue event delivery (Story 15.2)
@@ -2111,7 +2173,7 @@ async function handleChatSend(
 ): Promise<boolean> {
   const emit = createStreamEmit(stream);
   const t = i18next.getFixedT(lang);
-  const { content, workingDirectory, sessionId, resume, permissionMode, model, images, effort, resumeSessionAt: rawResumeSessionAt, forkSession, rewindToMessageUuid } = data;
+  const { content: rawContent, workingDirectory, sessionId, resume, permissionMode, model, images, effort, resumeSessionAt: rawResumeSessionAt, forkSession, rewindToMessageUuid } = data;
 
   // Validate images if present (Story 5.5)
   if (images && images.length > 0) {
@@ -2132,6 +2194,54 @@ async function handleChatSend(
       message: t('ws.error.projectPathNotFound'),
     });
     return false;
+  }
+
+  // BS-3: Resolve %snippet references in chat:send messages
+  let content = rawContent;
+  const firstLine = rawContent.split('\n')[0];
+  if (isSnippetRef(firstLine)) {
+    try {
+      const resolvedPrompts = await resolveSnippet(rawContent, workingDirectory);
+      content = resolvedPrompts[0];
+
+      // Multi-prompt: add remaining prompts as chain items
+      if (resolvedPrompts.length > 1 && stream.sessionId) {
+        const items = chainState.get(stream.sessionId) || [];
+        for (let i = 1; i < resolvedPrompts.length; i++) {
+          items.push({
+            id: generateChainItemId(),
+            content: resolvedPrompts[i],
+            status: 'pending',
+            createdAt: Date.now(),
+            workingDirectory,
+            permissionMode,
+            model,
+            effort,
+          });
+        }
+        chainState.set(stream.sessionId, items);
+        io.to(`session:${stream.sessionId}`).emit('chain:update', {
+          sessionId: stream.sessionId,
+          items: items.map(toPublicChainItem),
+        });
+      }
+    } catch (error) {
+      if (error instanceof SnippetError) {
+        const errKey = error.code === 'NOT_FOUND' ? 'snippetNotFound'
+          : error.code === 'SIZE_EXCEEDED' ? 'snippetSizeExceeded'
+          : 'snippetParseError';
+        emit('error', {
+          code: ERROR_CODES.CHAT_ERROR,
+          message: t(`ws.error.${errKey}`, {
+            name: error.snippetName || error.message,
+            message: error.message,
+            defaultValue: error.message,
+          }),
+        });
+        return false;
+      }
+      throw error;
+    }
   }
 
   // Buffer the user's message so reconnecting clients can display it
@@ -2261,7 +2371,7 @@ async function handleChatSend(
       ...(resumeSessionAt ? { resumeSessionAt } : {}),
       // Story 25.11: fork session — create new session from branch point
       ...(forkSession ? { forkSession: true } : {}),
-      enableFileCheckpointing: true,
+      enableFileCheckpointing: effectivePrefs.enableChatCheckpointing ?? true,
       ...(rewindToMessageUuid ? { rewindToMessageUuid } : {}),
     };
 

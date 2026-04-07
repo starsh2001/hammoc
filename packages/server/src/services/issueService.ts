@@ -21,19 +21,8 @@ const ATTACHMENT_MAX_COUNT = 10;
 const ATTACHMENTS_DIR_NAME = 'attachments';
 const REVIEWS_DIR_NAME = 'reviews';
 
-/**
- * Generate a URL-safe slug from a title.
- * Strips non-ASCII, converts to kebab-case. Falls back to 'issue' if empty.
- */
-function slugify(title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .trim()
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-');
-  return slug || 'issue';
-}
+const ISSUE_ID_PREFIX = 'ISSUE-';
+const ISSUE_ID_RE = /^ISSUE-(\d+)$/;
 
 /**
  * Validate issueId to prevent path traversal attacks.
@@ -283,6 +272,27 @@ class IssueService {
   }
 
   /**
+   * Scan existing issue files and return the next sequential number.
+   */
+  private async nextIssueNumber(issuesDir: string): Promise<number> {
+    let files: string[];
+    try {
+      files = await fs.readdir(issuesDir);
+    } catch {
+      return 1;
+    }
+    let max = 0;
+    for (const f of files) {
+      const match = f.replace(/\.md$/, '').match(ISSUE_ID_RE);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > max) max = num;
+      }
+    }
+    return max + 1;
+  }
+
+  /**
    * List all issues in the project.
    */
   async listIssues(projectPath: string): Promise<BoardItem[]> {
@@ -322,16 +332,85 @@ class IssueService {
   }
 
   /**
+   * Count legacy (non-ISSUE-N) issue files.
+   */
+  async countLegacyIssues(projectPath: string): Promise<number> {
+    const issuesDir = await this.resolveIssuesDir(projectPath);
+    let files: string[];
+    try {
+      files = await fs.readdir(issuesDir);
+    } catch {
+      return 0;
+    }
+    return files.filter((f) => f.endsWith('.md') && !ISSUE_ID_RE.test(f.replace(/\.md$/, ''))).length;
+  }
+
+  /**
+   * Migrate all legacy issue files to ISSUE-N format.
+   * Renames files and their attachment directories. Returns count of migrated files.
+   */
+  async migrateIssues(projectPath: string): Promise<number> {
+    const issuesDir = await this.resolveIssuesDir(projectPath);
+    let files: string[];
+    try {
+      files = await fs.readdir(issuesDir);
+    } catch {
+      return 0;
+    }
+
+    const legacyFiles = files
+      .filter((f) => f.endsWith('.md') && !ISSUE_ID_RE.test(f.replace(/\.md$/, '')))
+      .sort(); // deterministic order
+
+    if (legacyFiles.length === 0) return 0;
+
+    let nextNum = await this.nextIssueNumber(issuesDir);
+    let migrated = 0;
+
+    for (const file of legacyFiles) {
+      const oldId = file.replace(/\.md$/, '');
+      const newId = `${ISSUE_ID_PREFIX}${nextNum}`;
+      const oldPath = path.join(issuesDir, file);
+      const newPath = path.join(issuesDir, `${newId}.md`);
+
+      await fs.rename(oldPath, newPath);
+
+      // Rename attachment directory if it exists
+      const oldAttachDir = path.join(issuesDir, ATTACHMENTS_DIR_NAME, oldId);
+      const newAttachDir = path.join(issuesDir, ATTACHMENTS_DIR_NAME, newId);
+      try {
+        await fs.access(oldAttachDir);
+        await fs.rename(oldAttachDir, newAttachDir);
+      } catch {
+        // No attachments directory — skip
+      }
+
+      // Rename review file if it exists
+      const oldReview = path.join(issuesDir, REVIEWS_DIR_NAME, `${oldId}-review.yml`);
+      const newReview = path.join(issuesDir, REVIEWS_DIR_NAME, `${newId}-review.yml`);
+      try {
+        await fs.access(oldReview);
+        await fs.rename(oldReview, newReview);
+      } catch {
+        // No review file — skip
+      }
+
+      nextNum++;
+      migrated++;
+    }
+
+    return migrated;
+  }
+
+  /**
    * Create a new issue file.
    */
   async createIssue(projectPath: string, data: CreateIssueRequest): Promise<BoardItem> {
     const issuesDir = await this.resolveIssuesDir(projectPath);
     await this.ensureIssuesDir(issuesDir);
 
-    const slug = slugify(data.title);
-    const timestamp = Date.now();
-    const randomSuffix = crypto.randomBytes(3).toString('hex');
-    const issueId = `${timestamp}-${randomSuffix}-${slug}`;
+    const nextNum = await this.nextIssueNumber(issuesDir);
+    const issueId = `${ISSUE_ID_PREFIX}${nextNum}`;
     const fileName = `${issueId}.md`;
 
     const markdown = generateIssueMarkdown({

@@ -27,6 +27,7 @@ import type { EditSubmitParams } from '../components/MessageBubble';
 import { projectsApi } from '../services/api/projects';
 import { useStreaming } from '../hooks/useStreaming';
 import { useSlashCommands } from '../hooks/useSlashCommands';
+import { useSnippets } from '../hooks/useSnippets';
 import { useFavoriteCommands } from '../hooks/useFavoriteCommands';
 import { useStarFavorites } from '../hooks/useStarFavorites';
 import { useActiveAgent } from '../hooks/useActiveAgent';
@@ -298,7 +299,10 @@ export function ChatPage() {
   useStreaming();
 
   // Fetch slash commands for autocomplete (Story 5.1)
-  const { commands, starCommands } = useSlashCommands(projectSlug);
+  const { commands, starCommands, refresh: refreshCommands } = useSlashCommands(projectSlug);
+
+  // Fetch snippets for autocomplete (ISSUE-54)
+  const { snippets, refresh: refreshSnippets } = useSnippets(workingDirectory || undefined);
 
   // Command favorites (Story 9.4/9.5)
   const { favoriteCommands, addFavorite, removeFavorite, reorderFavorites, isFavorite } = useFavoriteCommands();
@@ -550,24 +554,30 @@ export function ChatPage() {
           const agentParam = searchParams.get('agent');
           const taskParam = searchParams.get('task');
           const chainPrompts = searchParams.getAll('chain');
-          if (agentParam && useMessageStore.getState().messages.length === 0) {
+          if ((agentParam || taskParam) && useMessageStore.getState().messages.length === 0) {
             window.history.replaceState(null, '', window.location.pathname);
-            handleSendMessageRef.current(agentParam);
-            const wd = currentProject?.originalPath;
-            if (sessionId && wd) {
-              const chatState = useChatStore.getState();
-              const chainOpts = {
-                workingDirectory: wd,
-                permissionMode: chatState.permissionMode,
-                model: chatState.selectedModel,
-                effort: chatState.selectedEffort,
-              };
-              if (taskParam) {
-                getSocket()?.emit('chain:add', { sessionId, content: taskParam, ...chainOpts });
+            if (agentParam) {
+              // Legacy: separate agent + task params
+              handleSendMessageRef.current(agentParam);
+              const wd = currentProject?.originalPath;
+              if (sessionId && wd) {
+                const chatState = useChatStore.getState();
+                const chainOpts = {
+                  workingDirectory: wd,
+                  permissionMode: chatState.permissionMode,
+                  model: chatState.selectedModel,
+                  effort: chatState.selectedEffort,
+                };
+                if (taskParam) {
+                  getSocket()?.emit('chain:add', { sessionId, content: taskParam, ...chainOpts });
+                }
+                for (const prompt of chainPrompts) {
+                  getSocket()?.emit('chain:add', { sessionId, content: prompt, ...chainOpts });
+                }
               }
-              for (const prompt of chainPrompts) {
-                getSocket()?.emit('chain:add', { sessionId, content: prompt, ...chainOpts });
-              }
+            } else if (taskParam) {
+              // Snippet-based: task includes agent activation via multi-prompt resolution
+              handleSendMessageRef.current(taskParam);
             }
           }
         }
@@ -1129,6 +1139,9 @@ export function ChatPage() {
             queueLocked={isQueueLocked}
             placeholder={t('chatPage.loadingPlaceholder')}
             commands={commands}
+            onCommandRefresh={refreshCommands}
+            snippets={snippets}
+            onSnippetRefresh={refreshSnippets}
             permissionMode={permissionMode}
             onPermissionModeChange={setPermissionMode}
             selectedModel={selectedModel}
@@ -1196,6 +1209,9 @@ export function ChatPage() {
             queueLocked={isQueueLocked}
             placeholder={t('chatPage.errorPlaceholder')}
             commands={commands}
+            onCommandRefresh={refreshCommands}
+            snippets={snippets}
+            onSnippetRefresh={refreshSnippets}
             permissionMode={permissionMode}
             onPermissionModeChange={setPermissionMode}
             selectedModel={selectedModel}
@@ -1330,6 +1346,9 @@ export function ChatPage() {
           actionsDisabled={isOnOldBranch || isBranchViewerMode}
           placeholder={isStreaming ? t('chatPage.streaming') : isBranchViewerMode ? t('chatPage.branchViewer') : isOnOldBranch ? t('chatPage.oldBranch') : t('chatPage.default')}
           commands={commands}
+          onCommandRefresh={refreshCommands}
+          snippets={snippets}
+          onSnippetRefresh={refreshSnippets}
           permissionMode={permissionMode}
           onPermissionModeChange={setPermissionMode}
           selectedModel={selectedModel}

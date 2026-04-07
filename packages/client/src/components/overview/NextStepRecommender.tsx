@@ -115,14 +115,12 @@ export function NextStepRecommender({ data, projectSlug }: NextStepRecommenderPr
     }
 
     const sessionId = generateUUID();
-    const params = new URLSearchParams({ agent: rec.agentCommand });
+    const params = new URLSearchParams();
+    if (rec.agentCommand) {
+      params.set('agent', rec.agentCommand);
+    }
     if (rec.taskCommand) {
       params.set('task', rec.taskCommand);
-    }
-    if (rec.chainPrompts) {
-      for (const prompt of rec.chainPrompts) {
-        params.append('chain', prompt);
-      }
     }
     navigate(`/project/${projectSlug}/session/${sessionId}?${params.toString()}`);
   };
