@@ -53,6 +53,8 @@ interface QueueState {
   isEditingPaused: boolean;
   /** True when a remote client is editing (from server broadcast) */
   isRemoteEditing: boolean;
+  /** Loop progress when executing inside a @loop block */
+  loopProgress: { iteration: number; max: number; innerIndex: number; innerTotal: number } | null;
 }
 
 interface QueueActions {
@@ -101,6 +103,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
   isReordering: false,
   isEditingPaused: false,
   isRemoteEditing: false,
+  loopProgress: null,
 
   setScript: (script: string) => {
     set({ script });
@@ -131,6 +134,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
       isStarting: false,
       isPauseRequested: data.isPauseRequested ?? false,
       isWaitingForInput: data.isWaitingForInput ?? false,
+      loopProgress: data.loopProgress ?? null,
     };
 
     switch (data.status) {
@@ -156,9 +160,13 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         update.isPaused = false;
         update.isCompleted = false;
         update.isErrored = false;
+        update.isStarting = false;
         update.errorItem = null;
         update.pauseReason = undefined;
         update.lockedSessionId = null;
+        update.completedItems = new Set<number>();
+        update.itemSessionIds = new Map<number, string>();
+        update.loopProgress = null;
         break;
       case 'error':
         update.isRunning = false;
@@ -242,12 +250,14 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
         ? { index: state.lastError.itemIndex, error: state.lastError.error }
         : null,
       isRemoteEditing: state.isEditing ?? false,
-      // Restore queue items from server so QueueRunnerPanel displays on page re-entry
-      ...(state.items && state.items.length > 0 ? { parsedItems: state.items } : {}),
+      // Restore queue items from server, or clear stale items when server omits them
+      parsedItems: state.items && state.items.length > 0 ? state.items : [],
       // Restore completed item session IDs from server
       itemSessionIds: state.completedSessionIds
         ? new Map(Object.entries(state.completedSessionIds).map(([k, v]) => [Number(k), v]))
         : new Map<number, string>(),
+      // Restore loop progress from server
+      loopProgress: state.loopProgress ?? null,
     });
   },
 
@@ -263,8 +273,8 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
   },
 
   optimisticReorder: (newOrder: number[], projectSlug: string) => {
-    const { parsedItems, currentIndex, isPaused } = get();
-    const pendingStart = isPaused ? currentIndex : currentIndex + 1;
+    const { parsedItems, currentIndex } = get();
+    const pendingStart = currentIndex + 1;
     const reordered = newOrder.map(i => parsedItems[i]);
     if (reorderSafetyTimer) clearTimeout(reorderSafetyTimer);
     reorderSafetyTimer = setTimeout(() => {
@@ -322,6 +332,7 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
       isReordering: false,
       isEditingPaused: false,
       isRemoteEditing: false,
+      loopProgress: null,
     });
   },
 }));

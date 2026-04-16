@@ -7,9 +7,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock ChatService constructor — must use regular function (not arrow) for `new`
 const mockSendMessageWithCallbacks = vi.fn();
+const mockGetPermissionMode = vi.fn().mockReturnValue('default');
 vi.mock('../chatService.js', () => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ChatService: vi.fn().mockImplementation(function (this: any) {
     this.sendMessageWithCallbacks = mockSendMessageWithCallbacks;
+    this.getPermissionMode = mockGetPermissionMode;
   }),
 }));
 
@@ -32,7 +35,7 @@ vi.mock('../../i18n.js', () => ({
         'queue.pause.userAnswer': 'user answer',
         'queue.pause.permissionApproval': 'permission approval',
         'queue.error.sdkError': `SDK Error: ${opts?.value || 'unknown'}`,
-        'queue.error.queueStopDetected': 'QUEUE_STOP detected in response',
+        'queue.error.pausewordDetected': `Pauseword "${opts?.value || ''}" detected in response`,
         'queue.error.sessionNotFound': `Session not found: ${opts?.value || 'unknown'}`,
         'queue.error.sessionBusy': 'Session is busy',
       };
@@ -54,11 +57,13 @@ vi.mock('../../utils/logger.js', () => ({
 
 // Mock streamCallbacks — buildStreamCallbacks wires hooks so chunk collection works
 vi.mock('../../handlers/streamCallbacks.js', () => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   buildStreamCallbacks: vi.fn().mockImplementation((_deps: any, hooks?: any) => {
     const sessionIdRef = { current: undefined as string | undefined };
     const callbacks = {
       onSessionInit: vi.fn(),
-      // onTextChunk must invoke onTextChunkReceived hook for QUEUE_STOP/QUEUE_PASS marker detection
+      // onTextChunk must invoke onTextChunkReceived hook for @pauseword detection
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       onTextChunk: vi.fn().mockImplementation((chunk: any) => {
         hooks?.onTextChunkReceived?.(chunk);
       }),
@@ -111,6 +116,7 @@ vi.mock('../../utils/snippetResolver.js', () => ({
 }));
 
 // Mock websocket exports used by QueueService (ActiveStream pattern)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockStreamPendingPermissions = new Map<string, any>();
 vi.mock('../../handlers/websocket.js', () => ({
   createHeadlessStream: vi.fn().mockImplementation((sessionId: string) => {
@@ -207,12 +213,14 @@ describe('QueueService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStreamPendingPermissions.clear();
+    /* eslint-disable @typescript-eslint/no-explicit-any */
     queueService = new QueueService(
       mockProjectService as any,
       mockNotificationService as any,
       mockPreferencesService as any,
       mockIo as any
     );
+    /* eslint-enable @typescript-eslint/no-explicit-any */
     setupMockChat();
   });
 
@@ -421,20 +429,23 @@ describe('QueueService', () => {
     });
   });
 
-  describe('TC-QR-11: QUEUE_STOP in response pauses and keeps currentIndex', () => {
-    it('should pause and not advance on QUEUE_STOP', async () => {
+  describe('TC-QR-11: @pauseword in response pauses and keeps currentIndex', () => {
+    it('should pause and not advance when pauseword is detected', async () => {
       setupMockChat('Some text QUEUE_STOP here');
 
-      const items = [createPromptItem('Check')];
+      const items = [
+        createPromptItem('', { pauseword: 'QUEUE_STOP' }),
+        createPromptItem('Check'),
+      ];
 
       await queueService.start(items, 'test-project');
 
       const state = queueService.getState();
       expect(state.isPaused).toBe(true);
-      expect(state.currentIndex).toBe(0); // stays at failed item
+      expect(state.currentIndex).toBe(1); // stays at failed prompt item
       expect(state.pauseReason).toContain('QUEUE_STOP');
       expect(mockNotificationService.notifyQueueError).toHaveBeenCalledWith(
-        'QUEUE_STOP detected in response',
+        'Pauseword "QUEUE_STOP" detected in response',
         expect.any(String)
       );
 
@@ -442,27 +453,31 @@ describe('QueueService', () => {
       const errorCalls = mockEmit.mock.calls.filter(([event]) => event === 'queue:error');
       expect(errorCalls.length).toBe(1);
       expect(errorCalls[0][1]).toEqual(expect.objectContaining({
-        itemIndex: 0,
+        itemIndex: 1,
         error: expect.stringContaining('QUEUE_STOP'),
       }));
     });
+
+    it('should not pause when no pauseword is set', async () => {
+      setupMockChat('Some text QUEUE_STOP here');
+
+      const items = [createPromptItem('Check')];
+
+      await queueService.start(items, 'test-project');
+
+      const state = queueService.getState();
+      expect(state.isCompleted).toBe(true);
+      expect(state.isPaused).toBe(false);
+    });
   });
 
-  describe('TC-QR-12: QUEUE_PASS in response proceeds normally', () => {
-    it('should advance on QUEUE_PASS', async () => {
-      setupMockChat('Result QUEUE_PASS done');
-
-      const items = [
-        createPromptItem('Check'),
-        createPromptItem('Next'),
-      ];
-
-      // Reset to handle both calls
+  describe('TC-QR-12: @pauseword persists across items', () => {
+    it('should check pauseword for all subsequent prompts', async () => {
       let callCount = 0;
       mockSendMessageWithCallbacks.mockImplementation(
         async (content: string, callbacks: StreamCallbacks) => {
           callCount++;
-          const text = callCount === 1 ? 'Result QUEUE_PASS done' : 'Normal response';
+          const text = callCount === 1 ? 'Normal response' : 'Response with HALT marker';
           callbacks.onTextChunk?.({
             sessionId: 'test-session',
             messageId: `msg-${callCount}`,
@@ -480,20 +495,30 @@ describe('QueueService', () => {
         }
       );
 
+      const items = [
+        createPromptItem('', { pauseword: 'HALT' }),
+        createPromptItem('First'),
+        createPromptItem('Second'),
+      ];
+
       await queueService.start(items, 'test-project');
 
-      const state = queueService.getState();
-      expect(state.isRunning).toBe(false); // completed
+      // First prompt succeeds, second triggers pauseword
       expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(2);
+      const state = queueService.getState();
+      expect(state.isPaused).toBe(true);
+      expect(state.currentIndex).toBe(2); // stays at second prompt
     });
   });
 
   describe('TC-QR-13: Permission request auto-pauses execution', () => {
     it('should pause and store pending permission', async () => {
-      let canUseToolFn: any;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let _canUseToolFn: any;
       mockSendMessageWithCallbacks.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         async (_content: string, callbacks: StreamCallbacks, _options: unknown, canUseTool: any) => {
-          canUseToolFn = canUseTool;
+          _canUseToolFn = canUseTool;
           // Call canUseTool — it will pause and wait for permission resolution
           const permPromise = canUseTool('Bash', { command: 'ls' }, { toolUseID: 'perm-1' });
 
@@ -537,6 +562,7 @@ describe('QueueService', () => {
   describe('TC-QR-14: Execution resumes after permission response', () => {
     it('should continue execution after user responds to permission', async () => {
       mockSendMessageWithCallbacks.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         async (_content: string, callbacks: StreamCallbacks, _options: unknown, canUseTool: any) => {
           const result = await canUseTool('Bash', { command: 'ls' }, { toolUseID: 'perm-2' });
           expect(result.behavior).toBe('allow');
@@ -609,29 +635,31 @@ describe('QueueService', () => {
   });
 
   describe('TC-QR-17: pause() / resume() / abort() control methods', () => {
-    it('pause() sets isPaused', async () => {
+    it('pause() sets isPauseRequested when item is executing', async () => {
       // Start a long-running queue
       mockSendMessageWithCallbacks.mockImplementation(() => new Promise(() => {})); // never resolves
 
       const items = [createPromptItem('Test')];
-      const startPromise = queueService.start(items, 'test-project');
+      const _startPromise = queueService.start(items, 'test-project');
 
       // Give start() time to begin
       await new Promise(resolve => setTimeout(resolve, 10));
 
       await queueService.pause();
-      expect(queueService.getState().isPaused).toBe(true);
+      // When an item is actively executing, pause() defers via isPauseRequested
+      // (isPaused is set when the current item completes)
+      expect(queueService.getState().isPauseRequested).toBe(true);
 
       // Abort to clean up
       await queueService.abort();
-      // Don't await startPromise as it will never complete
+      // Don't await _startPromise as it will never complete
     });
 
     it('abort() sets isRunning to false', async () => {
       mockSendMessageWithCallbacks.mockImplementation(() => new Promise(() => {}));
 
       const items = [createPromptItem('Test')];
-      const startPromise = queueService.start(items, 'test-project');
+      const _startPromise = queueService.start(items, 'test-project');
 
       await new Promise(resolve => setTimeout(resolve, 10));
 
@@ -776,6 +804,270 @@ describe('QueueService', () => {
       expect(mockResolveSnippet).not.toHaveBeenCalled();
       expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(1);
       expect(mockSendMessageWithCallbacks.mock.calls[0][0]).toBe('regular prompt');
+    });
+  });
+
+  // ===== BS-4: @loop execution tests =====
+
+  describe('BS-4: @loop execution', () => {
+    function createLoopItem(max: number, innerItems: QueueItem[], opts?: { until?: string; onExceed?: 'pause' | 'continue' }): QueueItem {
+      return {
+        prompt: '',
+        isNewSession: false,
+        loop: {
+          max,
+          until: opts?.until,
+          onExceed: opts?.onExceed ?? 'pause',
+          items: innerItems,
+        },
+      };
+    }
+
+    it('simple loop (max=3, no until): inner items execute exactly 3 times', async () => {
+      setupMockChat();
+      const items = [createLoopItem(3, [createPromptItem('do work')])];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(3);
+      for (let i = 0; i < 3; i++) {
+        expect(mockSendMessageWithCallbacks.mock.calls[i][0]).toBe('do work');
+      }
+      expect(queueService.getState().isCompleted).toBe(true);
+    });
+
+    it('simple loop (max=1, no until): inner items execute exactly once', async () => {
+      setupMockChat();
+      const items = [createLoopItem(1, [createPromptItem('once')])];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(1);
+      expect(mockSendMessageWithCallbacks.mock.calls[0][0]).toBe('once');
+    });
+
+    it('loop with until: exits early when token found in response', async () => {
+      let callCount = 0;
+      mockSendMessageWithCallbacks.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async (_content: string, callbacks: any) => {
+          callCount++;
+          const text = callCount >= 2 ? 'Result: SUCCESS found' : 'Still working...';
+          callbacks.onTextChunk?.({ sessionId: 'test-session', messageId: 'msg-1', content: text, done: true });
+          callbacks.onComplete?.({ id: 'resp-1', sessionId: 'test-session', content: text, done: true, isError: false });
+          return { id: 'resp-1', sessionId: 'test-session', content: text, done: true, isError: false };
+        }
+      );
+
+      const items = [createLoopItem(10, [createPromptItem('check')], { until: 'SUCCESS' })];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(2); // Exits on 2nd iteration
+      expect(queueService.getState().isCompleted).toBe(true);
+    });
+
+    it('loop with until + on_exceed="pause": pauseWithError on max exceeded', async () => {
+      setupMockChat('no token here');
+      const items = [createLoopItem(2, [createPromptItem('check')], { until: 'TOKEN', onExceed: 'pause' })];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(2);
+      const state = queueService.getState();
+      expect(state.isPaused).toBe(true);
+      expect(state.lastError?.error).toContain('Loop max');
+      expect(mockNotificationService.notifyQueueError).toHaveBeenCalled();
+    });
+
+    it('loop with until + on_exceed="continue": continues to next item on max', async () => {
+      setupMockChat('no token here');
+      const items = [
+        createLoopItem(2, [createPromptItem('check')], { until: 'TOKEN', onExceed: 'continue' }),
+        createPromptItem('after loop'),
+      ];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(3); // 2 loop + 1 after
+      expect(mockSendMessageWithCallbacks.mock.calls[2][0]).toBe('after loop');
+      expect(queueService.getState().isCompleted).toBe(true);
+    });
+
+    it('@pauseword inside loop pauses immediately (takes precedence over until)', async () => {
+      setupMockChat('response with STOP word');
+      const items = [createLoopItem(5, [
+        { prompt: '', isNewSession: false, pauseword: 'STOP' },
+        createPromptItem('do work'),
+      ], { until: 'DONE' })];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(1);
+      const state = queueService.getState();
+      expect(state.isPaused).toBe(true);
+      expect(state.lastError?.error).toContain('Pauseword');
+    });
+
+    it('replaceItems during loop pause resets loop state', async () => {
+      // Create a loop that will pause (on_exceed)
+      setupMockChat('no token');
+      const loopItem = createLoopItem(1, [createPromptItem('check')], { until: 'TOKEN', onExceed: 'pause' });
+      await queueService.start([loopItem, createPromptItem('after')], 'test-project');
+
+      expect(queueService.getState().isPaused).toBe(true);
+
+      // Simulate edit mode
+      queueService.editStart('test-socket');
+
+      // Replace with new items — should reset loop
+      const newItems = [createPromptItem('new item')];
+      const replaced = queueService.replaceItems(newItems, 'test-socket');
+      expect(replaced).toBe(true);
+
+      // Resume — should execute new items, not re-enter loop
+      setupMockChat();
+      await queueService.resume();
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledWith('new item', expect.anything(), expect.anything(), expect.anything());
+    });
+
+    it('addItem rejects loop items', async () => {
+      setupMockChat();
+      const items = [createPromptItem('first')];
+      await queueService.start(items, 'test-project');
+
+      // Try to add a loop item (start a new run first since previous completed)
+      mockSendMessageWithCallbacks.mockImplementation(() => new Promise(() => {})); // Never resolve
+      const _startPromise = queueService.start([createPromptItem('running')], 'test-project');
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      const result = queueService.addItem(createLoopItem(3, [createPromptItem('inner')]));
+      expect(result).toBe(false);
+
+      await queueService.abort();
+    });
+
+    it('loop progress events are emitted correctly', async () => {
+      setupMockChat();
+      const items = [createLoopItem(2, [createPromptItem('work'), createPromptItem('check')])];
+      await queueService.start(items, 'test-project');
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const progressCalls = mockEmit.mock.calls.filter(([event]: any) => event === 'queue:progress');
+      const loopProgressEvents = progressCalls
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .map(([, data]: any) => data.loopProgress)
+        .filter(Boolean);
+
+      expect(loopProgressEvents.length).toBeGreaterThan(0);
+      // Should have loopProgress with iteration, max, innerIndex, innerTotal
+      expect(loopProgressEvents[0]).toEqual(expect.objectContaining({
+        max: 2,
+        innerTotal: 2,
+      }));
+    });
+
+    it('loop with until + last inner item is non-prompt: until check skipped', async () => {
+      let _callCount = 0;
+      mockSendMessageWithCallbacks.mockImplementation(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        async (_content: string, callbacks: any) => {
+          _callCount++;
+          // Always return the until token — but last item is @pause, so until should be skipped
+          const text = 'Result: DONE';
+          callbacks.onTextChunk?.({ sessionId: 'test-session', messageId: 'msg-1', content: text, done: true });
+          callbacks.onComplete?.({ id: 'resp-1', sessionId: 'test-session', content: text, done: true, isError: false });
+          return { id: 'resp-1', sessionId: 'test-session', content: text, done: true, isError: false };
+        }
+      );
+
+      // Last inner item is @pause (non-prompt) — until check should be skipped
+      const items = [createLoopItem(2, [
+        createPromptItem('check'),
+        { prompt: '', isNewSession: false, delayMs: 1 }, // Non-prompt last item
+      ], { until: 'DONE', onExceed: 'continue' })];
+      await queueService.start(items, 'test-project');
+
+      // Should run all 2 iterations because until check is skipped (last item is non-prompt)
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(2);
+      expect(queueService.getState().isCompleted).toBe(true);
+    });
+
+    it('on_exceed="pause" resume: execution continues to item after loop', async () => {
+      setupMockChat('no token');
+      const items = [
+        createLoopItem(1, [createPromptItem('check')], { until: 'TOKEN', onExceed: 'pause' }),
+        createPromptItem('after loop'),
+      ];
+      await queueService.start(items, 'test-project');
+
+      expect(queueService.getState().isPaused).toBe(true);
+
+      // Resume — should continue to 'after loop'
+      setupMockChat('after response');
+      await queueService.resume();
+
+      const lastCall = mockSendMessageWithCallbacks.mock.calls[mockSendMessageWithCallbacks.mock.calls.length - 1];
+      expect(lastCall[0]).toBe('after loop');
+      expect(queueService.getState().isCompleted).toBe(true);
+    });
+
+    it('loop with multiple inner items executes all per iteration', async () => {
+      setupMockChat();
+      const items = [createLoopItem(2, [
+        createPromptItem('step 1'),
+        createPromptItem('step 2'),
+        createPromptItem('step 3'),
+      ])];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(6); // 3 items × 2 iterations
+      expect(mockSendMessageWithCallbacks.mock.calls[0][0]).toBe('step 1');
+      expect(mockSendMessageWithCallbacks.mock.calls[1][0]).toBe('step 2');
+      expect(mockSendMessageWithCallbacks.mock.calls[2][0]).toBe('step 3');
+      expect(mockSendMessageWithCallbacks.mock.calls[3][0]).toBe('step 1');
+      expect(mockSendMessageWithCallbacks.mock.calls[4][0]).toBe('step 2');
+      expect(mockSendMessageWithCallbacks.mock.calls[5][0]).toBe('step 3');
+    });
+
+    it('loop with until + max=1: token not found applies on_exceed immediately', async () => {
+      setupMockChat('no match');
+      const items = [createLoopItem(1, [createPromptItem('check')], { until: 'TOKEN', onExceed: 'pause' })];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(1);
+      expect(queueService.getState().isPaused).toBe(true);
+      expect(queueService.getState().lastError?.error).toContain('Loop max');
+    });
+
+    it('items before and after loop execute normally', async () => {
+      setupMockChat();
+      const items = [
+        createPromptItem('before'),
+        createLoopItem(2, [createPromptItem('loop body')]),
+        createPromptItem('after'),
+      ];
+      await queueService.start(items, 'test-project');
+
+      expect(mockSendMessageWithCallbacks).toHaveBeenCalledTimes(4); // 1 + 2 + 1
+      expect(mockSendMessageWithCallbacks.mock.calls[0][0]).toBe('before');
+      expect(mockSendMessageWithCallbacks.mock.calls[1][0]).toBe('loop body');
+      expect(mockSendMessageWithCallbacks.mock.calls[2][0]).toBe('loop body');
+      expect(mockSendMessageWithCallbacks.mock.calls[3][0]).toBe('after');
+      expect(queueService.getState().isCompleted).toBe(true);
+    });
+
+    it('notifyQueueError called on max exceeded with on_exceed="pause"', async () => {
+      setupMockChat('no token');
+      const items = [createLoopItem(1, [createPromptItem('check')], { until: 'DONE', onExceed: 'pause' })];
+      await queueService.start(items, 'test-project');
+
+      expect(mockNotificationService.notifyQueueError).toHaveBeenCalledWith(
+        expect.stringContaining('Loop max'),
+        expect.any(String),
+      );
+    });
+
+    it('notifyQueueComplete when loop completes normally as part of queue', async () => {
+      setupMockChat();
+      const items = [createLoopItem(2, [createPromptItem('work')])];
+      await queueService.start(items, 'test-project');
+
+      expect(mockNotificationService.notifyQueueComplete).toHaveBeenCalled();
     });
   });
 });

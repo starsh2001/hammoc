@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { toast } from 'sonner';
 import type { QueueItem, QueueProgressEvent, QueueItemCompleteEvent, QueueErrorEvent, QueueItemsUpdatedEvent } from '@hammoc/shared';
-import { getSocket } from '../services/socket';
+import { getSocket, joinProjectRoom, leaveProjectRoom, rejoinProjectRooms } from '../services/socket';
 import { useQueueStore } from '../stores/queueStore';
 import { useChatStore } from '../stores/chatStore';
 import { queueApi } from '../services/api/queue';
@@ -28,6 +28,7 @@ export interface UseQueueRunnerReturn {
   completedItems: Set<number>;
   errorItem: { index: number; error: string } | null;
   itemSessionIds: Map<number, string>;
+  loopProgress: { iteration: number; max: number; innerIndex: number; innerTotal: number } | null;
 
   // Control functions
   start: (items: QueueItem[], sessionId?: string) => void;
@@ -61,6 +62,7 @@ export function useQueueRunner(projectSlug: string): UseQueueRunnerReturn {
     completedItems,
     errorItem,
     itemSessionIds,
+    loopProgress,
   } = useQueueStore(useShallow((s) => ({
     isRunning: s.isRunning,
     isPaused: s.isPaused,
@@ -75,16 +77,21 @@ export function useQueueRunner(projectSlug: string): UseQueueRunnerReturn {
     completedItems: s.completedItems,
     errorItem: s.errorItem,
     itemSessionIds: s.itemSessionIds,
+    loopProgress: s.loopProgress,
   })));
 
   // WebSocket setup and teardown
   useEffect(() => {
+    let active = true; // Guard against stale fetch responses after unmount/slug change
     const socket = getSocket();
+    // Clear abort flag from previous cleanup so incoming events aren't blocked
+    // while the async fetchAndSync is still pending
+    useQueueStore.setState({ isAborted: false });
     // Actions are stable refs — access via getState() to avoid unnecessary effect re-runs
     const { handleProgress, handleItemComplete, handleError, handleItemsUpdated, handleEditState, syncFromStatus } = useQueueStore.getState();
 
-    // Join project room
-    socket.emit('project:join', projectSlug);
+    // Join project room (ref-counted)
+    joinProjectRoom(projectSlug);
 
     // Register listeners
     const onProgress = (data: QueueProgressEvent) => handleProgress(data);
@@ -92,6 +99,7 @@ export function useQueueRunner(projectSlug: string): UseQueueRunnerReturn {
     const onError = (data: QueueErrorEvent) => handleError(data);
     const onItemsUpdated = (data: QueueItemsUpdatedEvent) => handleItemsUpdated(data);
     const onEditState = (data: { isEditing: boolean }) => handleEditState(data);
+    const onAddItemRejected = (data: { reason: string }) => { toast.error(data.reason); };
 
     socket.on('queue:progress', onProgress);
     socket.on('queue:itemComplete', onItemComplete);
@@ -100,17 +108,28 @@ export function useQueueRunner(projectSlug: string): UseQueueRunnerReturn {
     socket.on('queue:itemsUpdated' as any, onItemsUpdated);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     socket.on('queue:editState' as any, onEditState);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    socket.on('queue:addItemRejected' as any, onAddItemRejected);
+
+    // Fetch and apply server state (guarded against stale responses)
+    const fetchAndSync = () => {
+      queueApi.getStatus(projectSlug)
+        .then((state) => { if (active) syncFromStatus(state); })
+        .catch(() => {});
+    };
 
     // Initial status fetch
-    queueApi.getStatus(projectSlug)
-      .then((state) => {
-        syncFromStatus(state);
-      })
-      .catch(() => {
-        // 404 or error = queue not started, use default state
-      });
+    fetchAndSync();
+
+    // Re-join rooms and re-sync state on socket reconnection
+    const onReconnect = () => {
+      rejoinProjectRooms();
+      fetchAndSync();
+    };
+    socket.on('connect', onReconnect);
 
     return () => {
+      active = false;
       socket.off('queue:progress', onProgress);
       socket.off('queue:itemComplete', onItemComplete);
       socket.off('queue:error', onError);
@@ -118,12 +137,15 @@ export function useQueueRunner(projectSlug: string): UseQueueRunnerReturn {
       socket.off('queue:itemsUpdated' as any, onItemsUpdated);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       socket.off('queue:editState' as any, onEditState);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      socket.off('queue:addItemRejected' as any, onAddItemRejected);
+      socket.off('connect', onReconnect);
       // Release edit lock if we were editing
       if (useQueueStore.getState().isEditingPaused) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         socket.emit('queue:editEnd' as any, { projectSlug });
       }
-      socket.emit('project:leave', projectSlug);
+      leaveProjectRoom(projectSlug);
       // Clear stale queue state when leaving project
       useQueueStore.getState().reset();
     };
@@ -218,6 +240,7 @@ export function useQueueRunner(projectSlug: string): UseQueueRunnerReturn {
     completedItems,
     errorItem,
     itemSessionIds,
+    loopProgress,
     start,
     pause,
     cancelPause,

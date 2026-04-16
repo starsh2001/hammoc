@@ -241,7 +241,7 @@ export function ChatPage() {
   const isSessionMismatch = !!sessionId && (storeSessionId !== sessionId || storeProjectSlug !== projectSlug);
   const isLoading = storeLoading || isSessionMismatch;
 
-  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, sendMessage, abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, selectedEffort, setSelectedEffort, resetSelectedEffort, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments, rewindFiles, isRewinding, lastDryRunResult, setIsRewinding, clearLastDryRunResult, isSummarizing, summarizingMessageUuid, summaryResult, setSummarizing, clearSummaryResult, editingMessageUuid, isBranchViewerMode, enterBranchViewer, exitBranchViewer } = useChatStore();
+  const { isStreaming, isCompacting, streamingSessionId, streamingSegments, sendMessage, abortStreaming: _abortStreaming, abortResponse, permissionMode, setPermissionMode, selectedModel, setSelectedModel, resetSelectedModel, selectedEffort, setSelectedEffort, resetSelectedEffort, resetPermissionMode, activeModel, contextUsage, resetContextUsage, clearStreamingSegments, rewindFiles, isRewinding, lastDryRunResult, setIsRewinding, clearLastDryRunResult, isSummarizing, summarizingMessageUuid, summaryResult, setSummarizing, clearSummaryResult, editingMessageUuid, isBranchViewerMode, enterBranchViewer, exitBranchViewer } = useChatStore();
   const { projects, fetchProjects } = useProjectStore();
   const { sessions, renameSession } = useSessionStore();
   // Get session name from sessionStore (populated when coming from session list)
@@ -330,8 +330,9 @@ export function ChatPage() {
   const {
     isQueueLocked, isQueueRunning, isQueuePaused, isQueueCompleted, isQueueErrored,
     isQueueOnOtherSession, queueActiveSessionId,
-    progress: queueProgress, currentPromptPreview: queuePromptPreview,
+    progress: queueProgress, parsedItems: queueParsedItems, completedItems: queueCompletedItems,
     isPauseRequested: queueIsPauseRequested, isWaitingForInput: queueIsWaitingForInput,
+    loopProgress: queueLoopProgress, currentItemSummary: queueCurrentItemSummary,
     pauseReason: queuePauseReason, errorItem: queueErrorItem,
     pause: queuePause, cancelPause: queueCancelPause, resume: queueResume, abort: queueAbort,
     dismissBanner: queueDismissBanner,
@@ -492,7 +493,7 @@ export function ChatPage() {
       resetPermissionMode();
       pendingAgentCommandRef.current = agentCommand;
       const newSessionId = generateUUID();
-      navigate(`/project/${projectSlug}/session/${newSessionId}`);
+      navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
     }
   }, [handleSendMessage, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
@@ -711,6 +712,9 @@ export function ChatPage() {
   const panelDefaultOpen = usePreferencesStore((s) => s.preferences.panelDefaultOpen);
   const panelDefaultSide = usePreferencesStore((s) => s.preferences.panelDefaultSide);
   const prefsLoaded = usePreferencesStore((s) => s.loaded);
+  const defaultModel = usePreferencesStore((s) => s.preferences.defaultModel);
+  // Show configured default model immediately in ModelSelector; fall back to last SDK-reported model
+  const effectiveActiveModel = defaultModel || activeModel;
   useEffect(() => {
     if (!prefsLoaded) return;
     applyPanelDefaults({ panelDefaultOpen, panelDefaultSide });
@@ -810,7 +814,7 @@ export function ChatPage() {
       resetPermissionMode();
       pendingAgentCommandRef.current = confirmModal.agentCommand ?? null;
       const newSessionId = generateUUID();
-      navigate(`/project/${projectSlug}/session/${newSessionId}`);
+      navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
     }
   }, [confirmModal.action, confirmModal.agentCommand, abortResponse, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
@@ -825,7 +829,7 @@ export function ChatPage() {
     resetSelectedModel();
     resetSelectedEffort();
     resetPermissionMode();
-    navigate(`/project/${projectSlug}/session/${selectedSessionId}`, { replace: true });
+    navigate(`/project/${projectSlug}/session/${encodeURIComponent(selectedSessionId)}`, { replace: true });
   }, [panelOverlay, closePanel, sessionId, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
   const handleNewSession = useCallback(() => {
@@ -837,7 +841,7 @@ export function ChatPage() {
     resetSelectedEffort();
     resetPermissionMode();
     const newSessionId = generateUUID();
-    navigate(`/project/${projectSlug}/session/${newSessionId}`);
+    navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
   }, [clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
   const handleCancelConfirm = useCallback(() => {
@@ -856,7 +860,7 @@ export function ChatPage() {
     window.location.reload();
   }, []);
 
-  const { displayMessages, branchPoints, navigateBranch, isBranchNavigationDisabled } = useMessageTree(messages);
+  const { displayMessages, branchPoints: _branchPoints, navigateBranch, isBranchNavigationDisabled } = useMessageTree(messages);
 
   // True when viewing a non-latest (non-active) branch via pagination.
   // SDK cannot operate on non-active branch messages, so all actions and input must be disabled.
@@ -995,7 +999,7 @@ export function ChatPage() {
       clearForkedSessionId();
       isForkingRef.current = false;
       setIsForking(false);
-      navigate(`/project/${projectSlug}/session/${forkedSessionId}`);
+      navigate(`/project/${projectSlug}/session/${encodeURIComponent(forkedSessionId)}`);
     }
   }, [forkedSessionId, projectSlug, clearForkedSessionId, navigate]);
 
@@ -1061,7 +1065,6 @@ export function ChatPage() {
       isOnOtherSession={isQueueOnOtherSession}
       activeSessionId={queueActiveSessionId}
       progress={queueProgress}
-      currentPromptPreview={queuePromptPreview}
       pauseReason={queuePauseReason}
       errorItem={queueErrorItem}
       projectSlug={projectSlug!}
@@ -1073,6 +1076,10 @@ export function ChatPage() {
       onAbort={queueAbort}
       onDismiss={queueDismissBanner}
       onNavigateToSession={handleSessionSelect}
+      loopProgress={queueLoopProgress}
+      currentItemSummary={queueCurrentItemSummary}
+      parsedItems={queueParsedItems}
+      completedItems={queueCompletedItems}
     />
   ) : null;
 
@@ -1146,7 +1153,7 @@ export function ChatPage() {
             onPermissionModeChange={setPermissionMode}
             selectedModel={selectedModel}
             onModelChange={setSelectedModel}
-            activeModel={activeModel}
+            activeModel={effectiveActiveModel}
             selectedEffort={selectedEffort}
             onEffortChange={setSelectedEffort}
             isBmadProject={isBmadProject}
@@ -1216,7 +1223,7 @@ export function ChatPage() {
             onPermissionModeChange={setPermissionMode}
             selectedModel={selectedModel}
             onModelChange={setSelectedModel}
-            activeModel={activeModel}
+            activeModel={effectiveActiveModel}
             selectedEffort={selectedEffort}
             onEffortChange={setSelectedEffort}
             isBmadProject={isBmadProject}
@@ -1353,7 +1360,7 @@ export function ChatPage() {
           onPermissionModeChange={setPermissionMode}
           selectedModel={selectedModel}
           onModelChange={setSelectedModel}
-          activeModel={activeModel}
+          activeModel={effectiveActiveModel}
           selectedEffort={selectedEffort}
           onEffortChange={setSelectedEffort}
           isBmadProject={isBmadProject}

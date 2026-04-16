@@ -7,11 +7,13 @@ import type {
   StreamCallbacks,
   ImageAttachment,
 } from '@hammoc/shared';
+import { correctContextWindow } from '@hammoc/shared';
 import path from 'path';
 import fs from 'fs/promises';
 import { execSync } from 'child_process';
 import { InvalidPathError, parseSDKError } from '../utils/errors.js';
 import { StreamHandler } from './streamHandler.js';
+import { SessionService } from './sessionService.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('chatService');
@@ -236,6 +238,22 @@ export class ChatService {
       log.info(`resumeSessionAt branch: assistantUuid="${queryOptions.resumeSessionAt}", resume="${queryOptions.resume}"`);
     }
 
+    // Strip empty user messages left by rewind before SDK reads the JSONL.
+    // SDK query({ prompt: '' }) used for file rewind writes an empty text
+    // block that triggers cache_control 400 errors on subsequent API calls.
+    const resumeSessionId = queryOptions.resume;
+    if (resumeSessionId && this.workingDirectory) {
+      try {
+        const sessionService = new SessionService();
+        const cleaned = sessionService.cleanRewindDirty(this.workingDirectory, resumeSessionId);
+        if (cleaned) {
+          log.info(`Cleaned rewind-dirty JSONL for session ${resumeSessionId}`);
+        }
+      } catch (err) {
+        log.warn(`cleanRewindDirty failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     // Use AsyncIterable prompt when images are present (Story 5.5)
     const { images } = options;
     if (images && images.length > 0) {
@@ -317,7 +335,7 @@ export class ChatService {
               cacheReadInputTokens: msg.usage.cache_read_input_tokens ?? 0,
               cacheCreationInputTokens: msg.usage.cache_creation_input_tokens ?? 0,
               totalCostUSD: msg.total_cost_usd,
-              contextWindow: extractContextWindow(msg.modelUsage),
+              contextWindow: correctContextWindow(extractContextWindow(msg.modelUsage), msg.modelUsage ? Object.keys(msg.modelUsage)[0] : undefined),
             },
           };
         }

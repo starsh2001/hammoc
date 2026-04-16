@@ -15,6 +15,15 @@ export interface QueueItem {
   modelName?: string;
   /** @delay: delay in milliseconds */
   delayMs?: number;
+  /** @pauseword: keyword that triggers pause when detected in response */
+  pauseword?: string;
+  /** @loop: loop block containing inner items and execution parameters */
+  loop?: {
+    max: number;
+    until?: string;
+    onExceed: 'pause' | 'continue';
+    items: QueueItem[];
+  };
 }
 
 export interface QueueParseWarning {
@@ -57,6 +66,8 @@ export interface QueueExecutionState {
   isPauseRequested?: boolean;
   /** True when waiting for user input (permission/question) — distinct from isPaused */
   isWaitingForInput?: boolean;
+  /** Loop progress when executing inside a @loop block (for page re-entry) */
+  loopProgress?: { iteration: number; max: number; innerIndex: number; innerTotal: number };
 }
 
 export interface QueueItemsUpdatedEvent {
@@ -75,12 +86,18 @@ export interface QueueProgressEvent {
   isPauseRequested?: boolean;
   /** True when waiting for user input (permission/question) */
   isWaitingForInput?: boolean;
+  /** Loop progress info when executing inside a @loop block */
+  loopProgress?: {
+    iteration: number;
+    max: number;
+    innerIndex: number;
+    innerTotal: number;
+  };
 }
 
 export interface QueueItemCompleteEvent {
   itemIndex: number;
   sessionId: string;
-  markerDetected?: 'QUEUE_STOP' | 'QUEUE_PASS';
 }
 
 export interface QueueErrorEvent {

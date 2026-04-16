@@ -500,15 +500,29 @@ async function completeBufferAndBroadcast(sessionId: string, projectSlug: string
   const aborted = stream?.abortController.signal.aborted ?? false;
   const usage = stream?.deferredUsage;
 
+  // Guard: if a new stream has taken over during async polling, skip emit
+  // to prevent overwriting the newer stream's client state with stale data.
+  const isStreamReplaced = () => stream && activeStreams.has(sessionId) && activeStreams.get(sessionId) !== stream;
+
   if (projectSlug) {
     try {
       const messages = await pollFileStabilityThenReload(sessionId, projectSlug);
+      if (isStreamReplaced()) {
+        log.info(`completeBufferAndBroadcast: stream replaced during JSONL polling, skipping emit for ${sessionId}`);
+        sessionBufferManager.setStreaming(sessionId, false);
+        return;
+      }
       sessionBufferManager.setStreaming(sessionId, false);
       io.to(`session:${sessionId}`).emit('stream:complete-messages', {
         sessionId, messages, usage, ...(aborted && { aborted: true }),
       });
     } catch (err) {
       log.error(`completeBufferAndBroadcast: failed for ${sessionId}:`, err);
+      if (isStreamReplaced()) {
+        log.info(`completeBufferAndBroadcast: stream replaced (error path), skipping emit for ${sessionId}`);
+        sessionBufferManager.setStreaming(sessionId, false);
+        return;
+      }
       sessionBufferManager.setStreaming(sessionId, false);
       const fallback = sessionBufferManager.get(sessionId)?.messages ?? [];
       io.to(`session:${sessionId}`).emit('stream:complete-messages', {
@@ -585,7 +599,7 @@ function cleanupStream(streamKey: string, expectedStream?: ActiveStream) {
 
 /** Normalize legacy 'never' sync policy to 'streaming' */
 function normalizeSyncPolicy(policy: string | undefined): 'streaming' | 'always' {
-  return policy === 'always' ? 'always' : 'streaming';
+  return policy === 'streaming' ? 'streaming' : 'always';
 }
 
 /**
@@ -977,7 +991,14 @@ export async function initializeWebSocket(
           const sendEndSlug = sessionProjectMap.get(endedSessionId) ?? null;
           await completeBufferAndBroadcast(endedSessionId, sendEndSlug, stream);
 
-          cleanupStream(endedSessionId);
+          // Re-check after async operation — a new chat:send may have replaced
+          // this stream during JSONL polling, taking over activeStreams/socketToSession.
+          // Cleaning up or emitting inactive would corrupt the replacement stream.
+          if (activeStreams.get(endedSessionId) !== stream && activeStreams.has(endedSessionId)) {
+            log.info(`chat:send finally: stream replaced after completeBufferAndBroadcast for ${endedSessionId}, skipping cleanup`);
+          } else {
+
+          cleanupStream(endedSessionId, stream);
           emitStreamChange(endedSessionId, false, sendEndSlug);
           // Persist per-session permission mode before cleanup
           const sendFinalMode = stream.chatService?.getPermissionMode();
@@ -1004,6 +1025,8 @@ export async function initializeWebSocket(
             log.info(`[CHAIN-DRAIN] chat:send finally: no pending chain items, calling cleanupChainIfIdle for ${endedSessionId}`);
             cleanupChainIfIdle(endedSessionId);
           }
+
+          } // end re-check else (stream not replaced after await)
         } else {
           log.warn(`[CHAIN-DRAIN] chat:send finally: stream is NOT current active stream (replaced?): endedSessionId=${endedSessionId}`);
         }
@@ -1110,7 +1133,7 @@ export async function initializeWebSocket(
       await persistSessionPermissionMode(sessionId, mode, projectSlug);
 
       // 3) Broadcast to other viewers based on sync policy
-      let syncPolicy: 'streaming' | 'always' = 'streaming';
+      let syncPolicy: 'streaming' | 'always' = 'always';
       try {
         const prefs = await preferencesService.readPreferences();
         syncPolicy = normalizeSyncPolicy(prefs.permissionSyncPolicy);
@@ -1290,7 +1313,7 @@ export async function initializeWebSocket(
 
       // Story 27.1: Deliver buffer messages (history + streaming data accumulated so far)
       // so a new browser joining mid-stream sees the full context immediately.
-      let buf = sessionBufferManager.get(sessionId);
+      const buf = sessionBufferManager.get(sessionId);
       // Buffer may have been destroyed if all sockets left briefly — recover from JSONL
       if (!buf) {
         const slug = sessionProjectMap.get(sessionId);
@@ -1553,7 +1576,7 @@ export async function initializeWebSocket(
 
       try {
         const sessionService = new SessionService();
-        const projectSlug = sessionService.encodeProjectPath(workingDirectory);
+        const _projectSlug = sessionService.encodeProjectPath(workingDirectory);
 
         const rewindQuery = sdkQuery({
           prompt: '',
@@ -1587,8 +1610,14 @@ export async function initializeWebSocket(
             });
           }
         } finally {
+          // Mark session as dirty BEFORE close — SDK query({ prompt: '' })
+          // writes an empty user message to the JSONL which causes
+          // cache_control 400 errors. chatService will clean the JSONL
+          // before the next resume.
+          sessionService.markRewindDirty(workingDirectory, sessionId);
+
           // Clean up the query object
-          rewindQuery.close();
+          try { rewindQuery.close(); } catch { /* best-effort */ }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -1854,7 +1883,13 @@ export async function initializeWebSocket(
       const qs = getOrCreateQueueService(data.projectSlug);
       const result = parseQueueScript(data.rawLine);
       if (result.items.length > 0) {
-        qs.addItem(result.items[0]);
+        const added = qs.addItem(result.items[0]);
+        if (!added && result.items[0].loop) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          socket.emit('queue:addItemRejected' as any, {
+            reason: 'Block directives (@loop/@end) cannot be added via addItem',
+          });
+        }
       }
     });
     socket.on('queue:reorderItems', (data) => {
@@ -2281,7 +2316,7 @@ async function handleChatSend(
   // Root-level edit branching is not supported — the SDK's --resume-session-at
   // only accepts assistant message UUIDs, and there is no assistant before the
   // first user message. The client should not send ROOT_BRANCH_KEY; reject if received.
-  let resumeSessionAt = rawResumeSessionAt;
+  const resumeSessionAt = rawResumeSessionAt;
   if (resumeSessionAt === ROOT_BRANCH_KEY) {
     emit('error', {
       code: ERROR_CODES.VALIDATION_ERROR,
@@ -2506,7 +2541,7 @@ async function handleChatSend(
 
     // Defer completion until JSONL is flushed — keeps client in streaming state.
     // Usage data is stored and included in stream:complete-messages.
-    const baseOnComplete = callbacks.onComplete;
+    const _baseOnComplete = callbacks.onComplete;
     callbacks.onComplete = (response) => {
       if (response.usage) {
         stream.deferredUsage = response.usage;
@@ -2609,19 +2644,44 @@ async function handleChatSend(
       if (gatedComplete) origOnComplete?.(gatedComplete as never);
 
     } catch (sendError) {
-      // Resume failed — retry once without resume so SDK creates a fresh session.
+      const parsedError = parseSDKError(sendError, lang);
+
+      // Context overflow during resume — auto-compact then retry the original message.
+      // /compact is a CLI-level command processed before context evaluation,
+      // so it works even when context is overflowing.
+      if (
+        isResumeAttempt
+        && parsedError.code === SDKErrorCode.CONTEXT_OVERFLOW
+        && !abortController.signal.aborted
+        && !hasEmittedOutput
+      ) {
+        log.info(`[AUTO-COMPACT] context overflow on resume, running /compact: sessionId=${sessionId}`);
+        emit('system:info', { message: 'Context limit reached — auto-compacting…' });
+        gatedResultError = null;
+        gatedComplete = null;
+        ungateCallbacks();
+        resetTimeout('auto-compact');
+        // Run /compact to shrink context (preserves session file)
+        await chatService.sendMessageWithCallbacks('/compact', callbacks, chatOptions, canUseTool, (messageType: string) => {
+          resetTimeout(`compact:${messageType}`);
+        });
+        // Retry the original message after compaction
+        log.info(`[AUTO-COMPACT] compaction done, retrying original message: sessionId=${sessionId}`);
+        resetTimeout('auto-compact-retry');
+        await chatService.sendMessageWithCallbacks(content, callbacks, chatOptions, canUseTool, (messageType: string) => {
+          resetTimeout(`retry:${messageType}`);
+        });
+      // Resume failed for other unknown reasons — retry without resume (fresh session).
       // Guards:
       //  1. Only when resuming (not a fresh session send)
       //  2. Skip if intentionally aborted (user-abort / another-client / timeout)
       //  3. Skip if SDK already emitted output (onSessionInit fired) — retrying would duplicate side-effects
       //  4. Skip for non-session errors (rate-limit / auth / network / service-unavailable)
-      const parsedError = parseSDKError(sendError, lang);
-      const isNonSessionError = !!parsedError.code && parsedError.code !== SDKErrorCode.UNKNOWN;
-      if (
+      } else if (
         isResumeAttempt
         && !abortController.signal.aborted
         && !hasEmittedOutput
-        && !isNonSessionError
+        && parsedError.code === SDKErrorCode.UNKNOWN
         && !chatOptions.resumeSessionAt
       ) {
         log.info(`[RESUME-RETRY] resume failed, retrying without resume: sessionId=${sessionId}, error=${parsedError.message.slice(0, 120)}`);

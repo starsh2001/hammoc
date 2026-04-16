@@ -44,7 +44,6 @@ type SocketIOServer4 = SocketIOServer<ClientToServerEvents, ServerToClientEvents
 
 interface ExecuteItemResult {
   shouldAdvance: boolean;
-  markerDetected?: 'QUEUE_STOP' | 'QUEUE_PASS';
 }
 
 export class QueueService {
@@ -74,6 +73,21 @@ export class QueueService {
   /** True when waiting for user input (permission/question) — distinct from isPaused */
   private _isWaitingForInput: boolean = false;
   private snippetExpandedItems = new WeakSet<QueueItem>();
+  /** @pauseword: keyword that triggers pause when detected in response */
+  private pauseword: string | undefined = undefined;
+  /** @loop runtime state — null when not inside a loop */
+  private loopState: {
+    iteration: number;
+    innerIndex: number;
+    items: QueueItem[];
+    max: number;
+    until?: string;
+    onExceed: 'pause' | 'continue';
+  } | null = null;
+  /** Last prompt response text (for @loop until check) */
+  private lastPromptResponse: string = '';
+  /** Whether the last executeItem call produced a prompt (for @loop until check) */
+  private lastItemWasPrompt: boolean = false;
   private lang: string = 'en';
   constructor(
     private projectService: ProjectService,
@@ -106,6 +120,10 @@ export class QueueService {
     this.items = items;
     this.currentIndex = 0;
     this.snippetExpandedItems = new WeakSet();
+    this.pauseword = undefined;
+    this.loopState = null;
+    this.lastPromptResponse = '';
+    this.lastItemWasPrompt = false;
     this._isRunning = true;
     this.isPaused = false;
     this.isExecuting = false;
@@ -125,7 +143,7 @@ export class QueueService {
     log.info(`START: project="${projectSlug}", items=${items.length}, sessionId=${sessionId ?? '(new)'}, cwd="${this.workingDirectory}"`);
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      log.verbose(`item[${i}]: prompt=${JSON.stringify((it.prompt || '').slice(0, 80))}${it.isNewSession ? ' [NEW_SESSION]' : ''}${it.isBreakpoint ? ' [BREAKPOINT]' : ''}${it.modelName ? ` model=${it.modelName}` : ''}${it.saveSessionName ? ` save="${it.saveSessionName}"` : ''}${it.loadSessionName ? ` load="${it.loadSessionName}"` : ''}${it.delayMs ? ` delay=${it.delayMs}ms` : ''}`);
+      log.verbose(`item[${i}]: prompt=${JSON.stringify((it.prompt || '').slice(0, 80))}${it.isNewSession ? ' [NEW_SESSION]' : ''}${it.isBreakpoint ? ' [BREAKPOINT]' : ''}${it.modelName ? ` model=${it.modelName}` : ''}${it.saveSessionName ? ` save="${it.saveSessionName}"` : ''}${it.loadSessionName ? ` load="${it.loadSessionName}"` : ''}${it.delayMs ? ` delay=${it.delayMs}ms` : ''}${it.pauseword !== undefined ? ` pauseword="${it.pauseword}"` : ''}`);
     }
     this.emitProgress('running');
     await this.notificationService.notifyQueueStart(items.length, this.buildSessionUrl());
@@ -188,8 +206,19 @@ export class QueueService {
     this._isCompleted = false;
     this._isErrored = false;
     this._editingSocketId = null;
+    this.loopState = null;
     this.abortController?.abort();
     this.emitProgress('aborted');
+    // Clean up after emitting so future getState() returns idle
+    this._finalTotalItems = 0;
+    this.currentIndex = 0;
+    this.items = [];
+    this.snippetExpandedItems = new WeakSet();
+    this.pauseword = undefined;
+    this.completedSessionIds = new Map();
+    this.chatService = null;
+    this.currentSessionId = null;
+    this.currentModel = undefined;
   }
 
   /** Dismiss the completed/errored terminal state banner and release held data */
@@ -210,6 +239,8 @@ export class QueueService {
     // Release memory held by completed run data
     this.items = [];
     this.snippetExpandedItems = new WeakSet();
+    this.pauseword = undefined;
+    this.loopState = null;
     this.completedSessionIds = new Map();
     this.chatService = null;
   }
@@ -242,6 +273,12 @@ export class QueueService {
         }
         return all.size > 0 ? Object.fromEntries(all) : undefined;
       })(),
+      loopProgress: this.loopState ? {
+        iteration: this.loopState.iteration,
+        max: this.loopState.max,
+        innerIndex: this.loopState.innerIndex,
+        innerTotal: this.loopState.items.length,
+      } : undefined,
     };
   }
 
@@ -268,6 +305,7 @@ export class QueueService {
   /** Add a new item at the end of the queue */
   addItem(item: QueueItem): boolean {
     if (!this._isRunning && !this.isPaused) return false;
+    if (item.loop) return false; // Block directives cannot be added via addItem
 
     this.items.push(item);
     this.emitItemsUpdated();
@@ -307,6 +345,7 @@ export class QueueService {
     const pendingStart = this.currentIndex;
     this.items = [...this.items.slice(0, pendingStart), ...newItems];
     this._editingSocketId = null;
+    this.loopState = null; // Script edit resets loop state
 
     this.emitItemsUpdated();
     this.emitProgress('paused');
@@ -371,15 +410,17 @@ export class QueueService {
         const item = this.items[this.currentIndex];
         log.debug(`executeLoop: executing item[${this.currentIndex}], prompt=${JSON.stringify((item.prompt || '').slice(0, 80))}, sessionId=${this.currentSessionId}`);
         const startTime = Date.now();
-        const result = await this.executeItem(item);
+        const result = item.loop
+          ? await this.executeLoopItem(item)
+          : await this.executeItem(item);
         const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-        log.debug(`executeLoop: item[${this.currentIndex}] done in ${elapsed}s, shouldAdvance=${result.shouldAdvance}, marker=${result.markerDetected || 'none'}, isPaused=${this.isPaused}`);
+        log.debug(`executeLoop: item[${this.currentIndex}] done in ${elapsed}s, shouldAdvance=${result.shouldAdvance}, isPaused=${this.isPaused}`);
 
         // Process advancement FIRST, then check pause.
         // @pause: shouldAdvance=true (advance past breakpoint), isPaused=true (break after)
-        // QUEUE_STOP/error/@load failure: shouldAdvance=false (stay for retry), isPaused=true (break)
+        // @pauseword/error/@load failure: shouldAdvance=false (stay for retry), isPaused=true (break)
         if (result.shouldAdvance) {
-          this.emitItemComplete(this.currentIndex, result.markerDetected);
+          this.emitItemComplete(this.currentIndex);
           this.currentIndex++;
           // Emit progress after advancing so clients update currentIndex and sessionId in real-time
           if (!this.isPaused && this._isRunning && this.currentIndex < this.items.length) {
@@ -431,7 +472,119 @@ export class QueueService {
     }
   }
 
+  private async executeLoopItem(item: QueueItem): Promise<ExecuteItemResult> {
+    const loop = item.loop!;
+
+    // Initialize or resume loop state
+    if (!this.loopState) {
+      this.loopState = {
+        iteration: 0,
+        innerIndex: 0,
+        items: loop.items,
+        max: loop.max,
+        until: loop.until,
+        onExceed: loop.onExceed,
+      };
+      log.info(`LOOP_START: max=${loop.max}, until=${loop.until || '(none)'}, onExceed=${loop.onExceed}, innerItems=${loop.items.length}`);
+    } else if (this.loopState.iteration >= this.loopState.max) {
+      // Loop already exhausted (on_exceed="pause" resume case) — advance past it
+      log.info('LOOP_RESUME after on_exceed pause — advancing past loop');
+      this.loopState = null;
+      return { shouldAdvance: true };
+    } else {
+      log.info(`LOOP_RESUME: iteration=${this.loopState.iteration}, innerIndex=${this.loopState.innerIndex}`);
+      // Skip past breakpoint that caused the previous pause (it already executed)
+      const resumeItem = this.loopState.items[this.loopState.innerIndex];
+      if (resumeItem?.isBreakpoint) {
+        this.loopState.innerIndex++;
+      }
+    }
+
+    this.emitProgress('running');
+
+    while (this.loopState.iteration < this.loopState.max && this._isRunning && !this.isPaused) {
+      // Execute inner items for this iteration
+      while (this.loopState.innerIndex < this.loopState.items.length && this._isRunning && !this.isPaused) {
+        const innerItem = this.loopState.items[this.loopState.innerIndex];
+        this.emitProgress('running');
+
+        const result = await this.executeItem(innerItem);
+
+        if (!result.shouldAdvance) {
+          // Error/pauseword — loopState.innerIndex preserved for retry on resume
+          return { shouldAdvance: false };
+        }
+
+        // Breakpoints set isPaused inside executeItem — keep innerIndex pointing
+        // to the breakpoint itself so socket events and REST getState() are consistent.
+        if (this.isPaused) {
+          return { shouldAdvance: false };
+        }
+
+        this.loopState.innerIndex++;
+        this.emitProgress('running');
+
+        // Handle deferred manual pause (AC-S:1: resume continues from next inner item)
+        if (this._isPauseRequested) {
+          this._isPauseRequested = false;
+          this.isPaused = true;
+          const t = i18next.getFixedT(this.lang);
+          this.pauseReason = t('queue.pause.userPaused');
+          this.emitProgress('paused');
+          return { shouldAdvance: false };
+        }
+      }
+
+      if (this.isPaused || !this._isRunning) {
+        return { shouldAdvance: false };
+      }
+
+      // Iteration complete — check until token on last inner item if it was a prompt (AC-E:3, AC-E:7)
+      if (this.loopState.until && this.lastItemWasPrompt) {
+        if (this.lastPromptResponse.includes(this.loopState.until)) {
+          log.info(`LOOP_EXIT: until token "${this.loopState.until}" found at iteration ${this.loopState.iteration}`);
+          this.loopState = null;
+          return { shouldAdvance: true };
+        }
+      }
+
+      // Next iteration
+      this.loopState.iteration++;
+      this.loopState.innerIndex = 0;
+      this.emitProgress('running');
+    }
+
+    if (this.isPaused || !this._isRunning) {
+      return { shouldAdvance: false };
+    }
+
+    // Max reached
+    if (this.loopState.until) {
+      // Had until but token never found
+      if (this.loopState.onExceed === 'pause') {
+        const t = i18next.getFixedT(this.lang);
+        this.isPaused = true;
+        this._isPauseRequested = false;
+        this.pauseReason = t('queue.loop.maxExceeded', {
+          max: this.loopState.max,
+          until: this.loopState.until,
+          defaultValue: `Loop completed ${this.loopState.max} iterations without "${this.loopState.until}" — paused for review`,
+        });
+        this.emitProgress('paused');
+        // Keep loopState with iteration >= max — on resume, the exhausted check advances past the loop
+        return { shouldAdvance: false };
+      }
+      // on_exceed="continue" — exit loop, continue to next item
+    }
+
+    log.info(`LOOP_COMPLETE: iterations=${this.loopState?.iteration ?? 0}`);
+    this.loopState = null;
+    return { shouldAdvance: true };
+  }
+
   private async executeItem(item: QueueItem): Promise<ExecuteItemResult> {
+    this.lastItemWasPrompt = false;
+
     // Step 1: Session management flags (processed sequentially, not exclusively)
     if (item.isNewSession) {
       const newSessionId = crypto.randomUUID();
@@ -473,6 +626,10 @@ export class QueueService {
         return { shouldAdvance: false };
       }
       log.debug(`executeItem: LOAD OK → sessionId=${this.currentSessionId}`);
+    }
+    if (item.pauseword !== undefined) {
+      log.debug(`executeItem: PAUSEWORD set → "${item.pauseword}"`);
+      this.pauseword = item.pauseword;
     }
     if (item.delayMs) {
       log.debug(`executeItem: DELAY ${item.delayMs}ms`);
@@ -531,6 +688,7 @@ export class QueueService {
 
     // Step 3: Prompt execution (only if prompt is non-empty)
     if (item.prompt) {
+      this.lastItemWasPrompt = true;
       return await this.executePrompt(item);
     }
 
@@ -553,7 +711,7 @@ export class QueueService {
     if (isSessionStreaming(streamKey)) {
       log.warn(`executePrompt: session ${streamKey} already has an active stream — pausing queue`);
       const t = i18next.getFixedT(this.lang);
-      this.pauseWithError(t('queue.error.sessionBusy'));
+      this.pauseForReview(t('queue.error.sessionBusy'));
       return { shouldAdvance: false };
     }
 
@@ -703,7 +861,17 @@ export class QueueService {
         baseOnToolResult(toolCallId, result);
       };
 
-      await this.chatService!.sendMessageWithCallbacks(item.prompt, callbacks, chatOptions, canUseTool);
+      const response = await this.chatService!.sendMessageWithCallbacks(item.prompt, callbacks, chatOptions, canUseTool);
+
+      // Guard: SDK process terminated without yielding a result message.
+      // The generator ends silently (no throw) so we must check response.done.
+      if (!response.done) {
+        log.error(`executePrompt: SDK terminated without result message (done=${response.done}, content=${JSON.stringify((response.content || '').slice(0, 120))})`);
+        const te = i18next.getFixedT(this.lang);
+        this.pauseWithError(te('queue.error.sdkError', { value: 'SDK process terminated unexpectedly without completing the conversation' }));
+        await this.notificationService.notifyQueueError('SDK terminated unexpectedly', this.buildSessionUrl());
+        return { shouldAdvance: false };
+      }
     } catch (error) {
       const sdkError = parseSDKError(error);
 
@@ -734,20 +902,23 @@ export class QueueService {
 
     // After first successful prompt, subsequent prompts resume the session
     this.resumeSessionId = this.currentSessionId;
-    log.debug(`executePrompt: SUCCESS — resumeSessionId=${this.resumeSessionId}, chunks=${chunks.length}, totalChars=${chunks.reduce((a, c) => a + c.length, 0)}`);
+    this.lastPromptResponse = chunks.join('');
+    log.debug(`executePrompt: SUCCESS — resumeSessionId=${this.resumeSessionId}, chunks=${chunks.length}, totalChars=${this.lastPromptResponse.length}`);
 
-    // Check markers
-    const fullText = chunks.join('');
-    if (fullText.includes('QUEUE_STOP')) {
-      log.warn(`executePrompt: QUEUE_STOP marker detected in response`);
-      const tq = i18next.getFixedT(this.lang);
-      this.pauseWithError(tq('queue.error.queueStopDetected'));
-      await this.notificationService.notifyQueueError(tq('queue.error.queueStopDetected'), this.buildSessionUrl());
-      return { shouldAdvance: false, markerDetected: 'QUEUE_STOP' };
-    }
-    if (fullText.includes('QUEUE_PASS')) {
-      log.debug(`executePrompt: QUEUE_PASS marker detected`);
-      return { shouldAdvance: true, markerDetected: 'QUEUE_PASS' };
+    // Check @pauseword
+    if (this.pauseword) {
+      if (this.lastPromptResponse.includes(this.pauseword)) {
+        log.info(`executePrompt: pauseword "${this.pauseword}" detected in response`);
+        const tq = i18next.getFixedT(this.lang);
+        this.isPaused = true;
+        this._isPauseRequested = false;
+        this.pauseReason = tq('queue.pause.pausewordDetected', {
+          value: this.pauseword,
+          defaultValue: `Pauseword "${this.pauseword}" detected — paused for review`,
+        });
+        this.emitProgress('paused');
+        return { shouldAdvance: false };
+      }
     }
     return { shouldAdvance: true };
   }
@@ -796,11 +967,20 @@ export class QueueService {
   private pauseWithError(reason: string): void {
     log.error(`pauseWithError: index=${this.currentIndex}, reason="${reason}"`);
     this.isPaused = true;
-    this._isPauseRequested = false; // clear deferred request since we're pausing now
+    this._isPauseRequested = false;
     this.pauseReason = reason;
     this.lastError = { itemIndex: this.currentIndex, error: reason };
     this.emitProgress('paused');
     this.emitQueueError(reason);
+  }
+
+  /** Pause for user review — not an error, just needs attention (e.g. script issues, busy session) */
+  private pauseForReview(reason: string): void {
+    log.info(`pauseForReview: index=${this.currentIndex}, reason="${reason}"`);
+    this.isPaused = true;
+    this._isPauseRequested = false;
+    this.pauseReason = reason;
+    this.emitProgress('paused');
   }
 
   private emitQueueError(error: string): void {
@@ -827,17 +1007,22 @@ export class QueueService {
       sessionId: this.currentSessionId || '',
       isPauseRequested: this._isPauseRequested,
       isWaitingForInput: this._isWaitingForInput,
+      loopProgress: this.loopState ? {
+        iteration: this.loopState.iteration,
+        max: this.loopState.max,
+        innerIndex: this.loopState.innerIndex,
+        innerTotal: this.loopState.items.length,
+      } : undefined,
     });
   }
 
-  private emitItemComplete(itemIndex: number, markerDetected?: 'QUEUE_STOP' | 'QUEUE_PASS'): void {
+  private emitItemComplete(itemIndex: number): void {
     const sessionId = this.currentSessionId || '';
     this.completedSessionIds.set(itemIndex, sessionId);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     this.io.to(`project:${this.projectSlug}`).emit('queue:itemComplete' as any, {
       itemIndex,
       sessionId,
-      markerDetected,
     });
   }
 }
