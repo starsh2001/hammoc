@@ -115,8 +115,7 @@
     "pathValidating": "正在验证路径...",
     "pathRequired": "请输入项目路径。",
     "pathInvalid": "路径无效。",
-    "existingProject": "此路径已注册为项目。",
-    "navigateToExisting": "前往已有项目",
+    "existingProject": "此路径已注册为项目。请选择其他路径。",
     "bmadInit": "初始化 BMad Method",
     "versionLabel": "版本",
     "versionLoading": "正在加载版本列表...",
@@ -349,7 +348,15 @@
     "unsavedCloseMessage": "您有未保存的更改。确定要关闭吗？",
     "closeWithoutSaving": "不保存并关闭",
     "unsavedOpenMessage": "您有未保存的更改。打开 '{{path}}' 吗？",
-    "openWithoutSaving": "不保存并打开"
+    "openWithoutSaving": "不保存并打开",
+    "externalChanged": "该文件已被外部修改。",
+    "externalChangedDirty": "该文件已被外部修改。现在保存将覆盖这些更改。",
+    "externalDeleted": "该文件已被外部删除。",
+    "saveConflict": "保存失败 — 文件在您打开后已在磁盘上被修改。",
+    "reloadFromDisk": "重新加载",
+    "saveOverwrite": "覆盖保存",
+    "dismiss": "忽略",
+    "reloadedFromDisk": "已从磁盘重新加载。"
   },
   "git": {
     "initTitle": "初始化 Git 仓库",
@@ -374,6 +381,7 @@
     "minutesAgo": "{{count}}分钟前",
     "hoursAgo": "{{count}}小时前",
     "daysAgo": "{{count}}天前",
+    "binaryFileDiffers": "二进制文件已更改",
     "notInitialized": "Git 仓库未初始化",
     "changesCount": "{{count}} 项更改",
     "commitMessagePlaceholder": "输入提交信息...",
@@ -555,7 +563,9 @@
     "openInTab": "在终端标签页中打开",
     "disabledDescriptionShort": "请在设置中启用终端。",
     "securityDescriptionShort": "请从本地网络连接。",
-    "imeInputPlaceholder": "在此输入非英文字符后发送"
+    "imeInputPlaceholder": "在此输入非英文字符后发送",
+    "createNotConnected": "无法创建终端: 套接字未连接",
+    "createTimeout": "创建终端超时 — 请重试"
   },
   "agent": {
     "listAria": "BMad 代理列表",
@@ -572,6 +582,10 @@
     "chat": "聊天",
     "preparingPage": "正在准备聊天页面",
     "futureStory": "此功能将在后续 Story 中实现。"
+  },
+  "budgetWarning": {
+    "warning": "预算警告: 已用 ${{cost}} / ${{budget}} ({{pct}}%) — 即将达到 Max Budget 上限。",
+    "critical": "预算危急: 已用 ${{cost}} / ${{budget}} ({{pct}}%) — 超限后流将自动停止。"
   },
   "contextUsage": {
     "ariaLabel": "上下文使用率 {{percent}}%",
@@ -604,7 +618,10 @@
     "close": "关闭查看器",
     "zoomIn": "放大",
     "zoomOut": "缩小",
-    "resetZoom": "重置视图",
+    "zoom100": "实际大小 (100%)",
+    "fitScreen": "适应屏幕",
+    "fitWidth": "适应宽度",
+    "fitHeight": "适应高度",
     "loadingImage": "正在加载图片...",
     "loadFailed": "加载图片失败。"
   },

@@ -20,6 +20,7 @@ import projectsRoutes from './routes/projects.js';
 import sessionsRoutes from './routes/sessions.js';
 import commandsRoutes from './routes/commands.js';
 import preferencesRoutes from './routes/preferences.js';
+import accountRoutes from './routes/account.js';
 import debugRoutes from './routes/debug.js';
 import fileSystemRoutes from './routes/fileSystem.js';
 import bmadStatusRoutes from './routes/bmadStatus.js';
@@ -60,7 +61,9 @@ export async function createApp(): Promise<Express> {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        // 'wasm-unsafe-eval' permits WebAssembly.instantiate without allowing
+        // JS eval. Required by Shiki's oniguruma-to-es WASM highlighter.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'blob:'],
         connectSrc: ["'self'", 'ws:', 'wss:'],
@@ -158,6 +161,9 @@ export async function createApp(): Promise<Express> {
   // Preferences routes (global user settings)
   app.use('/api/preferences', preferencesRoutes);
 
+  // Account info routes (Claude Code subscription/provider)
+  app.use('/api/account', accountRoutes);
+
   // File System routes (Story 11.1) - file reading and directory listing
   app.use('/api/projects', fileSystemRoutes);
 
@@ -182,8 +188,13 @@ export async function createApp(): Promise<Express> {
   // Server management routes (restart)
   app.use('/api/server', serverRoutes);
 
-  // Debug routes (server-side logging for client debugging) — only in development
-  if (process.env.NODE_ENV === 'development') {
+  // Debug routes (server-side logging + test helpers) — dev mode or explicit opt-in.
+  // Integration test launcher runs in production mode but sets ENABLE_TEST_ENDPOINTS=true
+  // to enable R-01-01 kill-ws test helper.
+  if (
+    process.env.NODE_ENV === 'development' ||
+    process.env.ENABLE_TEST_ENDPOINTS === 'true'
+  ) {
     app.use('/api/debug', debugRoutes);
   }
 

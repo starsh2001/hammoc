@@ -115,8 +115,7 @@
     "pathValidating": "Validando caminho...",
     "pathRequired": "Por favor, insira o caminho do projeto.",
     "pathInvalid": "Caminho inválido.",
-    "existingProject": "Este caminho já está registrado como um projeto.",
-    "navigateToExisting": "Ir para o projeto existente",
+    "existingProject": "Este caminho já está registrado como um projeto. Escolha outro caminho.",
     "bmadInit": "Inicializar BMad Method",
     "versionLabel": "Versão",
     "versionLoading": "Carregando lista de versões...",
@@ -349,7 +348,15 @@
     "unsavedCloseMessage": "Você tem alterações não salvas. Fechar mesmo assim?",
     "closeWithoutSaving": "Fechar sem salvar",
     "unsavedOpenMessage": "Você tem alterações não salvas. Abrir '{{path}}'?",
-    "openWithoutSaving": "Abrir sem salvar"
+    "openWithoutSaving": "Abrir sem salvar",
+    "externalChanged": "Este ficheiro foi alterado externamente.",
+    "externalChangedDirty": "Este ficheiro foi alterado externamente. Guardar agora irá sobrescrever essas alterações.",
+    "externalDeleted": "Este ficheiro foi eliminado externamente.",
+    "saveConflict": "Falha ao guardar — o ficheiro mudou no disco desde que o abriu.",
+    "reloadFromDisk": "Recarregar",
+    "saveOverwrite": "Sobrescrever",
+    "dismiss": "Ignorar",
+    "reloadedFromDisk": "Recarregado do disco."
   },
   "git": {
     "initTitle": "Inicializar repositório Git",
@@ -374,6 +381,7 @@
     "minutesAgo": "{{count}}m atrás",
     "hoursAgo": "{{count}}h atrás",
     "daysAgo": "{{count}}d atrás",
+    "binaryFileDiffers": "Arquivo binário modificado",
     "notInitialized": "Repositório Git não inicializado",
     "changesCount": "{{count}} alterações",
     "commitMessagePlaceholder": "Digite a mensagem do commit...",
@@ -555,7 +563,9 @@
     "openInTab": "Abrir na aba de terminal",
     "disabledDescriptionShort": "Habilite o terminal nas configurações.",
     "securityDescriptionShort": "Por favor, conecte-se a partir de uma rede local.",
-    "imeInputPlaceholder": "Digite texto não ASCII aqui e envie"
+    "imeInputPlaceholder": "Digite texto não ASCII aqui e envie",
+    "createNotConnected": "Não é possível criar o terminal: socket não conectado",
+    "createTimeout": "Criação do terminal expirou — tente novamente"
   },
   "agent": {
     "listAria": "Lista de agentes BMad",
@@ -578,6 +588,10 @@
     "removePrefix": "Remover dos favoritos: {{command}}",
     "invalidChip": "Este comando não está mais disponível",
     "globalBadge": "(Global)"
+  },
+  "budgetWarning": {
+    "warning": "Aviso de orçamento: ${{cost}} / ${{budget}} usado ({{pct}}%) — aproximando-se do limite do Max Budget.",
+    "critical": "Orçamento crítico: ${{cost}} / ${{budget}} usado ({{pct}}%) — o stream será interrompido automaticamente ao exceder o limite."
   },
   "contextUsage": {
     "ariaLabel": "Uso do contexto {{percent}}%",
@@ -604,7 +618,10 @@
     "close": "Fechar visualizador",
     "zoomIn": "Ampliar",
     "zoomOut": "Reduzir",
-    "resetZoom": "Redefinir visualização",
+    "zoom100": "Tamanho real (100%)",
+    "fitScreen": "Ajustar à tela",
+    "fitWidth": "Ajustar à largura",
+    "fitHeight": "Ajustar à altura",
     "loadingImage": "Carregando imagem...",
     "loadFailed": "Falha ao carregar imagem."
   },

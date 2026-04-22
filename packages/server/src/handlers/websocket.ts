@@ -37,11 +37,13 @@ import { notificationService, formatAskQuestionPrompt } from '../services/notifi
 import { preferencesService } from '../services/preferencesService.js';
 import { getOrCreateQueueService, getQueueInstances } from '../controllers/queueController.js';
 import { createLogger } from '../utils/logger.js';
+import { clampEffortForModel, supportsAdaptiveThinking } from '../utils/effortUtils.js';
 import { buildStreamCallbacks } from './streamCallbacks.js';
 import { rateLimitProbeService } from '../services/rateLimitProbeService.js';
 import { ptyService } from '../services/ptyService.js';
 import { projectService } from '../services/projectService.js';
 import { dashboardService } from '../services/dashboardService.js';
+import { fileWatcherService } from '../services/fileWatcherService.js';
 import { summarize } from '../services/summarizeService.js';
 import { parseJSONLFile, transformToHistoryMessages } from '../services/historyParser.js';
 import { buildRawMessageTree, getActiveRawBranch, getDefaultRawBranchSelections, findBranchSelectionsForUuid } from '../utils/messageTree.js';
@@ -171,6 +173,28 @@ const chainResumableSessions = new Set<string>();
 let chainItemCounter = 0;
 const CHAIN_MAX_RETRIES = 3;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Debug hook: synthetic failure injection for chain drain (G-02-02 retry test).
+// Only consumed when ENABLE_TEST_ENDPOINTS=true; the POST /api/debug route
+// validates the flag before writing to this map.
+const chainDrainFailureInjection = new Map<string, number>();
+export function setChainDrainFailureInjection(sessionId: string, count: number): void {
+  if (count <= 0) {
+    chainDrainFailureInjection.delete(sessionId);
+  } else {
+    chainDrainFailureInjection.set(sessionId, count);
+  }
+}
+function consumeChainDrainFailureInjection(sessionId: string): boolean {
+  const remaining = chainDrainFailureInjection.get(sessionId) ?? 0;
+  if (remaining <= 0) return false;
+  if (remaining === 1) {
+    chainDrainFailureInjection.delete(sessionId);
+  } else {
+    chainDrainFailureInjection.set(sessionId, remaining - 1);
+  }
+  return true;
+}
 
 // Story 25.9: Per-socket summarizing state — requestId prevents race between cancel + new request
 const socketSummarizing = new Map<string, { activeRequestId: string | null; abortController: AbortController | null }>();
@@ -308,6 +332,11 @@ function scheduleChainDrain(sessionId: string, lang: string): void {
     const abortController = new AbortController();
     let stream: ActiveStream | undefined;
     try {
+      // Debug: synthetic failure injection for retry tests (G-02-02).
+      // Throws before creating the stream so the retry path is exercised cleanly.
+      if (consumeChainDrainFailureInjection(sessionId)) {
+        throw new Error('Injected chain drain failure (debug)');
+      }
       // Create headless stream inside try — if this throws, sending status is recovered below
       const headless = createHeadlessStream(sessionId, abortController);
       stream = headless.stream;
@@ -801,6 +830,28 @@ export async function initializeWebSocket(
     maxHttpBufferSize: 100 * 1024 * 1024, // 100MB for base64 image payloads
   });
 
+  // Mirror project-room membership into fileWatcherService so every code path
+  // that calls socket.join/leave with a `project:<slug>` room transparently
+  // starts or stops the chokidar watcher for that project. socket.io emits
+  // join-room/leave-room exactly once per (socket, room) transition, so the
+  // service's ref count aligns with the number of sockets currently in the room.
+  const projectRoomAdapter = io.of('/').adapter;
+  projectRoomAdapter.on('join-room', (room, _id) => {
+    if (!room.startsWith('project:')) return;
+    const slug = room.slice('project:'.length);
+    projectService
+      .resolveOriginalPath(slug)
+      .then((projectRoot) => fileWatcherService.ensureWatcher(slug, projectRoot))
+      .catch(() => {
+        // Project not found — nothing to watch; silently skip.
+      });
+  });
+  projectRoomAdapter.on('leave-room', (room, _id) => {
+    if (!room.startsWith('project:')) return;
+    const slug = room.slice('project:'.length);
+    fileWatcherService.releaseWatcher(slug);
+  });
+
   // Session middleware for WebSocket (Story 2.5 - Task 4)
   const sessionMiddleware = await createSessionMiddleware();
 
@@ -871,6 +922,28 @@ export async function initializeWebSocket(
         });
       }
     })();
+
+    // Allow clients to re-request terminal access info (e.g., after late listener registration)
+    socket.on('terminal:access:request', () => {
+      try {
+        const lang = socket.data.language || 'en';
+        const t = i18next.getFixedT(lang);
+        const clientIP = extractClientIP(socket);
+        const isLocal = isLocalIP(clientIP);
+        const terminalEnabled = preferencesService.getTerminalEnabled();
+        socket.emit('terminal:access', {
+          allowed: terminalEnabled && isLocal,
+          enabled: terminalEnabled,
+          reason: !terminalEnabled
+            ? t('ws.error.terminalDisabled')
+            : !isLocal
+            ? t('ws.error.terminalAccessDenied')
+            : undefined,
+        });
+      } catch {
+        socket.emit('terminal:access', { allowed: false, enabled: false });
+      }
+    });
 
     // Start rate limit polling on first client connection
     if (connectedClients === 1) {
@@ -1149,6 +1222,13 @@ export async function initializeWebSocket(
     // Handle session:join event — attach socket to active running stream (broadcast)
     // Also joins a persistent Socket.io room so future streams auto-include this socket.
     socket.on('session:join', (sessionId: string, projectSlug?: string) => {
+      // Dedup guard: if the same socket re-emits session:join for the same
+      // session it's already in, skip the history / buffer-replay emissions
+      // below. Room and stream.sockets membership are already correct, and
+      // redundant replays on every reconnect (see ea66988 client-side change)
+      // would cost extra bandwidth and trigger unnecessary client re-renders.
+      const alreadyJoinedSame = socketSessionRoom.get(socket.id) === sessionId;
+
       // Detach this socket from any previously-attached stream to prevent
       // events from the old stream leaking to a different session's listeners
       const prevSessionId = socketToSession.get(socket.id);
@@ -1167,7 +1247,8 @@ export async function initializeWebSocket(
         socket.leave(`session:${prevRoomSessionId}`);
       }
 
-      // Join persistent session room (survives beyond ActiveStream lifecycle)
+      // Join persistent session room (survives beyond ActiveStream lifecycle).
+      // socket.join() is idempotent — safe to call even if already joined.
       socket.join(`session:${sessionId}`);
       // Leave previous project room if switching projects (or if new join has no projectSlug)
       const prevProjectRoom = socketProjectRoom.get(socket.id);
@@ -1217,6 +1298,14 @@ export async function initializeWebSocket(
         // Non-UUID session: only send in-memory chain state (no disk persistence)
         const freshItems = (chainState.get(sessionId) || []).map(toPublicChainItem);
         socket.emit('chain:update', { sessionId, items: freshItems });
+      }
+
+      // Dedup: a duplicate session:join from the already-present socket for
+      // the same session doesn't need history / buffer-replay — the socket
+      // already has them. Room membership and chain:update above are idempotent
+      // and cheap, so we let those run.
+      if (alreadyJoinedSame) {
+        return;
       }
 
       if (!stream || stream.status !== 'running') {
@@ -1518,6 +1607,35 @@ export async function initializeWebSocket(
       removePersistedFailure(sessionId, id).catch((err) => {
         log.error(`Failed to remove persisted failure ${id} for session ${sessionId}:`, err);
       });
+    });
+
+    socket.on('chain:reorder', (data) => {
+      if (!data || typeof data !== 'object') return;
+      const { sessionId, ids } = data;
+      if (!sessionId || typeof sessionId !== 'string' || !UUID_RE.test(sessionId)) return;
+      if (!Array.isArray(ids) || ids.length === 0) return;
+      if (!ids.every(id => typeof id === 'string')) return;
+      if (!socket.rooms.has(`session:${sessionId}`)) return;
+
+      const currentItems = chainState.get(sessionId);
+      if (!currentItems) return;
+
+      // Only reorder pending items — sending/sent items are already processed.
+      const nonPending = currentItems.filter(item => item.status !== 'pending');
+      const pendingById = new Map(currentItems.filter(item => item.status === 'pending').map(item => [item.id, item]));
+
+      const reordered: typeof currentItems = [];
+      for (const id of ids) {
+        const item = pendingById.get(id);
+        if (item) { reordered.push(item); pendingById.delete(id); }
+      }
+      // Append any pending items not present in ids (safety: preserve unknowns)
+      for (const item of pendingById.values()) {
+        reordered.push(item);
+      }
+
+      chainState.set(sessionId, [...nonPending, ...reordered]);
+      broadcastChainUpdate(sessionId);
     });
 
     socket.on('chain:clear', (data) => {
@@ -2386,10 +2504,18 @@ async function handleChatSend(
     // Load preferences early for advanced settings + timeout
     const effectivePrefs = await preferencesService.getEffectivePreferences();
 
-    // Clamp 'max' effort to 'high' for non-Opus 4.6 models
-    const resolvedEffort = effort ?? effectivePrefs.defaultEffort;
-    const isOpus46 = model && (model === 'claude-opus-4-6' || model === 'opus' || model.includes('opus-4-6'));
-    const effectiveEffort = resolvedEffort === 'max' && !isOpus46 ? 'high' : resolvedEffort;
+    const effectiveEffort = clampEffortForModel(effort ?? effectivePrefs.defaultEffort, model);
+
+    // Opus 4.7 flipped `thinking.display` default to 'omitted' — ThinkingBlock UI stays blank
+    // unless we explicitly opt in. For adaptive-thinking models, forward an explicit `thinking`
+    // config based on the user's showThinkingBlocks preference (Hammoc default: true).
+    // Legacy models (Sonnet 4.5, Opus 4.5, Haiku, Sonnet 4) keep the `maxThinkingTokens` path
+    // since they don't accept `thinking.type: 'adaptive'`.
+    const adaptiveCapable = supportsAdaptiveThinking(model);
+    const showThinkingBlocks = effectivePrefs.showThinkingBlocks ?? true;
+    const thinkingConfig = adaptiveCapable
+      ? { type: 'adaptive' as const, display: (showThinkingBlocks ? 'summarized' : 'omitted') as 'summarized' | 'omitted' }
+      : undefined;
 
     const chatOptions = {
       ...(isResuming ? { resume: sessionId } : { sessionId }),
@@ -2398,7 +2524,11 @@ async function handleChatSend(
       images,
       // Advanced settings from preferences
       customSystemPrompt: effectivePrefs.customSystemPrompt,
-      maxThinkingTokens: effectivePrefs.maxThinkingTokens,
+      // maxThinkingTokens: legacy path; SDK docs say it takes precedence for backward-compat,
+      // which conflicts with adaptive mode on Opus 4.7 (rejects enabled+budget). Skip on
+      // adaptive-capable models so the explicit `thinking` field governs.
+      ...(!adaptiveCapable && { maxThinkingTokens: effectivePrefs.maxThinkingTokens }),
+      ...(thinkingConfig && { thinking: thinkingConfig }),
       maxTurns: effectivePrefs.maxTurns,
       maxBudgetUsd: effectivePrefs.maxBudgetUsd,
       effort: effectiveEffort,
@@ -2495,9 +2625,9 @@ async function handleChatSend(
 
     // Activity-based timeout: resets on every SDK callback event
     // Prevents cancellation while SDK is actively working (e.g., large Write input streaming)
-    // Timeout value from preferences (with env var override), clamped to 30s–30min range
+    // Timeout value from preferences (with env var override), clamped to 5s–30min range
     const rawTimeoutMs = effectivePrefs.chatTimeoutMs ?? config.chat.timeoutMs;
-    const timeoutMs = (rawTimeoutMs >= 30000 && rawTimeoutMs <= 1800000) ? rawTimeoutMs : 300000;
+    const timeoutMs = (rawTimeoutMs >= 5000 && rawTimeoutMs <= 1800000) ? rawTimeoutMs : 300000;
     let lastResetSource = 'initial';
     const resetTimeout = (source?: string) => {
       if (source) lastResetSource = source;

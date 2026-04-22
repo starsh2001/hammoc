@@ -115,8 +115,7 @@
     "pathValidating": "Validando ruta...",
     "pathRequired": "Por favor, ingresa una ruta de proyecto.",
     "pathInvalid": "Ruta inválida.",
-    "existingProject": "Esta ruta ya está registrada como proyecto.",
-    "navigateToExisting": "Ir al proyecto existente",
+    "existingProject": "Esta ruta ya está registrada como proyecto. Elija otra ruta.",
     "bmadInit": "Inicializar BMad Method",
     "versionLabel": "Versión",
     "versionLoading": "Cargando lista de versiones...",
@@ -349,7 +348,15 @@
     "unsavedCloseMessage": "Tienes cambios sin guardar. ¿Cerrar de todos modos?",
     "closeWithoutSaving": "Cerrar sin guardar",
     "unsavedOpenMessage": "Tienes cambios sin guardar. ¿Abrir '{{path}}'?",
-    "openWithoutSaving": "Abrir sin guardar"
+    "openWithoutSaving": "Abrir sin guardar",
+    "externalChanged": "Este archivo fue modificado externamente.",
+    "externalChangedDirty": "Este archivo fue modificado externamente. Guardar ahora sobrescribirá esos cambios.",
+    "externalDeleted": "Este archivo fue eliminado externamente.",
+    "saveConflict": "Error al guardar — el archivo cambió en el disco después de abrirlo.",
+    "reloadFromDisk": "Recargar",
+    "saveOverwrite": "Sobrescribir",
+    "dismiss": "Descartar",
+    "reloadedFromDisk": "Recargado desde el disco."
   },
   "git": {
     "initTitle": "Inicializar repositorio Git",
@@ -374,6 +381,7 @@
     "minutesAgo": "hace {{count}}m",
     "hoursAgo": "hace {{count}}h",
     "daysAgo": "hace {{count}}d",
+    "binaryFileDiffers": "Archivo binario modificado",
     "notInitialized": "El repositorio Git no está inicializado",
     "changesCount": "{{count}} cambios",
     "commitMessagePlaceholder": "Ingresa mensaje de commit...",
@@ -555,7 +563,9 @@
     "openInTab": "Abrir en pestaña de terminal",
     "disabledDescriptionShort": "Habilitar terminal en configuración.",
     "securityDescriptionShort": "Por favor, conéctate desde una red local.",
-    "imeInputPlaceholder": "Escribe texto no ASCII aquí y envía"
+    "imeInputPlaceholder": "Escribe texto no ASCII aquí y envía",
+    "createNotConnected": "No se puede crear el terminal: socket no conectado",
+    "createTimeout": "Se agotó el tiempo para crear el terminal — inténtalo de nuevo"
   },
   "agent": {
     "listAria": "Lista de agentes BMad",
@@ -578,6 +588,10 @@
     "removePrefix": "Eliminar de favoritos: {{command}}",
     "invalidChip": "Este comando ya no está disponible",
     "globalBadge": "(Global)"
+  },
+  "budgetWarning": {
+    "warning": "Advertencia de presupuesto: ${{cost}} / ${{budget}} usado ({{pct}}%) — acercándose al límite de Max Budget.",
+    "critical": "Presupuesto crítico: ${{cost}} / ${{budget}} usado ({{pct}}%) — el stream se detendrá automáticamente al superar el límite."
   },
   "contextUsage": {
     "ariaLabel": "Uso de contexto {{percent}}%",
@@ -604,7 +618,10 @@
     "close": "Cerrar visor",
     "zoomIn": "Acercar",
     "zoomOut": "Alejar",
-    "resetZoom": "Restablecer vista",
+    "zoom100": "Tamaño real (100%)",
+    "fitScreen": "Ajustar a pantalla",
+    "fitWidth": "Ajustar al ancho",
+    "fitHeight": "Ajustar al alto",
     "loadingImage": "Cargando imagen...",
     "loadFailed": "Error al cargar la imagen."
   },

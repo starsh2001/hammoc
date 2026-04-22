@@ -10,10 +10,16 @@ const mockSocket = {
   emit: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),
+  connected: true,
 };
 
 vi.mock('../../services/socket', () => ({
   getSocket: () => mockSocket,
+  joinProjectRoom: vi.fn(),
+  leaveProjectRoom: vi.fn(),
+  rejoinProjectRooms: vi.fn(),
+  forceReconnect: vi.fn(),
+  disconnectSocket: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({

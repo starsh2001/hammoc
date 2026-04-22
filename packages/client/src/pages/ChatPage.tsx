@@ -61,6 +61,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ThinkingBlock } from '../components/ThinkingBlock';
 import { PromptChainBanner } from '../components/PromptChainBanner';
+import { BudgetWarningBanner } from '../components/BudgetWarningBanner';
 import { useEdgeSwipe } from '../hooks/useEdgeSwipe';
 import { useMessageTree } from '../hooks/useMessageTree';
 import { getBaseUuid } from '../utils/messageTree';
@@ -515,6 +516,9 @@ export function ChatPage() {
   // On mount, set session context and handle auto-send from URL params.
   useEffect(() => {
     if (projectSlug && sessionId) {
+      // Bind chainStore to this session so chain:update filters correctly even
+      // if messageStore is momentarily cleared during unmount/remount cycles.
+      useChainStore.getState().bindSession(sessionId);
       // Set session context so stream:history / stream:complete-messages can match.
       // Set isLoading so a skeleton is shown until stream:history arrives.
       useMessageStore.setState({
@@ -655,9 +659,13 @@ export function ChatPage() {
         msgCount: useMessageStore.getState().messages.length,
       });
       debugLog.chatpage('emitJoin', { sessionId, isStreaming });
-      // Don't probe if we're already streaming on this session (avoids duplicate buffer replay)
-      if (isStreaming) return;
-      // Prevent duplicate join for the same effect lifecycle
+      // Prevent duplicate join for the same effect lifecycle. Note: we used
+      // to also skip when isStreaming to avoid duplicate buffer replay, but
+      // that prevented re-joining the session room after a socket reconnect
+      // (mobile sleep/wake, forced server disconnect) and broke cross-device
+      // sync. stream:history and stream:buffer-replay handlers are idempotent
+      // — setMessages() replaces, buffer-replay rebuilds segments from scratch —
+      // so a redundant replay on re-join is harmless.
       if (hasJoined) return;
       hasJoined = true;
       socket.emit('session:join', sessionId, projectSlug);
@@ -713,8 +721,11 @@ export function ChatPage() {
   const panelDefaultSide = usePreferencesStore((s) => s.preferences.panelDefaultSide);
   const prefsLoaded = usePreferencesStore((s) => s.loaded);
   const defaultModel = usePreferencesStore((s) => s.preferences.defaultModel);
-  // Show configured default model immediately in ModelSelector; fall back to last SDK-reported model
-  const effectiveActiveModel = defaultModel || activeModel;
+  const projectModelOverride = useChatStore((s) => s.projectSettings?.modelOverride);
+  // Show configured default model immediately in ModelSelector; fall back to last SDK-reported model.
+  // Project-level modelOverride wins over global defaultModel so the selector label reflects
+  // what the server will actually send (effectiveModel = modelOverride ?? globalDefault).
+  const effectiveActiveModel = projectModelOverride || defaultModel || activeModel;
   useEffect(() => {
     if (!prefsLoaded) return;
     applyPanelDefaults({ panelDefaultOpen, panelDefaultSide });
@@ -1093,6 +1104,9 @@ export function ChatPage() {
       onRemove={(id) => {
         if (sessionId) getSocket()?.emit('chain:remove', { sessionId, id });
       }}
+      onReorder={(ids) => {
+        if (sessionId) getSocket()?.emit('chain:reorder', { sessionId, ids });
+      }}
     />
   ) : null;
 
@@ -1120,6 +1134,7 @@ export function ChatPage() {
         <ChatHeader projectSlug={workingDirectory || projectSlug} sessionTitle={sessionId} sessionName={sessionName} onBack={handleBack} onNewSession={handleNewSession} activePanel={activePanel} lastActivePanel={lastActivePanel} onTogglePanel={togglePanel} panelSide={panelSide} gitChangedCount={changedFileCount} terminalAccessible={isTerminalAccessible}onRenameSession={handleRenameSession} activeAgent={activeAgent ? { name: activeAgent.name, command: activeAgent.command, icon: activeAgent.icon } : null} onAgentIndicatorClick={handleAgentIndicatorClick} isBmadProject={isBmadProject} />
         {queueBannerElement}
         {promptChainBannerElement}
+        <BudgetWarningBanner />
         <main
           role="main"
           aria-label={t('chatPage.ariaLabel')}
@@ -1289,6 +1304,7 @@ export function ChatPage() {
       />
       {queueBannerElement}
       {promptChainBannerElement}
+      <BudgetWarningBanner />
 
       <main
         role="main"

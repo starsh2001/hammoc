@@ -115,8 +115,7 @@
     "pathValidating": "경로 확인 중...",
     "pathRequired": "프로젝트 경로를 입력해 주세요.",
     "pathInvalid": "유효하지 않은 경로입니다.",
-    "existingProject": "이 경로는 이미 프로젝트로 등록되어 있습니다.",
-    "navigateToExisting": "기존 프로젝트로 이동하기",
+    "existingProject": "이 경로는 이미 프로젝트로 등록되어 있습니다. 다른 경로를 선택해주세요.",
     "bmadInit": "BMad Method 초기화",
     "versionLabel": "버전",
     "versionLoading": "버전 목록 로딩 중...",
@@ -274,9 +273,9 @@
     "refreshTooltip": "새로고침"
   },
   "queueStatus": {
-    "running": "큐 실행중",
-    "paused": "큐 일시 중지",
-    "error": "큐 오류",
+    "running": "실행 중",
+    "paused": "일시 중지",
+    "error": "오류",
     "statusLabel": "큐 상태: {{status}}"
   },
   "files": {
@@ -374,13 +373,24 @@
     "unsavedCloseMessage": "저장하지 않은 변경 사항이 있습니다. 닫으시겠습니까?",
     "closeWithoutSaving": "저장하지 않고 닫기",
     "unsavedOpenMessage": "저장하지 않은 변경 사항이 있습니다. '{{path}}'을(를) 열까요?",
-    "openWithoutSaving": "저장하지 않고 열기"
+    "openWithoutSaving": "저장하지 않고 열기",
+    "externalChanged": "이 파일이 외부에서 변경되었습니다.",
+    "externalChangedDirty": "이 파일이 외부에서 변경되었습니다. 지금 저장하면 외부 변경사항을 덮어씁니다.",
+    "externalDeleted": "이 파일이 외부에서 삭제되었습니다.",
+    "saveConflict": "저장 실패 — 파일을 연 이후 디스크에서 변경되었습니다.",
+    "reloadFromDisk": "리로드",
+    "saveOverwrite": "덮어쓰기",
+    "dismiss": "무시",
+    "reloadedFromDisk": "디스크에서 다시 불러왔습니다."
   },
   "imageViewer": {
     "close": "뷰어 닫기",
     "zoomIn": "확대",
     "zoomOut": "축소",
-    "resetZoom": "원래 크기로",
+    "zoom100": "원본 크기 (100%)",
+    "fitScreen": "화면에 맞춤",
+    "fitWidth": "가로에 맞춤",
+    "fitHeight": "세로에 맞춤",
     "loadingImage": "이미지 로딩 중...",
     "loadFailed": "이미지를 불러오지 못했습니다."
   },
@@ -407,6 +417,7 @@
     "minutesAgo": "{{count}}분 전",
     "hoursAgo": "{{count}}시간 전",
     "daysAgo": "{{count}}일 전",
+    "binaryFileDiffers": "바이너리 파일이 변경되었습니다",
     "notInitialized": "Git 저장소가 초기화되지 않았습니다",
     "changesCount": "{{count}} 변경",
     "commitMessagePlaceholder": "커밋 메시지 입력...",
@@ -596,7 +607,9 @@
     "openInTab": "터미널 탭에서 열기",
     "disabledDescriptionShort": "설정에서 터미널을 활성화하세요.",
     "securityDescriptionShort": "로컬 네트워크에서 접속해 주세요.",
-    "imeInputPlaceholder": "비영어권 문자는 여기서 조합하여 전송"
+    "imeInputPlaceholder": "비영어권 문자는 여기서 조합하여 전송",
+    "createNotConnected": "터미널을 생성할 수 없습니다: 소켓이 연결되지 않음",
+    "createTimeout": "터미널 생성 시간이 초과되었습니다 — 다시 시도해 주세요"
   },
   "agent": {
     "listAria": "BMad 에이전트 목록",
@@ -619,6 +632,10 @@
     "removePrefix": "즐겨찾기에서 제거: {{command}}",
     "invalidChip": "이 명령어는 더 이상 사용할 수 없습니다",
     "globalBadge": "(글로벌)"
+  },
+  "budgetWarning": {
+    "warning": "예산 경고: 현재 비용 ${{cost}} / ${{budget}} ({{pct}}%) — 곧 Max Budget 한도에 도달합니다.",
+    "critical": "예산 위험: 현재 비용 ${{cost}} / ${{budget}} ({{pct}}%) — 한도 초과 시 스트림이 자동 중단됩니다."
   },
   "contextUsage": {
     "ariaLabel": "컨텍스트 사용량 {{percent}}%",

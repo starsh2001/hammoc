@@ -319,10 +319,11 @@ function parseTaskNotification(content: string): { status: 'completed' | 'failed
 }
 
 /**
- * Clean up command tags from user messages
- * Converts "<command-message>X</command-message>\n<command-name>/Y</command-name>" to "/Y"
+ * Clean up command tags from user messages.
+ * Converts "<command-message>X</command-message>\n<command-name>/Y</command-name>\n<command-args>Z</command-args>"
+ * to "/Y Z". Empty args drop cleanly, leaving just "/Y".
  * @param content The raw message content
- * @returns Cleaned content showing just the command
+ * @returns Cleaned content showing the command and its arguments
  */
 export function cleanCommandTags(content: string): string {
   // Skip local command output (CLI-only messages like "Compacted", "Login successful")
@@ -338,10 +339,14 @@ export function cleanCommandTags(content: string): string {
   cleaned = cleaned.replace(/<ide_opened_file>[\s\S]*?<\/ide_opened_file>/g, '');
   // Remove <command-message> blocks entirely (content included)
   cleaned = cleaned.replace(/<command-message>[\s\S]*?<\/command-message>/g, '');
-  // Remove <command-args> blocks entirely (content included)
-  cleaned = cleaned.replace(/<command-args>[\s\S]*?<\/command-args>/g, '');
   // Strip <command-name> tags but keep inner text
   cleaned = cleaned.replace(/<\/?command-name>/g, '');
+  // Inline <command-args> content onto the command name line: drop the tag and any
+  // preceding whitespace, then prefix a single space so "/cmd\n<args>x</args>" -> "/cmd x".
+  cleaned = cleaned.replace(/\s*<command-args>([\s\S]*?)<\/command-args>/g, (_, args) => {
+    const trimmed = args.trim();
+    return trimmed ? ' ' + trimmed : '';
+  });
   return cleaned.trim();
 }
 
@@ -356,10 +361,54 @@ export function cleanCommandTags(content: string): string {
  * @param raw Array of raw messages (sorted)
  * @returns Array of transformed HistoryMessages for display
  */
+function computeBackgroundFlowUuids(raw: RawJSONLMessage[]): Set<string> {
+  const byUuid = new Map<string, RawJSONLMessage>();
+  for (const m of raw) byUuid.set(m.uuid, m);
+
+  function isTaskNotificationUser(m: RawJSONLMessage): boolean {
+    if (m.type !== 'user') return false;
+    const content = m.message?.content;
+    if (typeof content === 'string') {
+      return content.trimStart().startsWith('<task-notification>');
+    }
+    if (Array.isArray(content)) {
+      const first = content.find((c): c is { type: 'text'; text: string } => c.type === 'text');
+      return first?.text?.trimStart().startsWith('<task-notification>') ?? false;
+    }
+    return false;
+  }
+
+  const backgroundFlow = new Set<string>();
+  for (const m of raw) {
+    if (m.type !== 'assistant') continue;
+    // Walk up to the nearest user-type ancestor
+    const visited = new Set<string>();
+    let cursor: string | undefined = m.parentUuid ?? undefined;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      const anc = byUuid.get(cursor);
+      if (!anc) break;
+      if (anc.type === 'user') {
+        if (isTaskNotificationUser(anc)) backgroundFlow.add(m.uuid);
+        break;
+      }
+      cursor = anc.parentUuid ?? undefined;
+    }
+  }
+  return backgroundFlow;
+}
+
 export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?: string, sessionId?: string): HistoryMessage[] {
   const results: HistoryMessage[] = [];
   // Map tool_use block id → index in results (for merging tool_results)
   const toolUseIndexMap = new Map<string, number>();
+
+  // Precompute: UUIDs of messages whose nearest user-type ancestor is a
+  // task-notification injected by the SDK (e.g. Bash run_in_background results).
+  // Assistant replies that descend from such a task-notification run in parallel
+  // to the main user conversation — client paints them in a different card color
+  // so the reader can tell the threads apart.
+  const backgroundFlowUuids = computeBackgroundFlowUuids(raw);
 
   // Redirect map: when a message is skipped (non-display type, isMeta, empty
   // content), record uuid → parentUuid so that its children's parentId resolves
@@ -433,6 +482,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
 
     if (m.type === 'assistant') {
       const messageContent = m.message?.content;
+      const isBackgroundFlow = backgroundFlowUuids.has(m.uuid) ? true : undefined;
 
       if (Array.isArray(messageContent)) {
         // Split content blocks into separate HistoryMessages.
@@ -457,6 +507,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
                 timestamp: m.timestamp,
                 parentId,
                 thinking: thinkingContent,
+                isBackgroundFlow,
               });
               thinkingContent = undefined;
             }
@@ -474,6 +525,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
               toolName: toolBlock.name,
               toolInput: toolBlock.input,
               thinking: thinkingContent,
+              isBackgroundFlow,
             });
             toolUseIndexMap.set(toolBlock.id, idx);
             thinkingContent = undefined;
@@ -490,6 +542,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
             timestamp: m.timestamp,
             parentId,
             thinking: thinkingContent,
+            isBackgroundFlow,
           });
         }
       } else {
@@ -502,6 +555,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
             content: text,
             timestamp: m.timestamp,
             parentId,
+            isBackgroundFlow,
           });
         }
       }

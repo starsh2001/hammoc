@@ -83,6 +83,7 @@ export interface ClientToServerEvents {
   'terminal:resize': (data: TerminalResizeEvent) => void;
   'terminal:close': (data: { terminalId: string }) => void;
   'terminal:list': (data: TerminalListRequest) => void;
+  'terminal:access:request': () => void;
   // Story 20.1: Dashboard subscription events
   'dashboard:subscribe': () => void;
   'dashboard:unsubscribe': () => void;
@@ -90,6 +91,7 @@ export interface ClientToServerEvents {
   'chain:add': (data: { sessionId: string; content: string; workingDirectory: string; permissionMode?: PermissionMode; model?: string; effort?: ThinkingEffort }) => void;
   'chain:remove': (data: { sessionId: string; id: string }) => void;
   'chain:clear': (data: { sessionId: string }) => void;
+  'chain:reorder': (data: { sessionId: string; ids: string[] }) => void;
   // Story 25.8: Standalone file rewind
   'session:rewind-files': (data: {
     sessionId: string;
@@ -187,6 +189,16 @@ export interface ServerToClientEvents {
     messageUuid: string;
     summary?: string;
     error?: string;
+  }) => void;
+  // File watcher: external modification/deletion detected in project
+  'file:external-change': (data: {
+    projectSlug: string;
+    /** Project-relative POSIX path */
+    path: string;
+    /** 'modified' — file content/metadata changed on disk; 'deleted' — file removed */
+    type: 'modified' | 'deleted';
+    /** New mtime (ISO 8601); absent for 'deleted' */
+    mtime?: string;
   }) => void;
 }
 

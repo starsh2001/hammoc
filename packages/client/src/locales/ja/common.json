@@ -115,8 +115,7 @@
     "pathValidating": "パスを検証中...",
     "pathRequired": "プロジェクトパスを入力してください。",
     "pathInvalid": "無効なパスです。",
-    "existingProject": "このパスは既にプロジェクトとして登録されています。",
-    "navigateToExisting": "既存のプロジェクトに移動",
+    "existingProject": "このパスは既にプロジェクトとして登録されています。別のパスを選択してください。",
     "bmadInit": "BMad Methodを初期化",
     "versionLabel": "バージョン",
     "versionLoading": "バージョン一覧を読み込み中...",
@@ -349,7 +348,15 @@
     "unsavedCloseMessage": "未保存の変更があります。閉じてもよろしいですか？",
     "closeWithoutSaving": "保存せずに閉じる",
     "unsavedOpenMessage": "未保存の変更があります。'{{path}}'を開きますか？",
-    "openWithoutSaving": "保存せずに開く"
+    "openWithoutSaving": "保存せずに開く",
+    "externalChanged": "このファイルは外部で変更されました。",
+    "externalChangedDirty": "このファイルは外部で変更されました。今保存すると外部の変更が上書きされます。",
+    "externalDeleted": "このファイルは外部で削除されました。",
+    "saveConflict": "保存失敗 — ファイルを開いた後にディスク上で変更されました。",
+    "reloadFromDisk": "リロード",
+    "saveOverwrite": "上書き",
+    "dismiss": "無視",
+    "reloadedFromDisk": "ディスクから再読み込みしました。"
   },
   "git": {
     "initTitle": "Gitリポジトリを初期化",
@@ -374,6 +381,7 @@
     "minutesAgo": "{{count}}分前",
     "hoursAgo": "{{count}}時間前",
     "daysAgo": "{{count}}日前",
+    "binaryFileDiffers": "バイナリファイルが変更されました",
     "notInitialized": "Gitリポジトリが初期化されていません",
     "changesCount": "{{count}}件の変更",
     "commitMessagePlaceholder": "コミットメッセージを入力...",
@@ -555,7 +563,9 @@
     "openInTab": "ターミナルタブで開く",
     "disabledDescriptionShort": "設定でターミナルを有効にしてください。",
     "securityDescriptionShort": "ローカルネットワークから接続してください。",
-    "imeInputPlaceholder": "非英語文字はここで入力して送信"
+    "imeInputPlaceholder": "非英語文字はここで入力して送信",
+    "createNotConnected": "ターミナルを作成できません: ソケットが接続されていません",
+    "createTimeout": "ターミナル作成がタイムアウトしました — 再試行してください"
   },
   "agent": {
     "listAria": "BMadエージェント一覧",
@@ -578,6 +588,10 @@
     "removePrefix": "お気に入りから削除：{{command}}",
     "invalidChip": "このコマンドは利用できません",
     "globalBadge": "(グローバル)"
+  },
+  "budgetWarning": {
+    "warning": "予算警告: ${{cost}} / ${{budget}} 使用中 ({{pct}}%) — Max Budget 上限に近づいています。",
+    "critical": "予算危険: ${{cost}} / ${{budget}} 使用中 ({{pct}}%) — 上限を超えるとストリームが自動停止します。"
   },
   "contextUsage": {
     "ariaLabel": "コンテキスト使用量 {{percent}}%",
@@ -604,7 +618,10 @@
     "close": "ビューアーを閉じる",
     "zoomIn": "ズームイン",
     "zoomOut": "ズームアウト",
-    "resetZoom": "表示をリセット",
+    "zoom100": "原寸大 (100%)",
+    "fitScreen": "画面に合わせる",
+    "fitWidth": "幅に合わせる",
+    "fitHeight": "高さに合わせる",
     "loadingImage": "画像を読み込み中...",
     "loadFailed": "画像の読み込みに失敗しました。"
   },

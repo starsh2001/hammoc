@@ -12,6 +12,7 @@ const mockLog = vi.fn();
 const mockBranchLocal = vi.fn();
 const mockBranch = vi.fn();
 const mockDiff = vi.fn();
+const mockShow = vi.fn();
 const mockInit = vi.fn();
 const mockAdd = vi.fn();
 const mockReset = vi.fn();
@@ -28,6 +29,7 @@ vi.mock('simple-git', () => ({
     branchLocal: mockBranchLocal,
     branch: mockBranch,
     diff: mockDiff,
+    show: mockShow,
     init: mockInit,
     add: mockAdd,
     reset: mockReset,
@@ -37,6 +39,20 @@ vi.mock('simple-git', () => ({
     checkout: mockCheckout,
   })),
 }));
+
+// gitService.getDiff reads the working copy via fs.promises.readFile for the
+// unstaged "after" side. Mock it so tests don't depend on a real filesystem.
+const mockReadFile = vi.fn();
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>();
+  return {
+    ...actual,
+    promises: {
+      ...actual.promises,
+      readFile: (...args: unknown[]) => mockReadFile(...args),
+    },
+  };
+});
 
 import { gitService } from '../gitService.js';
 
@@ -180,39 +196,69 @@ describe('gitService.getBranches', () => {
 });
 
 describe('gitService.getDiff', () => {
-  // TC-GIT-8: Returns unstaged diff by default
-  it('returns unstaged diff by default', async () => {
+  // TC-GIT-8: Returns unstaged before/after by default (index blob vs working copy)
+  it('returns unstaged before/after by default', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
     mockDiff.mockResolvedValue('diff --git a/file.ts b/file.ts\n--- a/file.ts\n+++ b/file.ts');
+    mockShow.mockResolvedValue('index-side content');
+    mockReadFile.mockResolvedValue('working-copy content');
 
     const result = await gitService.getDiff('/fake/path', 'file.ts');
 
     expect(result.initialized).toBe(true);
-    expect(result.diff).toContain('diff --git');
+    expect(result.before).toBe('index-side content');
+    expect(result.after).toBe('working-copy content');
     expect(result.file).toBe('file.ts');
     expect(result.staged).toBe(false);
     expect(mockDiff).toHaveBeenCalledWith(['--', 'file.ts']);
+    expect(mockShow).toHaveBeenCalledWith([':file.ts']);
+    expect(result.isBinary).toBe(false);
   });
 
-  // TC-GIT-9: Returns staged diff when staged=true
-  it('returns staged diff when staged=true', async () => {
+  // TC-GIT-9: Returns staged before/after (HEAD blob vs index blob)
+  it('returns staged before/after when staged=true', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
     mockDiff.mockResolvedValue('staged diff content');
+    mockShow
+      .mockResolvedValueOnce('head-blob content')
+      .mockResolvedValueOnce('index-blob content');
 
     const result = await gitService.getDiff('/fake/path', 'file.ts', true);
 
     expect(result.staged).toBe(true);
+    expect(result.before).toBe('head-blob content');
+    expect(result.after).toBe('index-blob content');
     expect(mockDiff).toHaveBeenCalledWith(['--cached', '--', 'file.ts']);
+    expect(mockShow).toHaveBeenNthCalledWith(1, ['HEAD:file.ts']);
+    expect(mockShow).toHaveBeenNthCalledWith(2, [':file.ts']);
   });
 
-  // TC-GIT-10: Returns empty string for unchanged files
-  it('returns empty string for unchanged files', async () => {
+  // Binary file detection via "Binary files … differ" marker — skips show/readFile.
+  it('sets isBinary=true when git emits the binary marker and leaves before/after empty', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockDiff.mockResolvedValue('Binary files a/archive.zip and b/archive.zip differ');
+
+    const result = await gitService.getDiff('/fake/path', 'archive.zip');
+
+    expect(result.isBinary).toBe(true);
+    expect(result.before).toBe('');
+    expect(result.after).toBe('');
+    expect(mockShow).not.toHaveBeenCalled();
+    expect(mockReadFile).not.toHaveBeenCalled();
+  });
+
+  // TC-GIT-10: Empty diff still resolves before/after from the filesystem so the
+  // panel can render identical content (no change highlight) instead of blanks.
+  it('returns empty before/after when the file is unchanged and matches on both sides', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
     mockDiff.mockResolvedValue('');
+    mockShow.mockResolvedValue('shared content');
+    mockReadFile.mockResolvedValue('shared content');
 
     const result = await gitService.getDiff('/fake/path', 'unchanged.ts');
 
-    expect(result.diff).toBe('');
+    expect(result.before).toBe('shared content');
+    expect(result.after).toBe('shared content');
   });
 
   // TC-GIT-10a: Non-git repo returns { initialized: false }
@@ -319,14 +365,16 @@ describe('gitService.commit', () => {
 });
 
 describe('gitService.push', () => {
-  // TC-GIT-W9: push calls git.push() successfully
-  it('calls git.push() successfully', async () => {
+  // TC-GIT-W9: push calls git.push([origin, branch, --set-upstream]) successfully
+  it('calls git.push([origin, branch, --set-upstream]) with current branch', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
+    mockBranch.mockResolvedValue({ current: 'main', all: ['main'], branches: {} });
     mockPush.mockResolvedValue(undefined);
 
     await gitService.push('/fake/path');
 
-    expect(mockPush).toHaveBeenCalled();
+    expect(mockBranch).toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith(['origin', 'main', '--set-upstream']);
   });
 
   // TC-GIT-W10: push throws GIT_NOT_INITIALIZED for non-git repo
@@ -340,6 +388,7 @@ describe('gitService.push', () => {
   // TC-GIT-W18: push wraps error with descriptive message on failure
   it('wraps error with descriptive message on failure', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
+    mockBranch.mockResolvedValue({ current: 'feature', all: ['feature'], branches: {} });
     mockPush.mockRejectedValue(new Error('push rejected'));
 
     await expect(gitService.push('/fake/path')).rejects.toThrow('Git push failed');
@@ -395,24 +444,24 @@ describe('gitService.checkout', () => {
 });
 
 describe('gitService.createBranch', () => {
-  // TC-GIT-W15: createBranch calls git.branch([name]) for new branch
-  it('calls git.branch([name]) for new branch', async () => {
+  // TC-GIT-W15: createBranch calls git.checkout(['-b', name]) for new branch
+  it('calls git.checkout([\'-b\', name]) for new branch', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
-    mockBranch.mockResolvedValue(undefined);
+    mockCheckout.mockResolvedValue(undefined);
 
     await gitService.createBranch('/fake/path', 'new-branch');
 
-    expect(mockBranch).toHaveBeenCalledWith(['new-branch']);
+    expect(mockCheckout).toHaveBeenCalledWith(['-b', 'new-branch']);
   });
 
-  // TC-GIT-W16: createBranch with startPoint calls git.branch([name, startPoint])
-  it('calls git.branch([name, startPoint]) with startPoint', async () => {
+  // TC-GIT-W16: createBranch with startPoint calls git.checkout(['-b', name, startPoint])
+  it('calls git.checkout([\'-b\', name, startPoint]) with startPoint', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
-    mockBranch.mockResolvedValue(undefined);
+    mockCheckout.mockResolvedValue(undefined);
 
     await gitService.createBranch('/fake/path', 'new-branch', 'main');
 
-    expect(mockBranch).toHaveBeenCalledWith(['new-branch', 'main']);
+    expect(mockCheckout).toHaveBeenCalledWith(['-b', 'new-branch', 'main']);
   });
 
   // TC-GIT-W17: createBranch throws GIT_NOT_INITIALIZED for non-git repo
@@ -425,7 +474,7 @@ describe('gitService.createBranch', () => {
 
   it('throws GIT_BRANCH_EXISTS when branch already exists', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
-    mockBranch.mockRejectedValue(new Error("fatal: a branch named 'main' already exists"));
+    mockCheckout.mockRejectedValue(new Error("fatal: a branch named 'main' already exists"));
 
     const error = await gitService.createBranch('/fake/path', 'main').catch((e) => e);
     expect(error.code).toBe('GIT_BRANCH_EXISTS');

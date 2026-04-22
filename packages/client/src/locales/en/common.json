@@ -115,8 +115,7 @@
     "pathValidating": "Validating path...",
     "pathRequired": "Please enter a project path.",
     "pathInvalid": "Invalid path.",
-    "existingProject": "This path is already registered as a project.",
-    "navigateToExisting": "Go to existing project",
+    "existingProject": "This path is already registered as a project. Please choose a different path.",
     "bmadInit": "Initialize BMad Method",
     "versionLabel": "Version",
     "versionLoading": "Loading version list...",
@@ -269,9 +268,9 @@
     "terminalsFormat": "{{count}} terminal(s)"
   },
   "queueStatus": {
-    "running": "Queue running",
-    "paused": "Queue paused",
-    "error": "Queue error",
+    "running": "Running",
+    "paused": "Paused",
+    "error": "Error",
     "statusLabel": "Queue status: {{status}}"
   },
   "files": {
@@ -369,13 +368,24 @@
     "unsavedCloseMessage": "You have unsaved changes. Close anyway?",
     "closeWithoutSaving": "Close without saving",
     "unsavedOpenMessage": "You have unsaved changes. Open '{{path}}'?",
-    "openWithoutSaving": "Open without saving"
+    "openWithoutSaving": "Open without saving",
+    "externalChanged": "This file was changed on disk by another process.",
+    "externalChangedDirty": "This file was changed on disk. Saving now will overwrite those changes.",
+    "externalDeleted": "This file was deleted on disk.",
+    "saveConflict": "Save failed — the file changed on disk since you opened it.",
+    "reloadFromDisk": "Reload",
+    "saveOverwrite": "Overwrite",
+    "dismiss": "Dismiss",
+    "reloadedFromDisk": "Reloaded from disk."
   },
   "imageViewer": {
     "close": "Close viewer",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
-    "resetZoom": "Reset view",
+    "zoom100": "Actual size (100%)",
+    "fitScreen": "Fit to screen",
+    "fitWidth": "Fit to width",
+    "fitHeight": "Fit to height",
     "loadingImage": "Loading image...",
     "loadFailed": "Failed to load image."
   },
@@ -402,6 +412,7 @@
     "minutesAgo": "{{count}}m ago",
     "hoursAgo": "{{count}}h ago",
     "daysAgo": "{{count}}d ago",
+    "binaryFileDiffers": "Binary file differs",
     "notInitialized": "Git repository is not initialized",
     "changesCount": "{{count}} changes",
     "commitMessagePlaceholder": "Enter commit message...",
@@ -587,7 +598,9 @@
     "openInTab": "Open in terminal tab",
     "disabledDescriptionShort": "Enable terminal in settings.",
     "securityDescriptionShort": "Please connect from a local network.",
-    "imeInputPlaceholder": "Type non-ASCII text here, then send"
+    "imeInputPlaceholder": "Type non-ASCII text here, then send",
+    "createNotConnected": "Cannot create terminal: socket not connected",
+    "createTimeout": "Terminal create timed out — please try again"
   },
   "agent": {
     "listAria": "BMad agent list",
@@ -610,6 +623,10 @@
     "removePrefix": "Remove from favorites: {{command}}",
     "invalidChip": "This command is no longer available",
     "globalBadge": "(Global)"
+  },
+  "budgetWarning": {
+    "warning": "Budget warning: ${{cost}} / ${{budget}} used ({{pct}}%) — approaching Max Budget limit.",
+    "critical": "Budget critical: ${{cost}} / ${{budget}} used ({{pct}}%) — stream will auto-stop when limit is exceeded."
   },
   "contextUsage": {
     "ariaLabel": "Context usage {{percent}}%",

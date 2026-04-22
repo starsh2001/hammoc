@@ -16,12 +16,12 @@ describe('QueueStatusBadge', () => {
     expect(badge.className).toContain('text-blue-400');
   });
 
-  it('renders yellow badge for paused status', () => {
+  it('renders amber badge for paused status', () => {
     render(<QueueStatusBadge status="paused" />);
     const badge = screen.getByRole('status');
     expect(badge).toHaveTextContent('일시 중지');
-    expect(badge.className).toContain('bg-yellow-500/20');
-    expect(badge.className).toContain('text-yellow-400');
+    expect(badge.className).toContain('bg-amber-500/20');
+    expect(badge.className).toContain('text-amber-400');
   });
 
   it('renders red badge for error status', () => {

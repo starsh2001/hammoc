@@ -43,6 +43,16 @@ export interface ChatOptions {
   maxBudgetUsd?: number;
   /** Thinking effort level for the model */
   effort?: ThinkingEffort;
+  /**
+   * Explicit thinking configuration forwarded to the Anthropic SDK.
+   * Preferred over `maxThinkingTokens` for adaptive-thinking models (Opus 4.7/4.6, Sonnet 4.6).
+   * `display: 'summarized'` keeps thinking blocks visible in the UI; `'omitted'` hides them.
+   */
+  thinking?: {
+    type: 'adaptive' | 'enabled' | 'disabled';
+    display?: 'summarized' | 'omitted';
+    budgetTokens?: number;
+  };
   /** When resuming, resume messages up to this assistant UUID — creates a new branch */
   resumeSessionAt?: string;
   /** When true, resumed sessions will fork to a new session ID rather than continuing the previous session. Use with `resume`. */
@@ -139,14 +149,36 @@ export const CONTEXT_TOKEN_RESERVES = {
  * Models whose native context window is 1M but SDK may under-report as 200K.
  * See: https://github.com/anthropics/claude-code/issues/24208
  */
-const NATIVE_1M_MODELS = ['claude-opus-4-6', 'claude-sonnet-4-6', 'opus', 'sonnet'];
+const NATIVE_1M_MODELS = ['claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-4-6', 'opus', 'sonnet'];
+
+/**
+ * True when the model is known to natively support a 1M token context window.
+ */
+export function isNative1MModel(model?: string): boolean {
+  if (!model) return false;
+  const base = model.replace(/\[1m\]$/i, '');
+  return NATIVE_1M_MODELS.some(m => base === m || base.startsWith(`${m}-`));
+}
+
+/**
+ * Appends the `[1m]` suffix that the Claude Code CLI uses to opt a model into
+ * its native 1M context window. Without this suffix, the SDK's internal
+ * auto-compact logic caps the effective window at ~200K regardless of the
+ * model's real capacity or the `autoCompactWindow` setting.
+ */
+export function withNative1MSuffix(model?: string): string | undefined {
+  if (!model) return model;
+  if (/\[1m\]$/i.test(model)) return model;
+  if (!isNative1MModel(model)) return model;
+  return `${model}[1m]`;
+}
 
 /**
  * Correct SDK-reported contextWindow for known 1M models.
  * Returns max(reported, 1M) when the model is known to support 1M natively.
  */
 export function correctContextWindow(reported: number, model?: string): number {
-  if (model && NATIVE_1M_MODELS.some(m => model === m || model.startsWith(`${m}-`))) {
+  if (isNative1MModel(model)) {
     return Math.max(reported, 1_000_000);
   }
   return reported;
@@ -196,12 +228,34 @@ export const IMAGE_TOKEN_ESTIMATE = 1600;
 /**
  * Thinking effort level for the model's reasoning depth
  */
-export type ThinkingEffort = 'low' | 'medium' | 'high' | 'max';
+export type ThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
  * Permission modes for tool usage
  */
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk';
+
+/**
+ * Claude Code authenticated account information.
+ * Mirrors the SDK's AccountInfo type from the control-initialize response.
+ */
+export interface AccountInfo {
+  email?: string;
+  organization?: string;
+  subscriptionType?: string;
+  tokenSource?: string;
+  apiKeySource?: string;
+  apiProvider?: 'firstParty' | 'bedrock' | 'vertex' | 'foundry' | 'anthropicAws' | 'mantle';
+}
+
+/**
+ * In-memory account info snapshot.
+ */
+export interface AccountInfoResponse {
+  account: AccountInfo | null;
+  /** Unix ms when the value was last fetched from the SDK, or null if never */
+  fetchedAt: number | null;
+}
 
 /**
  * Stream chunk for real-time message streaming

@@ -16,6 +16,11 @@ ref/
 # Windows special files
 nul
 
+# Integration test run artifacts (specs are tracked, results are not)
+tests/integration/reports/
+.playwright-mcp/
+screenshots/
+
 # Claude Code
 .claude/
 .qlaude/
@@ -52,6 +57,7 @@ build/
 .next/
 out/
 coverage/
+*.tsbuildinfo
 
 # Debug
 .ai/debug-log.md

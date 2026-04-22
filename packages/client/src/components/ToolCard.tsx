@@ -16,6 +16,7 @@ import { getToolIcon, getToolDisplayName, getToolDisplayInfo, formatDuration } f
 import { openProjectFile } from '../utils/fileOpenUtils';
 import { isImagePath } from '../utils/languageDetect';
 import { useProjectStore } from '../stores/projectStore';
+import { usePermissionTimeout } from '../hooks/usePermissionTimeout';
 
 export interface ToolCardProps {
   toolName: string;
@@ -37,6 +38,8 @@ export interface ToolCardProps {
   onPermissionRespond?: (approved: boolean) => void;
   /** Callback for ExitPlanMode: approve with specific permission mode */
   onPlanModeExit?: (mode: 'bypassPermissions' | 'acceptEdits' | 'default') => void;
+  /** When true, render with background-flow styling (amber accents) */
+  isBackgroundFlow?: boolean;
 }
 
 /** Real-time elapsed timer for pending tool calls */
@@ -197,9 +200,11 @@ export function ToolCard({
   permissionStatus,
   onPermissionRespond,
   onPlanModeExit,
+  isBackgroundFlow,
 }: ToolCardProps) {
   const { t } = useTranslation('chat');
   const { projectSlug } = useParams<{ projectSlug: string }>();
+  usePermissionTimeout(permissionStatus, onPermissionRespond);
   const output = stripXmlWrapperTags(rawOutput);
   const resultOutput = stripXmlWrapperTags(rawResultOutput);
   const [showDiffViewer, setShowDiffViewer] = useState(false);
@@ -268,8 +273,12 @@ export function ToolCard({
                 : t('tool.completedAria', { name: toolDisplayName })
         }
       >
-        <div data-tool-card className={`max-w-[80%] bg-gray-100 dark:bg-[#263240] rounded-lg p-3 border ${
-          isDenied || isError ? 'border-red-200 dark:border-red-800' : 'border-gray-300 dark:border-[#3a4d5e]'
+        <div data-tool-card className={`max-w-[80%] rounded-lg p-3 border ${
+          isDenied || isError
+            ? 'bg-gray-100 dark:bg-[#263240] border-red-200 dark:border-red-800'
+            : isBackgroundFlow
+              ? 'bg-teal-50/70 dark:bg-[#22333a] border-teal-300/70 dark:border-teal-900/70'
+              : 'bg-gray-100 dark:bg-[#263240] border-gray-300 dark:border-[#3a4d5e]'
         }`}>
           {/* Header: icon + name + status + duration */}
           <div className="flex items-center gap-2 min-w-0">

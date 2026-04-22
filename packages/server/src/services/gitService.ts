@@ -4,6 +4,8 @@
  * [Source: Story 16.1 - Task 3, Story 16.2 - Task 2]
  */
 
+import { promises as fs } from 'fs';
+import path from 'path';
 import simpleGit from 'simple-git';
 import type {
   GitStatusResponse,
@@ -12,6 +14,7 @@ import type {
   GitDiffResponse,
   GitFileStatus,
 } from '@hammoc/shared';
+import { isBinaryFile } from '../utils/pathUtils.js';
 
 class GitService {
   private wrapError(operation: string, error: unknown): Error {
@@ -83,6 +86,11 @@ class GitService {
 
       return { commits };
     } catch (error) {
+      // git log exits with non-zero on repos with no commits yet — treat as empty
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/does not have any commits yet|bad default revision|unknown revision/i.test(msg)) {
+        return { commits: [] };
+      }
       throw this.wrapError('log', error);
     }
   }
@@ -118,14 +126,64 @@ class GitService {
     }
 
     try {
-      const args = staged ? ['--cached', '--', file] : ['--', file];
+      // Run without --binary so git emits "Binary files … differ" for binary
+      // paths. The --binary flag causes git to output a "GIT binary patch" block
+      // instead, which breaks the "Binary files" regex below.
+      const args = staged
+        ? ['--cached', '--', file]
+        : ['--', file];
       const diff = await git.diff(args);
+
+      // Detect binary via the standard git marker.
+      let isBinary = /^Binary files .* differ$/m.test(diff);
+
+      // Untracked or newly added files never appear in `git diff`, so the
+      // output is empty regardless of binary status. Fall back to reading the
+      // file directly (covers .zip/.pdf and friends via the extension
+      // allowlist in pathUtils.isBinaryFile).
+      if (!isBinary && !diff.trim()) {
+        try {
+          isBinary = await isBinaryFile(path.join(projectPath, file));
+        } catch {
+          // File may not exist (e.g. deleted). Leave isBinary=false.
+        }
+      }
+
+      let before = '';
+      let after = '';
+      if (!isBinary) {
+        // Staged view: compare HEAD blob (before) against index blob (after).
+        // Unstaged view: compare index blob (before) against working copy (after).
+        // Any `git show` failure (missing blob — new/untracked file) collapses to ''.
+        const beforeRef = staged ? `HEAD:${file}` : `:${file}`;
+        try {
+          before = await git.show([beforeRef]);
+        } catch {
+          before = '';
+        }
+        if (staged) {
+          try {
+            after = await git.show([`:${file}`]);
+          } catch {
+            after = '';
+          }
+        } else {
+          try {
+            after = await fs.readFile(path.join(projectPath, file), 'utf8');
+          } catch {
+            // Deleted file — working copy missing.
+            after = '';
+          }
+        }
+      }
 
       return {
         initialized: true,
-        diff,
+        before,
+        after,
         file,
         staged,
+        isBinary,
       };
     } catch (error) {
       throw this.wrapError('diff', error);
@@ -196,12 +254,12 @@ class GitService {
 
   async push(projectPath: string): Promise<void> {
     const git = simpleGit(projectPath);
-    const isRepo = await git.checkIsRepo();
-    if (!isRepo) {
+    if (!await git.checkIsRepo()) {
       this.throwNotInitialized();
     }
     try {
-      await git.push();
+      const { current } = await git.branch();
+      await git.push(['origin', current, '--set-upstream']);
     } catch (error) {
       throw this.wrapError('push', error);
     }
@@ -240,8 +298,8 @@ class GitService {
       this.throwNotInitialized();
     }
     try {
-      const args = startPoint ? [name, startPoint] : [name];
-      await git.branch(args);
+      const args: string[] = startPoint ? ['-b', name, startPoint] : ['-b', name];
+      await git.checkout(args);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg.toLowerCase().includes('already exists')) {
