@@ -138,6 +138,43 @@
       "staleWrite": "The file was modified on disk since you opened it. Reload to see the changes, or overwrite to keep yours."
     }
   },
+  "harness": {
+    "error": {
+      "pathDenied": "Harness path traversal detected.",
+      "forbidden": "Read-only environment: permission denied.",
+      "fileNotFound": "Harness file not found.",
+      "notAFile": "Harness path is not a file.",
+      "rootMissing": "Harness root directory not found.",
+      "parentNotFound": "Harness parent directory not found.",
+      "pluginNotFound": "Plugin is not installed.",
+      "pluginScopeDenied": "This plugin is scoped to a different project.",
+      "skillNotFound": "Skill not found.",
+      "skillNameConflict": "A skill with that name already exists.",
+      "mcpNotFound": "MCP server not found.",
+      "mcpNameConflict": "An MCP server with that name already exists.",
+      "hookNotFound": "Hook not found.",
+      "hookInvalidEvent": "Unknown hook event.",
+      "commandNotFound": "Slash command not found.",
+      "commandNameConflict": "A slash command with that path already exists.",
+      "agentNotFound": "Sub-agent not found.",
+      "agentNameConflict": "A sub-agent with that name already exists.",
+      "staleWrite": "The harness file was modified on disk since you opened it. Reload to see the changes, or overwrite to keep yours.",
+      "parseError": "Failed to parse YAML/JSONC source.",
+      "writeError": "Harness file write error.",
+      "secretOnShared": "A plaintext token was detected in a file that is tracked by git. Move the value to a `*.local.*` sibling so it is not committed."
+    },
+    "claudeMd": {
+      "error": {
+        "fileExists": "CLAUDE.md already exists at this location."
+      }
+    },
+    "snippets": {
+      "error": {
+        "fileExists": "A snippet with this name already exists at the target location.",
+        "bundledReadOnly": "Bundled snippets are read-only. Clone to project or global scope to customize."
+      }
+    }
+  },
   "git": {
     "validation": {
       "slugRequired": "projectSlug is required",
@@ -318,10 +355,6 @@
       "invalidChatId": "Invalid Chat ID.",
       "writeError": "Failed to save Telegram settings.",
       "testError": "Server error while sending test notification."
-    },
-    "rateLimit": {
-      "projectCreate": "Too many project creation requests. Please try again later.",
-      "pathValidation": "Too many path validation requests. Please try again later."
     }
   }
 }

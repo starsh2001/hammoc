@@ -1,363 +1,1360 @@
 {
-  "global": {
-    "theme": "Tema",
-    "themeOption": {
-      "dark": "Escuro",
-      "light": "Claro",
-      "system": "Sistema"
+    "global": {
+        "theme": "Tema",
+        "themeOption": {
+            "dark": "Escuro",
+            "light": "Claro",
+            "system": "Sistema"
+        },
+        "defaultModel": "Modelo padrão",
+        "language": "Idioma",
+        "permissionMode": "Modo de permissão",
+        "permissionModeLabel": {
+            "plan": "Plan",
+            "default": "Ask before edits",
+            "acceptEdits": "Edit Automatically",
+            "bypass": "Bypass",
+            "latest": "Last Used"
+        },
+        "permissionDesc": {
+            "plan": "Sugere um plano antes de alterar o código",
+            "default": "Sempre pede confirmação antes de editar arquivos",
+            "acceptEdits": "Realiza edições de arquivos automaticamente",
+            "bypass": "Ignora todas as verificações de permissão (incluindo Bash)",
+            "latest": "Novas sessões mantêm o modo de permissão da sessão anterior"
+        },
+        "autoApproveSafetyChecks": "Aprovar automaticamente verificações de segurança no modo Bypass",
+        "autoApproveSafetyChecksDesc": "Quando ativado, as solicitações de verificação de segurança do CLI são aprovadas automaticamente sem confirmação do usuário no modo Bypass.",
+        "permissionSync": "Sincronização do modo de permissão",
+        "permissionSyncOption": {
+            "streaming": "Apenas durante streaming",
+            "always": "Sempre sincronizar"
+        },
+        "permissionSyncDesc": {
+            "streaming": "Sincroniza apenas durante streaming ativo (padrão)",
+            "always": "Sempre sincroniza e lembra o modo de permissão por sessão"
+        },
+        "markdownMode": "Modo de abertura de arquivos Markdown",
+        "markdownOption": {
+            "edit": "Editar",
+            "preview": "Visualizar"
+        },
+        "markdownDesc": "Modo padrão ao abrir arquivos markdown.",
+        "fileExplorerView": "Visualização padrão do explorador de arquivos",
+        "fileExplorerOption": {
+            "grid": "Visualização Finder",
+            "list": "Visualização em lista"
+        },
+        "fileExplorerDesc": "Modo de visualização padrão ao abrir o explorador de arquivos.",
+        "panelDefaultOpen": "Abertura automática do painel rápido",
+        "panelOpenOption": {
+            "on": "Abrir automaticamente no desktop",
+            "off": "Fechado por padrão"
+        },
+        "panelDefaultOpenDesc": "Abrir automaticamente o painel rápido ao entrar numa sessão no desktop.",
+        "panelDefaultSide": "Lado padrão do painel rápido",
+        "panelSideOption": {
+            "left": "Esquerda",
+            "right": "Direita",
+            "last": "Última posição"
+        },
+        "panelDefaultSideDesc": "Lado padrão de exibição do painel rápido. 'Última posição' mantém o lado da sessão anterior.",
+        "chatTimeout": "Tempo limite do chat",
+        "chatTimeoutOverride": "(Definido por variável de ambiente)",
+        "chatTimeoutDesc": "Tempo para abortar automaticamente a requisição quando nenhuma resposta é recebida.",
+        "timeoutOption": {
+            "1m": "1 min",
+            "3m": "3 min",
+            "5mDefault": "5 min (padrão)",
+            "10m": "10 min",
+            "30m": "30 min"
+        }
     },
-    "defaultModel": "Modelo padrão",
-    "language": "Idioma",
-    "permissionMode": "Modo de permissão",
-    "permissionModeLabel": {
-      "plan": "Plan",
-      "default": "Ask before edits",
-      "acceptEdits": "Edit Automatically",
-      "bypass": "Bypass",
-      "latest": "Last Used"
+    "toast": {
+        "themeChanged": "Tema alterado",
+        "modelChanged": "Modelo padrão alterado",
+        "permissionChanged": "Modo de permissão alterado",
+        "timeoutChanged": "Tempo limite do chat alterado",
+        "markdownModeChanged": "Modo padrão de markdown alterado",
+        "fileExplorerViewChanged": "Visualização padrão do explorador de arquivos alterada",
+        "languageChanged": "Idioma alterado",
+        "systemPromptSaved": "Prompt do sistema salvo",
+        "systemPromptRestored": "Prompt do sistema restaurado para o padrão",
+        "settingChanged": "{{label}} alterado",
+        "buildFailed": "Falhou: {{error}}",
+        "buildFailedUnknown": "Erro desconhecido",
+        "serverTimeout": "O servidor demorou para responder. Por favor, verifique manualmente.",
+        "buildComplete": "Build concluído! Atualizando página...",
+        "serverRestartFailed": "Falha na solicitação de reinício do servidor.",
+        "alreadyLatest": "Já está na versão mais recente.",
+        "updateCheckFailed": "Falha na verificação de atualização.",
+        "updateComplete": "Atualização concluída! Atualizando página...",
+        "updateFailed": "Falha na solicitação de atualização.",
+        "settingSaved": "Configurações salvas.",
+        "settingSaveFailed": "Falha ao salvar configurações.",
+        "botTokenSaved": "Bot Token salvo.",
+        "botTokenDeleted": "Bot Token excluído.",
+        "chatIdSaved": "Chat ID salvo.",
+        "chatIdDeleted": "Chat ID excluído.",
+        "telegramEnabled": "Notificações do Telegram habilitadas.",
+        "telegramDisabled": "Notificações do Telegram desabilitadas.",
+        "testSent": "Notificação de teste enviada!",
+        "testFailed": "Falha na notificação de teste",
+        "testServerError": "Erro de conexão com o servidor",
+        "resetToGlobal": "Restaurado para padrões globais",
+        "settingSavedFailed": "Falha ao salvar configurações. Por favor, tente novamente."
     },
-    "permissionDesc": {
-      "plan": "Sugere um plano antes de alterar o código",
-      "default": "Sempre pede confirmação antes de editar arquivos",
-      "acceptEdits": "Realiza edições de arquivos automaticamente",
-      "bypass": "Ignora todas as verificações de permissão (incluindo Bash)",
-      "latest": "Novas sessões mantêm o modo de permissão da sessão anterior"
+    "advanced": {
+        "serverRestart": "Reiniciar servidor",
+        "serverRestartDesc": "Compila todo o projeto e reinicia o servidor em modo de produção",
+        "softwareUpdate": "Atualização de software",
+        "currentVersion": "Versão atual: v{{version}}",
+        "building": "Compilando... ({{elapsed}}s)",
+        "restarting": "Reiniciando... ({{elapsed}}s)",
+        "serverRebuild": "Recompilar e reiniciar servidor",
+        "checking": "Verificando...",
+        "checkUpdate": "Verificar atualização",
+        "updateTo": "Atualizar para v{{version}}",
+        "updating": "Atualizando... ({{elapsed}}s)",
+        "latestVersion": "Já está na versão mais recente",
+        "systemPrompt": "Prompt do sistema",
+        "restoreDefault": "Restaurar padrão",
+        "systemPromptWarning": "Aviso:",
+        "systemPromptWarningDetail": "Modificações incorretas no prompt do sistema podem degradar significativamente a qualidade das respostas. Mantenha o padrão se não tiver certeza.",
+        "customPromptActive": "Prompt personalizado em uso",
+        "promptLoading": "Carregando prompt...",
+        "promptNoProject": "Selecione um projeto para visualizar o prompt do sistema atual.",
+        "charCount": "{{count}} caracteres",
+        "templateVariables": "Variáveis do sistema disponíveis (substituídas automaticamente em tempo de execução)",
+        "previewClose": "Fechar pré-visualização",
+        "previewOpen": "Pré-visualizar para o projeto atual",
+        "maxThinkingTokens": "Máximo de tokens de raciocínio",
+        "maxThinkingTokensDesc": "Máximo de tokens para o processo de raciocínio do modelo (1.024 ~ 128.000)",
+        "maxTurns": "Máximo de turnos",
+        "maxTurnsDesc": "Máximo de turnos permitidos por conversa (1 ~ 100)",
+        "maxBudget": "Orçamento máximo (USD)",
+        "maxBudgetDesc": "Limite máximo de custo por consulta (USD, 0,01 ~ 100)",
+        "sdkDefault": "Default (High)",
+        "unlimited": "Ilimitado",
+        "defaultEffort": "Nível de raciocínio padrão",
+        "defaultEffortDesc": "Nível de raciocínio padrão para novas sessões. Quando não definido, o padrão do SDK (High) é utilizado. XHigh e Max só se aplicam em modelos compatíveis; em modelos não compatíveis, fazem fallback para High.",
+        "effortOption": {
+            "low": "Low",
+            "medium": "Medium",
+            "high": "High",
+            "xhigh": "XHigh",
+            "max": "Max"
+        },
+        "effortMaxSubscriber": "indisponível para assinantes",
+        "fileCheckpointing": "Checkpoint de arquivos",
+        "chatCheckpointing": "Sessões de chat",
+        "chatCheckpointingDesc": "Salvar snapshots de arquivos durante o chat para rebobinar/restaurar",
+        "queueCheckpointing": "Executor de fila",
+        "queueCheckpointingDesc": "Salvar snapshots de arquivos durante a execução da fila (aumenta o tamanho do arquivo JSONL)",
+        "showThinkingBlocks": "Mostrar o processo de pensamento do Claude",
+        "showThinkingBlocksDesc": "Exibe blocos 'thinking' recolhidos acima das respostas em modelos recentes (Opus 4.7+). Desligue para obter o primeiro token ligeiramente mais rápido (o custo não muda)."
     },
-    "autoApproveSafetyChecks": "Aprovar automaticamente verificações de segurança no modo Bypass",
-    "autoApproveSafetyChecksDesc": "Quando ativado, as solicitações de verificação de segurança do CLI são aprovadas automaticamente sem confirmação do usuário no modo Bypass.",
-    "permissionSync": "Sincronização do modo de permissão",
-    "permissionSyncOption": {
-      "streaming": "Apenas durante streaming",
-      "always": "Sempre sincronizar"
+    "confirm": {
+        "serverRestart": "Isso irá recompilar e reiniciar o servidor. Continuar?",
+        "updateVersion": "Isso irá atualizar para v{{version}} e reiniciar o servidor. Continuar?",
+        "resetAllSettings": "Redefinir todas as configurações do projeto.\n\n• Sobrescrições de modelo/modo de permissão serão removidas\n• A ocultação do projeto será desabilitada\n\nContinuar?"
     },
-    "permissionSyncDesc": {
-      "streaming": "Sincroniza apenas durante streaming ativo (padrão)",
-      "always": "Sempre sincroniza e lembra o modo de permissão por sessão"
+    "telegram": {
+        "loadError": "Ocorreu um erro ao carregar as configurações do Telegram.",
+        "retry": "Tentar novamente",
+        "setupGuide": "Para configurar as notificações do Telegram:",
+        "setupStep1Suffix": " para criar um bot e obter o Bot Token",
+        "setupStep2Suffix": " para obter seu Chat ID",
+        "botTokenAriaLabel": "Abrir Telegram BotFather (nova aba)",
+        "chatIdAriaLabel": "Abrir Telegram userinfobot (nova aba)",
+        "botToken": "Bot Token",
+        "chatId": "Chat ID",
+        "envOverride": "(Definido por variável de ambiente)",
+        "envPriority": "A configuração de preferências tem prioridade sobre a variável de ambiente.",
+        "enterBotToken": "Insira o Bot Token",
+        "enterChatId": "Insira o Chat ID",
+        "notConfigured": "Não configurado",
+        "change": "Alterar",
+        "baseUrl": "URL de acesso",
+        "baseUrlPlaceholder": "ex: http://192.168.1.100:3000",
+        "baseUrlHint": "Link de acesso incluído nas notificações. Use seu IP interno em vez de localhost.",
+        "enableNotifications": "Habilitar notificações do Telegram",
+        "enableHint": "Por favor, configure o Bot Token e o Chat ID primeiro.",
+        "notificationType": "Tipos de notificação",
+        "notifyPermission": "Solicitação de permissão — Quando é necessária confirmação de permissão ou resposta a uma pergunta",
+        "notifyComplete": "Conclusão — Quando o streaming é concluído",
+        "notifyError": "Erro — Quando ocorre um erro durante o streaming",
+        "queueNotificationType": "Tipos de notificação de fila",
+        "notifyQueueStart": "Início da fila — Quando a execução da fila começa",
+        "notifyQueueComplete": "Fila concluída — Após todos os itens serem processados",
+        "notifyQueueError": "Erro na fila — Em caso de @pauseword ou erro do SDK",
+        "notifyQueueInput": "Solicitação de entrada da fila — Quando uma resposta do usuário é necessária",
+        "alwaysNotify": "Sempre notificar — Enviar mesmo quando a sessão estiver visível",
+        "alwaysNotifyHint": "Por padrão, as notificações são suprimidas quando você está visualizando a sessão.",
+        "testSending": "Enviando...",
+        "testSend": "Enviar notificação de teste",
+        "testSuccess": "Sucesso",
+        "testFailure": "Falhou: {{error}}"
     },
-    "markdownMode": "Modo de abertura de arquivos Markdown",
-    "markdownOption": {
-      "edit": "Editar",
-      "preview": "Visualizar"
+    "project": {
+        "selectProject": "Selecionar projeto",
+        "hidden": " (oculto)",
+        "loading": "Carregando configurações...",
+        "loadError": "Ocorreu um erro ao carregar as configurações.",
+        "retry": "Tentar novamente",
+        "noProjects": "Nenhum projeto encontrado.",
+        "modelOverride": "Sobrescrita de modelo",
+        "projectOverride": "(sobrescrita do projeto)",
+        "useGlobalDefault": "Usar padrão global (atual: {{value}})",
+        "permissionOverride": "Sobrescrita do modo de permissão",
+        "hideInSidebar": "Ocultar este projeto da barra lateral",
+        "resetToGlobal": "Redefinir para padrões globais",
+        "noOverrides": "Nenhuma sobrescrita de projeto definida atualmente."
     },
-    "markdownDesc": "Modo padrão ao abrir arquivos markdown.",
-    "fileExplorerView": "Visualização padrão do explorador de arquivos",
-    "fileExplorerOption": {
-      "grid": "Visualização Finder",
-      "list": "Visualização em lista"
+    "about": {
+        "issuesAndSuggestions": "Relatar bugs e solicitar funcionalidades",
+        "githubIssuesAriaLabel": "Ir para GitHub Issues (nova aba)",
+        "serverStatus": "Status do servidor",
+        "checking": "Verificando...",
+        "connectionFailed": "Falha na conexão com o servidor",
+        "retryCheckAriaLabel": "Verificar novamente o status do servidor",
+        "retry": "Tentar novamente",
+        "status": "Status",
+        "statusHealthy": "Saudável",
+        "statusUnhealthy": "Não saudável",
+        "version": "Versão",
+        "serverTime": "Hora do servidor",
+        "madeBy": "Feito por",
+        "license": "Licença {{name}}",
+        "githubIssuesLink": "GitHub Issues"
     },
-    "fileExplorerDesc": "Modo de visualização padrão ao abrir o explorador de arquivos.",
-    "panelDefaultOpen": "Abertura automática do painel rápido",
-    "panelOpenOption": {
-      "on": "Abrir automaticamente no desktop",
-      "off": "Fechado por padrão"
+    "help": {
+        "basicChat": "Uso básico do chat",
+        "basicChatItems": [
+            "Digite uma mensagem no campo de entrada e pressione Enter (desktop) ou o botão de envio (mobile) para enviar",
+            "Anexar imagem: Faça upload de imagens pelo ícone de clipe ou cole (Ctrl+V)",
+            "Nova sessão: Inicie uma nova sessão de chat com o botão \"+\" no cabeçalho",
+            "Trocar sessões: Acesse sessões anteriores pelo ícone de relógio"
+        ],
+        "slashCommands": "Comandos de barra",
+        "slashCommandItems": [
+            "Digite / no campo de entrada do chat para ver os comandos disponíveis",
+            "Comandos usados com frequência podem ser adicionados aos favoritos",
+            "Adicionar favoritos: Clique em ★ ou pressione longamente na paleta de comandos",
+            "Favoritos aparecem como botões de acesso rápido acima da área de entrada"
+        ],
+        "permissionMode": "Modo de permissão",
+        "permissionPlanLabel": "Plan",
+        "permissionPlanDesc": "Sugere um plano antes de alterar o código",
+        "permissionDefaultLabel": "Ask before edits (padrão)",
+        "permissionDefaultDesc": "Sempre pede confirmação antes de editar arquivos",
+        "permissionAutoLabel": "Edit Automatically",
+        "permissionAutoDesc": "Realiza edições de arquivos automaticamente",
+        "permissionNote": "Você pode alterar o modo de permissão padrão em Configurações > Configurações globais ou Configurações do projeto.",
+        "bmadMethod": "Integração com BMad Method",
+        "bmadMethodItems": [
+            "BMad Method é um framework de fluxo de trabalho de desenvolvimento com IA",
+            "Instale o BMad Core em um projeto pelo botão \"BMad Setup\" na página do projeto",
+            "Após a instalação, invoque rapidamente agentes especializados pelo botão de agente BMad (canto inferior direito do chat)",
+            "Agentes: SM (Scrum Master), PM (Gerente de Projeto), Dev (Desenvolvedor), QA (Garantia de Qualidade), etc."
+        ],
+        "keyboardShortcuts": "Atalhos de teclado",
+        "shortcutKey": "Atalho",
+        "shortcutAction": "Ação",
+        "shortcuts": {
+            "enter": "Enviar mensagem (desktop)",
+            "shiftEnter": "Nova linha (desktop)",
+            "escape": "Parar streaming / Fechar popup",
+            "ctrlC": "Parar streaming (quando nenhum texto estiver selecionado)",
+            "f7": "Navegar pelas alterações do visualizador de Diff (próximo/anterior)",
+            "slash": "Abrir paleta de comandos de barra"
+        }
     },
-    "panelDefaultOpenDesc": "Abrir automaticamente o painel rápido ao entrar numa sessão no desktop.",
-    "panelDefaultSide": "Lado padrão do painel rápido",
-    "panelSideOption": {
-      "left": "Esquerda",
-      "right": "Direita",
-      "last": "Última posição"
+    "account": {
+        "info": {
+            "title": "Conta do Claude Code",
+            "email": "E-mail",
+            "subscription": "Assinatura",
+            "provider": "Provedor",
+            "organization": "Organização",
+            "fetchedAt": "Última atualização",
+            "never": "Nunca",
+            "refresh": "Atualizar",
+            "refreshing": "Atualizando...",
+            "refreshed": "Informações da conta atualizadas.",
+            "refreshFailed": "Não foi possível obter as informações da conta. Inicie um chat primeiro e tente novamente.",
+            "emptyHint": "As informações são preenchidas automaticamente após o primeiro chat, ou clique em Atualizar para obtê-las agora.",
+            "usage": "Uso",
+            "fiveHour": "Janela de 5 horas",
+            "sevenDay": "Janela de 7 dias",
+            "resetAt": "Reinicia: {{reset}}",
+            "usageEmpty": "Informações de uso indisponíveis. Apenas para assinantes Claude.ai."
+        },
+        "changePassword": "Alterar senha",
+        "currentPassword": "Senha atual",
+        "newPassword": "Nova senha",
+        "confirmNewPassword": "Confirmar nova senha",
+        "passwordMismatch": "As novas senhas não coincidem.",
+        "changePasswordButton": "Alterar senha",
+        "changing": "Alterando...",
+        "changeSuccess": "Senha alterada. Faça login novamente.",
+        "changeFailed": "Falha ao alterar a senha.",
+        "session": "Sessão",
+        "logout": "Sair",
+        "logoutDesc": "Sair deste dispositivo."
     },
-    "panelDefaultSideDesc": "Lado padrão de exibição do painel rápido. 'Última posição' mantém o lado da sessão anterior.",
-    "chatTimeout": "Tempo limite do chat",
-    "chatTimeoutOverride": "(Definido por variável de ambiente)",
-    "chatTimeoutDesc": "Tempo para abortar automaticamente a requisição quando nenhuma resposta é recebida.",
-    "timeoutOption": {
-      "1m": "1 min",
-      "3m": "3 min",
-      "5mDefault": "5 min (padrão)",
-      "10m": "10 min",
-      "30m": "30 min"
+    "tabs": {
+        "global": "Configurações globais",
+        "project": "Configurações do projeto",
+        "telegram": "Notificações do Telegram",
+        "notifications": "Notificações",
+        "advanced": "Configurações avançadas",
+        "account": "Conta Claude",
+        "user": "Usuário Hammoc",
+        "help": "Ajuda",
+        "about": "Sobre"
+    },
+    "harness": {
+        "workbench": {
+            "title": "Bancada do Harness",
+            "nav": {
+                "general": "Geral",
+                "plugins": "Plugins",
+                "skills": "Skills",
+                "mcps": "MCP",
+                "hooks": "Hooks",
+                "commands": "Comandos",
+                "agents": "Agentes",
+                "claudeMd": "CLAUDE.md",
+                "snippets": "Snippets"
+            }
+        },
+        "skill": {
+            "empty": {
+                "title": "Nenhuma skill instalada.",
+                "description": "Adicione skills em <projectRoot>/.claude/skills/ ou ~/.claude/skills/, ou instale um bundle de plugin."
+            },
+            "scopeBadge": {
+                "project": "Projeto",
+                "user": "Global",
+                "plugin": "Plugin",
+                "pluginWithKey": "Plugin: {{key}}"
+            },
+            "activeSourceTooltip": "{{active}} está ativo — {{shadowed}} foi obscurecido.",
+            "bundle": {
+                "title": "Recursos do bundle",
+                "references": {
+                    "count": "{{count}} referências"
+                },
+                "examples": {
+                    "count": "{{count}} exemplos"
+                },
+                "scripts": {
+                    "count": "{{count}} scripts"
+                },
+                "assets": {
+                    "count": "{{count}} assets"
+                },
+                "binaryReadOnly": "Arquivo binário — a UI do Hammoc não consegue editar.",
+                "truncated": "Truncado (>1 MB).",
+                "truncatedAtDepth": "Pastas mais profundas não são exibidas."
+            },
+            "copy": {
+                "menuLabel": "Ações de cópia",
+                "toUser": {
+                    "label": "Copiar para Global →"
+                },
+                "toProject": {
+                    "label": "Trazer para o Projeto ←"
+                },
+                "overrideToProject": {
+                    "label": "Clonar como override (projeto)"
+                },
+                "overrideToUser": {
+                    "label": "Clonar como override (global)"
+                },
+                "conflict": {
+                    "title": "Conflito de nome de skill",
+                    "intro": "Copiar {{name}} para {{targetScope}}.",
+                    "overwrite": "Sobrescrever a skill existente",
+                    "skip": "Pular — manter a atual",
+                    "rename": "Renomear e adicionar",
+                    "renameLabel": "Novo nome da skill",
+                    "renameInvalid": "Nome inválido — vazio, idêntico ou com caracteres reservados.",
+                    "submit": "Continuar",
+                    "cancel": "Cancelar",
+                    "close": "Fechar",
+                    "success": "{{name}} copiada para {{targetScope}}."
+                },
+                "error": {
+                    "crossDevice": "Esta skill cruza um ponto de montagem — copie com um gerenciador de arquivos externo."
+                }
+            },
+            "editor": {
+                "close": "Fechar",
+                "loading": "Carregando…",
+                "loadingEditor": "Carregando editor…",
+                "saving": "Salvando…",
+                "modeForm": "Formulário",
+                "modeRaw": "Raw",
+                "frontmatter": {
+                    "title": "Frontmatter",
+                    "name": "Nome",
+                    "description": "Descrição",
+                    "version": "Versão",
+                    "versionPlaceholder": "0.1.0"
+                },
+                "body": {
+                    "title": "Corpo",
+                    "editLabel": "Editar",
+                    "previewLabel": "Pré-visualização"
+                },
+                "raw": {
+                    "title": "SKILL.md cru"
+                },
+                "preview": {
+                    "title": "Pré-visualização"
+                },
+                "required": {
+                    "name": "O nome é obrigatório.",
+                    "description": "A descrição é obrigatória."
+                },
+                "rawParseError": "Não foi possível analisar o frontmatter — corrija o bloco YAML para voltar ao modo Formulário.",
+                "staleBanner": "Esta skill mudou externamente — sua gravação foi rejeitada. O conteúdo mais recente foi recarregado."
+            },
+            "malformed": {
+                "title": "Algumas skills não foram exibidas porque o frontmatter é inválido:"
+            },
+            "cardOpen": "Abrir {{name}}"
+        },
+        "mcp": {
+            "empty": {
+                "title": "Nenhum servidor MCP configurado.",
+                "description": "Adicione uma entrada mcpServers em <projectRoot>/.mcp.json ou ~/.claude/.mcp.json, ou instale um plugin que inclua servidores MCP.",
+                "noGlobalSupport": "Esta versão do Claude Code não reconhece um arquivo MCP global — apenas MCPs de projeto e do plugin são exibidos."
+            },
+            "scopeBadge": {
+                "project": "Projeto",
+                "user": "Global",
+                "plugin": "Plugin",
+                "pluginWithKey": "Plugin: {{key}}"
+            },
+            "type": {
+                "stdio": "stdio",
+                "sse": "sse",
+                "http": "http",
+                "ws": "ws"
+            },
+            "toggle": {
+                "on": "Ativado",
+                "off": "Desativado",
+                "disabledByBackup": "Desativado (movido para backup)"
+            },
+            "banner": {
+                "freshSpawn": "Terá efeito na próxima mensagem do usuário.",
+                "newSession": "Iniciar nova sessão",
+                "dismiss": "Fechar"
+            },
+            "activeSourceTooltip": "{{active}} está ativo — {{shadowed}} está oculto.",
+            "copy": {
+                "menuLabel": "Ações de cópia",
+                "toUser": {
+                    "label": "Copiar para global →"
+                },
+                "toProject": {
+                    "label": "Trazer para projeto ←"
+                },
+                "overrideToProject": {
+                    "label": "Clonar como override (projeto)"
+                },
+                "overrideToUser": {
+                    "label": "Clonar como override (global)"
+                },
+                "secret": {
+                    "title": "Detectados valores parecidos com segredos",
+                    "intro": "Os campos abaixo parecem segredos e serão copiados em texto puro:",
+                    "ack": "Entendo e quero copiar com os segredos.",
+                    "submit": "Copiar com segredos",
+                    "cancel": "Cancelar"
+                },
+                "conflict": {
+                    "title": "Conflito de nome de servidor",
+                    "intro": "Copiar {{name}} para {{targetScope}}.",
+                    "overwrite": "Sobrescrever o servidor existente",
+                    "skip": "Pular — manter existente",
+                    "rename": "Renomear e adicionar",
+                    "renameLabel": "Novo nome do servidor",
+                    "renameInvalid": "Nome inválido — vazio, sem alteração ou com caracteres reservados.",
+                    "submit": "Continuar",
+                    "cancel": "Cancelar",
+                    "close": "Fechar",
+                    "success": "{{name}} copiado para {{targetScope}}.",
+                    "pluginRootWarning": "A referência ${CLAUDE_PLUGIN_ROOT} não será resolvida fora do plugin."
+                },
+                "error": {
+                    "crossDevice": "Este servidor está em outro ponto de montagem — copie com um gerenciador externo."
+                }
+            },
+            "editor": {
+                "close": "Fechar",
+                "loading": "Carregando…",
+                "loadingEditor": "Carregando editor…",
+                "modeForm": "Form",
+                "modeRaw": "Raw",
+                "type": "Type",
+                "command": "Command",
+                "args": "Arguments (um por linha)",
+                "url": "URL",
+                "headers": "Headers",
+                "env": "Variáveis de ambiente",
+                "headersKey": "Nome do header",
+                "headersValue": "Valor do header",
+                "envKey": "Nome da variável",
+                "envValue": "Valor da variável",
+                "addRow": "+ Adicionar",
+                "removeRow": "Remover linha",
+                "maskToggle": "Mostrar / ocultar valor",
+                "required": {
+                    "command": "command é obrigatório em stdio.",
+                    "url": "url é obrigatório em {{type}}."
+                },
+                "typeChange": {
+                    "title": "Mudar Type descartará campos",
+                    "intro": "Trocar de {{from}} para {{to}} removerá campos que não se aplicam ao novo tipo.",
+                    "submit": "Continuar",
+                    "cancel": "Cancelar"
+                },
+                "rawParseError": "Não foi possível analisar a configuração — corrija o JSON para voltar ao modo Form.",
+                "staleBanner": "Esta configuração foi alterada externamente. Recarregue do disco ou sobrescreva com suas edições.",
+                "staleReload": "Recarregar do disco",
+                "staleOverwrite": "Sobrescrever versão do disco",
+                "delete": {
+                    "label": "Remover servidor",
+                    "confirm": "Remover {{name}} de {{scope}}?",
+                    "submit": "Remover"
+                }
+            },
+            "malformed": {
+                "title": "Alguns servidores MCP foram pulados por configuração inválida:"
+            },
+            "cardOpen": "Abrir {{name}}",
+            "secret": {
+                "marker": "Valor parecido com segredo",
+                "envRefMarker": "Referência a variável de ambiente"
+            }
+        },
+        "hook": {
+            "empty": {
+                "title": "Nenhum hook configurado.",
+                "description": "Adicione uma entrada de hook em <projectRoot>/.claude/settings.json ou ~/.claude/settings.json no campo hooks, ou instale um pacote de plugin que registre hooks.",
+                "perEvent": "Sem hooks para {{event}}. Clique em + Adicionar para criar um."
+            },
+            "events": {
+                "PreToolUse": "PreToolUse",
+                "PostToolUse": "PostToolUse",
+                "Stop": "Stop",
+                "SubagentStop": "SubagentStop",
+                "SessionStart": "SessionStart",
+                "SessionEnd": "SessionEnd",
+                "UserPromptSubmit": "UserPromptSubmit",
+                "PreCompact": "PreCompact",
+                "Notification": "Notification"
+            },
+            "scopeBadge": {
+                "project": "Projeto",
+                "user": "Global",
+                "plugin": "Plugin",
+                "pluginWithKey": "Plugin: {{key}}"
+            },
+            "type": {
+                "command": "command",
+                "prompt": "prompt"
+            },
+            "toggle": {
+                "on": "Ativado",
+                "off": "Desativado",
+                "disabledByBackup": "Desativado (movido para backup)",
+                "readOnly": "Somente leitura (plugin)"
+            },
+            "banner": {
+                "freshSpawn": "Aplica-se na sua próxima mensagem de usuário.",
+                "newSession": "Iniciar nova sessão",
+                "dismiss": "Fechar",
+                "promptCost": "Hooks tipo prompt invocam o LLM em cada disparo, gerando custo e latência."
+            },
+            "parallelExecutionBadge_one": "Executa em paralelo com 1 hook de outra fonte.",
+            "parallelExecutionBadge_other": "Executa em paralelo com {{count}} hooks de outras fontes.",
+            "matcher": {
+                "empty": "(corresponde a todas as chamadas)"
+            },
+            "add": "Adicionar",
+            "copy": {
+                "menuLabel": "Ações de cópia",
+                "toUser": {
+                    "label": "Copiar para global →"
+                },
+                "toProject": {
+                    "label": "Copiar para projeto ←"
+                },
+                "overrideToProject": {
+                    "label": "Clonar como override (projeto)"
+                },
+                "overrideToUser": {
+                    "label": "Clonar como override (global)"
+                },
+                "warning": {
+                    "title": "Revise o hook antes de copiar",
+                    "commandIntro": "Este hook executa um comando shell arbitrário em cada disparo. Confie na fonte antes de copiar.",
+                    "promptIntro": "Este hook invoca o LLM em cada disparo, gerando custo e latência.",
+                    "bodyPreview": "Corpo:",
+                    "secretPaths": "Valores parecidos com segredo detectados em: {{paths}}.",
+                    "ack": "Revisei o corpo e quero copiar.",
+                    "submit": "Copiar",
+                    "cancel": "Cancelar"
+                },
+                "conflict": {
+                    "title": "Já existe um hook idêntico",
+                    "intro": "Já existe uma entrada com o mesmo matcher e corpo em {{targetScope}}.",
+                    "overwrite": "Sobrescrever o hook existente",
+                    "skip": "Pular — manter o existente",
+                    "duplicate": "Adicionar mesmo assim (cria duplicata)",
+                    "submit": "Continuar",
+                    "cancel": "Cancelar",
+                    "close": "Fechar",
+                    "success": "Hook {{event}} copiado para {{targetScope}}.",
+                    "duplicateInfo": "Duplicata adicionada — ambas as entradas serão executadas em paralelo.",
+                    "pluginRootWarning": "${CLAUDE_PLUGIN_ROOT} não será resolvido fora do pacote do plugin."
+                }
+            },
+            "editor": {
+                "close": "Fechar",
+                "loading": "Carregando…",
+                "loadingEditor": "Carregando editor…",
+                "modeForm": "Formulário",
+                "modeRaw": "Raw",
+                "event": "Evento",
+                "matcher": {
+                    "matchAllHint": "(matcher vazio = casa com todas as chamadas)",
+                    "invalidRegex": "Matcher precisa ser uma expressão regular válida.",
+                    "ignoredOnEvent": "{{event}} ignora matcher — deixe vazio.",
+                    "sharedWithSiblings": "Este matcher é compartilhado com outros {{count}} hook(s) do mesmo grupo.",
+                    "saveButton": "Salvar matcher",
+                    "applyOption": {
+                        "title": "Aplicar mudança de matcher a:",
+                        "sharedWithSiblings": "Os {{count}} hook(s) do grupo (padrão — mantém o grupo)",
+                        "splitFromGroup": "Apenas este hook (extrair para um novo grupo)",
+                        "afterSplitToast": "Este hook foi movido para um novo grupo — os irmãos mantêm o matcher original."
+                    }
+                },
+                "type": "Tipo",
+                "command": "Command",
+                "prompt": "Prompt",
+                "timeout": "Timeout (segundos)",
+                "saving": "Salvando…",
+                "create": "Criar hook",
+                "createTitle": "Novo hook {{event}}",
+                "editTitle": "Editar hook {{event}}",
+                "matcherHelp": "Sobre matcher — regex / pipes / curingas permitidos. Vazio = casa com tudo.",
+                "timeoutHint": "0 ou vazio = usar valor padrão do Claude Code.",
+                "promptTypeUnsupported": "Esta versão da CLI não suporta hooks tipo prompt.",
+                "secretMarker": "Valor parecido com segredo",
+                "required": {
+                    "command": "Corpo command é obrigatório para type=command.",
+                    "prompt": "Corpo prompt é obrigatório para type=prompt."
+                },
+                "rawParseError": "Não foi possível analisar a configuração do hook — corrija o JSON para voltar ao modo formulário.",
+                "rawSaveButton": "Salvar JSON Raw",
+                "staleBanner": "Este hook foi alterado externamente — escolha como resolver.",
+                "staleReload": "Recarregar do disco",
+                "staleOverwrite": "Sobrescrever versão do disco",
+                "delete": {
+                    "label": "Excluir hook",
+                    "confirm": "Excluir este hook {{event}}?",
+                    "submit": "Excluir"
+                },
+                "decisionTemplate": {
+                    "label": "Inserir template de decisão PreToolUse",
+                    "allow": "permitir",
+                    "deny": "negar",
+                    "ask": "perguntar"
+                },
+                "decisionForm": {
+                    "title": "Construtor de decisão PreToolUse",
+                    "collapsedHint": "Construa um JSON permissionDecision via formulário ou use um template rápido abaixo.",
+                    "decisionLabel": "Decisão",
+                    "decisionAllow": "permitir",
+                    "decisionDeny": "negar",
+                    "decisionAsk": "perguntar",
+                    "systemMessageLabel": "Mensagem ao usuário (opcional)",
+                    "systemMessagePlaceholder": "Motivo de negar / perguntar. Deixe vazio para omitir.",
+                    "updatedInputLabel": "Updated input JSON (apenas allow — opcional)",
+                    "updatedInputPlaceholder": "{ \"file_path\": \"…\" }",
+                    "updatedInputInvalid": "Updated input precisa ser JSON válido.",
+                    "insertModeLabel": "Modo de inserção",
+                    "insertModePrepend": "Adicionar ao início",
+                    "insertModeReplace": "Substituir corpo",
+                    "generateButton": "Gerar trecho de shell pelo formulário"
+                },
+                "matcherLabel": "Matcher"
+            },
+            "malformed": {
+                "title": "Alguns hooks foram pulados por configuração inválida:"
+            },
+            "cardOpen": "Abrir hook"
+        },
+        "command": {
+            "empty": {
+                "title": "Nenhum comando slash configurado.",
+                "description": "Adicione um arquivo de comando em <projectRoot>/.claude/commands/ ou em ~/.claude/commands/, ou instale um pacote de plugin que inclua comandos.",
+                "perDirectory": "Ainda não há comandos neste diretório."
+            },
+            "scopeBadge": {
+                "project": "Projeto",
+                "user": "Global",
+                "plugin": "Plugin",
+                "pluginWithKey": "Plugin: {{key}}"
+            },
+            "tokens": {
+                "args": "args",
+                "argumentsAll": "$ARGUMENTS",
+                "fileRefs": "@path",
+                "bashExec": "!cmd",
+                "pluginRoot": "${CLAUDE_PLUGIN_ROOT}"
+            },
+            "bmadMirrorMarker": "Espelho .bmad-core — gerenciado pelo BMad",
+            "banner": {
+                "appliesNextMessage": "Salvo. Entrará em vigor na próxima mensagem.",
+                "paletteCount_one": "1 comando disponível no chat / paleta.",
+                "paletteCount_other": "{{count}} comandos disponíveis no chat / paleta."
+            },
+            "create": {
+                "title": "Novo comando slash",
+                "directoryLabel": "Diretório (opcional)",
+                "directoryPlaceholder": "ex. mytools/sub",
+                "fileNameLabel": "Nome do arquivo",
+                "fileNamePlaceholder": "meu-comando",
+                "scopeLabel": "Escopo",
+                "scopeProject": "Projeto",
+                "scopeUser": "Global",
+                "preview": "Será invocado como {{slashName}}",
+                "submit": "Criar",
+                "cancel": "Cancelar",
+                "errors": {
+                    "fileNameRequired": "O nome do arquivo é obrigatório.",
+                    "reservedChars": "O caminho contém caracteres reservados do SO.",
+                    "trailingSpace": "Os segmentos do caminho não podem terminar com espaço ou ponto.",
+                    "extensionInvalid": "O nome do arquivo será salvo automaticamente como .md."
+                }
+            },
+            "editor": {
+                "frontmatterTitle": "Frontmatter",
+                "descriptionLabel": "Descrição",
+                "descriptionTooLong": "Uma descrição com mais de 256 caracteres pode aparecer truncada na pré-visualização da paleta.",
+                "argumentHintLabel": "Dica de argumento",
+                "argumentHintPlaceholder": "[arg1] [arg2]",
+                "argumentHint": {
+                    "invalidPlaceholder": "Use apenas o formato [name] — colchetes desbalanceados detectados."
+                },
+                "allowedToolsLabel": "Ferramentas permitidas",
+                "allowedToolsPlaceholder": "Read, Edit, Bash(git:*)",
+                "modelLabel": "Modelo",
+                "modelOptions": {
+                    "inherit": "Herdar",
+                    "sonnet": "Sonnet",
+                    "opus": "Opus",
+                    "haiku": "Haiku"
+                },
+                "bodyTitle": "Corpo (markdown)",
+                "tokenGuide": {
+                    "title": "Tokens de substituição dinâmica",
+                    "positionalArgs": "$1, $2 — primeiro / segundo argumento posicional do comando slash",
+                    "argumentsAll": "$ARGUMENTS — string completa de argumentos passada ao comando",
+                    "fileRefs": "@path/to/file — insere o conteúdo do arquivo em tempo de execução",
+                    "bashExec": "!`command` — executa um comando shell e insere a saída",
+                    "pluginRoot": "${CLAUDE_PLUGIN_ROOT} — raiz do pacote do plugin (apenas comandos de plugin)",
+                    "docsLink": "Documentação oficial"
+                },
+                "warnings": {
+                    "argumentsWithoutHint": "Este comando usa $1 / $ARGUMENTS, mas argument-hint não foi definido — usuários da paleta não verão a orientação de argumentos.",
+                    "bashWithoutAllowedTool": "Este comando usa execução shell !`...`, mas allowed-tools não inclui Bash — o SDK bloqueará a execução.",
+                    "pluginRootInNonPlugin": "${CLAUDE_PLUGIN_ROOT} só é resolvido em pacotes de plugin — em comandos project/user, expande para uma string vazia."
+                },
+                "rawToggle": "Raw",
+                "rawParseError": "Não foi possível analisar o frontmatter — corrija o YAML para voltar ao modo Form.",
+                "staleBanner": "Este comando foi alterado externamente — sua gravação foi rejeitada. O conteúdo mais recente foi carregado.",
+                "staleReload": "Recarregar",
+                "staleOverwrite": "Sobrescrever",
+                "bmadMirrorReadOnly": "Este arquivo é um espelho do .bmad-core — edite-o pelos comandos do agente /BMad.",
+                "delete": {
+                    "label": "Excluir comando",
+                    "confirm": "Excluir {{slashName}} de {{scope}}?",
+                    "submit": "Excluir"
+                }
+            },
+            "copy": {
+                "menuLabel": "Ações de cópia",
+                "toUser": {
+                    "label": "Copiar para global →"
+                },
+                "toProject": {
+                    "label": "Copiar para projeto ←"
+                },
+                "overrideToProject": {
+                    "label": "Clonar como override (projeto)"
+                },
+                "overrideToUser": {
+                    "label": "Clonar como override (global)"
+                },
+                "secret": {
+                    "title": "Conteúdo sensível detectado",
+                    "intro": "Este corpo ou frontmatter do comando contém valores que parecem chaves de API ou tokens. Continuar copiando?",
+                    "linePreview": "Linha {{line}}: {{snippet}}",
+                    "ack": "Eu revisei o conteúdo e desejo prosseguir.",
+                    "submit": "Copiar",
+                    "cancel": "Cancelar"
+                },
+                "conflict": {
+                    "title": "Já existe um comando no destino",
+                    "intro": "{{slashName}} já existe em {{scope}}. Escolha o que fazer:",
+                    "overwrite": "Sobrescrever",
+                    "skip": "Pular",
+                    "rename": "Renomear e adicionar",
+                    "renamePathLabel": "Novo caminho relativo",
+                    "submit": "Continuar",
+                    "cancel": "Cancelar"
+                },
+                "directory": {
+                    "title": "Copiar diretório inteiro",
+                    "intro": "Copiando {{count}} comandos de {{sourceScope}} para {{targetScope}}.",
+                    "overwriteAll": "Sobrescrever todos os conflitos",
+                    "skipAll": "Pular todos os conflitos",
+                    "perFile": "Decidir por arquivo",
+                    "perFileTable": {
+                        "file": "Arquivo",
+                        "decision": "Decisão"
+                    }
+                },
+                "result": {
+                    "success": "{{slashName}} copiado para {{scope}}.",
+                    "directorySuccess": "Copiados {{count}} comandos ({{skipped}} pulados).",
+                    "pluginRootWarning": "Alguns comandos referenciam ${CLAUDE_PLUGIN_ROOT} — podem não funcionar no escopo {{scope}}."
+                }
+            },
+            "malformed": {
+                "title": "Alguns comandos foram pulados por frontmatter inválido:"
+            },
+            "cardOpen": "Abrir {{slashName}}"
+        },
+        "agent": {
+            "empty": {
+                "title": "Nenhum sub-agente configurado.",
+                "description": "Adicione um arquivo de agente em <projectRoot>/.claude/agents/ ou ~/.claude/agents/, ou instale um bundle de plugin que inclua agentes."
+            },
+            "scopeBadge": {
+                "project": "Projeto",
+                "user": "Global",
+                "plugin": "Plugin",
+                "pluginWithKey": "Plugin: {{key}}"
+            },
+            "filter": {
+                "all": "Todos"
+            },
+            "color": {
+                "blue": "Azul",
+                "cyan": "Ciano",
+                "green": "Verde",
+                "yellow": "Amarelo",
+                "magenta": "Magenta",
+                "red": "Vermelho"
+            },
+            "tools": {
+                "omitted": "Todas permitidas",
+                "empty": "Desabilitado",
+                "populated_one": "1 ferramenta",
+                "populated_other": "{{count}} ferramentas"
+            },
+            "shadowedTooltip": "Há um agente com o mesmo nome e maior prioridade ativo.",
+            "banner": {
+                "appliesNextMessage": "Salvo. Disponível via Task tool a partir da próxima mensagem.",
+                "pluginReadOnly": "Este é um agente fornecido por plugin — use «Clonar como override» para personalizar."
+            },
+            "create": {
+                "title": "Novo sub-agente",
+                "scopeLabel": "Escopo",
+                "scopeProject": "Projeto",
+                "scopeUser": "Global",
+                "nameLabel": "Nome",
+                "nameHelp": "Letras minúsculas, dígitos e hifens. 3–50 caracteres. Não pode começar nem terminar com hífen.",
+                "namePlaceholder": "ex.: code-reviewer",
+                "descriptionLabel": "Descrição",
+                "descriptionHelp": "Descreva quando este agente deve ser auto-selecionado. Incluir blocos <example> melhora a qualidade da auto-seleção.",
+                "modelLabel": "Modelo",
+                "modelOptions": {
+                    "inherit": "Inherit",
+                    "sonnet": "Sonnet",
+                    "opus": "Opus",
+                    "haiku": "Haiku"
+                },
+                "colorLabel": "Cor",
+                "toolsLabel": "Ferramentas",
+                "toolsHelp": "Após criar, use o editor para mudar para uma lista personalizada.",
+                "submit": "Criar",
+                "cancel": "Cancelar",
+                "errors": {
+                    "nameRequired": "Nome é obrigatório.",
+                    "namePattern": "Use 3–50 caracteres de letras minúsculas, dígitos e hifens. Não pode começar nem terminar com hífen.",
+                    "nameUnchanged": "O novo nome deve diferir do original.",
+                    "descriptionRequired": "Descrição é obrigatória."
+                }
+            },
+            "editor": {
+                "frontmatterTitle": "Frontmatter",
+                "nameLabel": "Nome",
+                "nameReadOnlyHint": "Renomear requer copiar e depois deletar. Abra a fonte via menu ⋮.",
+                "name": {
+                    "invalidPattern": "Use 3–50 caracteres de letras minúsculas, dígitos e hifens. Não pode começar nem terminar com hífen."
+                },
+                "descriptionLabel": "Descrição",
+                "description": {
+                    "required": "Descrição é obrigatória."
+                },
+                "modelLabel": "Modelo",
+                "modelOptions": {
+                    "inherit": "Inherit",
+                    "sonnet": "Sonnet",
+                    "opus": "Opus",
+                    "haiku": "Haiku"
+                },
+                "colorLabel": "Cor",
+                "colorPicker": {
+                    "label": "Escolher cor do cartão do agente"
+                },
+                "toolsLabel": "Ferramentas",
+                "toolsRadio": {
+                    "label": "Acesso a ferramentas",
+                    "omitted": "Todas permitidas (chave omitida)",
+                    "empty": "Desabilitado (array vazio)",
+                    "populated": "Lista personalizada",
+                    "emptyWarning": "Esta opção cria um agente sem acesso a ferramentas — é intencional?",
+                    "addTool": "Adicionar ferramenta",
+                    "removeTool": "Remover {{tool}}"
+                },
+                "bodyTitle": "Prompt do sistema (markdown)",
+                "exampleTemplate": {
+                    "button": "+ Adicionar exemplo",
+                    "inserted": "Modelo de exemplo inserido no cursor."
+                },
+                "warnings": {
+                    "noExampleBlock": "Este agente não tem blocos <example> — a qualidade da auto-seleção pode ser afetada. Use «+ Adicionar exemplo» para inserir um modelo."
+                },
+                "rawToggle": "Raw",
+                "rawParseError": "O frontmatter não pôde ser parseado — corrija o YAML para voltar ao modo Form.",
+                "staleBanner": "Este agente foi alterado externamente — seu salvamento foi rejeitado. Conteúdo mais recente carregado.",
+                "staleReload": "Recarregar",
+                "staleOverwrite": "Sobrescrever",
+                "frontmatterHelp": "Especificação frontmatter do sub-agente",
+                "delete": {
+                    "label": "Excluir agente",
+                    "confirm": "Excluir {{name}} de {{scope}}?",
+                    "submit": "Excluir"
+                }
+            },
+            "copy": {
+                "menuLabel": "Ações de cópia",
+                "toUser": {
+                    "label": "Copiar para global →"
+                },
+                "toProject": {
+                    "label": "Copiar para projeto ←"
+                },
+                "overrideToProject": {
+                    "label": "Clonar como override (projeto)"
+                },
+                "overrideToUser": {
+                    "label": "Clonar como override (global)"
+                },
+                "secret": {
+                    "title": "Conteúdo sensível detectado",
+                    "intro": "Este agente contém valores que parecem chaves de API ou tokens. Continuar a cópia?",
+                    "linePreview": "Linha {{line}}: {{snippet}}",
+                    "ack": "Revisei o conteúdo e quero continuar.",
+                    "submit": "Copiar",
+                    "cancel": "Cancelar"
+                },
+                "conflict": {
+                    "title": "Já existe um agente no destino",
+                    "intro": "{{name}} já existe em {{scope}}. Escolha o que fazer:",
+                    "overwrite": "Sobrescrever",
+                    "skip": "Pular",
+                    "rename": "Renomear e adicionar",
+                    "renameNameLabel": "Novo nome do agente",
+                    "submit": "Continuar",
+                    "cancel": "Cancelar"
+                },
+                "result": {
+                    "success": "Copiado {{name}} para {{scope}}.",
+                    "pluginRootWarning": "Este agente referencia ${CLAUDE_PLUGIN_ROOT} — pode não funcionar no escopo {{scope}}."
+                }
+            },
+            "malformed": {
+                "title": "Alguns arquivos de agente foram pulados:",
+                "reason": {
+                    "invalidFrontmatter": "{{name}} — YAML frontmatter inválido ({{detail}})",
+                    "nameMismatch": "{{name}} — frontmatter.name não corresponde ao nome do arquivo",
+                    "invalidNamePattern": "{{name}} — nome deve ter 3–50 letras minúsculas, dígitos, hifens",
+                    "invalidModel": "{{name}} — model deve ser inherit / sonnet / opus / haiku",
+                    "invalidColor": "{{name}} — color deve ser um dos seis valores permitidos",
+                    "nestedDirectory": "{{name}} — sub-agentes devem ser planos sob .claude/agents/ (sem subdiretórios)"
+                }
+            },
+            "cardOpen": "Abrir {{name}}"
+        },
+        "plugin": {
+            "empty": "Nenhum plugin instalado.",
+            "emptyHint": "Instale plugins com `/plugin install` no Claude Code CLI e volte aqui.",
+            "scope": {
+                "user": "Global",
+                "project": "Projeto"
+            },
+            "type": {
+                "standard": "Padrão",
+                "externalMcp": "MCP externo"
+            },
+            "counts": {
+                "skills": "Habilidades",
+                "commands": "Comandos",
+                "agents": "Agentes",
+                "hooks": "Hooks",
+                "mcpServers": "Servidores MCP"
+            },
+            "toggle": {
+                "on": "Ativado",
+                "off": "Desativado"
+            },
+            "banner": {
+                "freshSpawn": "Aplicado a partir da próxima mensagem do usuário.",
+                "longStream": "Aplicado após encerrar a conversa atual. Inicie uma nova sessão para aplicar imediatamente.",
+                "newSession": "Iniciar nova sessão",
+                "dismiss": "Fechar"
+            },
+            "projectScopeDisabled": "Exclusivo de outro projeto",
+            "projectScopeAmbiguous": "Caminho do projeto ausente — somente leitura",
+            "scopeHint": "Edita as configurações globais",
+            "readonly": {
+                "forbidden": "Ambiente somente leitura: permissão negada."
+            }
+        },
+        "claudeMd": {
+            "panelHelp": "Ambos os arquivos são carregados em toda sessão do Claude Code — global primeiro, projeto por último (projeto tem prioridade). CLAUDE.md em subdiretórios são carregados sob demanda quando Claude lê arquivos lá; este painel só gerencia os dois arquivos de nível superior.",
+            "userColumn": {
+                "title": "CLAUDE.md global"
+            },
+            "projectColumn": {
+                "title": "CLAUDE.md do projeto"
+            },
+            "mobileTabs": "Alternar escopo de CLAUDE.md",
+            "savedToast": "Salvo",
+            "empty": {
+                "title": "Ainda não existe CLAUDE.md neste local.",
+                "userHint": "O CLAUDE.md global é incluído em toda sessão do Claude Code de qualquer projeto.",
+                "projectHint": "O CLAUDE.md do projeto é automaticamente incluído nas sessões do Claude Code deste projeto."
+            },
+            "create": {
+                "cta": "Criar CLAUDE.md",
+                "confirmTitle": "Criar CLAUDE.md vazio?",
+                "confirmBody": "Um arquivo CLAUDE.md vazio será criado neste local. Você pode editá-lo depois.",
+                "pathLabel": "Localização",
+                "cancel": "Cancelar",
+                "submit": "Criar"
+            },
+            "staleBanner": {
+                "message": "O arquivo mudou externamente. Recarregar do disco (suas edições serão perdidas) ou sobrescrever mantendo suas edições?",
+                "reload": "Recarregar",
+                "overwrite": "Sobrescrever"
+            },
+            "copy": {
+                "modeLabel": "Modo de cópia",
+                "toUser": {
+                    "label": "Copiar para global",
+                    "tooltip": "Projeto → global",
+                    "dialogTitle": "Projeto → CLAUDE.md global"
+                },
+                "toProject": {
+                    "label": "Copiar para projeto",
+                    "tooltip": "Global → projeto",
+                    "dialogTitle": "Global → CLAUDE.md do projeto"
+                },
+                "mode": {
+                    "append": "Acrescentar seções (unidades ## H2)",
+                    "appendHint": "Acrescenta as seções H2 selecionadas ao fim do arquivo de destino.",
+                    "overwrite": "Sobrescrever tudo (destrutivo)",
+                    "overwriteHint": "Substitui inteiramente o arquivo destino pelo conteúdo de origem."
+                },
+                "noH2Banner": "O arquivo de origem não tem cabeçalhos ## H2, então não é possível acrescentar por seção. Use sobrescrever ou adicione cabeçalhos primeiro.",
+                "appendInstruction": "Selecione as seções a acrescentar:",
+                "alreadyExists": "já existe",
+                "overwriteWarning": "Todo o conteúdo atual do arquivo destino será perdido. Continuar?",
+                "targetPreview": "Pré-visualização do destino (primeiras 5 linhas)",
+                "confirmAppend": "Acrescentar seleção",
+                "confirmOverwrite": "Confirmar sobrescrita",
+                "errors": {
+                    "noSelection": "Selecione pelo menos uma seção."
+                }
+            },
+            "error": {
+                "fileExists": "Já existe um CLAUDE.md neste local."
+            }
+        },
+        "snippets": {
+            "sections": {
+                "snippets": "Snippets",
+                "favorites": "Comandos favoritos"
+            },
+            "systemBadge": {
+                "hammoc": "Snippets (Hammoc)",
+                "claudeCode": "Comandos favoritos (Claude Code)",
+                "hammoc.help": "Recurso nativo do Hammoc. Armazenado em .hammoc/snippets/ do projeto, em ~/.hammoc/snippets/ do usuário ou no pacote do servidor, e substituído como %name% na entrada do chat. O Claude Code CLI NÃO reconhece esses arquivos.",
+                "claudeCode.help": "Armazena os metadados de marcação por estrela e de ordenação dos comandos /slash do Claude Code em ~/.hammoc/preferences.json. Edite o corpo original do comando na seção Slash commands."
+            },
+            "scope": {
+                "project": "Projeto",
+                "user": "Global",
+                "bundled": "Incluído"
+            },
+            "filter": {
+                "all": "Todos"
+            },
+            "readOnly": "somente leitura",
+            "cardOpen": "Abrir {{name}}",
+            "create": {
+                "cta": "Novo snippet",
+                "title": "Novo snippet",
+                "scopeLabel": "Escopo",
+                "nameLabel": "Nome",
+                "contentLabel": "Corpo (opcional)",
+                "submit": "Criar",
+                "errors": {
+                    "nameRequired": "O nome é obrigatório.",
+                    "namePattern": "Use apenas letras, dígitos, pontos, sublinhados e hifens.",
+                    "nameTaken": "Já existe um snippet com este nome."
+                }
+            },
+            "copy": {
+                "menuLabel": "Ações de cópia",
+                "toUser": "Copiar para global →",
+                "toProject": "Copiar para o projeto ←",
+                "conflict": {
+                    "title": "Já existe um snippet com este nome no destino",
+                    "description": "Já existe um snippet chamado \"{{name}}\" em {{scope}}.",
+                    "submit": "Confirmar",
+                    "overwrite": {
+                        "label": "Sobrescrever",
+                        "help": "Substituir o corpo do destino pelo corpo da origem."
+                    },
+                    "rename": {
+                        "label": "Copiar com novo nome",
+                        "help": "Salvar o corpo da origem com um nome diferente."
+                    },
+                    "abort": {
+                        "label": "Cancelar cópia",
+                        "help": "Deixar o destino inalterado."
+                    },
+                    "renameError": {
+                        "required": "O nome é obrigatório.",
+                        "unchanged": "Escolha um nome diferente do original.",
+                        "reserved": "O nome não pode conter separadores de caminho.",
+                        "pattern": "Use apenas letras, dígitos, pontos, sublinhados e hifens."
+                    }
+                }
+            },
+            "editor": {
+                "title": "Editar snippet",
+                "bodyLabel": "Corpo (markdown)",
+                "bodyHint": "Use %name% para referenciar outros snippets, {arg1}/{arg2}/… para argumentos posicionais e {context} para o bloco de contexto final.",
+                "bundledReadOnly": "Este é um snippet incluído — clone-o para o projeto ou escopo global para personalizá-lo.",
+                "staleBanner": "Este snippet foi alterado externamente — seu salvamento foi rejeitado.",
+                "staleReload": "Recarregar",
+                "staleOverwrite": "Sobrescrever",
+                "savedToast": "Salvo. Disponível via %name% na sua próxima mensagem de chat.",
+                "warnings": {
+                    "selfRef": "Este snippet referencia a si mesmo (%{{name}}%) — a expansão em tempo de execução entrará em loop.",
+                    "cycleRef": "Ciclo: %{{name}}% referencia %{{ref}}% e este referencia de volta."
+                },
+                "delete": {
+                    "label": "Excluir snippet",
+                    "confirm": "Excluir o snippet \"{{name}}\"?"
+                }
+            },
+            "favorites": {
+                "addCta": "Adicionar favorito",
+                "addTitle": "Adicionar comando slash favorito",
+                "remove": "Remover favorito",
+                "moveUp": "Mover para cima",
+                "moveDown": "Mover para baixo",
+                "dragHandle": "Arraste para reordenar",
+                "rowAria": "Favorito {{command}}, posição {{index}} de {{total}}. Use as setas Para Cima ou Para Baixo para reordenar.",
+                "notFound": "Não encontrado",
+                "empty": "Ainda não há favoritos — escolha comandos /slash usados com frequência para exibi-los na barra de chips acima do chat.",
+                "noCandidates": "Não há mais comandos disponíveis — todos os comandos /slash visíveis já estão marcados como favoritos.",
+                "maxReached": "Você pode marcar no máximo {{max}} comandos. Remova um para adicionar outro."
+            },
+            "empty": {
+                "title": "Nenhum snippet configurado.",
+                "description": "Crie um snippet para expandir referências %name% na entrada do chat."
+            },
+            "error": {
+                "fileExists": "Já existe um snippet com este nome no local de destino.",
+                "bundledReadOnly": "Snippets incluídos são somente leitura. Clone-os para o projeto ou para o escopo global para personalizá-los."
+            }
+        },
+        "tools": {
+            "shareBadge": {
+                "shared": "Compartilhado",
+                "local": "Local",
+                "fullyIgnored": "Ignorado"
+            },
+            "modeBanner": {
+                "modeA": {
+                    "title": "Projeto harness compartilhado em equipe",
+                    "detail": "Arquivos como `.claude/settings.json` são rastreados pelo git."
+                },
+                "modeB": {
+                    "title": "Modo privado",
+                    "detail": "`.claude/` está excluído do git. Para compartilhar com a equipe, use a exportação de pacote.",
+                    "exportCta": "Exportar pacote"
+                }
+            },
+            "secretOnShared": {
+                "title": "Segredo em texto puro detectado",
+                "body": "Este arquivo é compartilhado com a equipe via git, mas contém um valor que parece um token. A operação foi bloqueada. Mova o valor para um arquivo irmão `*.local.*` para que não seja incluído em commits.",
+                "action": {
+                    "moveToLocal": "Mover para arquivo local",
+                    "markNotSecret": "Marcar este valor como não-segredo",
+                    "cancel": "Cancelar"
+                },
+                "autoCreateSiblingNotice": "Um novo arquivo `{{path}}` será criado.",
+                "errorMessage": "Segredo em texto puro detectado. Salvamento bloqueado.",
+                "localBadgeLockTooltip": "Contém tokens Bearer ou outros valores sensíveis — este arquivo é local e não é incluído no git."
+            },
+            "lint": {
+                "count": {
+                    "error": "{{count}} erro(s)",
+                    "warn": "{{count}} aviso(s)",
+                    "errorAndWarn": "{{error}} erro · {{warn}} aviso"
+                },
+                "listTitle": "{{count}} problema(s) de lint",
+                "listEmpty": "Nenhum problema de lint nesta seção.",
+                "rule": {
+                    "namingDuplicate": {
+                        "title": "Nome duplicado entre fontes",
+                        "description": "O mesmo nome existe em mais de um escopo (project / user / plugin) ou duas vezes no mesmo escopo.",
+                        "message": "«{{name}}» fica oculto no escopo {{scope}} (ativo: {{activeScope}})."
+                    },
+                    "hookMatcherRegexInvalid": {
+                        "title": "RegExp inválido no hook matcher",
+                        "description": "O campo matcher é compilado como JavaScript RegExp; expressões inválidas nunca disparam.",
+                        "message": "Matcher «{{matcher}}» falhou ao compilar: {{reason}}"
+                    },
+                    "parseYamlJsonError": {
+                        "title": "Erro de análise",
+                        "description": "Frontmatter ou JSON não pôde ser analisado; a entrada fica oculta até ser corrigida.",
+                        "message": "Análise falhou: {{reason}}"
+                    },
+                    "mcpCommandNotOnPath": {
+                        "title": "Comando MCP não está no PATH",
+                        "description": "O command do servidor MCP stdio não foi encontrado no PATH do processo do servidor Hammoc.",
+                        "message": "Comando «{{command}}» do servidor {{name}} não pôde ser resolvido no PATH do servidor.",
+                        "serverPathNotice": "Esta verificação usa o PATH do processo do servidor Hammoc — sua sessão CLI (outra shell, contêiner, ou Windows vs WSL) pode resolvê-lo de forma diferente. Para desativar esta regra, abra *Regras de lint* na bancada de trabalho."
+                    },
+                    "mcpUrlInvalid": {
+                        "title": "URL MCP inválida",
+                        "description": "O campo url para os transportes sse / http / ws deve ser uma URL analisável com protocolo permitido (http / https / ws / wss).",
+                        "message": "A URL de {{name}} é inválida ({{reason}})."
+                    },
+                    "agentToolsNonStandard": {
+                        "title": "Ferramenta não padrão em agent.tools",
+                        "description": "O nome da ferramenta não está na lista padrão do Claude Code. A documentação oficial não esclarece se sub-agentes podem referenciar ferramentas MCP (mcp__servidor__ferramenta) diretamente; por isso esta regra apenas avisa.",
+                        "message": "A ferramenta «{{tool}}» no agente {{agent}} não está na lista padrão — referência direta a ferramentas MCP não é verificada, por isso aparece como aviso, nunca como erro."
+                    },
+                    "hookEnvVarUndefined": {
+                        "title": "Variável de ambiente não definida em hook",
+                        "description": "O command ou prompt do hook referencia ${VAR} que não está definida no process.env do servidor Hammoc.",
+                        "message": "A variável {{variable}} referenciada pelo hook «{{hook}}» não está definida no servidor Hammoc."
+                    }
+                },
+                "preferences": {
+                    "title": "Regras de lint",
+                    "restoreDefaults": "Restaurar padrões",
+                    "close": "Fechar",
+                    "toggleErrorToast": "Falha ao atualizar a regra de lint. Tente novamente.",
+                    "disableRule": "Desativar esta regra",
+                    "ruleLabel": {
+                        "namingDuplicate": "Nomes duplicados entre fontes",
+                        "hookMatcherRegexInvalid": "Validade de RegExp do hook matcher",
+                        "parseYamlJsonError": "Erros de análise YAML / JSON",
+                        "mcpCommandNotOnPath": "Comando MCP no PATH do servidor (opt-in)",
+                        "mcpUrlInvalid": "Validade de URL MCP",
+                        "agentToolsNonStandard": "Ferramenta não padrão em agent.tools",
+                        "hookEnvVarUndefined": "Variável de ambiente não definida em hooks"
+                    },
+                    "ruleDescription": {
+                        "namingDuplicate": "Avisa quando o mesmo nome se resolve em mais de um escopo ou aparece duas vezes no mesmo escopo.",
+                        "hookMatcherRegexInvalid": "Reporta como erro quando um hook matcher não pode ser compilado como JavaScript RegExp.",
+                        "parseYamlJsonError": "Reporta como erro quando a análise de frontmatter / JSON falhou em qualquer um dos 5 domínios.",
+                        "mcpCommandNotOnPath": "Avisa quando o command de um servidor MCP stdio não está no PATH do servidor Hammoc. Desativado por padrão — o PATH do servidor e de sua CLI podem diferir legitimamente.",
+                        "mcpUrlInvalid": "Reporta como erro quando uma URL de servidor sse / http / ws não pode ser analisada ou usa um protocolo não permitido.",
+                        "agentToolsNonStandard": "Avisa quando um sub-agente lista uma ferramenta fora do conjunto padrão. Referências diretas a ferramentas MCP sempre aparecem como aviso, nunca como erro.",
+                        "hookEnvVarUndefined": "Avisa quando uma referência ${VAR} em um command de hook não está definida no process.env do servidor Hammoc."
+                    }
+                }
+            }
+        }
+    },
+    "permissionMode": {
+        "planDescription": "Claude apenas planeja e não modifica arquivos",
+        "askDescription": "Pede aprovação antes de modificar arquivos",
+        "autoDescription": "Aprova automaticamente modificações de arquivos",
+        "bypassDescription": "Ignora todas as solicitações de permissão",
+        "selectorAria": "Modo de permissão: {{label}}. {{description}}. Clique para alternar para o próximo modo"
+    },
+    "layout": {
+        "narrowAria": "Alternar para layout estreito",
+        "wideAria": "Alternar para layout largo",
+        "narrowTitle": "Layout estreito",
+        "wideTitle": "Layout largo"
+    },
+    "theme": {
+        "lightAria": "Alternar para modo claro",
+        "darkAria": "Alternar para modo escuro"
+    },
+    "webPush": {
+        "title": "Notificações Web Push",
+        "description": "Receba notificações push do navegador neste dispositivo. Funciona no Android, navegadores desktop e iOS PWA (16.4+).",
+        "iosHint": "No iOS, Web Push só funciona quando o Hammoc está instalado como PWA (Adicionar à Tela Inicial).",
+        "notSupported": "Web Push não está disponível. É necessária uma conexão segura (HTTPS) e o navegador deve suportar Web Push.",
+        "permissionDenied": "A permissão de notificações foi negada. Habilite nas configurações do navegador.",
+        "enableNotifications": "Habilitar notificações Web Push",
+        "enableHint": "Quando habilitado, notificações push são enviadas junto com Telegram (se configurado).",
+        "subscribed": "Este navegador está inscrito",
+        "notSubscribed": "Este navegador não está inscrito",
+        "subscribe": "Inscrever este navegador",
+        "unsubscribe": "Cancelar inscrição",
+        "subscribedDevices": "{{count}} dispositivo(s) inscrito(s)",
+        "testSend": "Enviar push de teste",
+        "testSending": "Enviando...",
+        "testSuccess": "Notificação push de teste enviada!",
+        "testFailure": "Falha ao enviar: {{error}}",
+        "subscribeSuccess": "Notificações push habilitadas para este navegador.",
+        "subscribeError": "Falha ao inscrever. Tente novamente.",
+        "unsubscribeSuccess": "Notificações push desabilitadas para este navegador.",
+        "unsubscribeError": "Falha ao cancelar inscrição. Tente novamente.",
+        "enabled": "Notificações Web Push habilitadas",
+        "disabled": "Notificações Web Push desabilitadas",
+        "loadError": "Falha ao carregar configurações de Web Push.",
+        "retry": "Tentar novamente"
+    },
+    "page": {
+        "title": "Configurações",
+        "backAriaLabel": "Voltar"
     }
-  },
-  "toast": {
-    "themeChanged": "Tema alterado",
-    "modelChanged": "Modelo padrão alterado",
-    "permissionChanged": "Modo de permissão alterado",
-    "timeoutChanged": "Tempo limite do chat alterado",
-    "markdownModeChanged": "Modo padrão de markdown alterado",
-    "fileExplorerViewChanged": "Visualização padrão do explorador de arquivos alterada",
-    "languageChanged": "Idioma alterado",
-    "systemPromptSaved": "Prompt do sistema salvo",
-    "systemPromptRestored": "Prompt do sistema restaurado para o padrão",
-    "settingChanged": "{{label}} alterado",
-    "buildFailed": "Falhou: {{error}}",
-    "buildFailedUnknown": "Erro desconhecido",
-    "serverTimeout": "O servidor demorou para responder. Por favor, verifique manualmente.",
-    "buildComplete": "Build concluído! Atualizando página...",
-    "serverRestartFailed": "Falha na solicitação de reinício do servidor.",
-    "alreadyLatest": "Já está na versão mais recente.",
-    "updateCheckFailed": "Falha na verificação de atualização.",
-    "updateComplete": "Atualização concluída! Atualizando página...",
-    "updateFailed": "Falha na solicitação de atualização.",
-    "settingSaved": "Configurações salvas.",
-    "settingSaveFailed": "Falha ao salvar configurações.",
-    "botTokenSaved": "Bot Token salvo.",
-    "botTokenDeleted": "Bot Token excluído.",
-    "chatIdSaved": "Chat ID salvo.",
-    "chatIdDeleted": "Chat ID excluído.",
-    "telegramEnabled": "Notificações do Telegram habilitadas.",
-    "telegramDisabled": "Notificações do Telegram desabilitadas.",
-    "testSent": "Notificação de teste enviada!",
-    "testFailed": "Falha na notificação de teste",
-    "testServerError": "Erro de conexão com o servidor",
-    "resetToGlobal": "Restaurado para padrões globais",
-    "settingSavedFailed": "Falha ao salvar configurações. Por favor, tente novamente."
-  },
-  "advanced": {
-    "serverRestart": "Reiniciar servidor",
-    "serverRestartDesc": "Compila todo o projeto e reinicia o servidor em modo de produção",
-    "softwareUpdate": "Atualização de software",
-    "currentVersion": "Versão atual: v{{version}}",
-    "building": "Compilando... ({{elapsed}}s)",
-    "restarting": "Reiniciando... ({{elapsed}}s)",
-    "serverRebuild": "Recompilar e reiniciar servidor",
-    "checking": "Verificando...",
-    "checkUpdate": "Verificar atualização",
-    "updateTo": "Atualizar para v{{version}}",
-    "updating": "Atualizando... ({{elapsed}}s)",
-    "latestVersion": "Já está na versão mais recente",
-    "systemPrompt": "Prompt do sistema",
-    "restoreDefault": "Restaurar padrão",
-    "systemPromptWarning": "Aviso:",
-    "systemPromptWarningDetail": "Modificações incorretas no prompt do sistema podem degradar significativamente a qualidade das respostas. Mantenha o padrão se não tiver certeza.",
-    "customPromptActive": "Prompt personalizado em uso",
-    "promptLoading": "Carregando prompt...",
-    "promptNoProject": "Selecione um projeto para visualizar o prompt do sistema atual.",
-    "charCount": "{{count}} caracteres",
-    "templateVariables": "Variáveis do sistema disponíveis (substituídas automaticamente em tempo de execução)",
-    "previewClose": "Fechar pré-visualização",
-    "previewOpen": "Pré-visualizar para o projeto atual",
-    "maxThinkingTokens": "Máximo de tokens de raciocínio",
-    "maxThinkingTokensDesc": "Máximo de tokens para o processo de raciocínio do modelo (1.024 ~ 128.000)",
-    "maxTurns": "Máximo de turnos",
-    "maxTurnsDesc": "Máximo de turnos permitidos por conversa (1 ~ 100)",
-    "maxBudget": "Orçamento máximo (USD)",
-    "maxBudgetDesc": "Limite máximo de custo por consulta (USD, 0,01 ~ 100)",
-    "sdkDefault": "Default (High)",
-    "unlimited": "Ilimitado",
-    "defaultEffort": "Nível de raciocínio padrão",
-    "defaultEffortDesc": "Nível de raciocínio padrão para novas sessões. Quando não definido, o padrão do SDK (High) é utilizado.",
-    "effortOption": {
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High",
-      "max": "Max"
-    },
-    "effortMaxSubscriber": "indisponível para assinantes",
-    "fileCheckpointing": "Checkpoint de arquivos",
-    "chatCheckpointing": "Sessões de chat",
-    "chatCheckpointingDesc": "Salvar snapshots de arquivos durante o chat para rebobinar/restaurar",
-    "queueCheckpointing": "Executor de fila",
-    "queueCheckpointingDesc": "Salvar snapshots de arquivos durante a execução da fila (aumenta o tamanho do arquivo JSONL)",
-    "showThinkingBlocks": "Mostrar o processo de pensamento do Claude",
-    "showThinkingBlocksDesc": "Exibe blocos 'thinking' recolhidos acima das respostas em modelos recentes (Opus 4.7+). Desligue para obter o primeiro token ligeiramente mais rápido (o custo não muda)."
-  },
-  "confirm": {
-    "serverRestart": "Isso irá recompilar e reiniciar o servidor. Continuar?",
-    "updateVersion": "Isso irá atualizar para v{{version}} e reiniciar o servidor. Continuar?",
-    "resetAllSettings": "Redefinir todas as configurações do projeto.\n\n• Sobrescrições de modelo/modo de permissão serão removidas\n• A ocultação do projeto será desabilitada\n\nContinuar?"
-  },
-  "telegram": {
-    "loadError": "Ocorreu um erro ao carregar as configurações do Telegram.",
-    "retry": "Tentar novamente",
-    "setupGuide": "Para configurar as notificações do Telegram:",
-    "setupStep1Suffix": " para criar um bot e obter o Bot Token",
-    "setupStep2Suffix": " para obter seu Chat ID",
-    "botTokenAriaLabel": "Abrir Telegram BotFather (nova aba)",
-    "chatIdAriaLabel": "Abrir Telegram userinfobot (nova aba)",
-    "botToken": "Bot Token",
-    "chatId": "Chat ID",
-    "envOverride": "(Definido por variável de ambiente)",
-    "envPriority": "A configuração de preferências tem prioridade sobre a variável de ambiente.",
-    "enterBotToken": "Insira o Bot Token",
-    "enterChatId": "Insira o Chat ID",
-    "notConfigured": "Não configurado",
-    "change": "Alterar",
-    "baseUrl": "URL de acesso",
-    "baseUrlPlaceholder": "ex: http://192.168.1.100:3000",
-    "baseUrlHint": "Link de acesso incluído nas notificações. Use seu IP interno em vez de localhost.",
-    "enableNotifications": "Habilitar notificações do Telegram",
-    "enableHint": "Por favor, configure o Bot Token e o Chat ID primeiro.",
-    "notificationType": "Tipos de notificação",
-    "notifyPermission": "Solicitação de permissão — Quando é necessária confirmação de permissão ou resposta a uma pergunta",
-    "notifyComplete": "Conclusão — Quando o streaming é concluído",
-    "notifyError": "Erro — Quando ocorre um erro durante o streaming",
-    "queueNotificationType": "Tipos de notificação de fila",
-    "notifyQueueStart": "Início da fila — Quando a execução da fila começa",
-    "notifyQueueComplete": "Fila concluída — Após todos os itens serem processados",
-    "notifyQueueError": "Erro na fila — Em caso de @pauseword ou erro do SDK",
-    "notifyQueueInput": "Solicitação de entrada da fila — Quando uma resposta do usuário é necessária",
-    "alwaysNotify": "Sempre notificar — Enviar mesmo quando a sessão estiver visível",
-    "alwaysNotifyHint": "Por padrão, as notificações são suprimidas quando você está visualizando a sessão.",
-    "testSending": "Enviando...",
-    "testSend": "Enviar notificação de teste",
-    "testSuccess": "Sucesso",
-    "testFailure": "Falhou: {{error}}"
-  },
-  "project": {
-    "selectProject": "Selecionar projeto",
-    "hidden": " (oculto)",
-    "loading": "Carregando configurações...",
-    "loadError": "Ocorreu um erro ao carregar as configurações.",
-    "retry": "Tentar novamente",
-    "noProjects": "Nenhum projeto encontrado.",
-    "modelOverride": "Sobrescrita de modelo",
-    "projectOverride": "(sobrescrita do projeto)",
-    "useGlobalDefault": "Usar padrão global (atual: {{value}})",
-    "permissionOverride": "Sobrescrita do modo de permissão",
-    "hideInSidebar": "Ocultar este projeto da barra lateral",
-    "resetToGlobal": "Redefinir para padrões globais",
-    "noOverrides": "Nenhuma sobrescrita de projeto definida atualmente."
-  },
-  "about": {
-    "issuesAndSuggestions": "Relatar bugs e solicitar funcionalidades",
-    "githubIssuesAriaLabel": "Ir para GitHub Issues (nova aba)",
-    "serverStatus": "Status do servidor",
-    "checking": "Verificando...",
-    "connectionFailed": "Falha na conexão com o servidor",
-    "retryCheckAriaLabel": "Verificar novamente o status do servidor",
-    "retry": "Tentar novamente",
-    "status": "Status",
-    "statusHealthy": "Saudável",
-    "statusUnhealthy": "Não saudável",
-    "version": "Versão",
-    "serverTime": "Hora do servidor",
-    "madeBy": "Feito por",
-    "license": "Licença {{name}}",
-    "githubIssuesLink": "GitHub Issues"
-  },
-  "help": {
-    "basicChat": "Uso básico do chat",
-    "basicChatItems": [
-      "Digite uma mensagem no campo de entrada e pressione Enter (desktop) ou o botão de envio (mobile) para enviar",
-      "Anexar imagem: Faça upload de imagens pelo ícone de clipe ou cole (Ctrl+V)",
-      "Nova sessão: Inicie uma nova sessão de chat com o botão \"+\" no cabeçalho",
-      "Trocar sessões: Acesse sessões anteriores pelo ícone de relógio"
-    ],
-    "slashCommands": "Comandos de barra",
-    "slashCommandItems": [
-      "Digite / no campo de entrada do chat para ver os comandos disponíveis",
-      "Comandos usados com frequência podem ser adicionados aos favoritos",
-      "Adicionar favoritos: Clique em ★ ou pressione longamente na paleta de comandos",
-      "Favoritos aparecem como botões de acesso rápido acima da área de entrada"
-    ],
-    "permissionMode": "Modo de permissão",
-    "permissionPlanLabel": "Plan",
-    "permissionPlanDesc": "Sugere um plano antes de alterar o código",
-    "permissionDefaultLabel": "Ask before edits (padrão)",
-    "permissionDefaultDesc": "Sempre pede confirmação antes de editar arquivos",
-    "permissionAutoLabel": "Edit Automatically",
-    "permissionAutoDesc": "Realiza edições de arquivos automaticamente",
-    "permissionNote": "Você pode alterar o modo de permissão padrão em Configurações > Configurações globais ou Configurações do projeto.",
-    "bmadMethod": "Integração com BMad Method",
-    "bmadMethodItems": [
-      "BMad Method é um framework de fluxo de trabalho de desenvolvimento com IA",
-      "Instale o BMad Core em um projeto pelo botão \"BMad Setup\" na página do projeto",
-      "Após a instalação, invoque rapidamente agentes especializados pelo botão de agente BMad (canto inferior direito do chat)",
-      "Agentes: SM (Scrum Master), PM (Gerente de Projeto), Dev (Desenvolvedor), QA (Garantia de Qualidade), etc."
-    ],
-    "keyboardShortcuts": "Atalhos de teclado",
-    "shortcutKey": "Atalho",
-    "shortcutAction": "Ação",
-    "shortcuts": {
-      "enter": "Enviar mensagem (desktop)",
-      "shiftEnter": "Nova linha (desktop)",
-      "escape": "Parar streaming / Fechar popup",
-      "ctrlC": "Parar streaming (quando nenhum texto estiver selecionado)",
-      "f7": "Navegar pelas alterações do visualizador de Diff (próximo/anterior)",
-      "slash": "Abrir paleta de comandos de barra"
-    }
-  },
-  "account": {
-    "info": {
-      "title": "Conta do Claude Code",
-      "email": "E-mail",
-      "subscription": "Assinatura",
-      "provider": "Provedor",
-      "organization": "Organização",
-      "fetchedAt": "Última atualização",
-      "never": "Nunca",
-      "refresh": "Atualizar",
-      "refreshing": "Atualizando...",
-      "refreshed": "Informações da conta atualizadas.",
-      "refreshFailed": "Não foi possível obter as informações da conta. Inicie um chat primeiro e tente novamente.",
-      "emptyHint": "As informações são preenchidas automaticamente após o primeiro chat, ou clique em Atualizar para obtê-las agora.",
-      "usage": "Uso",
-      "fiveHour": "Janela de 5 horas",
-      "sevenDay": "Janela de 7 dias",
-      "resetAt": "Reinicia: {{reset}}",
-      "usageEmpty": "Informações de uso indisponíveis. Apenas para assinantes Claude.ai."
-    },
-    "changePassword": "Alterar senha",
-    "currentPassword": "Senha atual",
-    "newPassword": "Nova senha",
-    "confirmNewPassword": "Confirmar nova senha",
-    "passwordMismatch": "As novas senhas não coincidem.",
-    "changePasswordButton": "Alterar senha",
-    "changing": "Alterando...",
-    "changeSuccess": "Senha alterada. Faça login novamente.",
-    "changeFailed": "Falha ao alterar a senha.",
-    "session": "Sessão",
-    "logout": "Sair",
-    "logoutDesc": "Sair deste dispositivo."
-  },
-  "tabs": {
-    "global": "Configurações globais",
-    "project": "Configurações do projeto",
-    "telegram": "Notificações do Telegram",
-    "notifications": "Notificações",
-    "advanced": "Configurações avançadas",
-    "account": "Conta Claude",
-    "user": "Usuário Hammoc",
-    "help": "Ajuda",
-    "about": "Sobre"
-  },
-  "permissionMode": {
-    "planDescription": "Claude apenas planeja e não modifica arquivos",
-    "askDescription": "Pede aprovação antes de modificar arquivos",
-    "autoDescription": "Aprova automaticamente modificações de arquivos",
-    "bypassDescription": "Ignora todas as solicitações de permissão",
-    "selectorAria": "Modo de permissão: {{label}}. {{description}}. Clique para alternar para o próximo modo"
-  },
-  "layout": {
-    "narrowAria": "Alternar para layout estreito",
-    "wideAria": "Alternar para layout largo",
-    "narrowTitle": "Layout estreito",
-    "wideTitle": "Layout largo"
-  },
-  "theme": {
-    "lightAria": "Alternar para modo claro",
-    "darkAria": "Alternar para modo escuro"
-  },
-  "webPush": {
-    "title": "Notificações Web Push",
-    "description": "Receba notificações push do navegador neste dispositivo. Funciona no Android, navegadores desktop e iOS PWA (16.4+).",
-    "iosHint": "No iOS, Web Push só funciona quando o Hammoc está instalado como PWA (Adicionar à Tela Inicial).",
-    "notSupported": "Web Push não está disponível. É necessária uma conexão segura (HTTPS) e o navegador deve suportar Web Push.",
-    "permissionDenied": "A permissão de notificações foi negada. Habilite nas configurações do navegador.",
-    "enableNotifications": "Habilitar notificações Web Push",
-    "enableHint": "Quando habilitado, notificações push são enviadas junto com Telegram (se configurado).",
-    "subscribed": "Este navegador está inscrito",
-    "notSubscribed": "Este navegador não está inscrito",
-    "subscribe": "Inscrever este navegador",
-    "unsubscribe": "Cancelar inscrição",
-    "subscribedDevices": "{{count}} dispositivo(s) inscrito(s)",
-    "testSend": "Enviar push de teste",
-    "testSending": "Enviando...",
-    "testSuccess": "Notificação push de teste enviada!",
-    "testFailure": "Falha ao enviar: {{error}}",
-    "subscribeSuccess": "Notificações push habilitadas para este navegador.",
-    "subscribeError": "Falha ao inscrever. Tente novamente.",
-    "unsubscribeSuccess": "Notificações push desabilitadas para este navegador.",
-    "unsubscribeError": "Falha ao cancelar inscrição. Tente novamente.",
-    "enabled": "Notificações Web Push habilitadas",
-    "disabled": "Notificações Web Push desabilitadas",
-    "loadError": "Falha ao carregar configurações de Web Push.",
-    "retry": "Tentar novamente"
-  },
-  "page": {
-    "title": "Configurações",
-    "backAriaLabel": "Voltar"
-  }
 }

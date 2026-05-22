@@ -9,7 +9,7 @@ import path from 'path';
 const mockReadFile = vi.fn();
 const mockReaddir = vi.fn();
 const mockStat = vi.fn();
-const mockClose = vi.fn();
+const mockClose = vi.fn().mockResolvedValue(undefined);
 const mockOpen = vi.fn();
 
 vi.mock('fs/promises', () => ({
@@ -75,17 +75,14 @@ const VALID_CONFIG_PARSED = {
 };
 
 function setupOpenMock(content: string) {
-  const buf = Buffer.from(content);
-  mockOpen.mockResolvedValue({
-    read: vi.fn().mockResolvedValue({ bytesRead: Math.min(buf.length, 500) }),
-    close: mockClose,
-  });
-  // Override the read to actually fill the buffer
   mockOpen.mockImplementation(async () => ({
-    read: async (buffer: Buffer, _offset: number, length: number, _position: number) => {
-      const bytes = Math.min(buf.length, length);
-      buf.copy(buffer, 0, 0, bytes);
-      return { bytesRead: bytes };
+    readLines: () => {
+      const lines = content.split(/\r?\n/);
+      // Mirror Node's FileHandle.readLines: trailing newline yields no empty last line
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+      return (async function* () {
+        for (const line of lines) yield line;
+      })();
     },
     close: mockClose,
   }));
@@ -380,6 +377,44 @@ describe('bmadStatusService', () => {
     expect(result.epics[0].stories[0].status).toBe('Unknown');
   });
 
+  // TC-BS-12b: Long blockquote with the word "Status" must not shadow the
+  // real ## Status heading further down (regression for Story 30.3 where
+  // a multi-paragraph Korean "status journey" note pushed the heading
+  // past the old 500-byte read window).
+  it('reads past a long blockquote that mentions Status before the heading', async () => {
+    (yaml.load as ReturnType<typeof vi.fn>).mockReturnValue({
+      prd: { prdFile: 'docs/prd.md', prdSharded: false },
+      architecture: { architectureFile: 'docs/architecture.md', architectureSharded: false },
+      devStoryLocation: 'docs/stories',
+    });
+    mockReadFile.mockImplementation(async (filePath: string) => {
+      if (filePath.includes('core-config.yaml')) return VALID_CONFIG_YAML;
+      if (filePath.includes('prd.md')) return '## Epic 30: Harness\n';
+      throw makeEnoent();
+    });
+    mockStat.mockRejectedValue(makeEnoent());
+    mockReaddir.mockImplementation(async (dir: string) => {
+      if (dir === path.join(PROJECT_ROOT, 'docs/stories')) return ['30.3.story.md'];
+      throw makeEnoent();
+    });
+
+    // Quote line ~600 bytes in UTF-8 (Korean chars are 3 bytes each)
+    // and contains the literal word "Status" to verify the regex does
+    // not match content inside `>` blockquotes.
+    const journeyNote =
+      '한국어로 작성된 매우 긴 Status journey 주석 — '.repeat(20);
+    const content =
+      '# Story 30.3: 하네스 Export/Import 번들\n\n' +
+      `> **Status journey** — ${journeyNote}\n\n` +
+      '## Status\n\nApproved\n\n## Story\n';
+    setupOpenMock(content);
+
+    const result = await bmadStatusService.scanProject(PROJECT_ROOT);
+
+    expect(result.epics[0].stories[0].status).toBe('Approved');
+    expect(result.epics[0].stories[0].title).toBe('하네스 Export/Import 번들');
+  });
+
   // TC-BS-13: monolithic PRD에서 에픽 이름을 추출한다
   it('extracts epic names from monolithic PRD', async () => {
     (yaml.load as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -468,6 +503,52 @@ describe('bmadStatusService', () => {
     expect(result.epics.length).toBe(2);
     expect(result.epics[0]).toEqual({ number: 1, name: 'Foundation', stories: [], filePath: 'docs/prd/6-epic-details.md' });
     expect(result.epics[1]).toEqual({ number: 2, name: 'Authentication', stories: [], filePath: 'docs/prd/6-epic-details.md' });
+  });
+
+  // TC-BS-13b: 3-세그먼트 패치 번호(예: 28.0.5) 스토리에 대해 QA 게이트를 매칭한다
+  // Inserted prerequisite stories use {epic}.{story}.{patch} naming (e.g. 28.0.5)
+  // and gate files use the same prefix (28.0.5-{slug}.yml).
+  it('matches QA gate for patch-versioned story files (e.g. 28.0.5)', async () => {
+    (yaml.load as ReturnType<typeof vi.fn>).mockImplementation((content: string) => {
+      if (typeof content === 'string' && content.includes('gate:')) {
+        // Gate YAML payload
+        return { gate: 'PASS', story: '28.0.5' };
+      }
+      return {
+        prd: { prdFile: 'docs/prd.md', prdSharded: false },
+        architecture: { architectureFile: 'docs/architecture.md', architectureSharded: false },
+        devStoryLocation: 'docs/stories',
+        qa: { qaLocation: 'docs/qa' },
+      };
+    });
+    mockReadFile.mockImplementation(async (filePath: string) => {
+      if (filePath.includes('core-config.yaml')) return VALID_CONFIG_YAML;
+      if (filePath.includes('prd.md')) return '## Epic 28: Harness Workbench\n';
+      if (filePath.endsWith('28.0.5-harness-filesystem.yml')) {
+        return 'schema: 1\nstory: \'28.0.5\'\ngate: PASS\n';
+      }
+      throw makeEnoent();
+    });
+    mockStat.mockImplementation(async (p: string) => {
+      if (p.endsWith('28.0.5-harness-filesystem.yml')) return { mtimeMs: 1000 };
+      throw makeEnoent();
+    });
+    mockReaddir.mockImplementation(async (dir: string) => {
+      if (dir === path.join(PROJECT_ROOT, 'docs/stories')) return ['28.0.5.story.md'];
+      if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['28.0.5-harness-filesystem.yml'];
+      throw makeEnoent();
+    });
+    setupOpenMock('# Story 28.0.5\n\n## Status\n\nReady for Review\n');
+
+    const result = await bmadStatusService.scanProject(PROJECT_ROOT);
+
+    const epic28 = result.epics.find((e) => e.number === 28);
+    expect(epic28).toBeDefined();
+    expect(epic28!.stories).toHaveLength(1);
+    expect(epic28!.stories[0].file).toBe('28.0.5.story.md');
+    expect(epic28!.stories[0].status).toBe('Ready for Review');
+    // Without the patch-segment regex fix, gateResult would be undefined here
+    expect(epic28!.stories[0].gateResult).toBe('PASS');
   });
 
   // TC-BS-14: 스토리 파일이 없는 에픽도 빈 stories 배열로 반환한다

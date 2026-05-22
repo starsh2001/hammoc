@@ -24,6 +24,7 @@ import { ProjectQueuePage } from './pages/ProjectBatchPage';
 import { ProjectGitPage } from './pages/ProjectGitPage';
 import { ProjectTerminalPage } from './pages/ProjectTerminalPage';
 import { ProjectBoardPage } from './pages/ProjectBoardPage';
+import { ProjectSettingsPage } from './pages/ProjectSettingsPage';
 import { ChatPage } from './pages/ChatPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProjectTabLayout } from './layouts/ProjectTabLayout';
@@ -32,6 +33,7 @@ import { PublicRoute } from './components/PublicRoute';
 import { useTheme } from './hooks/useTheme';
 import { usePreferencesStore } from './stores/preferencesStore';
 import { TextEditor } from './components/editor/TextEditor';
+import { ExpandedTextEditor } from './components/editor/ExpandedTextEditor';
 import { ImageViewer } from './components/viewer/ImageViewer';
 import { FileExplorerTab } from './components/files/FileExplorerTab.js';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -83,6 +85,7 @@ function AppContent() {
         <Route path="git" element={<ProjectGitPage />} />
         <Route path="terminal" element={<ProjectTerminalPage />} />
         <Route path="board" element={<ProjectBoardPage />} />
+        <Route path="settings" element={<ProjectSettingsPage />} />
       </Route>
       <Route
         path="/settings"
@@ -119,6 +122,7 @@ function App() {
       <BrowserRouter>
         <Toaster position="top-right" richColors duration={3000} />
         <TextEditor />
+        <ExpandedTextEditor />
         <ImageViewer />
         <AppContent />
       </BrowserRouter>

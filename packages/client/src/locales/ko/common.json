@@ -145,7 +145,9 @@
     "queue": "큐 러너",
     "files": "파일",
     "git": "Git",
-    "terminal": "터미널"
+    "terminal": "터미널",
+    "projectSettings": "프로젝트 설정",
+    "harnessWorkbench": "하네스 워크벤치"
   },
   "layout": {
     "back": "뒤로 가기",
@@ -381,7 +383,9 @@
     "reloadFromDisk": "리로드",
     "saveOverwrite": "덮어쓰기",
     "dismiss": "무시",
-    "reloadedFromDisk": "디스크에서 다시 불러왔습니다."
+    "reloadedFromDisk": "디스크에서 다시 불러왔습니다.",
+    "expand": "확장",
+    "readOnly": "읽기 전용"
   },
   "imageViewer": {
     "close": "뷰어 닫기",
@@ -433,7 +437,9 @@
     "stageAllAndCommit": "전체 스테이지 & 커밋",
     "loading": "로딩 중...",
     "error": "오류",
-    "refreshTooltip": "새로고침"
+    "refreshTooltip": "새로고침",
+    "splitCommitTitle": "변경사항을 논리 단위로 나눠 커밋",
+    "splitCommitSubtitle": "Claude 가 새 세션에서 처리합니다"
   },
   "queue": {
     "fileTooLarge": "파일 크기가 1MB를 초과합니다",
@@ -495,7 +501,9 @@
       "modelPrefix": "[모델:",
       "modelChange": "모델 변경:",
       "pauseword": "정지 키워드:",
-      "wait": "대기:"
+      "wait": "대기:",
+      "label": "라벨:",
+      "jumpIf": "조건 점프:"
     },
     "template": {
       "title": "템플릿으로 큐 생성",
@@ -664,6 +672,11 @@
     "starListAria": "별표 명령어 목록",
     "removeFavorite": "즐겨찾기 제거",
     "addFavorite": "즐겨찾기 추가"
+  },
+  "commandPalette": {
+    "category": {
+      "command": "슬래시 커맨드"
+    }
   },
   "snippet": {
     "noMatch": "일치하는 스니펫이 없습니다",

@@ -11,12 +11,19 @@
  * cause an "external change" banner on their own save. Callers must invoke
  * noteLocalWrite(absolutePath) immediately after writing — events for paths
  * noted within the last SELF_WRITE_WINDOW_MS are silently dropped.
+ *
+ * Story 28.0.5: extended with harness-scope watchers over ~/.claude (user) and
+ * <project>/.claude (project). Harness watchers emit `harness:external-change`
+ * on dedicated rooms and share the same self-write-suppression map so writes
+ * coming out of harnessService do not echo back to the originating client.
  */
 
 import chokidar, { type FSWatcher } from 'chokidar';
 import path from 'path';
+import type { HarnessScope, HarnessExternalChangeEvent } from '@hammoc/shared';
 import { getIO } from '../handlers/websocket.js';
 import { createLogger } from '../utils/logger.js';
+import { getUserHarnessRoot, getProjectHarnessRoot } from '../utils/harnessPaths.js';
 
 const log = createLogger('fileWatcher');
 
@@ -26,13 +33,37 @@ interface ProjectWatcher {
   projectRoot: string;
 }
 
+interface HarnessWatcher {
+  watcher: FSWatcher;
+  refCount: number;
+  resolvedRoot: string;
+  scope: HarnessScope;
+  projectSlug?: string;
+}
+
+interface HarnessRef {
+  scope: HarnessScope;
+  projectSlug?: string;
+}
+
 /** Directories where we never recurse — mirrors fileSystemService.SKIP_DIRS. */
 const SKIP_DIRS = new Set([
   'node_modules', '.git', '.next', '.cache', '__pycache__', 'dist', '.turbo',
 ]);
 
+function harnessKey(ref: HarnessRef): string {
+  return ref.scope === 'user'
+    ? 'harness:user'
+    : `harness:project:${ref.projectSlug ?? ''}`;
+}
+
+function harnessRoom(ref: HarnessRef): string {
+  return harnessKey(ref);
+}
+
 class FileWatcherService {
   private watchers = new Map<string, ProjectWatcher>();
+  private harnessWatchers = new Map<string, HarnessWatcher>();
   /** absolute path → timestamp (ms) of the last local write */
   private pendingLocalWrites = new Map<string, number>();
 
@@ -128,6 +159,180 @@ class FileWatcherService {
     }
   }
 
+  /**
+   * Start (or increment the ref count of) a harness watcher for the given scope.
+   * - `scope='user'`     → ~/.claude (via `getUserHarnessRoot()`)
+   * - `scope='project'`  → <project>/.claude (via `getProjectHarnessRoot()`)
+   *
+   * Idempotent + reference-counted so concurrent subscribers share one chokidar.
+   * Unlike the project watcher, harness watchers subscribe to `add` in addition
+   * to `change`/`unlink` so they can fire the `'created'` type required by
+   * HarnessExternalChangeEvent.
+   */
+  async ensureHarnessWatcher(ref: HarnessRef): Promise<void> {
+    const key = harnessKey(ref);
+    const existing = this.harnessWatchers.get(key);
+    if (existing) {
+      existing.refCount++;
+      return;
+    }
+
+    let resolvedRoot: string;
+    try {
+      resolvedRoot = ref.scope === 'user'
+        ? getUserHarnessRoot()
+        : await getProjectHarnessRoot(ref.projectSlug ?? '');
+    } catch (err) {
+      log.warn(`failed to resolve harness root for ${key}: ${String(err)}`);
+      return;
+    }
+
+    // Story 28.3: project scope must also surface external edits to
+    // `<projectRoot>/.mcp.json`. The file is the SIBLING of `.claude/`, so
+    // the standard root-only watcher cannot pick it up. We add it as a second
+    // path in the same chokidar instance and emit `path: '.mcp.json'`
+    // (hard-coded relative form) when the event lands on that file.
+    //
+    // Story 29.1 (AC2.b): same pattern is used to watch `<projectRoot>/CLAUDE.md`,
+    // a second sibling of `.claude/`. Its emitted path is normalized to
+    // `'../CLAUDE.md'` so it cannot collide with `<projectRoot>/.claude/CLAUDE.md`
+    // (which would also normalize to `'CLAUDE.md'`). Using the `..` prefix —
+    // a string that path-resolver would otherwise reject as traversal — guarantees
+    // a unique discriminator since no path going through the standard harness
+    // API can ever match it. Client matching rule (AC2.b) is `path === '../CLAUDE.md'`.
+    const projectMcpFilePath = ref.scope === 'project'
+      ? path.join(path.dirname(resolvedRoot), '.mcp.json')
+      : null;
+    const projectClaudeMdPath = ref.scope === 'project'
+      ? path.join(path.dirname(resolvedRoot), 'CLAUDE.md')
+      : null;
+    // Story 30.1 (AC2.b): the project's `.gitignore` lives at <projectRoot>/.gitignore,
+    // a sibling of `.claude/`. We watch it on the same chokidar instance as
+    // `.mcp.json` and `CLAUDE.md` and emit a discriminated path
+    // (`'../.gitignore'`) so the client can route the event to the
+    // share-scope store without a new socket event.
+    const projectGitignorePath = ref.scope === 'project'
+      ? path.join(path.dirname(resolvedRoot), '.gitignore')
+      : null;
+    const watchTargets: string | string[] = ref.scope === 'project'
+      ? [
+          resolvedRoot,
+          projectMcpFilePath as string,
+          projectClaudeMdPath as string,
+          projectGitignorePath as string,
+        ]
+      : resolvedRoot;
+
+    const watcher = chokidar.watch(watchTargets, {
+      ignoreInitial: true,
+      ignored: (target: string): boolean => {
+        // Always allow the sibling files (`.mcp.json`, `CLAUDE.md`, `.gitignore`) —
+        // chokidar would otherwise drop them because they sit outside
+        // `resolvedRoot`.
+        if (projectMcpFilePath && path.resolve(target) === path.resolve(projectMcpFilePath)) {
+          return false;
+        }
+        if (projectClaudeMdPath && path.resolve(target) === path.resolve(projectClaudeMdPath)) {
+          return false;
+        }
+        if (projectGitignorePath && path.resolve(target) === path.resolve(projectGitignorePath)) {
+          return false;
+        }
+        const rel = path.relative(resolvedRoot, target).replace(/\\/g, '/');
+        if (!rel || rel === '.') return false;
+        const segments = rel.split('/');
+        for (const seg of segments) {
+          if (SKIP_DIRS.has(seg)) return true;
+        }
+        return false;
+      },
+      awaitWriteFinish: {
+        stabilityThreshold: 200,
+        pollInterval: 50,
+      },
+      persistent: true,
+      followSymlinks: false,
+    });
+
+    const emit = (type: HarnessExternalChangeEvent['type']) =>
+      (absolutePath: string, stats?: { mtime?: Date }) => {
+        try {
+          const noteTs = this.pendingLocalWrites.get(absolutePath);
+          if (noteTs !== undefined && Date.now() - noteTs < FileWatcherService.SELF_WRITE_WINDOW_MS) {
+            this.pendingLocalWrites.delete(absolutePath);
+            return;
+          }
+
+          let rel: string;
+          if (projectMcpFilePath
+            && path.resolve(absolutePath) === path.resolve(projectMcpFilePath)) {
+            rel = '.mcp.json';
+          } else if (projectClaudeMdPath
+            && path.resolve(absolutePath) === path.resolve(projectClaudeMdPath)) {
+            // Story 29.1 (AC2.b): `<projectRoot>/CLAUDE.md` emits as
+            // `'../CLAUDE.md'` to namespace-separate it from a hypothetical
+            // `<projectRoot>/.claude/CLAUDE.md` that would otherwise share
+            // the relative path `'CLAUDE.md'`.
+            rel = '../CLAUDE.md';
+          } else if (projectGitignorePath
+            && path.resolve(absolutePath) === path.resolve(projectGitignorePath)) {
+            // Story 30.1 (AC2.b): same trick — `'../.gitignore'` is the
+            // discriminated path the client store keys on to trigger a full
+            // share-scope reload (everything depends on `.gitignore`).
+            rel = '../.gitignore';
+          } else {
+            rel = path.relative(resolvedRoot, absolutePath).replace(/\\/g, '/');
+            if (!rel || rel === '.' || rel.startsWith('..')) return;
+          }
+
+          const payload: HarnessExternalChangeEvent = {
+            scope: ref.scope,
+            projectSlug: ref.projectSlug,
+            path: rel,
+            type,
+            mtime: type !== 'deleted' && stats?.mtime ? stats.mtime.toISOString() : undefined,
+          };
+
+          try {
+            getIO().to(harnessRoom(ref)).emit('harness:external-change', payload);
+          } catch {
+            // Socket.io not initialized yet — drop silently.
+          }
+        } catch (err) {
+          log.warn(`failed to emit harness:external-change for ${key}: ${String(err)}`);
+        }
+      };
+
+    watcher.on('add', emit('created'));
+    watcher.on('change', emit('modified'));
+    watcher.on('unlink', emit('deleted'));
+    watcher.on('error', (err) => {
+      log.warn(`chokidar harness watcher error (${key}): ${String(err)}`);
+    });
+
+    this.harnessWatchers.set(key, {
+      watcher,
+      refCount: 1,
+      resolvedRoot,
+      scope: ref.scope,
+      projectSlug: ref.projectSlug,
+    });
+    log.info(`started harness watcher for ${key} at ${resolvedRoot}`);
+  }
+
+  /** Decrement the harness watcher ref count, closing when it reaches zero. */
+  releaseHarnessWatcher(ref: HarnessRef): void {
+    const key = harnessKey(ref);
+    const existing = this.harnessWatchers.get(key);
+    if (!existing) return;
+    existing.refCount--;
+    if (existing.refCount <= 0) {
+      existing.watcher.close().catch(() => { /* best-effort */ });
+      this.harnessWatchers.delete(key);
+      log.info(`stopped harness watcher for ${key}`);
+    }
+  }
+
   /** Mark an absolute path as just-written so the next watcher event is ignored. */
   noteLocalWrite(absolutePath: string): void {
     this.pendingLocalWrites.set(absolutePath, Date.now());
@@ -144,10 +349,16 @@ class FileWatcherService {
 
   /** Close every active watcher. Called on server shutdown. */
   async shutdown(): Promise<void> {
-    const closers = Array.from(this.watchers.values()).map(({ watcher }) =>
-      watcher.close().catch(() => { /* best-effort */ })
-    );
+    const closers = [
+      ...Array.from(this.watchers.values()).map(({ watcher }) =>
+        watcher.close().catch(() => { /* best-effort */ })
+      ),
+      ...Array.from(this.harnessWatchers.values()).map(({ watcher }) =>
+        watcher.close().catch(() => { /* best-effort */ })
+      ),
+    ];
     this.watchers.clear();
+    this.harnessWatchers.clear();
     this.pendingLocalWrites.clear();
     await Promise.all(closers);
   }

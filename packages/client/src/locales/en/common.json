@@ -145,7 +145,9 @@
     "queue": "Queue Runner",
     "files": "Files",
     "git": "Git",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "projectSettings": "Project Settings",
+    "harnessWorkbench": "Harness Workbench"
   },
   "layout": {
     "back": "Go back",
@@ -376,7 +378,9 @@
     "reloadFromDisk": "Reload",
     "saveOverwrite": "Overwrite",
     "dismiss": "Dismiss",
-    "reloadedFromDisk": "Reloaded from disk."
+    "reloadedFromDisk": "Reloaded from disk.",
+    "expand": "Expand",
+    "readOnly": "read-only"
   },
   "imageViewer": {
     "close": "Close viewer",
@@ -424,7 +428,9 @@
     "stageAll": "Stage All",
     "all": "All",
     "unstage": "Unstage",
-    "stage": "Stage"
+    "stage": "Stage",
+    "splitCommitTitle": "Split changes into logical commits",
+    "splitCommitSubtitle": "Claude handles it in a new session"
   },
   "queue": {
     "fileTooLarge": "File size exceeds 1MB",
@@ -486,7 +492,9 @@
       "modelPrefix": "[Model:",
       "modelChange": "Change model:",
       "pauseword": "Pauseword:",
-      "wait": "Wait:"
+      "wait": "Wait:",
+      "label": "Label:",
+      "jumpIf": "Jump if:"
     },
     "template": {
       "title": "Create queue from template",
@@ -655,6 +663,11 @@
     "starListAria": "Star command list",
     "removeFavorite": "Remove from favorites",
     "addFavorite": "Add to favorites"
+  },
+  "commandPalette": {
+    "category": {
+      "command": "Slash Commands"
+    }
   },
   "snippet": {
     "noMatch": "No matching snippets",

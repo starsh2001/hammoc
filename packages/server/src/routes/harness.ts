@@ -1,0 +1,105 @@
+/**
+ * Story 28.0.5: Harness workbench routes.
+ * Mounted at /api/harness — independent of /api/projects because the user
+ * scope (~/.claude) is not nested under any project.
+ */
+
+import { Router } from 'express';
+import express from 'express';
+import { harnessController } from '../controllers/harnessController.js';
+import { harnessPluginController } from '../controllers/harnessPluginController.js';
+import { harnessSkillController } from '../controllers/harnessSkillController.js';
+import { harnessMcpController } from '../controllers/harnessMcpController.js';
+import { harnessHookController } from '../controllers/harnessHookController.js';
+import { harnessCommandController } from '../controllers/harnessCommandController.js';
+import { harnessAgentController } from '../controllers/harnessAgentController.js';
+import { claudeMdController } from '../controllers/claudeMdController.js';
+import { harnessShareScopeController } from '../controllers/harnessShareScopeController.js';
+import { harnessLintController } from '../controllers/harnessLintController.js';
+
+const router = Router();
+
+// Same body size as fileSystem routes (JSON envelopes can carry ~1MB source files).
+const largeBodyParser = express.json({ limit: '5mb' });
+
+router.get('/list', harnessController.list);
+router.get('/read', harnessController.read);
+router.put('/write', largeBodyParser, harnessController.write);
+router.post('/patch-structured', largeBodyParser, harnessController.patchStructured);
+
+// Story 28.1 — plugin list / toggle (user scope only)
+router.get('/plugins', harnessPluginController.list);
+router.post('/plugins/toggle', express.json({ limit: '32kb' }), harnessPluginController.toggle);
+
+// Story 28.2 — skill list / read / update / copy + per-skill bundle file edit.
+// The bundle routes are mounted *before* `/skills/:name` so the splat segment
+// (`/bundle/*`) is matched first; otherwise Express would treat "bundle" as a
+// `:name` value.
+router.post('/skills/copy', largeBodyParser, harnessSkillController.copy);
+router.get('/skills', harnessSkillController.list);
+router.get('/skills/:name/bundle/*', harnessSkillController.readBundle);
+router.put('/skills/:name/bundle/*', largeBodyParser, harnessSkillController.writeBundle);
+router.get('/skills/:name', harnessSkillController.read);
+router.put('/skills/:name', largeBodyParser, harnessSkillController.update);
+
+// Story 28.3 — MCP list / read / update / copy / delete.
+// `copy` lives above `/mcps/:name` so Express prefers the literal segment.
+router.post('/mcps/copy', largeBodyParser, harnessMcpController.copy);
+router.get('/mcps', harnessMcpController.list);
+router.get('/mcps/:name', harnessMcpController.read);
+router.put('/mcps/:name', largeBodyParser, harnessMcpController.update);
+router.delete('/mcps/:name', largeBodyParser, harnessMcpController.delete);
+
+// Story 28.4 — Hook list / read / create / update / copy / delete.
+// `copy` and the splat-free POST live above `/hooks/:event/...` so Express
+// prefers the literal segments.
+router.post('/hooks/copy', largeBodyParser, harnessHookController.copy);
+router.post('/hooks', largeBodyParser, harnessHookController.create);
+router.get('/hooks', harnessHookController.list);
+router.get('/hooks/:event/:groupIndex/:hookIndex', harnessHookController.read);
+router.put('/hooks/:event/:groupIndex/:hookIndex', largeBodyParser, harnessHookController.update);
+router.delete('/hooks/:event/:groupIndex/:hookIndex', largeBodyParser, harnessHookController.delete);
+
+// Story 28.5 — Slash command list / read / create / update / copy / copy-directory / delete.
+// path-as-glob — params[0] holds the full relative path (e.g. "BMad/agents/sm.md").
+// Literal segments (`/commands/copy`, `/commands/copy-directory`) live above the
+// splat so Express prefers them.
+router.post('/commands/copy-directory', largeBodyParser, harnessCommandController.copyDirectory);
+router.post('/commands/copy', largeBodyParser, harnessCommandController.copy);
+router.post('/commands', largeBodyParser, harnessCommandController.create);
+router.get('/commands', harnessCommandController.list);
+router.get('/commands/*', harnessCommandController.read);
+router.put('/commands/*', largeBodyParser, harnessCommandController.update);
+router.delete('/commands/*', largeBodyParser, harnessCommandController.delete);
+
+// Story 28.6 — Sub-agent list / read / create / update / copy / delete.
+// Single-segment :name path param (flat-only — no recursive subdirectories per AC1.a).
+// Literal `/agents/copy` and the splat-free POST live above the dynamic
+// `:name` segment so Express prefers them.
+router.post('/agents/copy', largeBodyParser, harnessAgentController.copy);
+router.post('/agents', largeBodyParser, harnessAgentController.create);
+router.get('/agents', harnessAgentController.list);
+router.get('/agents/:name', harnessAgentController.read);
+router.put('/agents/:name', largeBodyParser, harnessAgentController.update);
+router.delete('/agents/:name', largeBodyParser, harnessAgentController.delete);
+
+// Story 29.1 — CLAUDE.md (free-edit memory layer): two files only
+// (project root + global). POST is a distinct create-empty path that fails
+// with 409 if the file already exists (PUT-with-empty-content overwrite is
+// intentionally a separate code path so client intent is preserved).
+router.get('/claude-md', claudeMdController.read);
+router.put('/claude-md', largeBodyParser, claudeMdController.write);
+router.post('/claude-md', largeBodyParser, claudeMdController.create);
+
+// Story 30.1 — Share-scope evaluator: classifies harness files as
+// shared / local / fullyIgnored from `.gitignore` and derives the project
+// Mode A/B verdict. Project scope only — `.gitignore` is irrelevant for
+// the user-scope (`~/.claude`) tree.
+router.get('/share-scope', harnessShareScopeController.evaluate);
+
+// Story 30.2 — Static harness lint: 7 rules across the 5 harness domains
+// (skill / mcp / hook / command / agent). Returns LintIssue[] + the user's
+// effective rule preferences (defaults merged with ~/.hammoc/preferences.json).
+router.get('/lint', harnessLintController.evaluate);
+
+export default router;

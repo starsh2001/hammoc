@@ -61,7 +61,6 @@ Options:
   --host <string>        Host to bind to (default: 0.0.0.0, env: HOST)
   --trust-proxy          Enable reverse proxy support (env: TRUST_PROXY)
   --cors-origin <url>    Restrict CORS to specific origin (env: CORS_ORIGIN)
-  --rate-limit <number>  Requests per minute per IP (default: 200, env: RATE_LIMIT)
   --reset-password       Reset the admin password
   -h, --help             Show this help message
   -v, --version          Show version number
@@ -91,15 +90,17 @@ npx hammoc --trust-proxy --cors-origin https://hammoc.yourdomain.com
 ```
 
 This enables:
-- **Proxy header support** — Correctly identifies client IPs behind the proxy (CF-Connecting-IP, X-Forwarded-For, X-Real-IP)
+- **Proxy header support** — Correctly identifies client IPs behind the proxy (CF-Connecting-IP, X-Forwarded-For, X-Real-IP) for localhost/local-network access checks
 - **Secure cookies** — Session cookies are set with `Secure` flag for HTTPS
 - **CORS restriction** — Only the specified origin can make authenticated requests
-- **Rate limiting** — 200 requests/min per IP (adjust with `--rate-limit`)
+
+> Hammoc does not apply request rate limiting itself. Configure traffic shaping at your reverse proxy / WAF (e.g. nginx `limit_req`, Cloudflare WAF) — the layer that owns the real client IP and topology.
 
 **Security features (always active):**
 - Helmet.js security headers (CSP, X-Frame-Options, HSTS, X-Content-Type-Options)
 - Server management APIs restricted to loopback only (127.0.0.1)
 - Terminal access restricted to local network IPs
+- Login brute-force protection (5 failed attempts → 30s lockout per IP)
 - IP validation with strict format checking and `net.isIP()` verification
 - XFF spoofing protection (rightmost IP parsing)
 - Debug endpoints disabled in production
@@ -169,8 +170,20 @@ Real-time conversations with Claude through a rich web UI.
 - **Project list** — Browse all projects with session counts and last activity
 - **Project dashboard** — Real-time status: active chats, queue runners, terminals
 - **Project creation** — Create new projects with optional BMad Method initialization
-- **Project settings** — Per-project model, permission, system prompt, and budget configuration
+- **Per-project Settings tab** — Each project carries its own Settings tab (model, permission, budget) plus the Harness Workbench (see below). No more switching to the global Settings page and picking a project from a dropdown
 - **Hide/unhide projects** — Keep the list clean
+
+### Harness Workbench
+
+Edit the `.claude/` configuration tree from inside Hammoc — no need to hand-edit JSON or Markdown on disk.
+
+- **Plugins, Skills, MCP, Hooks, Slash Commands, Sub-agents** — Card-grid panels for each, with project ↔ global copy actions and conflict dialogs
+- **CLAUDE.md editor** — Two-column edit of project and global instruction documents with live Markdown preview
+- **Snippets & Favorites** — Manage Hammoc `%snippets` (project / global / bundled) alongside Claude Code slash-command favorites in a single panel
+- **Share badges + mode banner** — See at a glance which files are git-tracked vs local, so you know which edits will reach teammates
+- **Static lint (7 rules)** — Surfaces duplicate names, invalid hook regex, missing env vars, malformed MCP URLs, non-standard agent tools, etc.; per-rule on/off preferences
+- **Secret-on-shared guard** — Blocks plaintext API keys / tokens from sneaking into committed config files, with one-click "move to local sibling" remediation
+- **Fullscreen editor overlay** — Maximize any body field (skill, command, agent, CLAUDE.md, snippet) into a fullscreen CodeMirror
 
 ### File Explorer & Editor
 
@@ -189,6 +202,7 @@ Real-time conversations with Claude through a rich web UI.
 - **Branch management** — Create, switch, and view branches
 - **Pull & Push** — Sync with remote repositories
 - **Quick Git panel** — Lightweight Git access from the chat view
+- **AI-assisted split-commit** — One-click chip delegates "split this messy working tree into logical commits" to Claude in a fresh session
 
 ### Terminal
 
@@ -200,16 +214,16 @@ Real-time conversations with Claude through a rich web UI.
 
 Automate repetitive prompt sequences.
 
-- **Queue editor** — Write prompt sequences line by line
-- **Special commands** — `@new`, `@save`, `@load`, `@pause`, `@model`, `@delay`, `@pauseword`, `@loop`/`@end`, `@(/@)`, `#` comments
+- **Queue editor** — Write prompt sequences line by line, with a sticky line-number gutter
+- **Special commands** — `@new`, `@save`, `@load`, `@pause`, `@model`, `@delay`, `@pauseword`, `@loop`/`@end`, `@label`/`@jumpif` (forward jumps), `@(/@)`, `#` comments
 - **Execution control** — Start, pause (deferred), resume, abort, and edit remaining items while paused
-- **Templates** — Save and load reusable queue scripts
+- **Templates** — Save and load reusable queue scripts; ships a ready-to-use BMad story workflow template in the source repo
 - **Story-based generation** — Auto-generate queue from PRD epics and stories
 - **Variable substitution** — Use `{story_num}`, `{epic_num}`, `{story_index}`, `{story_title}`, `{date}` in templates
 
 ### Project Board (Issue Tracking)
 
-- **Kanban board** — Visual cards across customizable status columns
+- **Kanban board** — Visual cards across customizable status columns; issue cards show a `#N` prefix matching their `ISSUE-N.md` file
 - **List view** — Tabular alternative with sorting and filtering
 - **Issue types** — Bug, Improvement
 - **Severity levels** — Low, Medium, High, Critical
@@ -314,7 +328,11 @@ npm run dev
 | Chain failures | `~/.hammoc/chain-failures/<sessionId>.json` (per session) |
 | Snippets (global) | `~/.hammoc/snippets/` (shared across projects) |
 | Snippets (project) | `<project-root>/.hammoc/snippets/` (per project) |
+| Harness items (global) | `~/.claude/` (skills, agents, commands, hooks, `CLAUDE.md`, `.mcp.json`, `settings.json`) |
+| Harness items (project) | `<project-root>/.claude/` (same layout; project wins on conflict) |
 | TLS certificates | `~/.hammoc/cert.pem`, `~/.hammoc/key.pem` |
+| Manual shards (synced) | `~/.hammoc/docs/manual/` and `~/.hammoc/docs/.manual-version` (auto-synced from package on server boot) |
+| Internals docs (synced) | `~/.hammoc/docs/internals/` (agent-only mechanism reference; also re-synced on package version change) |
 | Session data | `~/.claude/projects/` (managed by Claude Code CLI) |
 
 ---
@@ -384,7 +402,6 @@ If you already have a reverse proxy (Nginx, Caddy, etc.) handling HTTPS, simply 
 | `NODE_ENV` | — | Set to `production` for optimized mode |
 | `TRUST_PROXY` | `false` | Enable reverse proxy support (Cloudflare Tunnel, nginx, etc.) |
 | `CORS_ORIGIN` | `true` | CORS origin (`true` allows any; set a URL to restrict) |
-| `RATE_LIMIT` | `200` | Max requests per minute per IP |
 | `CHAT_TIMEOUT_MS` | `300000` | Chat response timeout (ms) |
 | `LOG_LEVEL` | `INFO`/`DEBUG` | ERROR, WARN, INFO, DEBUG, VERBOSE |
 | `TERMINAL_ENABLED` | `true` | Enable/disable terminal feature |

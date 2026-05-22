@@ -156,6 +156,10 @@ const socketToSession = new Map<string, string>();
 const socketSessionRoom = new Map<string, string>();
 // Track which project room each socket joined (for leave on session switch)
 const socketProjectRoom = new Map<string, string>();
+// Story 28.0.5: Track harness rooms each socket has subscribed to, so we can
+// release watcher ref counts on disconnect without leaking chokidar instances.
+// Key: socket.id → Set of "harness:user" | "harness:project:<slug>" room strings.
+const socketHarnessRooms = new Map<string, Set<string>>();
 
 // Story 24.1: Per-session prompt chain state
 // Internal chain item with per-item execution context (not sent to clients)
@@ -1944,6 +1948,11 @@ export async function initializeWebSocket(
       }
     });
 
+    // Story 29.2: re-emit `snippets:list` after a snippet CRUD so the
+    // originating client's autocomplete surfaces stay in sync without an
+    // explicit refresh round-trip. This is the same channel the existing
+    // listener above answers, so consumers don't need a new event handler.
+
     // Handle project:join/leave — room for queue event delivery (Story 15.2)
     socket.on('project:join', (projectSlug: string) => {
       socket.join(`project:${projectSlug}`);
@@ -1954,6 +1963,36 @@ export async function initializeWebSocket(
       socket.leave(`project:${projectSlug}`);
       if (socketProjectRoom.get(socket.id) === projectSlug) {
         socketProjectRoom.delete(socket.id);
+      }
+    });
+
+    // Story 28.0.5: Harness workbench subscription — one room per scope.
+    socket.on('harness:subscribe', async ({ scope, projectSlug }) => {
+      const room = scope === 'user' ? 'harness:user' : `harness:project:${projectSlug ?? ''}`;
+      await socket.join(room);
+      let rooms = socketHarnessRooms.get(socket.id);
+      if (!rooms) {
+        rooms = new Set<string>();
+        socketHarnessRooms.set(socket.id, rooms);
+      }
+      // Idempotent subscribe: increment the watcher ref count only on the
+      // first join so disconnect cleanup matches exactly.
+      if (!rooms.has(room)) {
+        rooms.add(room);
+        try {
+          await fileWatcherService.ensureHarnessWatcher({ scope, projectSlug });
+        } catch (err) {
+          log.warn(`harness:subscribe watcher failed for ${room}: ${String(err)}`);
+        }
+      }
+    });
+    socket.on('harness:unsubscribe', async ({ scope, projectSlug }) => {
+      const room = scope === 'user' ? 'harness:user' : `harness:project:${projectSlug ?? ''}`;
+      await socket.leave(room);
+      const rooms = socketHarnessRooms.get(socket.id);
+      if (rooms && rooms.delete(room)) {
+        fileWatcherService.releaseHarnessWatcher({ scope, projectSlug });
+        if (rooms.size === 0) socketHarnessRooms.delete(socket.id);
       }
     });
 
@@ -2235,6 +2274,21 @@ export async function initializeWebSocket(
       }
       socketProjectRoom.delete(socket.id);
 
+      // Story 28.0.5: Release any harness watcher refs held by this socket so
+      // chokidar instances don't leak when a client drops without unsubscribing.
+      const harnessRooms = socketHarnessRooms.get(socket.id);
+      if (harnessRooms) {
+        for (const room of harnessRooms) {
+          if (room === 'harness:user') {
+            fileWatcherService.releaseHarnessWatcher({ scope: 'user' });
+          } else if (room.startsWith('harness:project:')) {
+            const slug = room.slice('harness:project:'.length);
+            fileWatcherService.releaseHarnessWatcher({ scope: 'project', projectSlug: slug });
+          }
+        }
+        socketHarnessRooms.delete(socket.id);
+      }
+
       // Story 25.9: Cleanup summarizing state on disconnect
       const sumState = socketSummarizing.get(socket.id);
       if (sumState?.abortController) {
@@ -2279,6 +2333,33 @@ export function getIO(): SocketIOServer<
     throw new Error('Socket.io not initialized');
   }
   return io;
+}
+
+/**
+ * Story 29.2 (AC1.e Phase 1): emit a fresh `snippets:list` payload to the
+ * single socket that triggered a mutation, so the originating client's
+ * SnippetPalette / useSnippets cache picks up the new state without an
+ * explicit refresh round-trip.
+ *
+ * Phase-1 limitation: only the origin socket is notified. Other tabs / browsers
+ * connected to the same project see stale data until their next user action
+ * (panel open, page reload). The Phase-2 `project:${slug}` room fan-out is
+ * deferred until ≥ 3 user reports of multi-tab divergence.
+ *
+ * Failures are swallowed — broadcast is best-effort and must not affect the
+ * REST mutation's success/failure semantics.
+ */
+export async function broadcastSnippetList(
+  workingDirectory: string | undefined,
+  originSocketId: string | undefined,
+): Promise<void> {
+  if (!workingDirectory || !originSocketId || !io) return;
+  try {
+    const snippets = await listSnippets(workingDirectory);
+    io.to(originSocketId).emit('snippets:list', { snippets });
+  } catch (err) {
+    log.warn(`broadcastSnippetList failed for socket ${originSocketId}: ${String(err)}`);
+  }
 }
 
 /**

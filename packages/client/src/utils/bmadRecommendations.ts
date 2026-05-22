@@ -77,9 +77,9 @@ function firstStoryByStatus(data: BmadStatusResponse, ...statuses: string[]): Bm
   return undefined;
 }
 
-/** Extract story number (e.g. "1.1") from file name (e.g. "1.1.story.md") */
+/** Extract story number (e.g. "1.1" or "28.0.5") from file name (e.g. "1.1.story.md", "28.0.5.story.md") */
 function storyNum(file: string): string {
-  return file.match(/^(\d+\.\d+)/)?.[1] ?? file;
+  return file.match(/^(\d+\.\d+(?:\.\d+)?)/)?.[1] ?? file;
 }
 
 /** Compute the next story number to draft based on existing stories */
@@ -179,8 +179,9 @@ function buildPrePrdRecommendations(data: BmadStatusResponse): NextStepRecommend
   // PRD is promoted to primary only after project brief exists
   const prdVariant: ActionVariant = hasBrief ? 'primary' : 'secondary';
 
-  // Brainstorming & Brief are primary until their prerequisites are met
-  if (!hasBrainstorming) {
+  // Brainstorming is only suggested when no Brief exists yet — once a Brief is
+  // present, the discovery phase is considered done (or intentionally skipped).
+  if (!hasBrainstorming && !hasBrief) {
     recs.push({
       id: 'brainstorming',
       title: i18n.t('common:rec.brainstorming'),

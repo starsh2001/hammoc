@@ -145,7 +145,9 @@
     "queue": "Ejecutor de cola",
     "files": "Archivos",
     "git": "Git",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "projectSettings": "Configuración del proyecto",
+    "harnessWorkbench": "Banco de trabajo del Harness"
   },
   "layout": {
     "back": "Volver",
@@ -356,7 +358,9 @@
     "reloadFromDisk": "Recargar",
     "saveOverwrite": "Sobrescribir",
     "dismiss": "Descartar",
-    "reloadedFromDisk": "Recargado desde el disco."
+    "reloadedFromDisk": "Recargado desde el disco.",
+    "expand": "Expandir",
+    "readOnly": "solo lectura"
   },
   "git": {
     "initTitle": "Inicializar repositorio Git",
@@ -393,7 +397,9 @@
     "stageAll": "Preparar todo",
     "all": "Todo",
     "unstage": "Quitar del área",
-    "stage": "Preparar"
+    "stage": "Preparar",
+    "splitCommitTitle": "Dividir cambios en commits lógicos",
+    "splitCommitSubtitle": "Claude lo gestiona en una nueva sesión"
   },
   "queue": {
     "fileTooLarge": "El tamaño del archivo excede 1MB",
@@ -453,7 +459,9 @@
       "loadSession": "Cargar sesión:",
       "modelPrefix": "[Modelo:",
       "modelChange": "Cambiar modelo:",
-      "wait": "Esperar:"
+      "wait": "Esperar:",
+      "label": "Etiqueta:",
+      "jumpIf": "Saltar si:"
     },
     "template": {
       "title": "Crear cola desde plantilla",
@@ -631,6 +639,11 @@
     "starListAria": "Lista de comandos estrella",
     "removeFavorite": "Eliminar de favoritos",
     "addFavorite": "Agregar a favoritos"
+  },
+  "commandPalette": {
+    "category": {
+      "command": "Comandos slash"
+    }
   },
   "snippet": {
     "noMatch": "No hay snippets coincidentes",
