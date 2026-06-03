@@ -106,10 +106,9 @@ describe('computeNextSteps — Phase 1 (pre-prd)', () => {
     expect(prdRec).toBeDefined();
     expect(prdRec!.variant).toBe('primary');
 
-    // brainstorming still primary (not yet done)
-    const brainstormRec = recommendations.find((r) => r.id === 'brainstorming');
-    expect(brainstormRec).toBeDefined();
-    expect(brainstormRec!.variant).toBe('primary');
+    // brainstorming is hidden once a Brief exists — the discovery phase that
+    // precedes the brief is considered done (see the guard in bmadRecommendations).
+    expect(recommendations.find((r) => r.id === 'brainstorming')).toBeUndefined();
   });
 
   it('recommends market-research and competitor-analysis as secondary', () => {
@@ -155,12 +154,12 @@ describe('computeNextSteps — Phase 1 (pre-prd)', () => {
     expect(ids).toEqual(['brief', 'create-prd', 'market-research', 'competitor-analysis']);
   });
 
-  it('orders recommendations: brainstorming → PRD when brief exists', () => {
+  it('orders recommendations: PRD → secondary docs when brief exists (brainstorming hidden)', () => {
     const { recommendations } = computeNextSteps(
       makeData({ suppExisting: ['brief'] }),
     );
     const ids = recommendations.map((r) => r.id);
-    expect(ids).toEqual(['brainstorming', 'create-prd', 'market-research', 'competitor-analysis']);
+    expect(ids).toEqual(['create-prd', 'market-research', 'competitor-analysis']);
   });
 });
 
@@ -400,6 +399,67 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
     const fixRec = recommendations.find((r) => r.id === 'review-apply-fixes');
     expect(fixRec).toBeDefined();
     expect(fixRec!.variant).toBe('primary');
+  });
+
+  // No qa-fix marker for the current gate (legacy story / external project) →
+  // we can't tell if Dev applied fixes, so BOTH actions show (apply-fixes first).
+  it('shows both apply-fixes (primary) and re-review (secondary) for FAIL gate with no marker', () => {
+    const { recommendations } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Review', gateResult: 'FAIL' }] }],
+      }),
+    );
+    const fixRec = recommendations.find((r) => r.id === 'review-apply-fixes');
+    expect(fixRec).toBeDefined();
+    expect(fixRec!.variant).toBe('primary');
+    const reviewRec = recommendations.find((r) => r.id === 'review-fixed');
+    expect(reviewRec).toBeDefined();
+    expect(reviewRec!.variant).toBe('secondary');
+  });
+
+  // gateFixState='needed' = QA flagged the gate, not yet addressed → apply-fixes only.
+  it("recommends apply-fixes only for FAIL gate when gateFixState is 'needed'", () => {
+    const { recommendations } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Review', gateResult: 'FAIL', gateFixState: 'needed' }] }],
+      }),
+    );
+    const fixRec = recommendations.find((r) => r.id === 'review-apply-fixes');
+    expect(fixRec).toBeDefined();
+    expect(fixRec!.variant).toBe('primary');
+    expect(fixRec!.taskCommand).toBe('%apply-qa-fixes 1.1');
+    expect(recommendations.find((r) => r.id === 'review-fixed')).toBeUndefined();
+  });
+
+  // gateFixState='applied' = a marker matching the current gate (Dev addressed
+  // this gate) → QA re-review only. Marker-based, never file mtime.
+  it("recommends QA re-review only for FAIL gate when gateFixState is 'applied'", () => {
+    const { recommendations } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Review', gateResult: 'FAIL', gateFixState: 'applied' }] }],
+      }),
+    );
+    const reviewRec = recommendations.find((r) => r.id === 'review-fixed');
+    expect(reviewRec).toBeDefined();
+    expect(reviewRec!.variant).toBe('primary');
+    expect(reviewRec!.taskCommand).toBe('%qa-review 1.1');
+    expect(recommendations.find((r) => r.id === 'review-apply-fixes')).toBeUndefined();
+  });
+
+  it("recommends QA re-review only for CONCERNS gate when gateFixState is 'applied'", () => {
+    const { recommendations } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [{ number: 1, name: 'E1', stories: [{ file: '1.1.story.md', status: 'Review', gateResult: 'CONCERNS', gateFixState: 'applied' }] }],
+      }),
+    );
+    const reviewRec = recommendations.find((r) => r.id === 'review-fixed');
+    expect(reviewRec).toBeDefined();
+    expect(reviewRec!.variant).toBe('primary');
+    expect(recommendations.find((r) => r.id === 'review-apply-fixes')).toBeUndefined();
   });
 
   it('recommends creating next story when stories are Done but more are planned', () => {

@@ -316,6 +316,148 @@
         "about": "About"
     },
     "harness": {
+        "bmad": {
+            "nav": {
+                "title": "BMad Settings"
+            },
+            "title": "BMad core-config.yaml",
+            "loading": "Loading…",
+            "requiredKeyEmptyWarning": "This key is required by BMad — saving an empty value may prevent agents from loading correctly.",
+            "groupTitles": {
+                "general": "General",
+                "qa": "QA",
+                "prd": "PRD",
+                "architecture": "Architecture",
+                "brownfieldEpic": "Brownfield Epic"
+            },
+            "keys": {
+                "markdownExploder": {
+                    "label": "Markdown Exploder",
+                    "description": "Use the md-tree command to explode documents into shards."
+                },
+                "qa": {
+                    "qaLocation": {
+                        "label": "QA Location",
+                        "description": "Directory where QA gates and assessments are written."
+                    }
+                },
+                "prd": {
+                    "prdFile": {
+                        "label": "PRD File",
+                        "description": "Path to the (monolithic) PRD document."
+                    },
+                    "prdVersion": {
+                        "label": "PRD Version",
+                        "description": "PRD convention version (e.g. v3 or v4)."
+                    },
+                    "prdSharded": {
+                        "label": "PRD Sharded",
+                        "description": "Whether epics live in separate sharded files."
+                    },
+                    "prdShardedLocation": {
+                        "label": "PRD Sharded Location",
+                        "description": "Directory holding the sharded PRD/epic files."
+                    },
+                    "epicFilePattern": {
+                        "label": "Epic File Pattern",
+                        "description": "Glob for epic filenames; {n} matches the epic number."
+                    }
+                },
+                "architecture": {
+                    "architectureFile": {
+                        "label": "Architecture File",
+                        "description": "Path to the (monolithic) architecture document."
+                    },
+                    "architectureVersion": {
+                        "label": "Architecture Version",
+                        "description": "Architecture convention version (e.g. v3 or v4)."
+                    },
+                    "architectureSharded": {
+                        "label": "Architecture Sharded",
+                        "description": "Whether the architecture is split into component files."
+                    },
+                    "architectureShardedLocation": {
+                        "label": "Architecture Sharded Location",
+                        "description": "Directory holding the sharded architecture files."
+                    }
+                },
+                "customTechnicalDocuments": {
+                    "label": "Custom Technical Documents",
+                    "description": "Extra technical documents agents should load (optional)."
+                },
+                "devLoadAlwaysFiles": {
+                    "label": "Dev Load Always Files",
+                    "description": "Files the dev agent loads for every task."
+                },
+                "brownfieldEpic": {
+                    "updateOnCreate": {
+                        "label": "Update On Create",
+                        "description": "Files updated when a brownfield epic is created."
+                    },
+                    "doNotUpdate": {
+                        "label": "Do Not Update",
+                        "description": "Path patterns excluded from brownfield epic updates."
+                    }
+                },
+                "devDebugLog": {
+                    "label": "Dev Debug Log",
+                    "description": "File where the dev agent logs repeated failures."
+                },
+                "devStoryLocation": {
+                    "label": "Dev Story Location",
+                    "description": "Directory where story files are created and read."
+                },
+                "slashPrefix": {
+                    "label": "Slash Prefix",
+                    "description": "Prefix for BMad slash commands (e.g. BMad → /BMad:agents:dev)."
+                }
+            },
+            "widgets": {
+                "path": {
+                    "browse": "Browse",
+                    "pickerTitle": "Select a path for {{key}}",
+                    "loading": "Loading files…",
+                    "noSelection": "No path selected",
+                    "cancel": "Cancel",
+                    "select": "Select"
+                },
+                "glob": {
+                    "matching": "Matching…",
+                    "matchPreview": "{{count}} matching file(s)"
+                },
+                "array": {
+                    "add": "Add",
+                    "remove": "Remove",
+                    "dragToReorder": "Drag to reorder",
+                    "patternHint": "Glob/path pattern (e.g. a directory or a glob)."
+                }
+            },
+            "unknownKeys": {
+                "title": "Unknown Keys",
+                "description": "Keys this editor does not recognize (BMad schema extensions or custom keys). They are preserved as-is on save.",
+                "readOnly": "Read-only — edit these in Raw mode."
+            },
+            "raw": {
+                "toggleToRaw": "Raw",
+                "toggleToForm": "Form",
+                "parseError": "YAML syntax error — fix it in Raw mode and try again.",
+                "save": "Save",
+                "cancel": "Cancel",
+                "discardAndSwitch": "Discard & switch",
+                "unsavedFormChangesWarning": "You have unsaved form changes — switching to Raw will discard them.",
+                "unsavedRawChangesWarning": "You have unsaved raw changes — switching to Form will discard them."
+            },
+            "externalChange": {
+                "banner": "This file was changed outside Hammoc.",
+                "reload": "Reload"
+            },
+            "stale": {
+                "modalTitle": "File changed on disk",
+                "body": "The file was changed outside Hammoc. Reload to get the latest, or overwrite with your version.",
+                "reload": "Reload",
+                "overwrite": "Overwrite"
+            }
+        },
         "workbench": {
             "title": "Harness Workbench",
             "nav": {
@@ -544,7 +686,130 @@
                 "envRefMarker": "Environment variable reference"
             }
         },
+        "contextBuilder": {
+            "nav": { "title": "Context Builder" },
+            "title": "Context Builder",
+            "subtitle": "Inject reference files and dynamic variables into every new session via a SessionStart hook.",
+            "enable": "Enable",
+            "registeredNote": "A SessionStart hook is registered in .claude/settings.json and regenerated on every change.",
+            "loading": "Loading context builder…",
+            "saving": "Saving…",
+            "externalChange": {
+                "banner": "context-builder.json changed on disk.",
+                "reload": "Reload"
+            },
+            "stale": {
+                "modalTitle": "File changed on disk",
+                "body": "The manifest was modified outside Hammoc. Reload the latest, or overwrite with your version?",
+                "reload": "Reload",
+                "overwrite": "Overwrite"
+            },
+            "size": {
+                "warn": "Assembled context is {{total}}, nearing the {{cap}}-character SessionStart hook output cap. Beyond it the content spills to a file + preview instead of being injected directly.",
+                "over": "Assembled context is {{total}}, over the {{cap}}-character SessionStart hook output cap — it will spill to a file + preview instead of being injected directly. Trim the reference files."
+            },
+            "files": {
+                "title": "Reference files",
+                "add": "Add file",
+                "help": "Files are read fresh at every session start and injected as context.",
+                "empty": "No reference files declared.",
+                "missing": "File not found on disk — it will inject a placeholder until restored.",
+                "missingShort": "missing",
+                "tokens": "tokens",
+                "tokenApproxNote": "Approximate (precise tokens after the observability feature ships).",
+                "remove": "Remove file"
+            },
+            "variables": {
+                "title": "Dynamic variables",
+                "help": "Recomputed at every session start with their latest values."
+            },
+            "variable": {
+                "gitBranch": { "label": "Current branch", "description": "The current git branch name." },
+                "activeBmadStory": { "label": "Active BMad story", "description": "Title + status of the most recently modified story file." },
+                "recentCommits": { "label": "Recent commits", "description": "The N most recent commit subjects." },
+                "today": { "label": "Today", "description": "Today's date (YYYY-MM-DD)." },
+                "uncommittedCount": { "label": "Uncommitted files", "description": "Count of files with uncommitted changes." }
+            },
+            "commands": {
+                "title": "Custom commands",
+                "warning": "Custom commands run automatically at every session start. Only add commands you trust.",
+                "placeholder": "e.g. npm run status",
+                "acknowledge": "I understand this command runs automatically at every session start.",
+                "acknowledgeExisting": "Acknowledge",
+                "add": "Add command",
+                "remove": "Remove command",
+                "secretWarning": "This command may contain a secret.",
+                "secretBadge": "Possible secret",
+                "secretNotice": "{{count}} custom command(s) may contain a secret — review before sharing this project."
+            }
+        },
+        "observability": {
+            "nav": {
+                "title": "Observability"
+            },
+            "title": "Observability",
+            "subtitle": "Track MCP tool calls and how much of the context window each harness element consumes.",
+            "common": {
+                "loading": "Loading…"
+            },
+            "mcp": {
+                "title": "MCP calls",
+                "empty": "No MCP calls recorded yet. Run a session that uses tools to populate this.",
+                "callCount": "{{count}} calls",
+                "avgMs": "{{ms}}ms avg",
+                "errorCount": "{{count}} errors",
+                "col": {
+                    "errors": "Errors"
+                },
+                "filter": {
+                    "server": "Server",
+                    "tool": "Tool",
+                    "sinceDays": "Window",
+                    "allServers": "All servers",
+                    "allTools": "All tools",
+                    "lastNDays": "Last {{days}} days"
+                }
+            },
+            "timeline": {
+                "title": "Timeline",
+                "empty": "No recent calls.",
+                "orphan": "No response (started, never returned)",
+                "success": "Success",
+                "failure": "Failed",
+                "noDuration": "—"
+            },
+            "tokens": {
+                "title": "Token attribution",
+                "help": "Estimated token weight of each harness element. Inline values are byte-based approximations; click “Exact count” for the official number.",
+                "empty": "No harness elements found.",
+                "windowOverlay": "Total harness context",
+                "total": "Total {{tokens}} tokens",
+                "ofWindow": "~{{pct}}% of window",
+                "ofHarness": "{{pct}}% of harness",
+                "inlineApprox": "~{{tokens}} tokens (~{{pct}}% of window)",
+                "inlineExact": "{{tokens}} tokens ({{pct}}% of window)",
+                "exactButton": "Exact count",
+                "exactPending": "Counting…",
+                "exactFailed": "Exact count unavailable — approximation kept",
+                "exactDone": "Exact count",
+                "approxNote": "~ values are byte-based estimates (size ÷ 4); multibyte scripts may differ. Use “Exact count” for the official token count."
+            },
+            "tokenizer": {
+                "title": "Approximation tokenizer",
+                "help": "Tokenizer for the server-side approximation. The inline ~ hint is always byte size ÷ 4.",
+                "option": {
+                    "size4": "Byte size ÷ 4 (heuristic)",
+                    "anthropic": "@anthropic-ai/tokenizer"
+                },
+                "notAdopted": "Only the byte size ÷ 4 heuristic is available — the tokenizer-grade tier was not adopted (spike #1: it drifts 25–45% from the official count on Claude 4.x). The exact count path is always available."
+            }
+        },
         "hook": {
+            "managedBadge": {
+                "contextBuilder": "Hammoc Context Builder",
+                "contextBuilderTooltip": "Managed by the Hammoc context builder — edit it from the Context Builder panel.",
+                "editWarning": "This entry is managed by the Hammoc context builder — editing it directly will break sync. Edit it from the Context Builder panel instead."
+            },
             "empty": {
                 "title": "No hooks configured.",
                 "description": "Add a hook entry to <projectRoot>/.claude/settings.json or your global ~/.claude/settings.json under the hooks field, or install a plugin bundle that registers hooks.",
@@ -1212,7 +1477,13 @@
             "shareBadge": {
                 "shared": "Shared",
                 "local": "Local",
-                "fullyIgnored": "Ignored"
+                "fullyIgnored": "Ignored",
+                "gitignorePatternMissing": {
+                    "toastTitle": "Add `.gitignore` rule first",
+                    "toastDetail": "Saving to `{{sibling}}` would still be tracked by git. Add `{{pattern}}` to `.gitignore` so the local sibling is excluded.",
+                    "confirmCta": "Add to .gitignore and continue",
+                    "fallbackHint": "Add `{{pattern}}` to your project `.gitignore` manually, then retry the save."
+                }
             },
             "modeBanner": {
                 "modeA": {
@@ -1231,7 +1502,14 @@
                 "action": {
                     "moveToLocal": "Move to local file",
                     "markNotSecret": "Mark this value as not a secret",
-                    "cancel": "Cancel"
+                    "cancel": "Cancel",
+                    "routeToLocalMcp": "Move MCP entry to `.mcp.local.json`",
+                    "routeToLocalHook": "Move hook to `settings.local.json`",
+                    "replaceWithEnvRefCommand": "Replace secret with `${ENV_REF}` in command",
+                    "replaceWithEnvRefAgent": "Replace secret with `${ENV_REF}` in agent"
+                },
+                "routing": {
+                    "apiErrorToast": "Could not route the save. Check your connection and try again."
                 },
                 "autoCreateSiblingNotice": "A new file `{{path}}` will be created.",
                 "errorMessage": "Plaintext secret detected. Save was blocked.",
@@ -1307,6 +1585,132 @@
                         "agentToolsNonStandard": "Warn when a sub-agent lists a tool name outside the standard set. Direct MCP-tool references are surfaced as warnings, never errors.",
                         "hookEnvVarUndefined": "Warn when a ${VAR} reference in a hook command is not defined on the Hammoc server's process.env."
                     }
+                }
+            },
+            "bundle": {
+                "entry": {
+                    "button": "Bundle",
+                    "menuExport": "Export bundle",
+                    "menuImport": "Import bundle",
+                    "menuTitle": "Bundle actions"
+                },
+                "export": {
+                    "title": "Export bundle",
+                    "includesLabel": "Sections to include",
+                    "secretsPolicyLabel": "Secrets policy",
+                    "exportButton": "Export",
+                    "exporting": "Exporting…",
+                    "downloadSuccess": "Bundle downloaded: {{filename}}"
+                },
+                "secretsPolicy": {
+                    "excluded": "Excluded (default)",
+                    "excludedDetail": "All secrets are stripped from the bundle.",
+                    "placeholder": "Placeholder",
+                    "placeholderDetail": "Secrets are replaced with environment-variable references.",
+                    "includedExplicit": "Included — explicit",
+                    "includedExplicitDetail": "Plaintext secrets are included as-is. Risky.",
+                    "includedExplicitConfirm": "I understand this bundle will contain plaintext secrets.",
+                    "includedExplicitFilenameNotice": "The filename will include WITH-SECRETS to flag the contents.",
+                    "includedExplicitDownloadToast": "Plaintext secrets included — share only over a trusted channel.",
+                    "importIncludedSecretsWarning": "This bundle contains plaintext secrets. Confirm the source before proceeding.",
+                    "excludedImportToast": "The bundle was exported with secrets stripped — affected fields will be empty.",
+                    "placeholderImportToast": "The bundle uses placeholder secrets — fill in the ${ENV_REF} values after import."
+                },
+                "importPreview": {
+                    "title": "Import preview",
+                    "statusNew": "New",
+                    "statusOverwrite": "Overwrite",
+                    "statusSame": "Same",
+                    "statusConflict": "Conflict",
+                    "actionOverwrite": "Overwrite",
+                    "actionSkip": "Skip",
+                    "actionRename": "Rename",
+                    "actionAppendSection": "Append as section",
+                    "bulkOverwrite": "Overwrite all",
+                    "bulkSkip": "Skip all",
+                    "bulkAddOnly": "Keep existing, add new only",
+                    "applyButton": "Apply",
+                    "applying": "Applying…",
+                    "applySuccess": "{{applied}} applied · {{skipped}} skipped · {{renamed}} renamed",
+                    "applyPartialRollback": "{{count}} items applied, then rolled back due to a failure.",
+                    "applyAbort": "Apply aborted. No files were changed."
+                },
+                "pluginDependencies": {
+                    "bannerTitle": "Plugin dependencies",
+                    "bannerDetail": "This bundle depends on {{total}} plugin(s); {{missing}} not installed.",
+                    "missingLabel": "{{name}} @ {{marketplace}}",
+                    "installCta": "Install",
+                    "installFallbackToast": "Install {{name}} from the {{marketplace}} marketplace, then retry."
+                },
+                "compat": {
+                    "futureBundleTitle": "Bundle from a newer Hammoc version",
+                    "futureBundleDetail": "This bundle was created on a newer Hammoc release (bundleVersion={{bundleVersion}}). The current version (1) cannot import it safely.",
+                    "invalidBundleTitle": "Invalid bundle",
+                    "unknownSectionWarning": "Section \"{{name}}\" is unknown to this Hammoc version and will be skipped.",
+                    "malformedManifestTitle": "Malformed bundle",
+                    "malformedManifestDetail": "The manifest file is missing or could not be parsed. See details below."
+                }
+            }
+        },
+        "marketplace": {
+            "nav": {
+                "title": "Marketplace"
+            },
+            "empty": "No marketplaces registered",
+            "emptyHint": "Add a marketplace to browse installable plugins.",
+            "noMatches": "No plugins match the current filters.",
+            "forbidden": "Cannot read the plugins directory.",
+            "addButton": "Add marketplace",
+            "card": {
+                "install": "Install",
+                "uninstall": "Uninstall",
+                "installed": "Installed"
+            },
+            "type": {
+                "standard": "Plugin",
+                "externalMcp": "External MCP"
+            },
+            "counts": {
+                "skills": "Skills",
+                "commands": "Commands",
+                "agents": "Agents",
+                "hooks": "Hooks",
+                "mcpServers": "MCP"
+            },
+            "filters": {
+                "searchPlaceholder": "Search plugins…",
+                "category": "Category",
+                "allCategories": "All categories",
+                "type": "Type",
+                "allTypes": "All types",
+                "installedLabel": "Installed state",
+                "installed": {
+                    "all": "All",
+                    "installed": "Installed",
+                    "notInstalled": "Not installed"
+                }
+            },
+            "modal": {
+                "installTitle": "Install plugin",
+                "uninstallTitle": "Uninstall plugin",
+                "addTitle": "Add marketplace",
+                "cliHint": "Paste this command into your Claude CLI session.",
+                "cliOnlyNote": "Plugin commands run in an external Claude CLI session — they are not executed from the Hammoc chat.",
+                "copy": "Copy",
+                "copied": "Copied",
+                "close": "Close",
+                "addUrlLabel": "Marketplace URL",
+                "addUrlPlaceholder": "https://github.com/owner/repo"
+            },
+            "error": {
+                "market": "Failed to load marketplace \"{{marketplace}}\" ({{code}})"
+            },
+            "formatWarning": {
+                "title": "Plugin install file format not recognized",
+                "reason": {
+                    "unrecognizedVersion": "An unrecognized installed_plugins.json version was detected; installed state may be incomplete.",
+                    "unexpectedShape": "installed_plugins.json has an unexpected shape; installed state may be incomplete.",
+                    "parseError": "installed_plugins.json could not be parsed; installed state is unavailable."
                 }
             }
         }

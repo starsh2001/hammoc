@@ -148,6 +148,12 @@ export interface BoardItem {
   externalRef?: string;
   /** Latest QA gate decision: 'PASS' | 'CONCERNS' | 'FAIL' | 'WAIVED' */
   gateResult?: string;
+  /**
+   * qa-fix marker state vs the CURRENT gate: 'applied' (Dev addressed this gate
+   * → re-review), 'needed' (QA flagged it, not yet addressed → apply fixes), or
+   * undefined (no matching marker → show both actions). Marker-based, not mtime.
+   */
+  gateFixState?: 'needed' | 'applied';
   /** Project-relative path to the source file (story/epic markdown) */
   filePath?: string;
   attachments?: IssueAttachment[];

@@ -16,6 +16,11 @@ import { harnessAgentController } from '../controllers/harnessAgentController.js
 import { claudeMdController } from '../controllers/claudeMdController.js';
 import { harnessShareScopeController } from '../controllers/harnessShareScopeController.js';
 import { harnessLintController } from '../controllers/harnessLintController.js';
+import { harnessBundleController, handleBundleUpload } from '../controllers/harnessBundleController.js';
+import { bmadCoreConfigController } from '../controllers/bmadCoreConfigController.js';
+import { contextBuilderController } from '../controllers/contextBuilderController.js';
+import { observabilityController } from '../controllers/observabilityController.js';
+import { marketplaceController } from '../controllers/marketplaceController.js';
 
 const router = Router();
 
@@ -66,6 +71,14 @@ router.delete('/hooks/:event/:groupIndex/:hookIndex', largeBodyParser, harnessHo
 // splat so Express prefers them.
 router.post('/commands/copy-directory', largeBodyParser, harnessCommandController.copyDirectory);
 router.post('/commands/copy', largeBodyParser, harnessCommandController.copy);
+// Story 30.7 (Task B.2) — env-ref replace endpoint. Must live above the
+// splat so Express does not treat `replace-secret-with-env-ref` as a
+// command relative path.
+router.post(
+  '/commands/replace-secret-with-env-ref',
+  largeBodyParser,
+  harnessCommandController.replaceSecretWithEnvRef,
+);
 router.post('/commands', largeBodyParser, harnessCommandController.create);
 router.get('/commands', harnessCommandController.list);
 router.get('/commands/*', harnessCommandController.read);
@@ -77,6 +90,13 @@ router.delete('/commands/*', largeBodyParser, harnessCommandController.delete);
 // Literal `/agents/copy` and the splat-free POST live above the dynamic
 // `:name` segment so Express prefers them.
 router.post('/agents/copy', largeBodyParser, harnessAgentController.copy);
+// Story 30.7 (Task B.2) — env-ref replace endpoint. Lives above the dynamic
+// `:name` so Express does not match the literal as an agent name.
+router.post(
+  '/agents/replace-secret-with-env-ref',
+  largeBodyParser,
+  harnessAgentController.replaceSecretWithEnvRef,
+);
 router.post('/agents', largeBodyParser, harnessAgentController.create);
 router.get('/agents', harnessAgentController.list);
 router.get('/agents/:name', harnessAgentController.read);
@@ -96,10 +116,65 @@ router.post('/claude-md', largeBodyParser, claudeMdController.create);
 // Mode A/B verdict. Project scope only — `.gitignore` is irrelevant for
 // the user-scope (`~/.claude`) tree.
 router.get('/share-scope', harnessShareScopeController.evaluate);
+// Story 30.7 (Task D.3) — append a pattern to the project `.gitignore`
+// (idempotent). Used by the `SecretOnSharedDialog → Move to local` flow
+// when the sibling pre-check detects `**/.claude/**/*.local.*` is missing.
+router.post(
+  '/share-scope/:projectSlug/append-gitignore',
+  express.json({ limit: '4kb' }),
+  harnessShareScopeController.appendGitignore,
+);
 
 // Story 30.2 — Static harness lint: 7 rules across the 5 harness domains
 // (skill / mcp / hook / command / agent). Returns LintIssue[] + the user's
 // effective rule preferences (defaults merged with ~/.hammoc/preferences.json).
 router.get('/lint', harnessLintController.evaluate);
+
+// Story 30.5 — Harness Export/Import bundle: 4 endpoints providing the
+// server-side single source of truth for serializing a project's harness
+// surface into a ZIP + manifest.json and back. Multipart upload is only
+// required by the import-preview endpoint; the other three use JSON bodies.
+router.post('/bundle/export', largeBodyParser, harnessBundleController.export);
+router.post('/bundle/import/preview', handleBundleUpload, harnessBundleController.importPreview);
+router.post('/bundle/import/apply', largeBodyParser, harnessBundleController.importApply);
+router.get('/bundle/plugin-deps', harnessBundleController.pluginDeps);
+
+// Story 31.1 — BMad core-config editor: read / AST-patch / raw-overwrite of a
+// single project's `.bmad-core/core-config.yaml` (BMad projects only — the nav
+// gate is client-side via `isBmadProject`). The `/raw` segment lives above the
+// bare `:projectSlug` PATCH so Express does not treat `raw` as a slug value.
+router.get('/bmad-config/:projectSlug', bmadCoreConfigController.read);
+router.put('/bmad-config/:projectSlug/raw', largeBodyParser, bmadCoreConfigController.writeRaw);
+router.patch('/bmad-config/:projectSlug', largeBodyParser, bmadCoreConfigController.patch);
+
+// Story 31.2 — SessionStart context-builder: read / save+generate / disable the
+// `.hammoc/context-builder.json` manifest and its generated `.mjs` + settings
+// entry. Available on ALL projects (no BMad gate). The `/disable` segment lives
+// above the bare `:projectSlug` PUT so Express does not treat `disable` as a
+// slug value.
+router.get('/context-builder/:projectSlug', contextBuilderController.read);
+router.post('/context-builder/:projectSlug/disable', largeBodyParser, contextBuilderController.disable);
+router.put('/context-builder/:projectSlug', largeBodyParser, contextBuilderController.write);
+
+// Story 31.3 — Observability: MCP call log (read-only aggregates + timeline) +
+// token attribution + count_tokens proxy + global tokenizer preference.
+// Available on ALL projects (no gate). The global `/tokenizer-pref` (no
+// projectSlug) is mounted ABOVE the `:projectSlug` routes so Express does not
+// treat `tokenizer-pref` as a slug. The MCP log has no write endpoint —
+// records are appended by the streamCallbacks recorder.
+const smallBodyParser = express.json({ limit: '32kb' });
+router.get('/observability/tokenizer-pref', observabilityController.getTokenizerPref);
+router.put('/observability/tokenizer-pref', smallBodyParser, observabilityController.setTokenizerPref);
+router.get('/observability/:projectSlug/mcp-calls', observabilityController.mcpCalls);
+router.get('/observability/:projectSlug/token-attribution', observabilityController.tokenAttribution);
+router.post('/observability/:projectSlug/exact-count', smallBodyParser, observabilityController.exactCount);
+
+// Story 31.4 — Plugin marketplace catalog (read-only). Single GET endpoint:
+// the unified `plugins[]` catalog across registered marketplaces + installed
+// join + per-market partial failures + installed_plugins.json format warning.
+// No install/add POST — direct-install automation was dropped after spike #2
+// (negative); installs are copy-only command guides (see sdk-upstream-issues.md
+// §17·§18).
+router.get('/marketplace/:projectSlug/catalog', marketplaceController.catalog);
 
 export default router;

@@ -21,6 +21,8 @@ Each card has a **kebab menu** (⋮) with:
 
 **Dashboard summary bar** appears at the top when projects exist, showing aggregate stats: Projects, Sessions, Active, Queue, Terminals.
 
+**Header brand logo (Hammoc)** — The Hammoc logo on the left of every header is clickable and always returns you to the project list from any page (project Overview, Board, Sessions, Queue, Files, Git, Terminal, project Settings, chat session). Use it as a one-tap "Home" without going through the back button.
+
 ### 5.2 Creating a New Project
 
 1. Click **"New Project"** on the project list page
@@ -36,7 +38,7 @@ Per-project settings live in their own tab inside each project (Overview / Queue
 
 The Settings tab has a two-pane layout:
 
-- **Left nav** — Two top-level groups: **General** and **Harness Workbench** (see §12)
+- **Left nav** — Top-level groups: **General**, **Harness Workbench** (see §12), **Context Builder** (§12.17), **Observability** (§12.18), and **Marketplace** (§12.19). BMad projects also get a **BMad Settings** group (§12.16)
 - **Right panel** — Form contents for the selected group
 
 **General group** (per-project override fields):

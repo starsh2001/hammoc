@@ -57,6 +57,16 @@ export interface BmadStoryStatus {
   title?: string; // Story title extracted from the file header
   /** Latest QA gate decision: 'PASS' | 'CONCERNS' | 'FAIL' | 'WAIVED' */
   gateResult?: string;
+  /**
+   * The story's qa-fix marker state relative to the CURRENT gate:
+   *  - 'applied': Dev ran apply-qa-fixes against this gate → QA re-review is next
+   *  - 'needed':  QA flagged this gate (CONCERNS/FAIL) and it is not yet
+   *               addressed → apply-qa-fixes is next
+   *  - undefined: no marker matches the current gate (legacy story or external
+   *               BMad project) → the UI shows BOTH actions and lets the user pick
+   * Derived from explicit marker comments in the story, never from file mtime.
+   */
+  gateFixState?: 'needed' | 'applied';
 }
 
 /** Epic with its stories */

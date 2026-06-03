@@ -315,6 +315,148 @@
         "about": "关于"
     },
     "harness": {
+        "bmad": {
+            "nav": {
+                "title": "BMad 设置"
+            },
+            "title": "BMad core-config.yaml",
+            "loading": "加载中…",
+            "requiredKeyEmptyWarning": "该键为 BMad 必需项——保存空值可能导致代理无法正常加载。",
+            "groupTitles": {
+                "general": "通用",
+                "qa": "QA",
+                "prd": "PRD",
+                "architecture": "架构",
+                "brownfieldEpic": "棕地史诗"
+            },
+            "keys": {
+                "markdownExploder": {
+                    "label": "Markdown Exploder",
+                    "description": "使用 md-tree 命令将文档拆分为分片。"
+                },
+                "qa": {
+                    "qaLocation": {
+                        "label": "QA 位置",
+                        "description": "写入 QA 门禁与评估的目录。"
+                    }
+                },
+                "prd": {
+                    "prdFile": {
+                        "label": "PRD 文件",
+                        "description": "（单文件）PRD 文档路径。"
+                    },
+                    "prdVersion": {
+                        "label": "PRD 版本",
+                        "description": "PRD 约定版本（如 v3 或 v4）。"
+                    },
+                    "prdSharded": {
+                        "label": "PRD 分片",
+                        "description": "史诗是否存放于独立的分片文件中。"
+                    },
+                    "prdShardedLocation": {
+                        "label": "PRD 分片位置",
+                        "description": "存放分片 PRD/史诗文件的目录。"
+                    },
+                    "epicFilePattern": {
+                        "label": "史诗文件模式",
+                        "description": "史诗文件名 glob；{n} 匹配史诗编号。"
+                    }
+                },
+                "architecture": {
+                    "architectureFile": {
+                        "label": "架构文件",
+                        "description": "（单文件）架构文档路径。"
+                    },
+                    "architectureVersion": {
+                        "label": "架构版本",
+                        "description": "架构约定版本（如 v3 或 v4）。"
+                    },
+                    "architectureSharded": {
+                        "label": "架构分片",
+                        "description": "架构是否拆分为组件文件。"
+                    },
+                    "architectureShardedLocation": {
+                        "label": "架构分片位置",
+                        "description": "存放分片架构文件的目录。"
+                    }
+                },
+                "customTechnicalDocuments": {
+                    "label": "自定义技术文档",
+                    "description": "代理需额外加载的技术文档（可选）。"
+                },
+                "devLoadAlwaysFiles": {
+                    "label": "Dev 始终加载文件",
+                    "description": "dev 代理在每个任务都会加载的文件。"
+                },
+                "brownfieldEpic": {
+                    "updateOnCreate": {
+                        "label": "创建时更新",
+                        "description": "创建棕地史诗时更新的文件。"
+                    },
+                    "doNotUpdate": {
+                        "label": "不更新",
+                        "description": "棕地史诗更新时排除的路径模式。"
+                    }
+                },
+                "devDebugLog": {
+                    "label": "Dev 调试日志",
+                    "description": "dev 代理记录重复失败的文件。"
+                },
+                "devStoryLocation": {
+                    "label": "Dev 故事位置",
+                    "description": "创建与读取故事文件的目录。"
+                },
+                "slashPrefix": {
+                    "label": "斜杠前缀",
+                    "description": "BMad 斜杠命令前缀（如 BMad → /BMad:agents:dev）。"
+                }
+            },
+            "widgets": {
+                "path": {
+                    "browse": "浏览",
+                    "pickerTitle": "为 {{key}} 选择路径",
+                    "loading": "加载文件中…",
+                    "noSelection": "未选择路径",
+                    "cancel": "取消",
+                    "select": "选择"
+                },
+                "glob": {
+                    "matching": "匹配中…",
+                    "matchPreview": "匹配到 {{count}} 个文件"
+                },
+                "array": {
+                    "add": "添加",
+                    "remove": "删除",
+                    "dragToReorder": "拖动排序",
+                    "patternHint": "glob/路径模式（如目录或 glob）。"
+                }
+            },
+            "unknownKeys": {
+                "title": "未知键",
+                "description": "该编辑器无法识别的键（BMad 架构扩展或自定义键）。保存时按原样保留。",
+                "readOnly": "只读——请在 Raw 模式下编辑。"
+            },
+            "raw": {
+                "toggleToRaw": "Raw",
+                "toggleToForm": "表单",
+                "parseError": "YAML 语法错误——请在 Raw 模式下修复后重试。",
+                "save": "保存",
+                "cancel": "取消",
+                "discardAndSwitch": "放弃并切换",
+                "unsavedFormChangesWarning": "存在未保存的表单更改——切换到 Raw 将被丢弃。",
+                "unsavedRawChangesWarning": "存在未保存的 Raw 更改——切换到表单将被丢弃。"
+            },
+            "externalChange": {
+                "banner": "该文件已在 Hammoc 外部被更改。",
+                "reload": "重新加载"
+            },
+            "stale": {
+                "modalTitle": "文件在磁盘上已更改",
+                "body": "该文件已在 Hammoc 外部被更改。重新加载以获取最新内容，或用你的版本覆盖。",
+                "reload": "重新加载",
+                "overwrite": "覆盖"
+            }
+        },
         "workbench": {
             "title": "Harness 工作台",
             "nav": {
@@ -543,7 +685,130 @@
                 "envRefMarker": "环境变量引用"
             }
         },
+        "contextBuilder": {
+            "nav": { "title": "上下文构建器" },
+            "title": "上下文构建器",
+            "subtitle": "通过 SessionStart 钩子在每个新会话中注入参考文件和动态变量。",
+            "enable": "启用",
+            "registeredNote": "已在 .claude/settings.json 中注册 SessionStart 钩子，并在每次更改时重新生成。",
+            "loading": "正在加载上下文构建器…",
+            "saving": "正在保存…",
+            "externalChange": {
+                "banner": "context-builder.json 在磁盘上已更改。",
+                "reload": "重新加载"
+            },
+            "stale": {
+                "modalTitle": "文件在磁盘上已更改",
+                "body": "清单已在 Hammoc 之外被修改。重新加载最新版本，还是用您的版本覆盖？",
+                "reload": "重新加载",
+                "overwrite": "覆盖"
+            },
+            "size": {
+                "warn": "组装的上下文为 {{total}}，接近 SessionStart 钩子输出 {{cap}} 字符上限。超出后将不再直接注入，而是分离为文件 + 预览。",
+                "over": "组装的上下文为 {{total}}，已超过 SessionStart 钩子输出 {{cap}} 字符上限 — 将不再直接注入，而是分离为文件 + 预览。请精简参考文件。"
+            },
+            "files": {
+                "title": "参考文件",
+                "add": "添加文件",
+                "help": "每次会话开始时重新读取文件并作为上下文注入。",
+                "empty": "尚未声明参考文件。",
+                "missing": "磁盘上找不到该文件 — 恢复前将注入占位符。",
+                "missingShort": "缺失",
+                "tokens": "令牌",
+                "tokenApproxNote": "近似值（精确令牌将在可观测性功能上线后提供）。",
+                "remove": "移除文件"
+            },
+            "variables": {
+                "title": "动态变量",
+                "help": "每次会话开始时以最新值重新计算。"
+            },
+            "variable": {
+                "gitBranch": { "label": "当前分支", "description": "当前 git 分支名称。" },
+                "activeBmadStory": { "label": "活动 BMad 故事", "description": "最近修改的故事文件的标题 + 状态。" },
+                "recentCommits": { "label": "最近提交", "description": "最近 N 条提交的标题。" },
+                "today": { "label": "今天", "description": "今天的日期（YYYY-MM-DD）。" },
+                "uncommittedCount": { "label": "未提交文件", "description": "存在未提交更改的文件数量。" }
+            },
+            "commands": {
+                "title": "自定义命令",
+                "warning": "自定义命令会在每次会话开始时自动执行。请仅添加您信任的命令。",
+                "placeholder": "例如：npm run status",
+                "acknowledge": "我了解此命令会在每次会话开始时自动执行。",
+                "acknowledgeExisting": "确认",
+                "add": "添加命令",
+                "remove": "移除命令",
+                "secretWarning": "此命令可能包含机密信息。",
+                "secretBadge": "疑似机密",
+                "secretNotice": "{{count}} 条自定义命令可能包含机密信息 — 共享此项目前请检查。"
+            }
+        },
+        "observability": {
+            "nav": {
+                "title": "可观测性"
+            },
+            "title": "可观测性",
+            "subtitle": "跟踪 MCP 工具调用以及每个框架元素占用多少上下文窗口。",
+            "common": {
+                "loading": "加载中…"
+            },
+            "mcp": {
+                "title": "MCP 调用",
+                "empty": "尚无 MCP 调用记录。运行使用工具的会话即可填充。",
+                "callCount": "{{count}} 次调用",
+                "avgMs": "平均 {{ms}}ms",
+                "errorCount": "{{count}} 个错误",
+                "col": {
+                    "errors": "错误"
+                },
+                "filter": {
+                    "server": "服务器",
+                    "tool": "工具",
+                    "sinceDays": "时间范围",
+                    "allServers": "所有服务器",
+                    "allTools": "所有工具",
+                    "lastNDays": "最近 {{days}} 天"
+                }
+            },
+            "timeline": {
+                "title": "时间线",
+                "empty": "没有最近的调用。",
+                "orphan": "无响应（已开始，未返回）",
+                "success": "成功",
+                "failure": "失败",
+                "noDuration": "—"
+            },
+            "tokens": {
+                "title": "Token 归因",
+                "help": "每个框架元素的估算 token 量。内联值为基于字节的近似值；点击“精确计数”获取官方数值。",
+                "empty": "未找到框架元素。",
+                "windowOverlay": "框架总上下文",
+                "total": "共 {{tokens}} 个 token",
+                "ofWindow": "窗口的 ~{{pct}}%",
+                "ofHarness": "框架的 {{pct}}%",
+                "inlineApprox": "~{{tokens}} 个 token（窗口的 ~{{pct}}%）",
+                "inlineExact": "{{tokens}} 个 token（窗口的 {{pct}}%）",
+                "exactButton": "精确计数",
+                "exactPending": "计算中…",
+                "exactFailed": "无法精确计数 — 保留近似值",
+                "exactDone": "精确计数",
+                "approxNote": "~ 为基于字节的估算（大小 ÷ 4）；多字节文字可能不同。请使用“精确计数”获取官方 token 数。"
+            },
+            "tokenizer": {
+                "title": "近似分词器",
+                "help": "用于服务器端近似的分词器。内联 ~ 提示始终为字节大小 ÷ 4。",
+                "option": {
+                    "size4": "字节大小 ÷ 4（启发式）",
+                    "anthropic": "@anthropic-ai/tokenizer"
+                },
+                "notAdopted": "仅提供字节大小 ÷ 4 的启发式 — 未采用分词器级别的 tier（spike #1：在 Claude 4.x 上与官方数值偏差 25–45%）。精确计数路径始终可用。"
+            }
+        },
         "hook": {
+            "managedBadge": {
+                "contextBuilder": "Hammoc 上下文构建器",
+                "contextBuilderTooltip": "由 Hammoc 上下文构建器管理 — 请在上下文构建器面板中编辑。",
+                "editWarning": "此条目由 Hammoc 上下文构建器管理 — 直接编辑会破坏同步。请在上下文构建器面板中编辑。"
+            },
             "empty": {
                 "title": "尚未配置任何钩子。",
                 "description": "请在 <projectRoot>/.claude/settings.json 或 ~/.claude/settings.json 的 hooks 字段下添加钩子，或安装包含钩子的插件包。",
@@ -1211,7 +1476,13 @@
             "shareBadge": {
                 "shared": "共享",
                 "local": "本地",
-                "fullyIgnored": "整体忽略"
+                "fullyIgnored": "整体忽略",
+                "gitignorePatternMissing": {
+                    "toastTitle": "请先添加 `.gitignore` 规则",
+                    "toastDetail": "即使保存到 `{{sibling}}`，仍会被 git 追踪。请将 `{{pattern}}` 添加到 `.gitignore`，以排除本地兄弟文件。",
+                    "confirmCta": "添加到 .gitignore 并继续",
+                    "fallbackHint": "请手动将 `{{pattern}}` 添加到项目的 `.gitignore`，然后重试保存。"
+                }
             },
             "modeBanner": {
                 "modeA": {
@@ -1230,7 +1501,14 @@
                 "action": {
                     "moveToLocal": "移动到本地文件",
                     "markNotSecret": "标记此值不是密钥",
-                    "cancel": "取消"
+                    "cancel": "取消",
+                    "routeToLocalMcp": "将 MCP 条目移动到 `.mcp.local.json`",
+                    "routeToLocalHook": "将钩子移动到 `settings.local.json`",
+                    "replaceWithEnvRefCommand": "将命令正文中的密钥替换为 `${ENV_REF}`",
+                    "replaceWithEnvRefAgent": "将代理正文中的密钥替换为 `${ENV_REF}`"
+                },
+                "routing": {
+                    "apiErrorToast": "路由过程中发生通信错误，请稍后再试。"
                 },
                 "autoCreateSiblingNotice": "将创建新文件 `{{path}}`。",
                 "errorMessage": "检测到明文密钥，保存已被阻止。",
@@ -1306,6 +1584,132 @@
                         "agentToolsNonStandard": "子代理的 tools 包含标准之外的名称时发出警告。MCP 工具直接引用始终显示为警告，永远不会作为错误阻断。",
                         "hookEnvVarUndefined": "Hook command 中的 ${VAR} 引用未在 Hammoc 服务 process.env 中定义时发出警告。"
                     }
+                }
+            },
+            "bundle": {
+                "entry": {
+                    "button": "捆绑包",
+                    "menuExport": "导出捆绑包",
+                    "menuImport": "导入捆绑包",
+                    "menuTitle": "捆绑包操作"
+                },
+                "export": {
+                    "title": "导出捆绑包",
+                    "includesLabel": "包含的部分",
+                    "secretsPolicyLabel": "密钥策略",
+                    "exportButton": "导出",
+                    "exporting": "导出中…",
+                    "downloadSuccess": "捆绑包已下载: {{filename}}"
+                },
+                "secretsPolicy": {
+                    "excluded": "排除 (默认)",
+                    "excludedDetail": "从捆绑包中移除所有密钥。",
+                    "placeholder": "占位符",
+                    "placeholderDetail": "用环境变量引用替换密钥。",
+                    "includedExplicit": "包含 — 显式",
+                    "includedExplicitDetail": "原样包含明文密钥 — 风险。",
+                    "includedExplicitConfirm": "我了解此捆绑包将包含明文密钥。",
+                    "includedExplicitFilenameNotice": "文件名将包含 WITH-SECRETS。",
+                    "includedExplicitDownloadToast": "包含明文密钥 — 仅通过可信渠道分享。",
+                    "importIncludedSecretsWarning": "此捆绑包包含明文密钥 — 请确认来源。",
+                    "excludedImportToast": "此捆绑包导出时已移除密钥 — 相关字段将为空。",
+                    "placeholderImportToast": "此捆绑包使用占位符密钥 — 导入后请填充 ${ENV_REF} 值。"
+                },
+                "importPreview": {
+                    "title": "导入预览",
+                    "statusNew": "新增",
+                    "statusOverwrite": "覆盖",
+                    "statusSame": "相同",
+                    "statusConflict": "冲突",
+                    "actionOverwrite": "覆盖",
+                    "actionSkip": "跳过",
+                    "actionRename": "重命名",
+                    "actionAppendSection": "作为段落追加",
+                    "bulkOverwrite": "全部覆盖",
+                    "bulkSkip": "全部跳过",
+                    "bulkAddOnly": "保留现有, 仅添加新增",
+                    "applyButton": "应用",
+                    "applying": "应用中…",
+                    "applySuccess": "已应用 {{applied}} · 已跳过 {{skipped}} · 已重命名 {{renamed}}",
+                    "applyPartialRollback": "已应用 {{count}} 项后因错误回滚。",
+                    "applyAbort": "应用已中止。未更改任何文件。"
+                },
+                "pluginDependencies": {
+                    "bannerTitle": "插件依赖",
+                    "bannerDetail": "此捆绑包依赖 {{total}} 个插件 — {{missing}} 个未安装。",
+                    "missingLabel": "{{name}} @ {{marketplace}}",
+                    "installCta": "安装",
+                    "installFallbackToast": "从 {{marketplace}} 应用市场安装 {{name}} 后重试。"
+                },
+                "compat": {
+                    "futureBundleTitle": "来自更新版本 Hammoc 的捆绑包",
+                    "futureBundleDetail": "此捆绑包由更新的 Hammoc 版本创建 (bundleVersion={{bundleVersion}})。当前版本 (1) 无法安全导入。",
+                    "invalidBundleTitle": "无效的捆绑包",
+                    "unknownSectionWarning": "未知段落 \"{{name}}\" 将被忽略。",
+                    "malformedManifestTitle": "损坏的捆绑包",
+                    "malformedManifestDetail": "清单文件缺失或解析失败。请参阅下方详情。"
+                }
+            }
+        },
+        "marketplace": {
+            "nav": {
+                "title": "插件市场"
+            },
+            "empty": "尚未注册任何市场",
+            "emptyHint": "添加市场后即可浏览可安装的插件。",
+            "noMatches": "没有符合当前筛选条件的插件。",
+            "forbidden": "无法读取插件目录。",
+            "addButton": "添加市场",
+            "card": {
+                "install": "安装",
+                "uninstall": "卸载",
+                "installed": "已安装"
+            },
+            "type": {
+                "standard": "插件",
+                "externalMcp": "外部 MCP"
+            },
+            "counts": {
+                "skills": "技能",
+                "commands": "命令",
+                "agents": "代理",
+                "hooks": "钩子",
+                "mcpServers": "MCP"
+            },
+            "filters": {
+                "searchPlaceholder": "搜索插件…",
+                "category": "类别",
+                "allCategories": "所有类别",
+                "type": "类型",
+                "allTypes": "所有类型",
+                "installedLabel": "安装状态",
+                "installed": {
+                    "all": "全部",
+                    "installed": "已安装",
+                    "notInstalled": "未安装"
+                }
+            },
+            "modal": {
+                "installTitle": "安装插件",
+                "uninstallTitle": "卸载插件",
+                "addTitle": "添加市场",
+                "cliHint": "将此命令粘贴到你的 Claude CLI 会话中。",
+                "cliOnlyNote": "插件命令在外部 Claude CLI 会话中运行 — 不会在 Hammoc 聊天中执行。",
+                "copy": "复制",
+                "copied": "已复制",
+                "close": "关闭",
+                "addUrlLabel": "市场 URL",
+                "addUrlPlaceholder": "https://github.com/owner/repo"
+            },
+            "error": {
+                "market": "无法加载市场 “{{marketplace}}”（{{code}}）"
+            },
+            "formatWarning": {
+                "title": "无法识别插件安装文件格式",
+                "reason": {
+                    "unrecognizedVersion": "检测到无法识别的 installed_plugins.json 版本；安装状态可能不完整。",
+                    "unexpectedShape": "installed_plugins.json 结构异常；安装状态可能不完整。",
+                    "parseError": "无法解析 installed_plugins.json；安装状态不可用。"
                 }
             }
         }

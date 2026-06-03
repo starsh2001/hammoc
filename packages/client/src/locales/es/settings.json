@@ -315,6 +315,148 @@
         "about": "Acerca de"
     },
     "harness": {
+        "bmad": {
+            "nav": {
+                "title": "Ajustes de BMad"
+            },
+            "title": "BMad core-config.yaml",
+            "loading": "Cargando…",
+            "requiredKeyEmptyWarning": "BMad requiere esta clave — guardar un valor vacío puede impedir que los agentes se carguen correctamente.",
+            "groupTitles": {
+                "general": "General",
+                "qa": "QA",
+                "prd": "PRD",
+                "architecture": "Arquitectura",
+                "brownfieldEpic": "Épica Brownfield"
+            },
+            "keys": {
+                "markdownExploder": {
+                    "label": "Markdown Exploder",
+                    "description": "Usa el comando md-tree para dividir documentos en fragmentos."
+                },
+                "qa": {
+                    "qaLocation": {
+                        "label": "Ubicación de QA",
+                        "description": "Directorio donde se escriben las puertas y evaluaciones de QA."
+                    }
+                },
+                "prd": {
+                    "prdFile": {
+                        "label": "Archivo PRD",
+                        "description": "Ruta al documento PRD (monolítico)."
+                    },
+                    "prdVersion": {
+                        "label": "Versión de PRD",
+                        "description": "Versión de convención del PRD (p. ej. v3 o v4)."
+                    },
+                    "prdSharded": {
+                        "label": "PRD Fragmentado",
+                        "description": "Si las épicas viven en archivos fragmentados separados."
+                    },
+                    "prdShardedLocation": {
+                        "label": "Ubicación fragmentada del PRD",
+                        "description": "Directorio que contiene los archivos PRD/épica fragmentados."
+                    },
+                    "epicFilePattern": {
+                        "label": "Patrón de archivo de épica",
+                        "description": "Glob para nombres de épicas; {n} coincide con el número de épica."
+                    }
+                },
+                "architecture": {
+                    "architectureFile": {
+                        "label": "Archivo de arquitectura",
+                        "description": "Ruta al documento de arquitectura (monolítico)."
+                    },
+                    "architectureVersion": {
+                        "label": "Versión de arquitectura",
+                        "description": "Versión de convención de arquitectura (p. ej. v3 o v4)."
+                    },
+                    "architectureSharded": {
+                        "label": "Arquitectura fragmentada",
+                        "description": "Si la arquitectura se divide en archivos de componentes."
+                    },
+                    "architectureShardedLocation": {
+                        "label": "Ubicación fragmentada de arquitectura",
+                        "description": "Directorio con los archivos de arquitectura fragmentados."
+                    }
+                },
+                "customTechnicalDocuments": {
+                    "label": "Documentos técnicos personalizados",
+                    "description": "Documentos técnicos extra que los agentes deben cargar (opcional)."
+                },
+                "devLoadAlwaysFiles": {
+                    "label": "Archivos siempre cargados por Dev",
+                    "description": "Archivos que el agente dev carga en cada tarea."
+                },
+                "brownfieldEpic": {
+                    "updateOnCreate": {
+                        "label": "Actualizar al crear",
+                        "description": "Archivos actualizados al crear una épica brownfield."
+                    },
+                    "doNotUpdate": {
+                        "label": "No actualizar",
+                        "description": "Patrones de ruta excluidos de las actualizaciones de épicas brownfield."
+                    }
+                },
+                "devDebugLog": {
+                    "label": "Registro de depuración de Dev",
+                    "description": "Archivo donde el agente dev registra fallos repetidos."
+                },
+                "devStoryLocation": {
+                    "label": "Ubicación de historias de Dev",
+                    "description": "Directorio donde se crean y leen los archivos de historia."
+                },
+                "slashPrefix": {
+                    "label": "Prefijo de barra",
+                    "description": "Prefijo de los comandos de barra de BMad (p. ej. BMad → /BMad:agents:dev)."
+                }
+            },
+            "widgets": {
+                "path": {
+                    "browse": "Examinar",
+                    "pickerTitle": "Selecciona una ruta para {{key}}",
+                    "loading": "Cargando archivos…",
+                    "noSelection": "Ninguna ruta seleccionada",
+                    "cancel": "Cancelar",
+                    "select": "Seleccionar"
+                },
+                "glob": {
+                    "matching": "Buscando coincidencias…",
+                    "matchPreview": "{{count}} archivo(s) coincidente(s)"
+                },
+                "array": {
+                    "add": "Añadir",
+                    "remove": "Eliminar",
+                    "dragToReorder": "Arrastra para reordenar",
+                    "patternHint": "Patrón glob/ruta (p. ej. un directorio o un glob)."
+                }
+            },
+            "unknownKeys": {
+                "title": "Claves desconocidas",
+                "description": "Claves que este editor no reconoce (extensiones del esquema BMad o claves personalizadas). Se conservan tal cual al guardar.",
+                "readOnly": "Solo lectura — edítalas en modo Raw."
+            },
+            "raw": {
+                "toggleToRaw": "Raw",
+                "toggleToForm": "Formulario",
+                "parseError": "Error de sintaxis YAML — corrígelo en modo Raw e inténtalo de nuevo.",
+                "save": "Guardar",
+                "cancel": "Cancelar",
+                "discardAndSwitch": "Descartar y cambiar",
+                "unsavedFormChangesWarning": "Tienes cambios de formulario sin guardar — cambiar a Raw los descartará.",
+                "unsavedRawChangesWarning": "Tienes cambios Raw sin guardar — cambiar a Formulario los descartará."
+            },
+            "externalChange": {
+                "banner": "Este archivo se modificó fuera de Hammoc.",
+                "reload": "Recargar"
+            },
+            "stale": {
+                "modalTitle": "El archivo cambió en disco",
+                "body": "El archivo se modificó fuera de Hammoc. Recarga para obtener lo último, o sobrescribe con tu versión.",
+                "reload": "Recargar",
+                "overwrite": "Sobrescribir"
+            }
+        },
         "workbench": {
             "title": "Banco de trabajo del Harness",
             "nav": {
@@ -543,7 +685,130 @@
                 "envRefMarker": "Referencia a variable de entorno"
             }
         },
+        "contextBuilder": {
+            "nav": { "title": "Constructor de contexto" },
+            "title": "Constructor de contexto",
+            "subtitle": "Inyecta archivos de referencia y variables dinámicas en cada nueva sesión mediante un hook SessionStart.",
+            "enable": "Activar",
+            "registeredNote": "Se registra un hook SessionStart en .claude/settings.json y se regenera con cada cambio.",
+            "loading": "Cargando el constructor de contexto…",
+            "saving": "Guardando…",
+            "externalChange": {
+                "banner": "context-builder.json cambió en el disco.",
+                "reload": "Recargar"
+            },
+            "stale": {
+                "modalTitle": "El archivo cambió en el disco",
+                "body": "El manifiesto se modificó fuera de Hammoc. ¿Recargar la última versión o sobrescribir con la tuya?",
+                "reload": "Recargar",
+                "overwrite": "Sobrescribir"
+            },
+            "size": {
+                "warn": "El contexto ensamblado es {{total}}, cerca del límite de {{cap}} caracteres de salida del hook SessionStart. Por encima, el contenido se vuelca a un archivo + vista previa en lugar de inyectarse directamente.",
+                "over": "El contexto ensamblado es {{total}}, supera el límite de {{cap}} caracteres de salida del hook SessionStart: se volcará a un archivo + vista previa en lugar de inyectarse directamente. Reduce los archivos de referencia."
+            },
+            "files": {
+                "title": "Archivos de referencia",
+                "add": "Añadir archivo",
+                "help": "Los archivos se leen de nuevo al inicio de cada sesión y se inyectan como contexto.",
+                "empty": "No hay archivos de referencia declarados.",
+                "missing": "Archivo no encontrado en el disco: se inyectará un marcador de posición hasta que se restaure.",
+                "missingShort": "ausente",
+                "tokens": "tokens",
+                "tokenApproxNote": "Aproximado (tokens precisos tras el lanzamiento de la función de observabilidad).",
+                "remove": "Quitar archivo"
+            },
+            "variables": {
+                "title": "Variables dinámicas",
+                "help": "Se recalculan al inicio de cada sesión con sus valores más recientes."
+            },
+            "variable": {
+                "gitBranch": { "label": "Rama actual", "description": "Nombre de la rama git actual." },
+                "activeBmadStory": { "label": "Historia BMad activa", "description": "Título + estado del archivo de historia modificado más recientemente." },
+                "recentCommits": { "label": "Commits recientes", "description": "Los N asuntos de commit más recientes." },
+                "today": { "label": "Hoy", "description": "Fecha de hoy (AAAA-MM-DD)." },
+                "uncommittedCount": { "label": "Archivos sin confirmar", "description": "Número de archivos con cambios sin confirmar." }
+            },
+            "commands": {
+                "title": "Comandos personalizados",
+                "warning": "Los comandos personalizados se ejecutan automáticamente al inicio de cada sesión. Añade solo comandos en los que confíes.",
+                "placeholder": "p. ej. npm run status",
+                "acknowledge": "Entiendo que este comando se ejecuta automáticamente al inicio de cada sesión.",
+                "acknowledgeExisting": "Reconocer",
+                "add": "Añadir comando",
+                "remove": "Quitar comando",
+                "secretWarning": "Este comando podría contener un secreto.",
+                "secretBadge": "Posible secreto",
+                "secretNotice": "{{count}} comando(s) personalizado(s) podrían contener un secreto: revísalos antes de compartir este proyecto."
+            }
+        },
+        "observability": {
+            "nav": {
+                "title": "Observabilidad"
+            },
+            "title": "Observabilidad",
+            "subtitle": "Rastrea las llamadas a herramientas MCP y cuánto de la ventana de contexto consume cada elemento del harness.",
+            "common": {
+                "loading": "Cargando…"
+            },
+            "mcp": {
+                "title": "Llamadas MCP",
+                "empty": "Aún no hay llamadas MCP registradas. Ejecuta una sesión que use herramientas para llenarlo.",
+                "callCount": "{{count}} llamadas",
+                "avgMs": "{{ms}}ms prom.",
+                "errorCount": "{{count}} errores",
+                "col": {
+                    "errors": "Errores"
+                },
+                "filter": {
+                    "server": "Servidor",
+                    "tool": "Herramienta",
+                    "sinceDays": "Periodo",
+                    "allServers": "Todos los servidores",
+                    "allTools": "Todas las herramientas",
+                    "lastNDays": "Últimos {{days}} días"
+                }
+            },
+            "timeline": {
+                "title": "Cronología",
+                "empty": "Sin llamadas recientes.",
+                "orphan": "Sin respuesta (iniciada, nunca devuelta)",
+                "success": "Correcto",
+                "failure": "Fallida",
+                "noDuration": "—"
+            },
+            "tokens": {
+                "title": "Atribución de tokens",
+                "help": "Peso estimado de tokens de cada elemento del harness. Los valores en línea son aproximaciones por bytes; pulsa “Conteo exacto” para el valor oficial.",
+                "empty": "No se encontraron elementos del harness.",
+                "windowOverlay": "Contexto total del harness",
+                "total": "Total {{tokens}} tokens",
+                "ofWindow": "~{{pct}}% de la ventana",
+                "ofHarness": "{{pct}}% del harness",
+                "inlineApprox": "~{{tokens}} tokens (~{{pct}}% de la ventana)",
+                "inlineExact": "{{tokens}} tokens ({{pct}}% de la ventana)",
+                "exactButton": "Conteo exacto",
+                "exactPending": "Contando…",
+                "exactFailed": "Conteo exacto no disponible — se mantiene la aproximación",
+                "exactDone": "Conteo exacto",
+                "approxNote": "Los valores ~ son estimaciones por bytes (tamaño ÷ 4); los scripts multibyte pueden diferir. Usa “Conteo exacto” para el número oficial de tokens."
+            },
+            "tokenizer": {
+                "title": "Tokenizador de aproximación",
+                "help": "Tokenizador para la aproximación del lado del servidor. La pista ~ en línea siempre es tamaño en bytes ÷ 4.",
+                "option": {
+                    "size4": "Tamaño en bytes ÷ 4 (heurística)",
+                    "anthropic": "@anthropic-ai/tokenizer"
+                },
+                "notAdopted": "Solo está disponible la heurística de tamaño en bytes ÷ 4 — el nivel de tokenizador no se adoptó (spike #1: se desvía 25–45 % del valor oficial en Claude 4.x). La ruta de conteo exacto siempre está disponible."
+            }
+        },
         "hook": {
+            "managedBadge": {
+                "contextBuilder": "Constructor de contexto de Hammoc",
+                "contextBuilderTooltip": "Gestionado por el constructor de contexto de Hammoc: edítalo desde el panel del constructor de contexto.",
+                "editWarning": "Esta entrada está gestionada por el constructor de contexto de Hammoc: editarla directamente romperá la sincronización. Edítala desde el panel del constructor de contexto."
+            },
             "empty": {
                 "title": "No hay hooks configurados.",
                 "description": "Añade una entrada de hook al campo hooks de <projectRoot>/.claude/settings.json o tu ~/.claude/settings.json global, o instala un paquete de plugin que registre hooks.",
@@ -1211,7 +1476,13 @@
             "shareBadge": {
                 "shared": "Compartido",
                 "local": "Local",
-                "fullyIgnored": "Ignorado"
+                "fullyIgnored": "Ignorado",
+                "gitignorePatternMissing": {
+                    "toastTitle": "Primero añade una regla a `.gitignore`",
+                    "toastDetail": "Guardar en `{{sibling}}` seguiría siendo rastreado por git. Añade `{{pattern}}` a `.gitignore` para excluir el archivo hermano local.",
+                    "confirmCta": "Añadir a .gitignore y continuar",
+                    "fallbackHint": "Añade `{{pattern}}` manualmente al `.gitignore` del proyecto y vuelve a guardar."
+                }
             },
             "modeBanner": {
                 "modeA": {
@@ -1230,7 +1501,14 @@
                 "action": {
                     "moveToLocal": "Mover a archivo local",
                     "markNotSecret": "Marcar este valor como no secreto",
-                    "cancel": "Cancelar"
+                    "cancel": "Cancelar",
+                    "routeToLocalMcp": "Mover la entrada MCP a `.mcp.local.json`",
+                    "routeToLocalHook": "Mover el hook a `settings.local.json`",
+                    "replaceWithEnvRefCommand": "Reemplazar el secreto del comando con `${ENV_REF}`",
+                    "replaceWithEnvRefAgent": "Reemplazar el secreto del agente con `${ENV_REF}`"
+                },
+                "routing": {
+                    "apiErrorToast": "Error de comunicación al enrutar. Vuelve a intentarlo más tarde."
                 },
                 "autoCreateSiblingNotice": "Se creará un nuevo archivo `{{path}}`.",
                 "errorMessage": "Secreto en texto plano detectado. Guardado bloqueado.",
@@ -1306,6 +1584,132 @@
                         "agentToolsNonStandard": "Avisa cuando un sub-agente lista una herramienta fuera del conjunto estándar. Las referencias directas a herramientas MCP siempre se muestran como aviso, nunca como error.",
                         "hookEnvVarUndefined": "Avisa cuando una referencia ${VAR} en un command de hook no está definida en el process.env del servidor Hammoc."
                     }
+                }
+            },
+            "bundle": {
+                "entry": {
+                    "button": "Paquete",
+                    "menuExport": "Exportar paquete",
+                    "menuImport": "Importar paquete",
+                    "menuTitle": "Acciones del paquete"
+                },
+                "export": {
+                    "title": "Exportar paquete",
+                    "includesLabel": "Secciones a incluir",
+                    "secretsPolicyLabel": "Política de secretos",
+                    "exportButton": "Exportar",
+                    "exporting": "Exportando…",
+                    "downloadSuccess": "Paquete descargado: {{filename}}"
+                },
+                "secretsPolicy": {
+                    "excluded": "Excluidos (predeterminado)",
+                    "excludedDetail": "Todos los secretos se eliminan del paquete.",
+                    "placeholder": "Marcador",
+                    "placeholderDetail": "Los secretos se sustituyen por referencias a variables de entorno.",
+                    "includedExplicit": "Incluidos — explícito",
+                    "includedExplicitDetail": "Los secretos en texto plano se incluyen tal cual — arriesgado.",
+                    "includedExplicitConfirm": "Entiendo que este paquete contendrá secretos en texto plano.",
+                    "includedExplicitFilenameNotice": "El nombre de archivo incluirá WITH-SECRETS.",
+                    "includedExplicitDownloadToast": "Secretos en texto plano incluidos — compártalo solo por un canal seguro.",
+                    "importIncludedSecretsWarning": "Este paquete contiene secretos en texto plano — verifique la fuente.",
+                    "excludedImportToast": "El paquete se exportó sin secretos — los campos afectados estarán vacíos.",
+                    "placeholderImportToast": "El paquete usa marcadores de secretos — rellene los valores ${ENV_REF} tras importar."
+                },
+                "importPreview": {
+                    "title": "Vista previa de importación",
+                    "statusNew": "Nuevo",
+                    "statusOverwrite": "Sobrescribir",
+                    "statusSame": "Igual",
+                    "statusConflict": "Conflicto",
+                    "actionOverwrite": "Sobrescribir",
+                    "actionSkip": "Omitir",
+                    "actionRename": "Renombrar",
+                    "actionAppendSection": "Añadir como sección",
+                    "bulkOverwrite": "Sobrescribir todo",
+                    "bulkSkip": "Omitir todo",
+                    "bulkAddOnly": "Mantener existentes, añadir solo nuevos",
+                    "applyButton": "Aplicar",
+                    "applying": "Aplicando…",
+                    "applySuccess": "{{applied}} aplicados · {{skipped}} omitidos · {{renamed}} renombrados",
+                    "applyPartialRollback": "{{count}} elementos aplicados y luego revertidos por un fallo.",
+                    "applyAbort": "Aplicación cancelada. No se modificó ningún archivo."
+                },
+                "pluginDependencies": {
+                    "bannerTitle": "Dependencias de plugins",
+                    "bannerDetail": "Este paquete depende de {{total}} plugin(s) — {{missing}} no instalado(s).",
+                    "missingLabel": "{{name}} @ {{marketplace}}",
+                    "installCta": "Instalar",
+                    "installFallbackToast": "Instale {{name}} desde el marketplace {{marketplace}} y vuelva a intentarlo."
+                },
+                "compat": {
+                    "futureBundleTitle": "Paquete de una versión más reciente de Hammoc",
+                    "futureBundleDetail": "Este paquete se creó con una versión más reciente de Hammoc (bundleVersion={{bundleVersion}}). La versión actual (1) no puede importarlo de forma segura.",
+                    "invalidBundleTitle": "Paquete no válido",
+                    "unknownSectionWarning": "La sección \"{{name}}\" es desconocida para esta versión y se omitirá.",
+                    "malformedManifestTitle": "Paquete corrupto",
+                    "malformedManifestDetail": "El manifiesto falta o no se pudo analizar. Consulte los detalles a continuación."
+                }
+            }
+        },
+        "marketplace": {
+            "nav": {
+                "title": "Marketplace"
+            },
+            "empty": "No hay marketplaces registrados",
+            "emptyHint": "Añade un marketplace para explorar los complementos instalables.",
+            "noMatches": "Ningún complemento coincide con los filtros actuales.",
+            "forbidden": "No se puede leer el directorio de complementos.",
+            "addButton": "Añadir marketplace",
+            "card": {
+                "install": "Instalar",
+                "uninstall": "Desinstalar",
+                "installed": "Instalado"
+            },
+            "type": {
+                "standard": "Complemento",
+                "externalMcp": "MCP externo"
+            },
+            "counts": {
+                "skills": "Skills",
+                "commands": "Comandos",
+                "agents": "Agentes",
+                "hooks": "Hooks",
+                "mcpServers": "MCP"
+            },
+            "filters": {
+                "searchPlaceholder": "Buscar complementos…",
+                "category": "Categoría",
+                "allCategories": "Todas las categorías",
+                "type": "Tipo",
+                "allTypes": "Todos los tipos",
+                "installedLabel": "Estado de instalación",
+                "installed": {
+                    "all": "Todos",
+                    "installed": "Instalados",
+                    "notInstalled": "No instalados"
+                }
+            },
+            "modal": {
+                "installTitle": "Instalar complemento",
+                "uninstallTitle": "Desinstalar complemento",
+                "addTitle": "Añadir marketplace",
+                "cliHint": "Pega este comando en tu sesión de Claude CLI.",
+                "cliOnlyNote": "Los comandos de complementos se ejecutan en una sesión externa de Claude CLI, no en el chat de Hammoc.",
+                "copy": "Copiar",
+                "copied": "Copiado",
+                "close": "Cerrar",
+                "addUrlLabel": "URL del marketplace",
+                "addUrlPlaceholder": "https://github.com/owner/repo"
+            },
+            "error": {
+                "market": "No se pudo cargar el marketplace «{{marketplace}}» ({{code}})"
+            },
+            "formatWarning": {
+                "title": "Formato del archivo de instalación de complementos no reconocido",
+                "reason": {
+                    "unrecognizedVersion": "Se detectó una versión no reconocida de installed_plugins.json; el estado de instalación puede estar incompleto.",
+                    "unexpectedShape": "installed_plugins.json tiene una estructura inesperada; el estado de instalación puede estar incompleto.",
+                    "parseError": "No se pudo analizar installed_plugins.json; el estado de instalación no está disponible."
                 }
             }
         }

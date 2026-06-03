@@ -292,13 +292,20 @@ function buildPreArchitectureRecommendations(data: BmadStatusResponse): NextStep
   return recs;
 }
 
-/** Find the first review-status story matching specific gate results */
-function firstReviewStoryByGate(data: BmadStatusResponse, ...gates: (string | undefined)[]): BmadStoryStatus | undefined {
+/**
+ * Find the first review-status story matching specific gate results.
+ */
+function firstReviewStoryByGate(
+  data: BmadStatusResponse,
+  options: { gates: (string | undefined)[] },
+): BmadStoryStatus | undefined {
   const reviewStatuses = ['Review', 'Ready for Review', 'Ready for Done'];
   for (const epic of data.epics) {
-    const found = epic.stories.find(
-      (s) => reviewStatuses.some((rs) => statusMatches(s.status, rs)) && gates.includes(s.gateResult),
-    );
+    const found = epic.stories.find((s) => {
+      if (!reviewStatuses.some((rs) => statusMatches(s.status, rs))) return false;
+      if (!options.gates.includes(s.gateResult)) return false;
+      return true;
+    });
     if (found) return found;
   }
   return undefined;
@@ -307,11 +314,13 @@ function firstReviewStoryByGate(data: BmadStatusResponse, ...gates: (string | un
 function buildImplementationRecommendations(data: BmadStatusResponse): NextStepRecommendation[] {
   const recs: NextStepRecommendation[] = [];
 
-  // Discover stories at each workflow stage
-  const qaDoneStory = firstReviewStoryByGate(data, 'PASS', 'WAIVED');
-  const qaFixedStory = firstReviewStoryByGate(data, 'FIXED');
-  const qaFailedStory = firstReviewStoryByGate(data, 'FAIL', 'CONCERNS');
-  const reviewStory = firstReviewStoryByGate(data, undefined);
+  // Discover stories at each workflow stage.
+  // A FAIL/CONCERNS gate has two possible next steps (Dev applies fixes, or QA
+  // re-reviews after fixes). BMad keeps Status and the gate value identical in
+  // both cases, so we don't guess — Priority 2 emits both actions.
+  const qaDoneStory = firstReviewStoryByGate(data, { gates: ['PASS', 'WAIVED'] });
+  const qaGatedStory = firstReviewStoryByGate(data, { gates: ['FAIL', 'CONCERNS'] });
+  const reviewStory = firstReviewStoryByGate(data, { gates: [undefined] });
   const inProgressStory = firstStoryByStatus(data, 'In Progress', 'InProgress');
   const approvedStory = firstStoryByStatus(data, 'Approved');
   const draftStory = firstStoryByStatus(data, 'Draft');
@@ -356,38 +365,46 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
     });
   }
 
-  // Priority 2: QA fixed — re-review
-  if (qaFixedStory) {
-    const num = storyNum(qaFixedStory.file);
-    const label = qaFixedStory.title ? `${num}. ${qaFixedStory.title}` : qaFixedStory.file;
+  // Priority 2: QA gate is FAIL/CONCERNS. The next step depends on the story's
+  // qa-fix marker for THIS gate (gateFixState, matched server-side):
+  //  - 'applied' (Dev addressed this gate)   → request QA re-review (only)
+  //  - 'needed'  (QA flagged, not addressed)  → apply QA fixes (only)
+  //  - undefined (no marker: legacy story or external project) → show BOTH and
+  //    let the user pick, since we can't tell whether fixes were applied.
+  if (qaGatedStory) {
+    const num = storyNum(qaGatedStory.file);
+    const label = qaGatedStory.title ? `${num}. ${qaGatedStory.title}` : qaGatedStory.file;
     const hasPrior = recs.length > 0;
+    const state = qaGatedStory.gateFixState;
 
-    recs.push({
-      id: 'review-fixed',
-      title: i18n.t('common:rec.qaReview'),
-      description: i18n.t('common:rec.qaReviewDesc', { label }),
-      taskCommand: `%qa-review ${num}`,
-      variant: hasPrior ? 'secondary' : 'primary',
-      iconKey: 'check-circle',
-      storyFile: qaFixedStory.file,
-    });
-  }
-
-  // Priority 3: QA failed/concerns — apply fixes
-  if (qaFailedStory) {
-    const num = storyNum(qaFailedStory.file);
-    const label = qaFailedStory.title ? `${num}. ${qaFailedStory.title}` : qaFailedStory.file;
-    const hasPrior = recs.length > 0;
-
-    recs.push({
+    const applyFixesRec: NextStepRecommendation = {
       id: 'review-apply-fixes',
       title: i18n.t('common:rec.applyQaFixes'),
       description: label,
       taskCommand: `%apply-qa-fixes ${num}`,
       variant: hasPrior ? 'secondary' : 'primary',
       iconKey: 'wrench',
-      storyFile: qaFailedStory.file,
-    });
+      storyFile: qaGatedStory.file,
+    };
+    const reReviewRec: NextStepRecommendation = {
+      id: 'review-fixed',
+      title: i18n.t('common:rec.qaReview'),
+      description: i18n.t('common:rec.qaReviewDesc', { label }),
+      taskCommand: `%qa-review ${num}`,
+      variant: hasPrior ? 'secondary' : 'primary',
+      iconKey: 'check-circle',
+      storyFile: qaGatedStory.file,
+    };
+
+    if (state === 'applied') {
+      recs.push(reReviewRec);
+    } else if (state === 'needed') {
+      recs.push(applyFixesRec);
+    } else {
+      // No marker for the current gate → offer both; apply-fixes leads.
+      recs.push(applyFixesRec);
+      recs.push({ ...reReviewRec, variant: 'secondary' });
+    }
   }
 
   // Priority 4: Ready for Review (no gate) — request QA
@@ -465,7 +482,9 @@ function buildImplementationRecommendations(data: BmadStatusResponse): NextStepR
   }
 
   // Priority 7: Draft — validate story (two variants)
-  if (draftStory) {
+  // Skip if any earlier-stage story (Priority 1-6) already produced recommendations:
+  // "next action" should focus on the most-advanced live story, not span two workflow stages.
+  if (draftStory && recs.length === 0) {
     const num = storyNum(draftStory.file);
     const label = draftStory.title ? `${num}. ${draftStory.title}` : draftStory.file;
     const hasPrior = recs.length > 0;

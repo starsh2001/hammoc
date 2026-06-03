@@ -285,6 +285,11 @@ class BmadStatusService {
 
     // Scan story files
     const storyMap = new Map<number | string, BmadStoryStatus[]>();
+    // Per-story qa-fix markers: maps story file → all markers found, each with
+    // the gate identifier (the gate's `updated` value) it references and whether
+    // it is an applied fix (Dev) or a needed fix (QA). Compared against the
+    // current gate below to derive gateFixState — no mtime guesswork.
+    const qaFixMarkersByFile = new Map<string, Array<{ gate: string; applied: boolean }>>();
     if (config.devStoryLocation) {
       const storiesDir = path.join(projectRoot, config.devStoryLocation);
       try {
@@ -305,7 +310,10 @@ class BmadStatusService {
           } else {
             continue;
           }
-          const meta = await this.extractStoryMeta(path.join(storiesDir, file));
+          const storyPath = path.join(storiesDir, file);
+          const meta = await this.extractStoryMeta(storyPath);
+          const markers = await this.extractQaFixMarkers(storyPath);
+          if (markers.length > 0) qaFixMarkersByFile.set(file, markers);
           const stories = storyMap.get(epicKey) || [];
           stories.push({ file, status: meta.status, ...(meta.title && { title: meta.title }) });
           storyMap.set(epicKey, stories);
@@ -319,7 +327,7 @@ class BmadStatusService {
     // Gate files: qaLocation/gates/{epic}.{story}-{slug}.yml
     // Parse YAML to read the `gate` field (PASS|CONCERNS|FAIL|WAIVED)
     // When multiple gate files exist for the same story, use the newest one (by file mtime)
-    const gateResults = new Map<string, string>();
+    const gateResults = new Map<string, { gate: string; updated?: string }>();
     if (config.qaLocation) {
       const gatesDir = path.join(projectRoot, config.qaLocation, 'gates');
       try {
@@ -348,8 +356,12 @@ class BmadStatusService {
             const content = await fs.readFile(path.join(gatesDir, file), 'utf-8');
             const parsed = yaml.load(content) as Record<string, unknown> | null;
             const gate = (typeof parsed?.gate === 'string') ? parsed.gate.trim().toUpperCase() : '';
+            // `updated` is the gate's identity for marker matching. Stored as-is
+            // (string compare); when QA re-reviews it changes, invalidating any
+            // stale qa-fix marker that pointed at the previous gate.
+            const updated = (typeof parsed?.updated === 'string') ? parsed.updated.trim() : undefined;
             if (gate) {
-              gateResults.set(storyId, gate);
+              gateResults.set(storyId, { gate, updated });
             }
           } catch (err) {
             // Skip unparseable gate files but warn so the operator can spot
@@ -367,16 +379,32 @@ class BmadStatusService {
       }
     }
 
-    // Apply gate results to stories
+    // Apply gate results to stories. We do NOT infer fix state from file mtime —
+    // that heuristic mis-fired because review-story writes the story (QA Results)
+    // after the gate, making a freshly-reviewed story look stale. Instead, QA and
+    // Dev leave explicit markers recording which gate they relate to (the gate's
+    // `updated` value); gateFixState is derived by matching them against the
+    // CURRENT gate, so a later re-review (new `updated`) invalidates stale markers.
     for (const stories of storyMap.values()) {
       for (const story of stories) {
         // Match regular (1.1), patch-versioned (28.0.5), or standalone (BS-1) story IDs
         const num = story.file.match(/^(\d+\.\d+(?:\.\d+)?)/)?.[1]
           ?? story.file.match(/^(BS-\d+)/)?.[1];
         if (!num) continue;
-        const gate = gateResults.get(num);
-        if (!gate) continue;
-        story.gateResult = gate;
+        const gateInfo = gateResults.get(num);
+        if (!gateInfo) continue;
+        story.gateResult = gateInfo.gate;
+        // Derive gateFixState from markers referencing the CURRENT gate. An
+        // 'applied' marker (Dev) wins over a 'needed' marker (QA) for the same
+        // gate. No marker for the current gate → undefined → UI shows both actions.
+        if (gateInfo.updated !== undefined) {
+          const forThisGate = (qaFixMarkersByFile.get(story.file) ?? []).filter((mk) => mk.gate === gateInfo.updated);
+          if (forThisGate.some((mk) => mk.applied)) {
+            story.gateFixState = 'applied';
+          } else if (forThisGate.length > 0) {
+            story.gateFixState = 'needed';
+          }
+        }
       }
     }
 
@@ -534,6 +562,29 @@ class BmadStatusService {
     }
 
     return { status, ...(title && { title }) };
+  }
+
+  /**
+   * Scan a story file for Hammoc qa-fix markers:
+   *   <!-- hammoc:qa-fix gate="<gate updated value>" applied="true|false" -->
+   * QA's review leaves applied="false" (fix needed) in QA Results; Dev's
+   * apply-qa-fixes leaves applied="true" (fix done) in Completion Notes. Returns
+   * every marker found. Reads the whole file because markers can sit well past
+   * the head region scanned by extractStoryMeta.
+   */
+  private async extractQaFixMarkers(filePath: string): Promise<Array<{ gate: string; applied: boolean }>> {
+    try {
+      const content = await fs.readFile(filePath, 'utf-8');
+      const re = /<!--\s*hammoc:qa-fix\s+gate="([^"]*)"\s+applied="(true|false)"\s*-->/g;
+      const markers: Array<{ gate: string; applied: boolean }> = [];
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(content)) !== null) {
+        markers.push({ gate: m[1].trim(), applied: m[2] === 'true' });
+      }
+      return markers;
+    } catch {
+      return [];
+    }
   }
 
   /**
