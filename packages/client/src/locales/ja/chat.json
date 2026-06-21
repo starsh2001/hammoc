@@ -164,7 +164,9 @@
   },
   "streamingMessage": {
     "ariaLabel": "Claudeが応答中です",
-    "assistantName": "Claude"
+    "assistantName": "Claude",
+    "liveBadge": "暫定",
+    "provisionalAriaLabel": "画面から読み取った暫定表示 — まもなく確定版に置き換わります"
   },
   "messageActionBar": {
     "copy": "コピー",
@@ -292,7 +294,14 @@
     "waiting": "考え中...",
     "generating": "生成中...",
     "restoring": "会話を復元中...",
-    "compactionHint": "コンテキスト圧縮中の可能性があります"
+    "compactionHint": "コンテキスト圧縮中の可能性があります",
+    "generationProgress": "{{time}} · ↓ {{tokens}} トークン",
+    "thinking": "考え中",
+    "cliPhase": {
+      "launching": "Claude Code を起動中…",
+      "submitting": "プロンプトを送信中…",
+      "waiting": "応答を待機中…"
+    }
   },
   "markdown": {
     "openFile": "ファイルを開く：{{href}}"
@@ -329,7 +338,11 @@
     "claude3x": "Claude 3.x",
     "mostCapable": "最高性能",
     "selectorAria": "モデル：{{label}}。クリックしてモデルを変更",
-    "selectAria": "モデルを選択"
+    "selectAria": "モデルを選択",
+    "oneMContext": "1M コンテキスト",
+    "oneMIncludedMax": "Max に含まれる",
+    "oneMCreditsWarning": "使用クレジットが必要",
+    "oneMAria": "1M コンテキストウィンドウの切り替え"
   },
   "branch": {
     "prev": "前のブランチ",

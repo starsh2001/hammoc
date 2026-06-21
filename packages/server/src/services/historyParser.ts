@@ -25,6 +25,7 @@ import type {
   ImageContentBlock,
   ImageRef,
 } from '@hammoc/shared';
+import { sanitizeToolResultContent, isInterruptFillerText } from '@hammoc/shared';
 import { sessionService } from './sessionService.js';
 import { createLogger } from '../utils/logger.js';
 import sharp from 'sharp';
@@ -297,7 +298,7 @@ function extractImages(content: ContentBlock[] | undefined, projectSlug?: string
  * @param content The raw message content
  * @returns Parsed task notification data, or null if not a task notification
  */
-function parseTaskNotification(content: string): { status: 'completed' | 'failed' | 'stopped'; summary: string; toolUseId?: string } | null {
+export function parseTaskNotification(content: string): { taskId: string; status: 'completed' | 'failed' | 'stopped'; summary: string; toolUseId?: string } | null {
   const trimmed = content.trim();
   if (!trimmed.startsWith('<task-notification>')) return null;
 
@@ -308,10 +309,12 @@ function parseTaskNotification(content: string): { status: 'completed' | 'failed
   const statusMatch = trimmed.match(/<status>(completed|failed|stopped)<\/status>/);
   const summaryMatch = trimmed.match(/<summary>([\s\S]*?)<\/summary>/);
   const toolUseIdMatch = trimmed.match(/<tool-use-id>([\s\S]*?)<\/tool-use-id>/);
+  const taskIdMatch = trimmed.match(/<task-id>([\s\S]*?)<\/task-id>/);
 
   if (!statusMatch) return null;
 
   return {
+    taskId: taskIdMatch?.[1]?.trim() ?? '',
     status: statusMatch[1] as 'completed' | 'failed' | 'stopped',
     summary: summaryMatch?.[1] ?? '',
     toolUseId: toolUseIdMatch?.[1]?.trim() || undefined,
@@ -496,8 +499,8 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
             thinkingContent = (block as ThinkingContentBlock).thinking;
           } else if (block.type === 'text') {
             const text = (block as TextContentBlock).text;
-            // Skip "(no content)" placeholder
-            if (text.trim() && text.trim() !== '(no content)') {
+            // Skip empty / "(no content)" / interrupt-filler placeholder text
+            if (text.trim() && text.trim() !== '(no content)' && !isInterruptFillerText(text)) {
               const id = !firstFragmentEmitted ? m.uuid : `${m.uuid}-text-${results.length}`;
               firstFragmentEmitted = true;
               results.push({
@@ -548,7 +551,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
       } else {
         // Simple string content
         const text = extractTextContent(messageContent);
-        if (text.trim() && text.trim() !== '(no content)') {
+        if (text.trim() && text.trim() !== '(no content)' && !isInterruptFillerText(text)) {
           results.push({
             id: m.uuid,
             type: 'assistant',
@@ -573,8 +576,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
           const idx = toolUseIndexMap.get(toolUseId);
           if (idx !== undefined) {
             const rawContent = typeof block.content === 'string' ? block.content : '';
-            // Strip SDK XML wrapper tags (e.g. <tool_use_error>...</tool_use_error>)
-            const resultContent = rawContent.replace(/<\/?(?:tool_use_error|error|result)>/g, '').trim();
+            const resultContent = sanitizeToolResultContent(rawContent);
             const isError = (block as unknown as { is_error?: boolean }).is_error ?? false;
             results[idx].toolResult = {
               success: !isError,
@@ -608,7 +610,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
             });
           } else {
             const cleaned = cleanCommandTags(textContent);
-            if (cleaned.trim()) {
+            if (cleaned.trim() && !isInterruptFillerText(cleaned)) {
               const images = extractImages(messageContent, projectSlug, sessionId);
               results.push({
                 id: m.uuid,
@@ -639,7 +641,7 @@ export function transformToHistoryMessages(raw: RawJSONLMessage[], projectSlug?:
           });
         } else {
           const cleaned = cleanCommandTags(text);
-          if (cleaned.trim()) {
+          if (cleaned.trim() && !isInterruptFillerText(cleaned)) {
             results.push({
               id: m.uuid,
               type: 'user',

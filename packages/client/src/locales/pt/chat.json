@@ -164,7 +164,9 @@
   },
   "streamingMessage": {
     "ariaLabel": "Claude está respondendo",
-    "assistantName": "Claude"
+    "assistantName": "Claude",
+    "liveBadge": "Provisório",
+    "provisionalAriaLabel": "Uma leitura provisória da tela — será substituída pela cópia final"
   },
   "messageActionBar": {
     "copy": "Copiar",
@@ -292,7 +294,14 @@
     "waiting": "Pensando...",
     "generating": "Gerando...",
     "restoring": "Restaurando conversa...",
-    "compactionHint": "a compactação de contexto pode estar em andamento"
+    "compactionHint": "a compactação de contexto pode estar em andamento",
+    "generationProgress": "{{time}} · ↓ {{tokens}} tokens",
+    "thinking": "Pensando",
+    "cliPhase": {
+      "launching": "Iniciando o Claude Code…",
+      "submitting": "Enviando prompt…",
+      "waiting": "Aguardando resposta…"
+    }
   },
   "markdown": {
     "openFile": "Abrir arquivo: {{href}}"
@@ -329,7 +338,11 @@
     "claude3x": "Claude 3.x",
     "mostCapable": "Mais capaz",
     "selectorAria": "Modelo: {{label}}. Clique para alterar o modelo",
-    "selectAria": "Selecionar modelo"
+    "selectAria": "Selecionar modelo",
+    "oneMContext": "Contexto de 1M",
+    "oneMIncludedMax": "Incluído no Max",
+    "oneMCreditsWarning": "Requer créditos de uso",
+    "oneMAria": "Alternar janela de contexto de 1M"
   },
   "branch": {
     "prev": "Ramo anterior",

@@ -37,6 +37,7 @@ describe('useChatStore', () => {
       streamingMessageId: null,
       streamingSegments: [],
       streamingStartedAt: null,
+      generationProgress: null,
     });
     useMessageStore.setState({
       messages: [],
@@ -283,6 +284,24 @@ describe('useChatStore', () => {
       expect(segments[2]).toEqual({ type: 'text', content: 'After tool' });
     });
 
+    it('drops a late tool:call after the stream completed (no orphan card under the last answer)', () => {
+      const { startStreaming, addStreamingToolCall, completeStreaming } = useChatStore.getState();
+
+      startStreaming('session-1', 'msg-1');
+      addStreamingToolCall({ id: 'tool-1', name: 'Read' });
+      expect(useChatStore.getState().streamingSegments).toHaveLength(1);
+
+      completeStreaming();
+      expect(useChatStore.getState().streamingSegments).toHaveLength(0);
+      expect(useChatStore.getState().isStreaming).toBe(false);
+
+      // CLI mode polls the JSONL, so a turn's final tool block can be re-emitted a beat after
+      // the completion signal. Such a late tool:call must be ignored — otherwise it lands in the
+      // now-empty live-segment area, which renders BELOW the reloaded messages as an orphan card.
+      addStreamingToolCall({ id: 'tool-2', name: 'Bash' });
+      expect(useChatStore.getState().streamingSegments).toHaveLength(0);
+    });
+
     it('ignores empty string content', () => {
       const { startStreaming, appendStreamingContent } = useChatStore.getState();
 
@@ -302,6 +321,149 @@ describe('useChatStore', () => {
       const segments = useChatStore.getState().streamingSegments;
       expect(segments).toHaveLength(1);
       expect(segments[0]).toEqual({ type: 'text', content: 'Hello' });
+    });
+  });
+
+  // Story 37.11 (AC4): the provisional flag (CLI grid screen-scrape) propagates onto text/thinking/
+  // tool segments; authoritative emits leave it unset so the renderer dims only the live estimates.
+  describe('provisional flag propagation (Story 37.11 AC4)', () => {
+    it('marks a text segment provisional, then FINALIZES it in place when the canonical arrives (provisional=false)', () => {
+      const { startStreaming, appendStreamingContent } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      appendStreamingContent('live estimate', true);
+      expect(useChatStore.getState().streamingSegments[0]).toEqual({ type: 'text', content: 'live estimate', provisional: true });
+
+      // Story 37.11 (progressive finalize): provisional === false REPLACES the oldest still-provisional text
+      // segment in place with the canonical content and DROPS the badge (a replace, not an append).
+      appendStreamingContent('canonical markdown', false);
+      expect(useChatStore.getState().streamingSegments).toEqual([{ type: 'text', content: 'canonical markdown' }]);
+    });
+
+    it('appends an authoritative (undefined-provisional) chunk as a NEW unmarked segment (grid-behind backstop)', () => {
+      const { startStreaming, appendStreamingContent, addStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      appendStreamingContent('live estimate', true);
+      addStreamingToolCall({ id: 'tx', name: 'Read' });
+      // `undefined` (NOT false) = a fresh authoritative block the grid never scraped → append as a new
+      // segment, leaving the existing provisional untouched (only `false` finalizes).
+      appendStreamingContent('authoritative');
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs[segs.length - 1]).toEqual({ type: 'text', content: 'authoritative' });
+    });
+
+    it('marks a thinking segment provisional', () => {
+      const { startStreaming, addStreamingThinking } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      addStreamingThinking('Thought for 5s', true);
+      expect(useChatStore.getState().streamingSegments[0]).toEqual({ type: 'thinking', content: 'Thought for 5s', provisional: true });
+    });
+
+    it('marks a tool segment provisional from the tool call, and keeps it live after a provisional result flip', () => {
+      const { startStreaming, addStreamingToolCall, updateStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      addStreamingToolCall({ id: 'cli-prov-tool-0', name: 'Write', provisional: true });
+      const seg = useChatStore.getState().streamingSegments[0];
+      expect(seg).toMatchObject({ type: 'tool', status: 'pending', provisional: true });
+
+      // A provisional grid result flip completes the tool but keeps it live-badged (not finalized).
+      updateStreamingToolCall('cli-prov-tool-0', 'done', false, true);
+      const flipped = useChatStore.getState().streamingSegments[0];
+      expect(flipped).toMatchObject({ type: 'tool', status: 'completed', provisional: true });
+    });
+
+    it('leaves an SDK (non-provisional) tool segment unmarked', () => {
+      const { startStreaming, addStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      addStreamingToolCall({ id: 'toolu_1', name: 'Read' });
+      expect(useChatStore.getState().streamingSegments[0]).not.toHaveProperty('provisional');
+    });
+
+    it('FINALIZES the oldest provisional thinking segment in place when the canonical arrives (provisional=false)', () => {
+      const { startStreaming, addStreamingThinking } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      addStreamingThinking('Thought for 5s', true);
+      addStreamingThinking('raw reasoning', false); // canonical → replace the live scrape, drop the badge
+      expect(useChatStore.getState().streamingSegments).toEqual([{ type: 'thinking', content: 'raw reasoning' }]);
+    });
+
+    it('FINALIZES the oldest provisional tool card in place on a non-provisional call (id-independent — real name+input, badge dropped)', () => {
+      const { startStreaming, addStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      // The friendly, name-only provisional card (the screen showed `Update` with no input).
+      addStreamingToolCall({ id: 'cli-prov-tool-0', name: 'Update', input: {}, provisional: true });
+      // The file-parsed canonical arrives under a DIFFERENT (real `toolu_…`) id + provisional=false — the
+      // client binds it to the OLDEST provisional tool (by order, NOT by id), keeping that card's id.
+      addStreamingToolCall({ id: 'toolu_real', name: 'Edit', input: { file_path: 'x.ts' }, provisional: false });
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs).toHaveLength(1); // finalized in place — NOT a second card
+      const seg = segs[0];
+      expect(seg.type).toBe('tool');
+      if (seg.type === 'tool') {
+        expect(seg.toolCall.name).toBe('Edit'); // canonical name replaced the friendly `Update`
+        expect(seg.toolCall.input).toEqual({ file_path: 'x.ts' }); // real input filled in (was empty)
+      }
+      expect(seg).not.toHaveProperty('provisional'); // badge dropped
+    });
+
+    it('REPRO snapshot order: provisional → result-flip(complete) → canonical finalize stays completed (not stuck pending)', () => {
+      const { startStreaming, addStreamingToolCall, updateStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      // 1. friendly provisional card (screen: "playwright - Page snapshot")
+      addStreamingToolCall({ id: 'cli-prov-tool-54', name: 'playwright - Page snapshot', input: {}, provisional: true });
+      // 2. screen flips green FIRST (snapshot completes on screen before the file canonical) — completes, keeps badge
+      updateStreamingToolCall('cli-prov-tool-54', 'snapshot text', false, true);
+      // 3. canonical finalize LAST (same synthId, real name)
+      addStreamingToolCall({ id: 'cli-prov-tool-54', name: 'mcp__playwright__browser_snapshot', input: {}, provisional: false });
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs).toHaveLength(1);
+      const seg = segs[0];
+      expect(seg.type).toBe('tool');
+      expect(seg).toMatchObject({ status: 'completed' });
+      if (seg.type === 'tool') expect(seg.toolCall.name).toBe('mcp__playwright__browser_snapshot');
+    });
+
+    it('does NOT re-badge a finalized tool when the provisional screen-flip result lands AFTER the canonical (Story 37.20 order race)', () => {
+      const { startStreaming, addStreamingToolCall, updateStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      // Provisional screen card for a Bash tool.
+      addStreamingToolCall({ id: 'cli-prov-tool-0', name: 'Bash', input: {}, provisional: true });
+      // The canonical finalize lands FIRST — the common server order is file-drain USE before the screen
+      // green-flip RESULT (confirmed by the real-claude harness: USE toolu_… precedes RESULT cli-prov-…).
+      // Badge dropped, synthId kept.
+      addStreamingToolCall({ id: 'toolu_real', name: 'Bash', input: { command: 'ls -la' }, provisional: false });
+      expect(useChatStore.getState().streamingSegments[0]).not.toHaveProperty('provisional');
+      // THEN the screen green-flip result (provisional=true) lands on the kept synthId. It completes the
+      // tool but must NOT resurrect the live badge — re-badging a finalized card was the "잠정 잔존" bug.
+      updateStreamingToolCall('cli-prov-tool-0', 'done', false, true);
+      const seg = useChatStore.getState().streamingSegments[0];
+      expect(seg).toMatchObject({ type: 'tool', status: 'completed' });
+      expect(seg).not.toHaveProperty('provisional');
+    });
+
+    it('chatStore ALONE finalizes the real Glob-turn order correctly (flip-53 before canonical batch, flip-54/55 after) — isolating the bug to the useStreaming queue bypass (L504), NOT chatStore', () => {
+      const { startStreaming, addStreamingToolCall, updateStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      // 3 provisional Search cards (screen scrape)
+      addStreamingToolCall({ id: 'cli-prov-tool-53', name: 'Search', input: {}, provisional: true });
+      addStreamingToolCall({ id: 'cli-prov-tool-54', name: 'Search', input: {}, provisional: true });
+      addStreamingToolCall({ id: 'cli-prov-tool-55', name: 'Search', input: {}, provisional: true });
+      // slot 53 flips green (completes) FIRST — before any canonical
+      updateStreamingToolCall('cli-prov-tool-53', 'ok', false, true);
+      // canonical Glob finalize batch (toolu_ ids, provisional=false) — binds OLDEST provisional by order
+      addStreamingToolCall({ id: 'toolu_a', name: 'Glob', input: { pattern: 'a' }, provisional: false });
+      addStreamingToolCall({ id: 'toolu_b', name: 'Glob', input: { pattern: 'b' }, provisional: false });
+      addStreamingToolCall({ id: 'toolu_c', name: 'Glob', input: { pattern: 'c' }, provisional: false });
+      // slot 54/55 flip green AFTER the canonical
+      updateStreamingToolCall('cli-prov-tool-54', 'ok', false, true);
+      updateStreamingToolCall('cli-prov-tool-55', 'ok', false, true);
+      // EXPECT: 3 cards, all completed, none stuck on the live badge, names finalized to Glob
+      const tools = useChatStore.getState().streamingSegments.filter((s) => s.type === 'tool');
+      expect(tools).toHaveLength(3);
+      tools.forEach((t) => {
+        expect(t.status).toBe('completed');
+        expect(t).not.toHaveProperty('provisional');
+        if (t.type === 'tool') expect(t.toolCall.name).toBe('Glob');
+      });
     });
   });
 
@@ -624,6 +786,95 @@ describe('useChatStore', () => {
     });
   });
 
+  describe('sendMessage context-overflow pre-check (Story 37.14)', () => {
+    // currentTokens (250K) exceeds the effective limit of a 200K window — the overflow condition.
+    const overflowUsage = {
+      inputTokens: 250000, outputTokens: 0, cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0, totalCostUSD: 0, contextWindow: 200000,
+    };
+
+    it('BLOCKS an overflowing resume turn when auto-compact is OFF (user must /compact manually)', () => {
+      usePreferencesStore.setState((s) => ({ preferences: { ...s.preferences, autoCompactEnabled: false } }));
+      useChatStore.getState().setContextUsage(overflowUsage);
+      useChatStore.getState().sendMessage('next', { workingDirectory: '/p', sessionId: 'sid', resume: true });
+      // Pre-check fires → nothing is sent to the server.
+      expect(mockEmit).not.toHaveBeenCalledWith('chat:send', expect.anything());
+    });
+
+    it('does NOT block when auto-compact is ON — lets the message through so compaction can run', () => {
+      usePreferencesStore.setState((s) => ({ preferences: { ...s.preferences, autoCompactEnabled: true } }));
+      useChatStore.getState().setContextUsage(overflowUsage);
+      useChatStore.getState().sendMessage('next', { workingDirectory: '/p', sessionId: 'sid', resume: true });
+      // No pre-check block → the message reaches the server, where auto-compact (claude/SDK) handles it.
+      expect(mockEmit).toHaveBeenCalledWith('chat:send', expect.objectContaining({ content: 'next', resume: true }));
+    });
+  });
+
+  describe('N:M tool finalize — anchor-section reconcile (Story 37.21)', () => {
+    it('FIX(late-canonical): a provisional tool whose canonical arrives AFTER the next anchor must NOT be pruned — else its canonical mis-binds to the next tool and its completion is lost (Read spinner)', () => {
+      const { startStreaming, appendStreamingContent, addStreamingToolCall, updateStreamingToolCall } = useChatStore.getState();
+      startStreaming('s', 'm');
+      // SCREEN: msg1 · Read(62) · msg2 · Update(63). The Read's canonical arrives AFTER msg2's anchor.
+      appendStreamingContent('msg1', true);
+      addStreamingToolCall({ id: 'cli-prov-tool-62', name: 'Read', input: {}, provisional: true });
+      appendStreamingContent('msg2', true);
+      addStreamingToolCall({ id: 'cli-prov-tool-63', name: 'Update', input: {}, provisional: true });
+      // CANONICAL order: msg1 · msg2(anchor) · Read(62) · Update(63). If the anchor prunes the still-
+      // provisional Read 62, the Read canonical falls back onto Update 63 (names it 'Read') and the
+      // completion addressed to 62 is lost → spinner.
+      appendStreamingContent('msg1', false);
+      appendStreamingContent('msg2', false);
+      addStreamingToolCall({ id: 'cli-prov-tool-62', name: 'Read', input: { file_path: 'x' }, provisional: false });
+      addStreamingToolCall({ id: 'cli-prov-tool-63', name: 'Update', input: { file_path: 'y' }, provisional: false });
+      updateStreamingToolCall('cli-prov-tool-62', 'ok', false);
+      updateStreamingToolCall('cli-prov-tool-63', 'ok', false);
+      const tools = useChatStore.getState().streamingSegments.filter((s) => s.type === 'tool');
+      const read = tools.find((t) => (t as { toolCall: { name: string } }).toolCall.name === 'Read');
+      // FIX: Read survives the anchor, binds its OWN canonical (id 62), and completes — no spinner.
+      expect(read).toBeDefined();
+      expect((read as { status?: string })?.status).toBe('completed');
+    });
+
+    it('FIX: a thinking boundary with 2 provisional tools but 1 canonical before it keeps Glob in the post-thinking section', () => {
+      const { startStreaming, appendStreamingContent, addStreamingToolCall, addStreamingThinking } = useChatStore.getState();
+      startStreaming('s', 'm');
+      // SCREEN (provisional): msg1 · Search · Search · [thinking] · msg2 · Search · msg3
+      //   the screen rendered TWO Search cards before the thinking for what the FILE records as ONE Grep
+      //   (friendly-name many-to-one + a redraw split, etc.).
+      appendStreamingContent('msg1', true);
+      addStreamingToolCall({ id: 'cli-prov-tool-0', name: 'Search', input: {}, provisional: true });
+      addStreamingToolCall({ id: 'cli-prov-tool-1', name: 'Search', input: {}, provisional: true });
+      addStreamingThinking('reasoning', true);
+      appendStreamingContent('msg2', true);
+      addStreamingToolCall({ id: 'cli-prov-tool-2', name: 'Search', input: {}, provisional: true });
+      appendStreamingContent('msg3', true);
+      // FILE (canonical), in file order: msg1 · Grep · [thinking] · msg2 · Glob · msg3.
+      //   The server (Story 37.21 Step 2) finalizes each canonical tool with the provisional card's OWN synthId
+      //   (FIFO slot order): Grep→slot0=cli-prov-tool-0, Glob→slot1=cli-prov-tool-1.
+      appendStreamingContent('msg1', false);
+      addStreamingToolCall({ id: 'cli-prov-tool-0', name: 'Grep', input: { pattern: 'x' }, provisional: false });
+      addStreamingThinking('reasoning', false);
+      appendStreamingContent('msg2', false);
+      addStreamingToolCall({ id: 'cli-prov-tool-1', name: 'Glob', input: { pattern: 'y' }, provisional: false });
+      appendStreamingContent('msg3', false);
+
+      const segs = useChatStore.getState().streamingSegments;
+      const thinkingIdx = segs.findIndex((s) => s.type === 'thinking');
+      const tools = segs.filter((s) => s.type === 'tool');
+
+      // FIX 1: the orphan provisional tool (screen had 2 before thinking, file had 1) was PRUNED at the
+      // thinking-anchor finalize → exactly 2 tool cards remain, none stuck on the live badge.
+      expect(tools).toHaveLength(2);
+      expect(tools.some((t) => (t as { provisional?: boolean }).provisional === true)).toBe(false);
+
+      // FIX 2: each tool lands in its correct section — Grep BEFORE thinking, Glob AFTER thinking.
+      const grepIdx = segs.indexOf(segs.find((s) => s.type === 'tool' && (s as { toolCall: { name: string } }).toolCall.name === 'Grep')!);
+      const globIdx = segs.indexOf(segs.find((s) => s.type === 'tool' && (s as { toolCall: { name: string } }).toolCall.name === 'Glob')!);
+      expect(grepIdx).toBeLessThan(thinkingIdx);
+      expect(globIdx).toBeGreaterThan(thinkingIdx);
+    });
+  });
+
   describe('selectedEffort (Story 26.2)', () => {
     it('has initial selectedEffort set to undefined', () => {
       const { selectedEffort } = useChatStore.getState();
@@ -853,6 +1104,46 @@ describe('useChatStore', () => {
       useChatStore.setState({ forkedSessionId: 'some-id' });
       useChatStore.getState().clearForkedSessionId();
       expect(useChatStore.getState().forkedSessionId).toBeNull();
+    });
+  });
+
+  describe('generationProgress (Story 32.7 — transient CLI progress)', () => {
+    it('initial state is null', () => {
+      expect(useChatStore.getState().generationProgress).toBeNull();
+    });
+
+    it('setGenerationProgress stores the value and clears with null', () => {
+      useChatStore.getState().setGenerationProgress({ tokens: 246, elapsedSeconds: 6 });
+      expect(useChatStore.getState().generationProgress).toEqual({ tokens: 246, elapsedSeconds: 6 });
+      useChatStore.getState().setGenerationProgress(null);
+      expect(useChatStore.getState().generationProgress).toBeNull();
+    });
+
+    it('preserves the thinking-phase flag (Story 37.11 — drives the "Thinking…" progress label)', () => {
+      // verbose-mode claude paints no live thinking content — the spinner phase flag is the only live
+      // "thinking" signal; the store must carry it so MessageArea can label the live indicator streaming.thinking.
+      useChatStore.getState().setGenerationProgress({ tokens: 143, elapsedSeconds: 18, thinking: true });
+      expect(useChatStore.getState().generationProgress).toEqual({ tokens: 143, elapsedSeconds: 18, thinking: true });
+    });
+
+    it('startStreaming clears any stale progress', () => {
+      useChatStore.getState().setGenerationProgress({ tokens: 100, elapsedSeconds: 3 });
+      useChatStore.getState().startStreaming('session-1', 'msg-1');
+      expect(useChatStore.getState().generationProgress).toBeNull();
+    });
+
+    it('completeStreaming clears progress (no leak)', () => {
+      useChatStore.getState().startStreaming('session-1', 'msg-1');
+      useChatStore.getState().setGenerationProgress({ tokens: 500, elapsedSeconds: 12 });
+      useChatStore.getState().completeStreaming();
+      expect(useChatStore.getState().generationProgress).toBeNull();
+    });
+
+    it('abortStreaming clears progress', () => {
+      useChatStore.getState().startStreaming('session-1', 'msg-1');
+      useChatStore.getState().setGenerationProgress({ tokens: 500, elapsedSeconds: 12 });
+      useChatStore.getState().abortStreaming();
+      expect(useChatStore.getState().generationProgress).toBeNull();
     });
   });
 });

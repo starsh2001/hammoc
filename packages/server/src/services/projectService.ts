@@ -20,7 +20,9 @@ import type {
   CreateProjectRequest,
   CreateProjectResponse,
   ValidatePathResponse,
+  EngineMode,
 } from '@hammoc/shared';
+import { DEFAULT_ENGINE_MODE } from '@hammoc/shared';
 import { preferencesService } from './preferencesService.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -31,6 +33,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVER_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 const BMAD_RESOURCES_DIR = path.join(SERVER_PACKAGE_ROOT, 'resources', 'bmad-method');
+
+/**
+ * Pure resolver for the effective conversation engine mode (Epic 33 SSoT).
+ *
+ * A project override wins over the global preference, which wins over the default.
+ *
+ * Extracted from the inline expression so both the settings API response
+ * (`_buildEffectiveResponse`) and the engine-side resolver (`getEffectiveEngineMode`)
+ * consume one expression and can never drift — the precedence logic has a single home.
+ */
+function computeEffectiveEngineMode(
+  override: EngineMode | undefined,
+  globalEngineMode: EngineMode | undefined,
+): EngineMode {
+  return override ?? globalEngineMode ?? DEFAULT_ENGINE_MODE;
+}
 
 /**
  * Validate path for security (path traversal prevention)
@@ -345,14 +363,36 @@ class ProjectService {
     const _overrides: string[] = [];
     if (projectSettings.modelOverride !== undefined) _overrides.push('modelOverride');
     if (projectSettings.permissionModeOverride !== undefined) _overrides.push('permissionModeOverride');
+    if (projectSettings.engineModeOverride !== undefined) _overrides.push('engineModeOverride');
 
     return {
       ...projectSettings,
       effectiveModel: projectSettings.modelOverride ?? globalPrefs.defaultModel ?? '',
       effectivePermissionMode: projectSettings.permissionModeOverride
         ?? (globalPrefs.permissionMode === 'latest' ? (globalPrefs.lastPermissionMode ?? 'default') : (globalPrefs.permissionMode ?? 'default')),
+      effectiveEngineMode: computeEffectiveEngineMode(
+        projectSettings.engineModeOverride,
+        globalPrefs.engineMode,
+      ),
       _overrides,
     };
+  }
+
+  /**
+   * Resolve the effective conversation engine mode for a project (Epic 33, Story 33.3).
+   *
+   * Engine-side counterpart to `_buildEffectiveResponse`'s `effectiveEngineMode`: both
+   * run through `computeEffectiveEngineMode`, so the override precedence has one source
+   * of truth. The three conversation call sites (main chat, rewind, queue) call this to
+   * decide which engine the factory instantiates.
+   *
+   * `originalPath` is the project's real filesystem path — the same value the factory
+   * receives as `workingDirectory`.
+   */
+  async getEffectiveEngineMode(originalPath: string): Promise<EngineMode> {
+    const projectSettings = await this.readProjectSettings(originalPath);
+    const globalPrefs = await preferencesService.getEffectivePreferences();
+    return computeEffectiveEngineMode(projectSettings.engineModeOverride, globalPrefs.engineMode);
   }
 
   /**

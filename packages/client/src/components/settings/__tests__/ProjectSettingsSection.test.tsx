@@ -37,6 +37,7 @@ const mockSettingsNoOverride: ProjectSettingsApiResponse = {
   hidden: false,
   effectiveModel: 'sonnet',
   effectivePermissionMode: 'default',
+  effectiveEngineMode: 'sdk',
   _overrides: [],
 };
 
@@ -46,6 +47,7 @@ const mockSettingsWithOverride: ProjectSettingsApiResponse = {
   permissionModeOverride: 'plan',
   effectiveModel: 'opus',
   effectivePermissionMode: 'plan',
+  effectiveEngineMode: 'sdk',
   _overrides: ['modelOverride', 'permissionModeOverride'],
 };
 
@@ -106,10 +108,12 @@ describe('ProjectSettingsSection', () => {
     mockGetSettings.mockResolvedValue(mockSettingsWithOverride);
     mockUpdateSettings.mockResolvedValue(mockSettingsNoOverride);
     render(<ProjectSettingsSection projectSlug="project-a" />);
+    // The engine-override fieldset also renders a "전역 기본값 사용" radio now, so scope
+    // to the permission section's variant (its "(현재: …)" suffix names a permission mode).
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: /전역 기본값 사용/ })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: /전역 기본값 사용 \(현재: Ask/ })).toBeInTheDocument();
     });
-    const globalRadio = screen.getByRole('radio', { name: /전역 기본값 사용/ });
+    const globalRadio = screen.getByRole('radio', { name: /전역 기본값 사용 \(현재: Ask/ });
     fireEvent.click(globalRadio);
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledWith('project-a', { permissionModeOverride: null });
@@ -140,6 +144,7 @@ describe('ProjectSettingsSection', () => {
       expect(mockUpdateSettings).toHaveBeenCalledWith('project-a', {
         modelOverride: null,
         permissionModeOverride: null,
+        engineModeOverride: null,
         hidden: false,
       });
     });
@@ -197,6 +202,32 @@ describe('ProjectSettingsSection', () => {
     rerender(<ProjectSettingsSection projectSlug="project-b" />);
     await waitFor(() => {
       expect(mockGetSettings).toHaveBeenCalledWith('project-b');
+    });
+  });
+
+  // Epic 33 — engine-mode override is always available (no billing gate)
+  it('TC-12: engine override fieldset renders', async () => {
+    render(<ProjectSettingsSection projectSlug="project-a" />);
+    await waitFor(() => {
+      expect(screen.getByText('대화 엔진 재정의')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('radio', { name: /CLI/ })).toBeInTheDocument();
+  });
+
+  it('TC-13: selecting the CLI engine override sends engineModeOverride', async () => {
+    mockUpdateSettings.mockResolvedValue({
+      ...mockSettingsNoOverride,
+      engineModeOverride: 'cli',
+      effectiveEngineMode: 'cli',
+      _overrides: ['engineModeOverride'],
+    });
+    render(<ProjectSettingsSection projectSlug="project-a" />);
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: /CLI/ })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /CLI/ }));
+    await waitFor(() => {
+      expect(mockUpdateSettings).toHaveBeenCalledWith('project-a', { engineModeOverride: 'cli' });
     });
   });
 });

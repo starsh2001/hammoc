@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { StreamingIndicator } from '../StreamingIndicator';
+import { StreamingIndicator, SPARKLE_FRAMES } from '../StreamingIndicator';
 
 describe('StreamingIndicator', () => {
   it('renders three pulsing dots', () => {
@@ -67,5 +67,43 @@ describe('StreamingIndicator', () => {
 
     // Third dot: 300ms delay
     expect(dots[2]).toHaveStyle({ animationDelay: '300ms' });
+  });
+
+  describe('sparkle variant', () => {
+    it('renders a single sparkle glyph instead of pulsing dots', () => {
+      const { container } = render(<StreamingIndicator variant="sparkle" />);
+
+      // No dot-opacity pulse in this variant
+      expect(container.querySelectorAll('.animate-pulse')).toHaveLength(0);
+
+      // A single sparkle glyph is shown, hidden from screen readers
+      const hidden = container.querySelectorAll('[aria-hidden="true"]');
+      expect(hidden).toHaveLength(1);
+      expect(hidden[0].textContent).toMatch(/[·✢✳✻✽]/);
+    });
+
+    it('keeps aria-live and screen-reader text for accessibility', () => {
+      render(<StreamingIndicator variant="sparkle" />);
+
+      const indicator = screen.getByLabelText('Claude가 응답을 생성하고 있습니다');
+      expect(indicator).toHaveAttribute('aria-live', 'polite');
+      expect(screen.getByText('Claude가 생각 중입니다...')).toHaveClass('sr-only');
+    });
+
+    it('returns null when visible is false', () => {
+      const { container } = render(<StreamingIndicator variant="sparkle" visible={false} />);
+      expect(container.firstChild).toBeNull();
+    });
+
+    it('renders the externally provided frame in lockstep (no internal timer)', () => {
+      const { container, rerender } = render(<StreamingIndicator variant="sparkle" frame={0} />);
+      expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe(SPARKLE_FRAMES[0]);
+
+      // A new frame index shows the matching glyph; an out-of-range index wraps modulo length.
+      rerender(<StreamingIndicator variant="sparkle" frame={4} />);
+      expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe(SPARKLE_FRAMES[4]);
+      rerender(<StreamingIndicator variant="sparkle" frame={SPARKLE_FRAMES.length} />);
+      expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe(SPARKLE_FRAMES[0]);
+    });
   });
 });

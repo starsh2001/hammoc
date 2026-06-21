@@ -51,6 +51,8 @@ export interface StreamingToolCall {
   output?: string;
   startedAt?: number;
   duration?: number;
+  /** Story 37.11 (AC4): true when this is a CLI grid screen-scrape (empty input until reload). */
+  provisional?: boolean;
 }
 
 /** Interactive choice option */
@@ -80,12 +82,20 @@ export interface ResultErrorData {
   result: string;
 }
 
-/** Streaming segment - discriminated union for text, tool, thinking, system, and interactive segments */
+/**
+ * Streaming segment - discriminated union for text, tool, thinking, system, and interactive segments
+ *
+ * Story 37.11 (AC4): `provisional` on text/thinking/tool marks a CLI grid SCREEN-SCRAPE (the live
+ * estimate) vs the file-parsed authoritative copy. The renderer dims a provisional card and shows a
+ * color-independent `live` text badge; the turn-end authoritative reload clears the whole streaming
+ * segment list, so the distinction disappears on completion. Unset everywhere else (SDK mode never
+ * sets it; CLI file-drain / reload leave it unset).
+ */
 export type StreamingSegment =
-  | { type: 'text'; content: string }
-  | { type: 'thinking'; content: string }
+  | { type: 'text'; content: string; provisional?: boolean; messageId?: string }
+  | { type: 'thinking'; content: string; provisional?: boolean }
   | { type: 'system'; subtype: 'compact' | 'info' | 'abort'; message: string }
-  | { type: 'tool'; toolCall: StreamingToolCall; status: 'pending' | 'completed' | 'error'; permissionId?: string; permissionStatus?: 'waiting' | 'approved' | 'denied' }
+  | { type: 'tool'; toolCall: StreamingToolCall; status: 'pending' | 'completed' | 'error'; permissionId?: string; permissionStatus?: 'waiting' | 'approved' | 'denied'; provisional?: boolean }
   | {
       type: 'interactive';
       id: string;
@@ -103,19 +113,17 @@ export type StreamingSegment =
   | { type: 'result_error'; subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string };
 
 /** Type guard for text segments */
-export function isTextSegment(seg: StreamingSegment): seg is { type: 'text'; content: string } {
+export function isTextSegment(seg: StreamingSegment): seg is Extract<StreamingSegment, { type: 'text' }> {
   return seg.type === 'text';
 }
 
 /** Type guard for thinking segments */
-export function isThinkingSegment(seg: StreamingSegment): seg is { type: 'thinking'; content: string } {
+export function isThinkingSegment(seg: StreamingSegment): seg is Extract<StreamingSegment, { type: 'thinking' }> {
   return seg.type === 'thinking';
 }
 
 /** Type guard for tool segments */
-export function isToolSegment(
-  seg: StreamingSegment
-): seg is { type: 'tool'; toolCall: StreamingToolCall; status: 'pending' | 'completed' | 'error'; permissionId?: string; permissionStatus?: 'waiting' | 'approved' | 'denied' } {
+export function isToolSegment(seg: StreamingSegment): seg is Extract<StreamingSegment, { type: 'tool' }> {
   return seg.type === 'tool';
 }
 
@@ -165,6 +173,28 @@ interface ChatState {
   streamingSegments: StreamingSegment[];
   /** When streaming started */
   streamingStartedAt: Date | null;
+  /**
+   * Story 32.7: transient CLI-engine generation progress ("↓ N tokens · Ns" parsed
+   * from the claude TUI spinner). Live-only — never persisted to messages or the
+   * replay buffer; cleared when streaming starts/completes/aborts. null when no
+   * progress signal is active (SDK mode never sets it).
+   */
+  generationProgress: { tokens: number; elapsedSeconds: number; thinking?: boolean } | null;
+  /**
+   * Story 36.2: CLI pre-generation phase (boot/inject window). Live-only, cleared
+   * alongside generationProgress; null when no phase is active (SDK mode never sets it).
+   */
+  cliPhase: 'launching' | 'submitting' | 'waiting' | null;
+  /**
+   * Soft CLI screen-stall flag — true while the server reports the reconstructed CLI screen has
+   * shown no change for the configured window (looks frozen). Advisory only; the UI offers a Stop.
+   * Cleared alongside cliPhase. (CLI mode only; SDK never sets it.)
+   */
+  cliScreenStalled: boolean;
+  /** True while the main response ended but background tasks are still pending. */
+  backgroundWaiting: boolean;
+  backgroundWaitingSince: number | null;
+  backgroundPendingCount: number;
   /** Current permission mode for Agent SDK */
   permissionMode: PermissionMode;
   /** Current context usage data from last SDK response */
@@ -242,16 +272,16 @@ interface ChatActions {
   sendMessage: (content: string, options: SendMessageOptions) => void;
   /** Start streaming a new message */
   startStreaming: (sessionId: string, messageId: string) => void;
-  /** Append content to the current streaming text segment */
-  appendStreamingContent: (content: string) => void;
-  /** Append content to the current streaming thinking segment */
-  addStreamingThinking: (content: string) => void;
+  /** Append content to the current streaming text segment. Story 37.11: `provisional` marks a CLI grid screen-scrape (dimmed + live-badged). */
+  appendStreamingContent: (content: string, provisional?: boolean, messageId?: string) => void;
+  /** Append content to the current streaming thinking segment. Story 37.11: `provisional` per above. */
+  addStreamingThinking: (content: string, provisional?: boolean) => void;
   /** Add a streaming tool call segment */
   addStreamingToolCall: (toolCall: StreamingToolCall) => void;
   /** Update a streaming tool call's input. Set buffer=true to queue the update if the segment doesn't exist yet. */
   updateStreamingToolCallInput: (toolCallId: string, input: Record<string, unknown>, buffer?: boolean) => void;
-  /** Update a streaming tool call result and status */
-  updateStreamingToolCall: (toolCallId: string, result: string, isError?: boolean) => void;
+  /** Update a streaming tool call result and status. Story 37.11: `provisional` keeps the card live-badged (grid flip). */
+  updateStreamingToolCall: (toolCallId: string, result: string, isError?: boolean, provisional?: boolean) => void;
   /** Complete streaming: convert segments to HistoryMessages and clear state */
   completeStreaming: () => void;
   /** Abort streaming and clear state */
@@ -324,6 +354,14 @@ interface ChatActions {
   rewindFiles: (sessionId: string, workingDirectory: string, messageUuid: string, dryRun?: boolean) => void;
   /** Set isRewinding state */
   setIsRewinding: (isRewinding: boolean) => void;
+  /** Story 32.7: set/clear the transient CLI generation-progress signal (null clears) */
+  setGenerationProgress: (progress: { tokens: number; elapsedSeconds: number; thinking?: boolean } | null) => void;
+  /** Story 36.2: set/clear the CLI pre-generation phase (null = phase done / hand off to progress) */
+  setCliPhase: (phase: 'launching' | 'submitting' | 'waiting' | null) => void;
+  /** Set/clear the soft CLI screen-stall flag (from the cli:screen-stall signal). */
+  setCliScreenStalled: (stalled: boolean) => void;
+  /** Set/clear the background-waiting state (main response done, background tasks pending). */
+  setBackgroundWaiting: (waiting: boolean, pendingCount: number) => void;
   /** Set last dryRun result for confirmation dialog */
   setLastDryRunResult: (result: ChatState['lastDryRunResult']) => void;
   /** Clear last dryRun result (dialog close/cancel) */
@@ -357,6 +395,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   streamingMessageId: null,
   streamingSegments: [],
   streamingStartedAt: null,
+  generationProgress: null,
+  cliPhase: null,
+  cliScreenStalled: false,
+  backgroundWaiting: false,
+  backgroundWaitingSince: null,
+  backgroundPendingCount: 0,
   lastResultError: null,
   selectedModel: '',
   // Seed from cached preferences so a fresh chatStore (page reload, first mount) immediately
@@ -441,12 +485,15 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     const projectSettings = get().projectSettings;
     const effectivePermissionMode = projectSettings?.permissionModeOverride ?? get().permissionMode;
 
-    // Pre-check: warn if current context exceeds the target model's max context window
+    // Pre-check (Story 37.14): when auto-compact is OFF, block sending past the model's usable context so
+    // the user explicitly /compacts or switches models. When auto-compact is ON, DON'T block here — let the
+    // message through so claude's own auto-compact (CLI) / the server's overflow recovery (SDK: auto /compact
+    // + retry) runs, honoring the setting's promise to "keep the session going instead of stalling".
+    // Previously this fired REGARDLESS of the setting, so an overflowing turn was killed here and nothing
+    // ever got the chance to compact (the user saw only the warning, with no message sent to the server).
     const contextUsage = get().contextUsage;
-    if (contextUsage && resume) {
-      const globalDefault = usePreferencesStore.getState().preferences.defaultModel || '';
-      const effectiveDefault = projectSettings?.modelOverride ?? globalDefault;
-      const targetModel = get().selectedModel || effectiveDefault || get().activeModel || '';
+    const autoCompactEnabled = usePreferencesStore.getState().preferences.autoCompactEnabled ?? true;
+    if (contextUsage && resume && !autoCompactEnabled) {
       const maxCtx = contextUsage.contextWindow;
       if (maxCtx > 0) {
         const currentTokens = contextUsage.inputTokens + contextUsage.cacheCreationInputTokens + contextUsage.cacheReadInputTokens;
@@ -523,55 +570,141 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingMessageId: messageId,
       streamingSegments: [],
       streamingStartedAt: new Date(),
+      generationProgress: null,
+      cliPhase: null,
+      cliScreenStalled: false,
+      backgroundWaiting: false,
+      backgroundWaitingSince: null,
+      backgroundPendingCount: 0,
       lastResultError: null,
     });
   },
 
-  appendStreamingContent: (content: string) => {
+  appendStreamingContent: (content: string, provisional?: boolean, messageId?: string) => {
     // Ignore empty strings to prevent unnecessary empty segments
     if (!content) return;
 
     const segments = get().streamingSegments;
-    const lastSegment = segments[segments.length - 1];
 
-    if (lastSegment?.type === 'text') {
-      // Append to existing text segment
+    // Story 37.11 (progressive finalize): `provisional` is TRI-STATE — `true` = a live screen-scraped
+    // chunk (grow + live badge), `false` = the FILE-parsed CANONICAL for this block has arrived → REPLACE
+    // the oldest still-provisional text segment (swap the live literal for the canonical markdown and drop
+    // the badge — the user's "정본으로 교체"), `undefined` = a fresh authoritative block (grid never caught
+    // it) → append as before. The server only sends `false` when the kind-sequence confirms this canonical
+    // lines up with that provisional, so a mis-binding can't swap the wrong block (the reload backstops).
+    if (provisional === false) {
+      const idx = segments.findIndex((s) => s.type === 'text' && (s as { provisional?: boolean }).provisional === true);
+      if (idx >= 0) {
+        let sectionStart = 0;
+        for (let i = idx - 1; i >= 0; i--) {
+          const s = segments[i];
+          if ((s.type === 'text' || s.type === 'thinking') && !(s as { provisional?: boolean }).provisional) { sectionStart = i + 1; break; }
+        }
+        const updated = segments
+          .map((s, i) => (i === idx ? { type: 'text' as const, content } : s))
+          .filter((s, i) => !(i >= sectionStart && i < idx && s.type === 'tool' && (s as { provisional?: boolean }).provisional === true));
+        debugLog.cliLog('seg-text-finalize', { idx, len: content.length });
+        set({ streamingSegments: updated });
+        return;
+      }
+    }
+
+    const lastSegment = segments[segments.length - 1];
+    const lastId = lastSegment && (lastSegment as { messageId?: string }).messageId;
+    if (lastSegment?.type === 'text' && (!messageId || !lastId || messageId === lastId)) {
       const updated = [...segments];
       updated[updated.length - 1] = {
         type: 'text',
         content: lastSegment.content + content,
+        ...(provisional ? { provisional: true } : {}),
+        ...(messageId ? { messageId } : {}),
       };
+      debugLog.cliLog('seg-text-append', { segIdx: segments.length - 1, addedLen: content.length });
       set({ streamingSegments: updated });
     } else {
-      // Create new text segment (first segment or after tool segment)
-      set({ streamingSegments: [...segments, { type: 'text', content }] });
+      debugLog.cliLog('seg-text-new', { segIdx: segments.length, len: content.length, provisional: !!provisional, messageId });
+      set({ streamingSegments: [...segments, { type: 'text', content, ...(provisional ? { provisional: true } : {}), ...(messageId ? { messageId } : {}) }] });
     }
   },
 
-  addStreamingThinking: (content: string) => {
+  addStreamingThinking: (content: string, provisional?: boolean) => {
     if (!content) return;
 
     const segments = get().streamingSegments;
-    const lastSegment = segments[segments.length - 1];
 
+    // Story 37.11 (progressive finalize): `provisional === false` = the canonical thinking for this block
+    // arrived → REPLACE the oldest still-provisional thinking segment (drop the live badge). `true` = live
+    // grow, `undefined` = fresh authoritative block. See `appendStreamingContent` for the full contract.
+    if (provisional === false) {
+      const idx = segments.findIndex((s) => s.type === 'thinking' && (s as { provisional?: boolean }).provisional === true);
+      if (idx >= 0) {
+        let sectionStart = 0;
+        for (let i = idx - 1; i >= 0; i--) {
+          const s = segments[i];
+          if ((s.type === 'text' || s.type === 'thinking') && !(s as { provisional?: boolean }).provisional) { sectionStart = i + 1; break; }
+        }
+        const updated = segments
+          .map((s, i) => (i === idx ? { type: 'thinking' as const, content } : s))
+          .filter((s, i) => !(i >= sectionStart && i < idx && s.type === 'tool' && (s as { provisional?: boolean }).provisional === true));
+        debugLog.cliLog('seg-thinking-finalize', { idx, len: content.length });
+        set({ streamingSegments: updated });
+        return;
+      }
+    }
+
+    const lastSegment = segments[segments.length - 1];
     if (lastSegment?.type === 'thinking') {
-      // Append to existing thinking segment
       const updated = [...segments];
       updated[updated.length - 1] = {
         type: 'thinking',
         content: lastSegment.content + content,
+        ...(provisional ? { provisional: true } : {}),
       };
+      debugLog.cliLog('seg-thinking-append', { segIdx: segments.length - 1, addedLen: content.length });
       set({ streamingSegments: updated });
     } else {
-      // Create new thinking segment
-      set({ streamingSegments: [...segments, { type: 'thinking', content }] });
+      debugLog.cliLog('seg-thinking-new', { segIdx: segments.length, len: content.length, provisional: !!provisional });
+      set({ streamingSegments: [...segments, { type: 'thinking', content, ...(provisional ? { provisional: true } : {}) }] });
     }
   },
 
   addStreamingToolCall: (toolCall: StreamingToolCall) => {
+    // Lifecycle guard: a stream that has already completed must not gain new live cards.
+    // CLI mode watches the session JSONL by polling, so a turn's final tool block can be
+    // re-emitted a beat AFTER the completion signal (stream:complete-messages →
+    // completeStreaming) has already swapped in the authoritative reload and cleared
+    // streamingSegments. Such a late tool:call would land in the now-empty live-segment
+    // area, which always renders BELOW the message list — an orphan tool card stuck under
+    // the last answer until the session is re-entered ("뒤로 갔다 오면 재정렬"). The reload
+    // already contains this tool in its correct position, so dropping the late live card is
+    // the correct, lossless fix. The reveal helpers run this mutate at execution time, after
+    // completeStreaming may have flipped the flag.
+    if (!get().isStreaming) return;
     const segments = get().streamingSegments;
-    // Avoid duplicates
-    if (segments.some((seg) => seg.type === 'tool' && seg.toolCall.id === toolCall.id)) return;
+    // Story 37.11 (progressive finalize): a NON-provisional tool call FINALIZES the OLDEST still-provisional
+    // tool card in place — swap the friendly/name-only screen card for the real name + input and drop the
+    // live badge, KEEPING its id (the screen result-flip rode the provisional id). Bound by ORDER per kind
+    // (the server sends the Nth canonical tool to finalize the Nth provisional), robust to the screen↔file
+    // block-order difference. No provisional tool waiting ⇒ fall through and create it (grid-behind backstop).
+    if (!toolCall.provisional) {
+      let idx = segments.findIndex((s) => s.type === 'tool' && (s as { provisional?: boolean }).provisional === true && s.toolCall.id === toolCall.id);
+      if (idx < 0) idx = segments.findIndex((s) => s.type === 'tool' && (s as { provisional?: boolean }).provisional === true);
+      if (idx >= 0) {
+        const seg = segments[idx];
+        if (seg.type === 'tool') {
+          const updated = [...segments];
+          updated[idx] = { ...seg, toolCall: { ...seg.toolCall, name: toolCall.name, input: toolCall.input } };
+          delete (updated[idx] as { provisional?: boolean }).provisional;
+          debugLog.cliLog('seg-tool-finalize', { idx, id: toolCall.id, name: toolCall.name });
+          set({ streamingSegments: updated });
+        }
+        return;
+      }
+    }
+    if (segments.some((seg) => seg.type === 'tool' && seg.toolCall.id === toolCall.id)) {
+      debugLog.cliLog('seg-tool-dedup', { id: toolCall.id, name: toolCall.name });
+      return;
+    }
     // Check if a permission request arrived before this tool segment
     const bufferedPermissionId = pendingPermissionBuffer.get(toolCall.id);
     if (bufferedPermissionId) {
@@ -587,6 +720,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     // If a buffered permission exists, attach it immediately
     // If a buffered input exists, merge it (enriched input takes precedence)
     // Clear isCompacting — tool call arrival means real response content is flowing
+    debugLog.cliLog('seg-tool-new', { segIdx: segments.length, id: toolCall.id, name: toolCall.name, provisional: !!toolCall.provisional });
     set({
       ...(get().isCompacting && { isCompacting: false }),
       streamingSegments: [
@@ -596,6 +730,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
           toolCall: { ...toolCall, ...(bufferedInput && { input: bufferedInput }), startedAt: toolCall.startedAt ?? Date.now() },
           status: 'pending',
           ...(bufferedPermissionId && { permissionId: bufferedPermissionId, permissionStatus: 'waiting' as const }),
+          ...(toolCall.provisional ? { provisional: true } : {}),
         },
       ],
     });
@@ -622,7 +757,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     set({ streamingSegments: updated });
   },
 
-  updateStreamingToolCall: (toolCallId: string, result: string, isError?: boolean) => {
+  updateStreamingToolCall: (toolCallId: string, result: string, isError?: boolean, provisional?: boolean) => {
     const segments = get().streamingSegments;
     const updated = segments.map((seg) => {
       if (seg.type !== 'tool' || seg.toolCall.id !== toolCallId) return seg;
@@ -631,6 +766,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         ...seg,
         toolCall: { ...seg.toolCall, output: result, duration },
         status: isError ? 'error' as const : 'completed' as const,
+        // Story 37.11 (AC4) + 37.20 FIX: a PROVISIONAL grid result (the screen flip) keeps the card
+        // live-badged ONLY while it is STILL provisional (not yet finalized) — it must not finalize
+        // early. But it must NOT RE-badge a card the canonical onToolUse already finalized (badge
+        // dropped at L670): the common server order is canonical-USE BEFORE the screen-flip RESULT, so
+        // an unconditional re-apply re-stuck completed tools on the live "잠정" badge. Gate on the card
+        // still being provisional. An authoritative result (SDK / file-drain) leaves the flag as-is.
+        ...(provisional && (seg as { provisional?: boolean }).provisional === true ? { provisional: true } : {}),
         // Auto-resolve stale permission on reconnect replay: if the tool
         // completed, the permission must have been handled already.
         ...(seg.permissionStatus === 'waiting' && {
@@ -665,6 +807,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingMessageId: null,
       streamingSegments: [],
       streamingStartedAt: null,
+      generationProgress: null,
+      cliPhase: null,
+      cliScreenStalled: false,
+      backgroundWaiting: false,
+      backgroundWaitingSince: null,
+      backgroundPendingCount: 0,
       streamCompleteCount: get().streamCompleteCount + 1,
     });
   },
@@ -689,6 +837,12 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingMessageId: null,
       streamingSegments: [],
       streamingStartedAt: null,
+      generationProgress: null,
+      cliPhase: null,
+      cliScreenStalled: false,
+      backgroundWaiting: false,
+      backgroundWaitingSince: null,
+      backgroundPendingCount: 0,
     });
   },
 
@@ -752,8 +906,11 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
   addInteractiveSegment: (segment) => {
     const segments = get().streamingSegments;
-    // Avoid duplicates by ID
-    if (segments.some((seg) => seg.type === 'interactive' && seg.id === segment.id)) return;
+    if (segments.some((seg) => seg.type === 'interactive' && seg.id === segment.id)) {
+      debugLog.cliLog('seg-interactive-dedup', { id: segment.id, type: segment.interactionType });
+      return;
+    }
+    debugLog.cliLog('seg-interactive-new', { segIdx: segments.length, id: segment.id, type: segment.interactionType, toolName: segment.toolCall?.name, choiceCount: segment.choices?.length, questionCount: segment.questions?.length });
     set({
       streamingSegments: [
         ...segments,
@@ -968,6 +1125,13 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       streamingSegments: [],
       streamingStartedAt: new Date(),
       lastResultError: null,
+      // Clear the soft CLI screen-stall flag on restore so a value carried over from before a
+      // reconnect / tab-switch can't linger. The server re-sends the CURRENT flag on session:join
+      // (only when actually stalled), so a genuine ongoing stall reappears and a resolved one stays gone.
+      cliScreenStalled: false,
+      backgroundWaiting: false,
+      backgroundWaitingSince: null,
+      backgroundPendingCount: 0,
     });
   },
 
@@ -1020,6 +1184,18 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   setIsRewinding: (isRewinding: boolean) => set({ isRewinding }),
+
+  setGenerationProgress: (progress) => set({ generationProgress: progress }),
+
+  setCliPhase: (phase) => set({ cliPhase: phase }),
+
+  setCliScreenStalled: (stalled) => set({ cliScreenStalled: stalled }),
+
+  setBackgroundWaiting: (waiting, pendingCount) => set({
+    backgroundWaiting: waiting,
+    backgroundWaitingSince: waiting ? (get().backgroundWaitingSince ?? Date.now()) : null,
+    backgroundPendingCount: pendingCount,
+  }),
 
   setLastDryRunResult: (result: ChatState['lastDryRunResult']) => set({ lastDryRunResult: result }),
 

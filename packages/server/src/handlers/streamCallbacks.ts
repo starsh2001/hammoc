@@ -19,6 +19,7 @@ import type {
 // Type-only import — erased at runtime, so no circular dep with the service
 // (consistent with the "injected, not imported" dependency convention below).
 import type { McpCallRecorder } from '../services/observabilityService.js';
+import type { BackgroundTaskTracker } from '../utils/backgroundTaskTracker.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('streamCallbacks');
@@ -65,6 +66,7 @@ export interface CallbackBuilderDeps {
    * out (no behavior change when undefined).
    */
   mcpRecorder?: McpCallRecorder;
+  backgroundTracker?: BackgroundTaskTracker;
 }
 
 export interface CallbackBuilderHooks {
@@ -123,22 +125,32 @@ export function buildStreamCallbacks(
         messageId: chunk.messageId,
         content: chunk.content,
         done: chunk.done,
+        // Story 37.11: forward the provisional flag TRI-STATE so the client can render the live screen
+        // estimate dimmed + `live`-badged (`true`), or FINALIZE it in place when the file-parsed canonical
+        // arrives (`false` — progressive replace), or append a fresh authoritative block (`undefined`).
+        // Must forward `false` explicitly (a truthy-only spread would drop it → no finalize).
+        ...(chunk.provisional !== undefined ? { provisional: chunk.provisional } : {}),
       });
     },
 
-    onThinking: (content: string) => {
+    onThinking: (content: string, provisional?: boolean) => {
       activity?.('onThinking');
-      emit('thinking:chunk', { content });
+      emit('thinking:chunk', { content, ...(provisional !== undefined ? { provisional } : {}) });
     },
 
     onToolUse: (toolCall: TrackedToolCall) => {
       activity?.('onToolUse');
       log.debug(`onToolUse: tool=${toolCall.name}, id=${toolCall.id}`);
+      deps.backgroundTracker?.trackToolUse(toolCall.input);
       emit('tool:call', {
         id: toolCall.id,
         name: toolCall.name,
         input: toolCall.input,
         startedAt: Date.now(),
+        // Story 37.11: a provisional grid tool card carries an empty input (`true`); the file-parsed
+        // canonical re-sends the SAME id with the real name+input and `false` to FINALIZE it. Forward the
+        // tri-state explicitly (`false` must survive — a truthy-only spread would drop the finalize).
+        ...(toolCall.provisional !== undefined ? { provisional: toolCall.provisional } : {}),
       });
       // Story 31.3 — buffer start info (size only, body discarded).
       deps.mcpRecorder?.onToolUse(toolCall.id, toolCall.name, toolCall.input);
@@ -149,10 +161,12 @@ export function buildStreamCallbacks(
       emit('tool:input-update', { toolCallId, input });
     },
 
-    onToolResult: (toolCallId: string, result: ToolResult) => {
+    onToolResult: (toolCallId: string, result: ToolResult, provisional?: boolean) => {
       activity?.('onToolResult');
       log.debug(`onToolResult: id=${toolCallId}, success=${result.success}`);
-      emit('tool:result', { toolCallId, result });
+      // Story 37.11 (AC4): a provisional result keeps the tool card live-badged (it must not
+      // finalize the card early); the authoritative reload clears the distinction.
+      emit('tool:result', { toolCallId, result, ...(provisional ? { provisional: true } : {}) });
       // Story 31.3 — append the completed record (size only, body discarded).
       deps.mcpRecorder?.onToolResult(toolCallId, result, sessionIdRef.current);
     },
@@ -169,6 +183,7 @@ export function buildStreamCallbacks(
 
     onTaskNotification: (data: TaskNotificationData) => {
       activity?.('onTaskNotification');
+      deps.backgroundTracker?.trackTaskDone();
       emit('system:task-notification', data);
     },
 

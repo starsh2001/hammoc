@@ -1,4 +1,7 @@
 {
+    "sync": {
+        "deviceNotice": "这些设置会在登录此服务器的所有设备间共享，但标有“仅此设备”的项目除外。"
+    },
     "global": {
         "theme": "主题",
         "themeOption": {
@@ -22,6 +25,35 @@
             "acceptEdits": "自动执行文件编辑",
             "bypass": "跳过所有权限检查（包括 Bash）",
             "latest": "新会话保持上一个会话的权限模式"
+        },
+        "engineMode": "对话引擎",
+        "engineModeOption": {
+            "sdk": "SDK",
+            "cli": "CLI"
+        },
+        "engineModeBadge": {
+            "recommended": "推荐",
+            "beta": "测试版"
+        },
+        "engineModeDesc": {
+            "sdk": {
+                "summary": "Hammoc 默认引擎 — 最为稳定，广泛支持各项功能",
+                "points": [
+                    { "label": "响应", "value": "按 token 实时流式呈现，回答即时连贯" },
+                    { "label": "功能", "value": "无限制使用所有模型和 Hammoc 功能" },
+                    { "label": "运行环境", "value": "通过 Anthropic Agent SDK 直接调用的正式路径" },
+                    { "label": "成熟度", "value": "正式支持阶段，长会话也保持稳定" }
+                ]
+            },
+            "cli": {
+                "summary": "原样运行终端中的 Claude Code — 使用相同的订阅环境",
+                "points": [
+                    { "label": "响应", "value": "以段落、工具执行等块为单位刷新（非逐 token 显示）" },
+                    { "label": "功能", "value": "以核心聊天功能为主，部分功能仍有限制" },
+                    { "label": "运行环境", "value": "在订阅（Max）环境中原样运行，不受计费政策变更影响" },
+                    { "label": "成熟度", "value": "测试版阶段，首次响应开始前可能需稍作准备" }
+                ]
+            }
         },
         "autoApproveSafetyChecks": "在Bypass模式下自动批准安全检查",
         "autoApproveSafetyChecksDesc": "启用后，在Bypass模式下CLI安全检查提示将自动批准，无需用户确认。",
@@ -68,12 +100,31 @@
             "5mDefault": "5 分钟（默认）",
             "10m": "10 分钟",
             "30m": "30 分钟"
-        }
+        },
+        "cliSettingsTitle": "CLI 模式设置",
+        "cliSettingsDesc": "在 CLI 对话引擎启用时生效。",
+        "cliShowThinkingSummaries": "显示思考摘要",
+        "cliShowThinkingSummariesDesc": "在 CLI 引擎生成响应时显示 Claude 的思考摘要。（按会话请求；是否真正显示取决于你的 Claude 版本/认证环境。）",
+        "cliResumeChoice": "Resume 确认菜单",
+        "cliResumeChoiceAsk": "每次询问（显示卡片）",
+        "cliResumeChoiceSummary": "自动：从摘要恢复",
+        "cliResumeChoiceFull": "自动：恢复完整会话",
+        "cliResumeChoiceDesc": "恢复较大/较旧的会话时，Claude 会询问从摘要还是完整会话恢复。“每次询问”以卡片形式显示供你选择；自动选项会替你选择，使回合不会卡住。仅限 CLI 模式。",
+        "cliShowGenerationProgress": "显示生成进度",
+        "cliShowGenerationProgressDesc": "在生成响应时显示实时的“↓ N tokens · Ns”指示器。",
+        "cliMirrorThrottleMs": "屏幕镜像刷新间隔 (ms)",
+        "cliMirrorThrottleMsDesc": "镜像刷新到 claude 当前画面的间隔。越低越流畅、占用带宽越多，越高越平缓（默认 200 毫秒）。",
+        "cliBinaryPath": "claude 可执行文件路径",
+        "cliBinaryPathDesc": "手动指定 claude 可执行文件的路径。留空则自动检测。",
+        "cliBinaryPathPlaceholder": "自动检测（留空）",
+        "cliPtyMirror": "claude 屏幕镜像",
+        "cliPtyMirrorDesc": "在 CLI 模式对话期间显示一个只读终端，镜像 claude 的屏幕（默认开启——可在此关闭）。新打开或刷新的浏览器会同步到当前屏幕，因此每台设备看到的画面相同。"
     },
     "toast": {
         "themeChanged": "主题已更改",
         "modelChanged": "默认模型已更改",
         "permissionChanged": "权限模式已更改",
+        "engineModeChanged": "对话引擎已更改",
         "timeoutChanged": "聊天超时已更改",
         "markdownModeChanged": "Markdown 默认模式已更改",
         "fileExplorerViewChanged": "文件浏览器默认视图已更改",
@@ -152,7 +203,17 @@
         "queueCheckpointing": "队列执行器",
         "queueCheckpointingDesc": "在队列执行期间保存文件快照（会增加 JSONL 文件大小）",
         "showThinkingBlocks": "显示 Claude 的思考过程",
-        "showThinkingBlocksDesc": "在 Opus 4.7 等最新模型的响应上方显示折叠的“thinking”块。关闭后首个响应 token 会略快到达（费用不变）。"
+        "showThinkingBlocksDesc": "在 Opus 4.7 等最新模型的响应上方显示折叠的“thinking”块。关闭后首个响应 token 会略快到达（费用不变）。",
+        "cardEntranceAnimation": "卡片入场动画",
+        "cardEntranceAnimationDesc": "流式输出时，消息和工具卡片逐个从下方淡入上浮，而不是一次性全部弹出。两种引擎均适用（装饰性，默认开启）。",
+        "autoCompactEnabled": "上下文占满时自动压缩",
+        "autoCompactEnabledDesc": "当上下文窗口占满时，自动压缩对话（总结较早的回合），让会话得以继续而不会卡住。两种引擎均适用，默认开启。关闭后将保留完整历史，需用 /compact 手动压缩。",
+        "groupCommon": "通用（两种引擎）",
+        "groupCommonDesc": "对 SDK 和 CLI 两种引擎都生效的设置。",
+        "groupSdk": "仅 SDK 引擎",
+        "groupSdkDesc": "仅当对话引擎为 SDK 时生效的设置。",
+        "groupCli": "仅 CLI 引擎",
+        "groupCliDesc": "仅当对话引擎为 CLI 时生效的设置。"
     },
     "confirm": {
         "serverRestart": "这将重新构建并重启服务器。确定要继续吗？",
@@ -207,6 +268,7 @@
         "projectOverride": "（项目覆盖）",
         "useGlobalDefault": "使用全局默认值（当前：{{value}}）",
         "permissionOverride": "权限模式覆盖",
+        "engineModeOverride": "对话引擎覆盖",
         "hideInSidebar": "在侧边栏中隐藏此项目",
         "resetToGlobal": "重置为全局默认值",
         "noOverrides": "当前没有项目覆盖设置。"
@@ -1718,6 +1780,7 @@
         "planDescription": "Claude 只制定计划，不修改文件",
         "askDescription": "修改文件前请求批准",
         "autoDescription": "自动批准文件修改",
+        "classifierDescription": "自动批准安全操作，仅对有风险的操作请求确认",
         "bypassDescription": "跳过所有权限请求",
         "selectorAria": "权限模式：{{label}}。{{description}}。点击切换到下一个模式"
     },

@@ -1,4 +1,8 @@
 {
+  "deviceLocal": {
+    "label": "이 기기 전용",
+    "tooltip": "이 설정은 이 브라우저에만 저장되며 다른 기기와 동기화되지 않습니다."
+  },
   "button": {
     "save": "저장",
     "cancel": "취소",
@@ -121,7 +125,23 @@
     "versionLoading": "버전 목록 로딩 중...",
     "noVersions": "사용 가능한 BMad 버전이 없습니다.",
     "cancelCreating": "프로젝트 생성이 진행 중입니다. 취소하시겠습니까?",
-    "closeAria": "닫기"
+    "closeAria": "닫기",
+    "browse": "찾아보기",
+    "browseAria": "디렉토리 찾아보기"
+  },
+  "directoryBrowser": {
+    "title": "디렉토리 선택",
+    "myPc": "내 PC",
+    "selectPath": "이 경로 선택",
+    "newFolder": "새 폴더",
+    "rename": "이름 바꾸기",
+    "loading": "불러오는 중...",
+    "emptyFolder": "하위 폴더 없음",
+    "loadError": "디렉토리를 불러오지 못했습니다.",
+    "treeAria": "디렉토리 트리",
+    "breadcrumbAria": "경로 탐색",
+    "closeAria": "닫기",
+    "selectedLabel": "선택됨:"
   },
   "pendingTools": {
     "clickToScroll": "클릭하여 해당 카드로 이동",
@@ -162,6 +182,8 @@
     "epicsLabel": "에픽",
     "storiesLabel": "스토리",
     "bmadLoadFailed": "BMad 현황 로드 실패",
+    "gateParseErrorTitle": "QA 게이트 파싱 오류",
+    "gateParseErrorBody": "게이트 파일 {{count}}개가 YAML 파싱에 실패해 일부 다음 작업 추천이 부정확할 수 있습니다. 아래 파일의 YAML 문법을 확인하세요:",
     "totalSessions": "총 세션",
     "totalMessages": "총 메시지",
     "activeSessions": "활성 세션",
@@ -592,6 +614,17 @@
     "gitPanel": "Git 패널",
     "terminalSecurityTooltip": "보안상 로컬 네트워크 외부에서는 터미널을 이용할 수 없습니다",
     "moveToOtherSide": "패널을 반대쪽으로 이동"
+  },
+  "cliPtyMirror": {
+    "title": "Claude Code CLI Mirror (Read-only)",
+    "resize": "높이 조절 (드래그)",
+    "clear": "지우기",
+    "copy": "전체 복사",
+    "copied": "미러 내용을 클립보드에 복사했습니다",
+    "copyFailed": "복사에 실패했습니다",
+    "fontDecrease": "글자 축소",
+    "fontIncrease": "글자 확대",
+    "autoFit": "자동 맞춤 (가로 스크롤 없이)"
   },
   "terminal": {
     "connecting": "연결 중...",

@@ -21,10 +21,11 @@ vi.mock('../ToolResultRenderer', () => ({
   )),
 }));
 
-// Mock ThinkingBlock
+// Mock ThinkingBlock — echoes the `provisional` prop (Story 37.12) so the provisional-card test can
+// assert the preview chip is wired through; the REAL chip is unit-tested in ThinkingBlock.test.tsx.
 vi.mock('../ThinkingBlock', () => ({
-  ThinkingBlock: ({ content, isStreaming }: { content: string; isStreaming?: boolean }) => (
-    <div data-testid="mock-thinking-block" data-streaming={isStreaming}>{content}</div>
+  ThinkingBlock: ({ content, isStreaming, provisional }: { content: string; isStreaming?: boolean; provisional?: boolean }) => (
+    <div data-testid="mock-thinking-block" data-streaming={isStreaming}>{content}{provisional ? <span>잠정</span> : null}</div>
   ),
 }));
 
@@ -174,6 +175,35 @@ describe('MessageArea', () => {
 
       expect(screen.getByText('Hello from Claude...')).toBeInTheDocument();
       expect(screen.getByText('Existing message')).toBeInTheDocument();
+    });
+
+    it('hides an interrupt-filler text segment so it never flashes as a live bubble', () => {
+      const fillerSegment: StreamingSegment = { type: 'text', content: 'No response requested.' };
+      render(
+        <MessageArea streamingSegments={[fillerSegment]} isStreaming={true}>
+          <div>Existing message</div>
+        </MessageArea>
+      );
+
+      // The filler must not render; surrounding history stays intact.
+      expect(screen.queryByText('No response requested.')).not.toBeInTheDocument();
+      expect(screen.getByText('Existing message')).toBeInTheDocument();
+    });
+
+    it('still renders a text segment that merely starts with the filler phrase', () => {
+      const realSegment: StreamingSegment = {
+        type: 'text',
+        content: 'No response requested. but here is the real answer',
+      };
+      render(
+        <MessageArea streamingSegments={[realSegment]} isStreaming={true}>
+          {null}
+        </MessageArea>
+      );
+
+      expect(
+        screen.getByText('No response requested. but here is the real answer')
+      ).toBeInTheDocument();
     });
 
     it('should render streaming text after history messages', () => {
@@ -870,6 +900,51 @@ describe('MessageArea', () => {
       expect(screen.getByText('Before permission')).toBeInTheDocument();
       expect(screen.queryByText('Between blockers')).not.toBeInTheDocument();
       expect(screen.queryByText('After permission')).not.toBeInTheDocument();
+    });
+  });
+
+  // Story 37.11/37.12 (AC4): a PROVISIONAL card (CLI grid screen-scrape) renders DIMMED with a locale-
+  // stable `data-provisional` hook, AND a "preview" chip sits BESIDE that card's OWN title (tool name /
+  // "Claude" / thinking header). Tests run under the ko locale (setup forces it), so the chip reads '잠정'.
+  describe('provisional card rendering + preview chip (Story 37.11/37.12)', () => {
+    it('marks a provisional TEXT segment dimmed with a live badge + data-provisional hook', () => {
+      const seg: StreamingSegment = { type: 'text', content: 'Live screen estimate body', provisional: true };
+      const { container } = render(
+        <MessageArea streamingSegments={[seg]} isStreaming={true}>{null}</MessageArea>
+      );
+      const wrapper = container.querySelector('[data-provisional="true"]');
+      expect(wrapper).toBeInTheDocument();
+      expect(wrapper).toContainElement(screen.getByText('Live screen estimate body'));
+      // The "preview" chip sits beside the card's title (inside the dimmed card).
+      expect(screen.getByText('잠정')).toBeInTheDocument();
+    });
+
+    it('does NOT mark an AUTHORITATIVE (non-provisional) text segment', () => {
+      const seg: StreamingSegment = { type: 'text', content: 'Authoritative answer body' };
+      const { container } = render(
+        <MessageArea streamingSegments={[seg]} isStreaming={true}>{null}</MessageArea>
+      );
+      expect(container.querySelector('[data-provisional="true"]')).not.toBeInTheDocument();
+      // Not provisional → no preview chip on the card.
+      expect(screen.queryByText('잠정')).not.toBeInTheDocument();
+    });
+
+    it('marks a provisional TOOL segment (name-only grid card) as live', () => {
+      const seg: StreamingSegment = { type: 'tool', toolCall: { id: 't1', name: 'Write' }, status: 'pending', provisional: true };
+      const { container } = render(
+        <MessageArea streamingSegments={[seg]} isStreaming={true}>{null}</MessageArea>
+      );
+      expect(container.querySelector('[data-provisional="true"]')).toBeInTheDocument();
+      expect(screen.getByText('잠정')).toBeInTheDocument();
+    });
+
+    it('marks a provisional THINKING segment as live', () => {
+      const seg: StreamingSegment = { type: 'thinking', content: 'Thought for 5s', provisional: true };
+      const { container } = render(
+        <MessageArea streamingSegments={[seg]} isStreaming={true}>{null}</MessageArea>
+      );
+      expect(container.querySelector('[data-provisional="true"]')).toBeInTheDocument();
+      expect(screen.getByText('잠정')).toBeInTheDocument();
     });
   });
 });

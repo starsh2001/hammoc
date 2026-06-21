@@ -187,6 +187,7 @@ Attach images to your messages for Claude to analyze:
 - Maximum: 5 images per message, 10MB per image
 - Images preview in the input area before sending
 - Sent images display as clickable thumbnails above the message text. Clicking a thumbnail opens the full image viewer with multi-image navigation (see §6.4)
+- Image attachments work with both conversation engines (SDK and CLI). With the CLI engine the image is passed to Claude by file reference instead of being embedded inline, but you attach it exactly the same way — the model still sees it
 
 ### 2.5 Tool Call Visualization
 
@@ -258,7 +259,7 @@ Monitor token usage in real-time:
 - **Rate limit dots** — 5h/7d utilization indicators in the input area
 - **Color thresholds** — Green (normal), Yellow (moderate), Red (high usage)
 - **Context compaction** — Click the usage donut to trigger compaction, which summarizes the conversation to free up context space. At critical usage levels, clicking instead creates a new session
-- **Auto-compact on overflow** — When message history hits the context window limit, Hammoc automatically compacts the context and retries the message instead of losing the session
+- **Auto-compact on overflow** — When message history hits the context window limit, Hammoc automatically compacts the context and retries the message instead of losing the session. A master switch in Advanced Settings (see §13.17) lets you disable auto-compaction entirely and manage compaction manually instead
 
 ### 2.11 Aborting Responses
 
@@ -300,13 +301,21 @@ When Claude uses extended thinking, the reasoning is shown in a collapsible bloc
 
 The model selector button is located in the chat input toolbar. It displays the current model family name (e.g., "Opus", "Sonnet", "Haiku") directly on the button. When using the default model, it shows "Default". Click to open a dropdown for choosing a different model and adjusting thinking effort.
 
+**1M context window** — For models that support a 1-million-token context window (Opus 4.8, Sonnet 4.6), a **"1M context"** toggle appears near the top of the dropdown:
+
+- **Opus** — Locked on. The 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
+- **Sonnet** (and other non-Opus 1M-capable models) — Off by default. Sonnet's 1M window bills to usage credits rather than your subscription, so you opt in explicitly. The toggle shows a "Requires usage credits" hint that turns amber once enabled. Left off, Sonnet runs at the standard 200K context window.
+- **Fable 5** — Opt-in, same as Sonnet. The toggle appears and defaults to off.
+
+The toggle only appears for 1M-capable models; every other model uses its native context window and shows no toggle.
+
 ### 2.16 Thinking Effort
 
 Control how much Claude "thinks" before responding. The intensity bar appears inside the model selector dropdown. The number of bars depends on the selected model:
 
 - **Low / Medium / High** — 3 levels, available for all models
 - **Max** — 4th level, added for Opus 4.6 / Sonnet 4.6
-- **XHigh** — 5th level, added for **Opus 4.7+** (the default effort for these models is XHigh)
+- **XHigh** — 5th level, added for **Opus 4.7+** and **Fable 5** (the default effort for these models is XHigh)
 
 Behavior:
 
@@ -405,7 +414,7 @@ Browse all conversation branches in a read-only mode:
 
 ### 2.24 Max Budget Warning Banner
 
-When the **Max Budget (USD)** advanced setting (see §13.16) is configured, a sticky banner appears at the top of the chat area once the session cost approaches the limit:
+When the **Max Budget (USD)** advanced setting (see §13.17) is configured, a sticky banner appears at the top of the chat area once the session cost approaches the limit:
 
 - **Yellow warning** (80% threshold) — "Budget warning: $X.XXXX / $Y.YYYY used (ZZ%) — approaching Max Budget limit."
 - **Red critical warning** (95% threshold) — "Budget critical: $X.XXXX / $Y.YYYY used (ZZ%) — stream will auto-stop when limit is exceeded."
@@ -413,6 +422,16 @@ When the **Max Budget (USD)** advanced setting (see §13.16) is configured, a st
 - The banner is informational; the SDK auto-stops the stream once the limit is actually crossed
 
 The banner disappears automatically once the running cost falls back below the warning threshold (for example, after starting a new session).
+
+### 2.25 Background Task Wait Card
+
+When Claude launches background tasks (e.g., background `Agent` sub-tasks), an amber notification card appears below the message stream showing:
+
+- **Elapsed timer** — A running clock (mm:ss) counting how long the background work has been running
+- **Pending count** — Number of background tasks still in progress
+- **Stop button** — Appears after a configurable delay (default 60 seconds) to let you abort if something seems stuck
+
+The card disappears automatically once all background tasks complete.
 
 ---
 
@@ -431,6 +450,7 @@ Access the session list via the sidebar or quick panel:
 - **Streaming indicator** — Green dot with animation when streaming
 - **Waiting indicator** — Amber pulsing dot with "Waiting" badge when a session is connected but not yet streaming
 - **Queue badge** — Shown when queue runner is active on the session
+- **Early visibility** — New sessions appear in the list as soon as a message is sent, with no brief delay
 - Empty sessions are hidden by default (toggle with the eye icon)
 
 ### 3.2 Creating a New Session
@@ -648,11 +668,21 @@ Each card has a **kebab menu** (⋮) with:
 ### 5.2 Creating a New Project
 
 1. Click **"New Project"** on the project list page
-2. Enter the project directory path
+2. Enter the project directory path, or click **Browse** to pick a folder visually (see below)
 3. The path is validated automatically with a short debounce while you type (`"Validating path..."` helper text is shown). Blurring the field validates immediately
 4. Path collision detection — if the path already belongs to an existing project, an amber warning appears with a **"Navigate to existing"** link and the **Create** button is disabled until you pick a different path
 5. Invalid paths show the server's validation message in red below the input, and also disable **Create**
 6. Optionally enable BMad Method initialization with version selection
+
+**Browse for a directory** — Instead of typing the path, click **Browse** to open a visual directory picker:
+
+- It opens expanded at your home directory. Click **My PC** to jump up to the drive roots (Windows) or filesystem root, then drill back down
+- A breadcrumb across the top shows your current location; click any segment to jump straight to that level
+- The folder tree lazy-loads subfolders as you expand them — only folders are shown, never files
+- Create a folder in place with **New folder**, or rename one with **Rename** (there is no delete here, by design)
+- Click **Select this path** to drop the highlighted folder into the path field. Browsing only fills the input; the normal validation and **Create** step still apply
+
+This is most useful on mobile or tablet, where typing a long absolute path by hand is awkward.
 
 ### 5.3 Project Settings
 
@@ -667,6 +697,7 @@ The Settings tab has a two-pane layout:
 
 - **Default model** — Override the global model selection
 - **Permission mode** — Override the global permission mode (Plan, Ask before edits, Edit automatically). Note: Bypass permissions is not available at project level
+- **Conversation engine** — Override which engine this project runs on: **Use Global default**, **SDK**, or **CLI** (see §13.16). When set to anything other than Global default, a "Project override" badge appears next to the field. The effective engine is resolved as project override → global setting → SDK
 - **Hidden toggle** — Hide the project from the project list
 - **Reset to Global Defaults** — Remove all overrides at once
 
@@ -1469,6 +1500,8 @@ Click the **Agent Button** (Users icon, in the chat bottom bar right of the mode
 
 For BMad projects, the overview page displays additional sections above the standard project overview (see §5.5):
 
+**QA gate parse warning** — If any QA gate file has formatting errors, an amber warning banner lists the affected files at the top of the overview so you can fix them.
+
 **BMad Summary Card:**
 - Overall **completion percentage** with a progress bar
 - **Done/total epics** and **done/total stories** counts
@@ -1803,11 +1836,15 @@ Access settings via the gear icon or the Settings page. The page has **8 tabs**:
 
 > Per-project overrides have moved out of this page. See §5.3 — they now live in each project's own Settings tab (the workbench-level General section).
 
+**Multi-device sync** — Settings here are stored on the server, so they apply to every device and browser signed in to the same server, not just the one you changed them on. When you change a setting on one browser, other open browsers update live over the WebSocket connection without a manual refresh (the browser you changed it on is excluded from its own echo). This covers the Global and Advanced settings on this page and per-project settings (§5.3). Credential-style settings (Telegram bot token, Web Push) are managed through their own masked endpoints and are **not** broadcast. A few view-only states that depend on screen size — quick panel width/side, board view mode, Git diff layout, queue wrap — stay local to each browser by design.
+
 ### 13.1 Theme
 
 - **Dark** — Dark background, light text (default)
 - **Light** — Warm gray background, dark text
 - **System** — Follows your OS/browser preference
+
+Theme is stored locally per device (a "this device only" badge is shown next to the picker), so each browser/device can use a different theme even though other settings sync across devices (see multi-device sync above).
 
 ### 13.2 Language
 
@@ -1834,6 +1871,9 @@ Choose the default Claude model:
 - **Opus** — Latest Opus
 - **Haiku** — Latest Haiku
 
+**Mythos-class:**
+- Fable 5 (1M opt-in)
+
 **Claude 4.x:**
 - Opus 4.8 (most capable, 1M context), 4.7, 4.6, 4.5, 4.1, 4
 - Sonnet 4.6 (1M context), 4.5, 4
@@ -1843,6 +1883,8 @@ Choose the default Claude model:
 - Sonnet 3.7, 3.5
 - Haiku 3.5
 - Opus 3, Sonnet 3, Haiku 3
+
+> **1M context window**: Opus 4.8 always runs with its 1M window (included with Max). Sonnet 4.6's 1M window is **opt-in** and bills to usage credits — enable it per session with the "1M context" toggle in the model selector (see §2.15). Left off, Sonnet uses a 200K window.
 
 Can be overridden per-project (see §5.3).
 
@@ -1899,7 +1941,7 @@ How long to wait for Claude's response:
 - 10 minutes
 - 30 minutes
 
-The timeout resets on every activity. If overridden by an environment variable, the field is disabled with an amber warning.
+The timeout resets on every activity, and it only guards Claude's own generation. Waiting for **your** input — approving a permission prompt or answering an `AskUserQuestion` selection — pauses the timer, so those prompts never time out; step away and respond whenever you're back. If overridden by an environment variable, the field is disabled with an amber warning.
 
 ### 13.10 Default Thinking Effort
 
@@ -1997,7 +2039,32 @@ Customize Claude's behavior with a fully editable system prompt template:
 
 > The default template focuses Claude on Hammoc-specific features (snippets, queue runner, board, BMAD, permission modes, sessions) and points at the manual + internals docs that Hammoc syncs to `~/.hammoc/docs/` on every server boot, so agents always have current docs even when run from a fresh install. The `{gitStatus}` block is no longer baked into the default — re-add it via this editor if you want it pre-included.
 
-### 13.16 Advanced Settings
+### 13.16 Conversation Engine
+
+Hammoc can run conversations through one of two engines. The engine picker in Settings shows them as **side-by-side comparison cards** with a Recommended / Beta badge:
+
+- **SDK** (default, Recommended) — The Claude Agent SDK. Responses stream token-by-token. Every model and feature is supported.
+- **CLI** (Beta) — Routes your conversation through the Claude Code CLI. Its main draw is billing: it draws on your Claude **subscription** rather than separate API credits. Responses arrive block-by-block.
+
+**Trade-offs:**
+
+| | SDK | CLI |
+|---|---|---|
+| Billing | API credits | Subscription pool |
+| Response rendering | Token-by-token streaming | **Block-by-block** — each completed block appears at once |
+| Progress feedback | Live token stream | Optional "↓ N tokens · Ns" counter while generating |
+
+Your conversation history is identical either way — both engines write the same session files, so a chat created in CLI mode reloads and renders exactly like an SDK chat, and you can switch engines between sessions without losing or garbling history. The engine is chosen per session at the moment you send; there is no live mid-conversation switch.
+
+Everything interactive works the same in CLI mode as in SDK mode: live tool-call cards, permission prompts, selection cards, extended thinking, image attachments (see §2.4), and code rewind all behave identically. Claude is equally Hammoc-aware in both engines.
+
+**Live permission mode switch** — During a CLI chat, clicking the permission mode button (or pressing `Shift+Tab`) changes the mode immediately, not just for the next session.
+
+CLI engine settings have moved to **Advanced Settings** (see §13.17) under the "CLI engine only" group.
+
+### 13.17 Advanced Settings
+
+Settings in the Advanced tab are organized into groups by which conversation engine they apply to.
 
 **Server Management (mode-dependent):**
 
@@ -2008,14 +2075,32 @@ Customize Claude's behavior with a fully editable system prompt template:
 - **Chat sessions** — Save file snapshots during chat for rewind/restore (default: on). Disabling this prevents the Code Rewind feature (see §2.20) from working
 - **Queue runner** — Save file snapshots during queue execution (default: off). Enabling increases JSONL session file size
 
-**SDK Parameters:**
+**Common (both engines):**
+- **Auto-compact when context fills** — Master switch for automatic context compaction (default: on). When enabled, conversations are automatically summarized when the context window fills up, so the session keeps going instead of stalling. When disabled, you manage compaction manually via `/compact` or the usage donut (see §2.10). Applies to both SDK and CLI engines.
+
+**SDK Parameters (SDK engine only):**
 - **Max Thinking Tokens** — Limit Claude's extended thinking tokens (1,024–128,000)
 - **Max Turns** — Limit conversation turns per query (1–100)
 - **Max Budget (USD)** — Set cost limit per query ($0.01–$100)
 
 > **Scope (as of v1.3.0)**: these SDK parameters now apply to **both** direct chat sends and Queue Runner executions. Earlier releases silently dropped them in the queue path — if your queue runs started honoring Max Turns or Max Thinking Tokens after upgrading, this is why. Adjust the values if the new behavior surprises you.
 
-### 13.17 Help
+**CLI engine settings:**
+
+These settings apply only while the CLI engine is active (see §13.16):
+
+- **Show thinking summaries** — Surface Claude's thinking summaries while generating a response (default on). Whether summaries actually appear can also depend on your Claude version.
+- **Show generation progress** — Toggle the live "↓ N tokens · Ns" indicator shown during generation (default on).
+- **Synthetic typing** — Re-animate each completed block character-by-character as it arrives, mimicking the SDK's token-by-token feel. Purely cosmetic; off by default.
+- **Resume confirm** — When resuming a large or old session, Claude may show a confirm menu asking whether to "resume from summary" or "resume the full session". This setting controls how Hammoc handles that menu: **Ask each time** (default) shows an interactive card so you choose; **Auto: resume from summary** or **Auto: resume full session** auto-picks without blocking the turn.
+- **Screen-stall detection** — If generation appears stuck for a configurable duration (default 20 seconds), a soft amber warning appears with a "Stop" button. Advisory only — Hammoc never auto-aborts. Set to 0 to disable.
+- **Claude screen mirror** — Show a read-only terminal mirroring Claude's raw output during CLI-mode chats; on by default. Useful when a card is slow to arrive or the progress counter freezes. The panel is draggable and resizable, with a copy button for the full buffer. Turn it off if you find it distracting.
+- **Claude binary path** — Manually point Hammoc at a specific `claude` executable. Leave empty to auto-detect. If the path is invalid, Hammoc falls back to auto-detect.
+
+**Display:**
+- **Card entrance animation** — While a response streams, each message and tool card fades and slides up one at a time as it appears, instead of the whole batch popping in at once. Applies to both engines and affects live streaming only (reloaded history renders statically). Purely cosmetic; on by default.
+
+### 13.18 Help
 
 In-app usage guide within the Settings page:
 
@@ -2025,7 +2110,7 @@ In-app usage guide within the Settings page:
 - **BMad Method** — Quick guide to the BMad workflow
 - **Keyboard shortcuts** — Key bindings table (Enter, Shift+Enter, Escape, Ctrl+C, F7/Shift+F7, /)
 
-### 13.18 About
+### 13.19 About
 
 Displays app information:
 

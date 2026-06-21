@@ -3,7 +3,7 @@
  * Server-side persistent settings (replaces localStorage)
  */
 
-import type { PermissionMode, ThinkingEffort } from './sdk.js';
+import type { PermissionMode, ThinkingEffort, EngineMode } from './sdk.js';
 import type { LintRuleId } from './harness.js';
 import type { ObservabilityTokenizer } from './observability.js';
 
@@ -30,6 +30,44 @@ export interface UserPreferences {
   permissionMode?: PermissionMode | 'latest';
   /** Stores the actual last-used mode when permissionMode is 'latest' */
   lastPermissionMode?: PermissionMode;
+  // Conversation engine (Epic 33). 'sdk' (default) | 'cli'. Fallback = DEFAULT_ENGINE_MODE.
+  // Precedence: per-project override > this global > default (computeEffectiveEngineMode).
+  engineMode?: EngineMode;
+  // CLI engine mode sub-settings (Epic 33.2). Stored globally; consumed by the CLI
+  // engine only when CLI mode is the effective engine (Story 33.3).
+  cliShowThinkingSummaries?: boolean;   // surface claude thinking summaries (default ON)
+  cliShowGenerationProgress?: boolean;  // show the "↓ N tokens · Ns" indicator (default ON)
+  // Auto-pick for claude's resume confirm menu (shown when resuming a large/old session:
+  // "Resume from summary" vs "Resume full session as-is"). 'ask' (default) routes the menu to
+  // the interactive card so the user chooses; 'summary'/'full' auto-selects that option via the
+  // menu keys so the turn never blocks. CLI mode only. (Story 37.6 follow-up.)
+  cliResumeChoice?: 'ask' | 'summary' | 'full';
+  cliBinaryPath?: string;               // manual claude binary path override ('' = auto-detect)
+  // Mirror the raw claude TUI screen (ANSI) in a read-only panel during CLI-mode chats.
+  // Default feature (default ON when unset, opt-out — Story 37.7 promoted it from a
+  // diagnostic opt-in): shows claude's actual screen, and lets you watch what the
+  // windowless PTY is doing when a turn stalls. CLI mode only; the engine emits the raw
+  // frames only when this is ON. Storing `false` opts out. (Type/key unchanged — only the
+  // unset interpretation flipped OFF→ON, so no stored-value migration is needed.)
+  cliPtyMirror?: boolean;
+  // Story 37.8: how often (ms) the CLI mirror is refreshed with the current screen. The server
+  // serializes claude's screen and pushes it on a trailing throttle of this interval — lower =
+  // smoother / more bandwidth, higher = calmer. Only consumed when the mirror (cliPtyMirror) is
+  // ON; the engine clamps via its default. Default 200 when unset. CLI mode only.
+  cliMirrorThrottleMs?: number;
+  // Soft CLI "screen-stall" watchdog (ms). During an active CLI turn the reconstructed screen
+  // (spinner glyph + ticking elapsed clock) changes ~1×/second while claude is healthy, so a long
+  // flat-line of NO screen change is a reliable "claude froze" signal — unlike the removed inactivity
+  // timeout, which watched JSONL activity that legitimately pauses during thinking. When the screen
+  // shows no content change for this long (and a modal isn't awaiting input), the server emits a
+  // SOFT `cli:screen-stall` signal so the UI can surface a "looks stuck — Stop?" affordance. It does
+  // NOT auto-abort (the user decides). 0 disables it; unset = 20000. Clamped to 5s–10min. CLI mode
+  // only, and only while the mirror is on (the screen-frame source). (Screen-stall watchdog.)
+  cliScreenStallMs?: number;
+  // Delay (ms) before the Stop button appears on the background-wait card. When the main
+  // response ends but background tasks are still pending, a card shows elapsed time; after
+  // this delay the Stop button materializes. Default 60000 (1 min). 0 = immediate.
+  backgroundStopDelayMs?: number;
   commandFavorites?: Array<string | CommandFavoriteEntry>;
   starFavorites?: Record<string, string[]>; // agentId → commands
   defaultModel?: string; // model ID (e.g. 'sonnet', 'claude-opus-4-6') or '' for CLI default
@@ -49,6 +87,17 @@ export interface UserPreferences {
   // false → `display: 'omitted'` — thinking is skipped from the stream, faster time-to-first-text
   // Opus 4.7 API default is 'omitted'; Hammoc defaults this to true so ThinkingBlock stays visible.
   showThinkingBlocks?: boolean;
+  // Card entrance animation: streaming message/tool cards fade + slide up as they appear
+  // (a per-card "bubble in" effect) instead of popping in all at once. Applies to BOTH
+  // engines, streaming segments only (not history/reload). Default ON; toggle in Advanced.
+  cardEntranceAnimation?: boolean;
+  // Auto-compaction master switch — applies to BOTH engines. When the context window fills,
+  // Claude Code auto-compacts the conversation (summarizes older turns) so it can keep going.
+  // Default ON. Turning it OFF disables auto-compaction everywhere: the SDK query gets
+  // `settings.autoCompactEnabled: false`, the CLI spawn gets the same key in its `--settings`
+  // blob (the shared bundled engine honors it, default true), and Hammoc's own overflow-triggered
+  // /compact recovery is skipped. Toggle in Advanced settings.
+  autoCompactEnabled?: boolean;
   // i18n settings (Epic 22)
   language?: SupportedLanguage;     // User's preferred language
   // Permission sync policy across browsers
@@ -62,6 +111,10 @@ export interface UserPreferences {
   // Auto-approve CLI safety checks in Bypass mode (default: false)
   // When enabled, safety check prompts from the CLI are auto-approved without user confirmation
   autoApproveSafetyChecks?: boolean;
+  // What to do when EnterPlanMode runs while the permission button is Bypass (CLI mode).
+  //  - 'override' (default): force CLI back to Bypass so no permission prompts appear.
+  //  - 'sync': let CLI stay in Plan and sync the Hammoc button to Plan.
+  planModeBypassBehavior?: 'override' | 'sync';
   // File checkpointing (enables rewind/restore of file changes)
   enableChatCheckpointing?: boolean;   // default: true (browser chat sessions)
   enableQueueCheckpointing?: boolean;  // default: false (queue runner — can increase JSONL size)
@@ -79,13 +132,14 @@ export interface UserPreferences {
 export type PermissionSyncPolicy = 'streaming' | 'always';
 
 /** Default values for global settings */
-export const DEFAULT_PREFERENCES: Required<Pick<UserPreferences, 'theme' | 'defaultModel' | 'permissionMode' | 'chatTimeoutMs' | 'fileExplorerViewMode' | 'showThinkingBlocks'>> = {
+export const DEFAULT_PREFERENCES: Required<Pick<UserPreferences, 'theme' | 'defaultModel' | 'permissionMode' | 'chatTimeoutMs' | 'fileExplorerViewMode' | 'showThinkingBlocks' | 'autoCompactEnabled'>> = {
   theme: 'dark',
   defaultModel: '',
   permissionMode: 'default',
   chatTimeoutMs: 300000,
   fileExplorerViewMode: 'grid',
   showThinkingBlocks: true,
+  autoCompactEnabled: true,
 };
 
 /** API response type — includes server-only metadata */

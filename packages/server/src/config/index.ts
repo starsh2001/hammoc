@@ -114,6 +114,7 @@ export const config = {
     shellTimeout: parseInt(process.env.SHELL_TIMEOUT || '30000', 10),
     maxSessions: parseInt(process.env.MAX_TERMINAL_SESSIONS || '10', 10),
   },
+
   /**
    * Package metadata from root package.json
    */

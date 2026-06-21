@@ -13,6 +13,40 @@ export interface ChatServiceConfig {
   workingDirectory?: string;
   /** Permission mode for tool usage */
   permissionMode?: PermissionMode;
+  /**
+   * Epic 33 (CLI mode): manual override for the `claude` binary path. Only the CLI
+   * engine consumes it (passed through to the spawn → binary resolver). An empty
+   * string or `undefined` means auto-detect. The SDK engine ignores this field.
+   */
+  cliBinaryPath?: string;
+  /**
+   * Epic 33 (CLI mode): when true (default), request Claude's thinking summaries by
+   * injecting `--settings '{"showThinkingSummaries":true}'` into the interactive spawn.
+   * Session-scoped — it never modifies the global ~/.claude/settings.json. The SDK engine
+   * ignores this field (it sets `thinking.display` on the query directly instead).
+   */
+  cliShowThinkingSummaries?: boolean;
+  /**
+   * Epic 37.6 follow-up (CLI mode): auto-pick for claude's resume confirm menu shown when
+   * resuming a large/old session ("Resume from summary" vs "Resume full session as-is").
+   * 'ask' (default) routes the menu to the web card for the user to choose; 'summary'/'full'
+   * auto-selects that option via the menu keys so the turn never blocks. SDK engine ignores it.
+   */
+  cliResumeChoice?: 'ask' | 'summary' | 'full';
+  /**
+   * Auto-compaction master switch — consumed by BOTH engines (unlike the cli* fields above).
+   * Default true. When false, the engine is told not to auto-compact when the context fills:
+   * the SDK engine passes `settings.autoCompactEnabled: false` on the query and the CLI engine
+   * injects the same key into its `--settings` blob (the shared bundled engine honors it).
+   * Mirrors the `autoCompactEnabled` user preference.
+   */
+  autoCompactEnabled?: boolean;
+  /**
+   * What to do when EnterPlanMode runs while the permission button is Bypass (CLI mode).
+   *  - 'override' (default): force CLI back to Bypass so no permission prompts appear.
+   *  - 'sync': let CLI stay in Plan and sync the Hammoc button to Plan.
+   */
+  planModeBypassBehavior?: 'override' | 'sync';
 }
 
 /**
@@ -61,6 +95,16 @@ export interface ChatOptions {
   enableFileCheckpointing?: boolean;
   /** User message UUID for rewindFiles call on server (restores files to that point) */
   rewindToMessageUuid?: string;
+  /**
+   * CLI engine only: absolute filesystem paths of image attachments already saved
+   * to disk. The interactive PTY text channel cannot carry binary image data the way
+   * SDK mode's base64 content blocks do, so the CLI engine passes attachments *by
+   * reference*: it grants read access to these files via `--add-dir` and appends an
+   * explicit "read these files" instruction to the injected prompt, letting the model
+   * open them with its Read tool. The SDK engine ignores this field (it embeds the
+   * `images` base64 blocks directly).
+   */
+  attachedImagePaths?: string[];
 }
 
 /**
@@ -96,6 +140,11 @@ interface RateLimitWindow {
 export interface SubscriptionRateLimit {
   fiveHour?: RateLimitWindow;
   sevenDay?: RateLimitWindow;
+  /** Weekly window scoped to Opus models — Max plans enforce a separate Opus weekly cap
+   *  that the general `sevenDay` window does NOT reflect (it can be null when not applicable). */
+  sevenDayOpus?: RateLimitWindow;
+  /** Weekly window scoped to Sonnet models (separate from the general weekly cap). */
+  sevenDaySonnet?: RateLimitWindow;
   overallStatus?: string;
 }
 
@@ -147,41 +196,85 @@ export const CONTEXT_TOKEN_RESERVES = {
 
 /**
  * Models whose native context window is 1M but SDK may under-report as 200K.
+ * Capability gate — includes Sonnet 4.6 and Fable 5, which *can* run at 1M but
+ * only as a paid usage-credit opt-in (not part of the subscription). Use this to
+ * decide whether to offer a 1M control for a model at all.
  * See: https://github.com/anthropics/claude-code/issues/24208
  */
-const NATIVE_1M_MODELS = ['claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-4-6', 'opus', 'sonnet'];
+const NATIVE_1M_MODELS = ['claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-fable-5', 'opus', 'sonnet'];
 
 /**
- * True when the model is known to natively support a 1M token context window.
+ * Models that auto-upgrade to 1M context for free on a Max subscription (Opus
+ * family). Sonnet is deliberately excluded: its 1M window bills to usage credits,
+ * so it must be an explicit opt-in rather than a silent default — otherwise
+ * selecting Sonnet trips a "usage credits required for 1M context" gate.
+ */
+const AUTO_NATIVE_1M_MODELS = ['claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'opus'];
+
+/** True when the model id already carries the `[1m]` opt-in suffix. */
+export function hasNative1MSuffix(model?: string): boolean {
+  return !!model && /\[1m\]$/i.test(model);
+}
+
+/** Strip a trailing `[1m]` opt-in suffix, returning the bare model id. */
+export function stripNative1MSuffix(model: string): string {
+  return model.replace(/\[1m\]$/i, '');
+}
+
+/**
+ * True when the model is known to natively support a 1M token context window
+ * (capability check — includes Sonnet). Use to decide whether to offer 1M at all.
  */
 export function isNative1MModel(model?: string): boolean {
   if (!model) return false;
-  const base = model.replace(/\[1m\]$/i, '');
+  const base = stripNative1MSuffix(model);
   return NATIVE_1M_MODELS.some(m => base === m || base.startsWith(`${m}-`));
 }
 
 /**
- * Appends the `[1m]` suffix that the Claude Code CLI uses to opt a model into
- * its native 1M context window. Without this suffix, the SDK's internal
- * auto-compact logic caps the effective window at ~200K regardless of the
- * model's real capacity or the `autoCompactWindow` setting.
+ * True when the model auto-upgrades to 1M for free on a Max subscription (Opus
+ * family only). Sonnet returns false — its 1M is a paid opt-in.
  */
-export function withNative1MSuffix(model?: string): string | undefined {
-  if (!model) return model;
-  if (/\[1m\]$/i.test(model)) return model;
-  if (!isNative1MModel(model)) return model;
-  return `${model}[1m]`;
+export function isAutoNative1MModel(model?: string): boolean {
+  if (!model) return false;
+  const base = stripNative1MSuffix(model);
+  return AUTO_NATIVE_1M_MODELS.some(m => base === m || base.startsWith(`${m}-`));
 }
 
 /**
- * Correct SDK-reported contextWindow for known 1M models.
- * Returns max(reported, 1M) when the model is known to support 1M natively.
+ * Resolve the model id actually sent to an engine, applying the `[1m]` suffix
+ * that opts into the native 1M context window. Without the suffix the SDK's
+ * internal auto-compact logic caps the effective window at ~200K.
+ *
+ * - Already suffixed (explicit opt-in): kept as-is, for any 1M-capable model.
+ * - Opus family: auto-upgraded to 1M (free on Max).
+ * - Sonnet / non-1M without opt-in: left bare (200K) — forcing Sonnet to 1M would
+ *   otherwise trigger a "usage credits required" gate for subscription users.
+ *
+ * This is the single source of truth for the suffix and must be called at the
+ * engine boundary only; everywhere else the model id stays bare.
  */
-export function correctContextWindow(reported: number, model?: string): number {
-  if (isNative1MModel(model)) {
-    return Math.max(reported, 1_000_000);
-  }
-  return reported;
+export function resolveEffectiveModel(model?: string): string | undefined {
+  if (!model) return model;
+  if (hasNative1MSuffix(model)) return model;
+  if (isAutoNative1MModel(model)) return `${model}[1m]`;
+  return model;
+}
+
+/** True when the effective sent model runs at 1M (opt-in suffix or Opus auto). */
+export function effectiveModelIs1M(model?: string): boolean {
+  return hasNative1MSuffix(model) || isAutoNative1MModel(model);
+}
+
+/**
+ * Correct the SDK-reported contextWindow. The SDK under-reports 1M models as
+ * 200K, so when the request actually ran at 1M (`is1M`) bump the floor to 1M.
+ * When it didn't (e.g. Sonnet at its 200K default) trust the report, keeping the
+ * usage meter honest. `is1M` must be derived from the *effective sent* model
+ * (see {@link effectiveModelIs1M}), not the SDK-reported usage key which is bare.
+ */
+export function correctContextWindow(reported: number, is1M: boolean): number {
+  return is1M ? Math.max(reported, 1_000_000) : reported;
 }
 
 /**
@@ -231,9 +324,29 @@ export const IMAGE_TOKEN_ESTIMATE = 1600;
 export type ThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
- * Permission modes for tool usage
+ * Permission modes for tool usage. Mirrors claude's `--permission-mode` choices
+ * (acceptEdits, auto, bypassPermissions, default, dontAsk, plan).
+ *
+ * `auto` is claude's classifier-driven mode (screen label "auto mode on"), DISTINCT from
+ * `acceptEdits` ("accept edits on"). It is surfaced only by the CLI engine's permission
+ * selector; the SDK selector keeps the abstract Plan/Ask/Auto(=acceptEdits)/Bypass set.
  */
-export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk';
+export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' | 'plan' | 'dontAsk';
+
+/**
+ * Conversation engine implementation behind the ChatEngine seam (Epic 32).
+ * `'sdk'` = Claude Agent SDK engine (current default). `'cli'` = Claude Code CLI
+ * (PTY + session JSONL) engine, introduced in a follow-up story. Defined in shared
+ * so the Epic 33 settings schema can reference it; the ChatEngine interface itself
+ * lives server-side (it depends on the SDK `CanUseTool` type).
+ */
+export type EngineMode = 'sdk' | 'cli';
+
+/**
+ * Default conversation engine. Until Epic 33 wires mode selection into settings,
+ * every conversation path passes this constant to the engine factory.
+ */
+export const DEFAULT_ENGINE_MODE: EngineMode = 'sdk';
 
 /**
  * Claude Code authenticated account information.
@@ -265,6 +378,14 @@ export interface StreamChunk {
   messageId: string;
   content: string;
   done: boolean;
+  /**
+   * Story 37.11 (AC4): true when this chunk is a PROVISIONAL screen-scrape (CLI grid card),
+   * not yet replaced by the file-parsed authoritative copy. The client renders provisional
+   * cards with a reduced opacity + a `live` text badge (color-independent a11y affordance) and
+   * clears the distinction on the turn-end authoritative reload. Additive/optional — unset
+   * (SDK mode, file-drain, reload) keeps the pre-37.11 behavior (authoritative render).
+   */
+  provisional?: boolean;
 }
 
 /**
@@ -276,6 +397,14 @@ export interface ToolCall {
   input: Record<string, unknown>;
   /** Server timestamp (ms) for timer preservation on reconnect */
   startedAt?: number;
+  /**
+   * Story 37.11 (AC4): true when this tool card is a PROVISIONAL screen-scrape (CLI grid).
+   * A provisional tool card carries an EMPTY `input` (the screen truncates the tool input —
+   * the authoritative reload supplies it), so it is the most visibly "not-yet-final" card —
+   * the client renders it dimmed + `live`-badged until the reload replaces it. Additive/
+   * optional — unset (SDK mode, file-drain, reload) keeps the authoritative render.
+   */
+  provisional?: boolean;
 }
 
 /**
@@ -286,6 +415,13 @@ export interface PermissionRequest {
   sessionId: string;
   toolCall: ToolCall;
   requiresApproval: boolean;
+  /**
+   * When true, the client renders this permission as an INDEPENDENT card (like an
+   * AskUserQuestion card) instead of attaching it to a preceding tool segment. Set by
+   * the CLI engine path, which emits no `tool:call` event, so there is no tool card to
+   * attach to. SDK mode leaves this unset (falsy) and keeps the tool-attached behavior.
+   */
+  standalone?: boolean;
 }
 
 /**

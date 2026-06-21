@@ -109,6 +109,9 @@ export {
 // Story 11.1: File System types for file read and directory list API
 export * from './types/fileSystem.js';
 
+// Story 34.1: System Browse types for directory-only system browse API (Epic 34)
+export * from './types/systemBrowse.js';
+
 // Story 12.1: BMad Status types for BMad Dashboard API
 export * from './types/bmadStatus.js';
 
@@ -148,6 +151,12 @@ export {
   appendMarkdownSections,
   MarkdownH2Section,
 } from './utils/markdownSections.js';
+
+// tool_result content sanitization (shared by server engines & client render)
+export { sanitizeToolResultContent } from './utils/toolResultContent.js';
+
+// Interrupt / empty-turn filler detection (shared by historyParser & MessageArea)
+export { INTERRUPT_FILLER_TEXTS, isInterruptFillerText } from './utils/interruptFiller.js';
 
 // Story 30.3: Harness Export/Import bundle DTOs
 export * from './types/harnessBundle.js';

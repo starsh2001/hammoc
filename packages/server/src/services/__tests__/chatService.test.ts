@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ChatService } from '../chatService.js';
+import { SessionService } from '../sessionService.js';
 import {
   SDKError,
   RateLimitError,
@@ -654,6 +655,94 @@ describe('sendMessageWithCallbacks (Story 4.6)', () => {
     expect(callArgs.options).not.toHaveProperty('effort');
   });
 
+  it('passes settings.autoCompactEnabled:true to SDK queryOptions by default (shared auto-compact switch)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 'test-session' };
+        yield {
+          type: 'result', subtype: 'success', result: 'Done', session_id: 'test-session',
+          uuid: 'msg-1', is_error: false, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.001,
+        };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    await service.sendMessageWithCallbacks('Test message', { onComplete: vi.fn() });
+
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          settings: expect.objectContaining({ autoCompactEnabled: true }),
+        }),
+      })
+    );
+  });
+
+  it('passes settings.autoCompactEnabled:false to SDK queryOptions when the preference is off', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const offService = new ChatService({ autoCompactEnabled: false });
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 'test-session' };
+        yield {
+          type: 'result', subtype: 'success', result: 'Done', session_id: 'test-session',
+          uuid: 'msg-1', is_error: false, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.001,
+        };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    await offService.sendMessageWithCallbacks('Test message', { onComplete: vi.fn() });
+
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          settings: expect.objectContaining({ autoCompactEnabled: false }),
+        }),
+      })
+    );
+  });
+
+  // 1M-context suffix resolution at the SDK boundary (resolveEffectiveModel).
+  // Opus auto-upgrades (free on Max); Sonnet stays bare unless explicitly opted
+  // in — forcing Sonnet to 1M is what tripped the "usage credits required" gate.
+  const modelSentToQuery = async (model: string): Promise<unknown> => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 'test-session' };
+        yield {
+          type: 'result', subtype: 'success', result: 'Done', session_id: 'test-session',
+          uuid: 'msg-1', is_error: false,
+          usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.001,
+        };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+    await service.sendMessageWithCallbacks('Test message', { onComplete: vi.fn() }, { model });
+    const callArgs = vi.mocked(query).mock.calls[0][0] as { options: Record<string, unknown> };
+    return callArgs.options.model;
+  };
+
+  it('leaves Sonnet bare (200K) so it does not trip the 1M credits gate', async () => {
+    expect(await modelSentToQuery('claude-sonnet-4-6')).toBe('claude-sonnet-4-6');
+  });
+
+  it('honors an explicit Sonnet [1m] opt-in', async () => {
+    expect(await modelSentToQuery('claude-sonnet-4-6[1m]')).toBe('claude-sonnet-4-6[1m]');
+  });
+
+  it('auto-applies [1m] for Opus (free on Max)', async () => {
+    expect(await modelSentToQuery('claude-opus-4-8')).toBe('claude-opus-4-8[1m]');
+  });
+
   it('should pass forkSession option to SDK queryOptions (Story 25.11)', async () => {
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     const mockIterator = {
@@ -688,5 +777,115 @@ describe('sendMessageWithCallbacks (Story 4.6)', () => {
     expect(callArgs.options).toHaveProperty('forkSession', true);
     expect(callArgs.options).toHaveProperty('resumeSessionAt', 'assistant-uuid');
     expect(callArgs.options).toHaveProperty('resume', 'original-session-id');
+  });
+});
+
+// Story 32.3: standalone file rewind absorbed into the ChatEngine seam.
+// The SDK mechanism (throwaway resume query + markRewindDirty + close) now lives
+// here in the engine; these tests verify it directly against the mocked SDK query.
+describe('rewindFiles (standalone)', () => {
+  let service: ChatService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new ChatService({ workingDirectory: '/test/path' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should spin up a throwaway resume query with checkpointing and delegate to rewindFiles', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockClose = vi.fn();
+    const mockRewindFiles = vi.fn().mockResolvedValue({
+      canRewind: true,
+      filesChanged: ['src/index.ts', 'src/utils.ts'],
+      insertions: 10,
+      deletions: 5,
+    });
+    vi.mocked(query).mockReturnValue(
+      { rewindFiles: mockRewindFiles, close: mockClose } as unknown as ReturnType<typeof query>
+    );
+    const markSpy = vi
+      .spyOn(SessionService.prototype, 'markRewindDirty')
+      .mockImplementation(() => {});
+
+    const result = await service.rewindFiles({
+      sessionId: 'session-abc',
+      messageUuid: 'msg-123',
+      dryRun: true,
+    });
+
+    // Throwaway query: empty prompt + resume + project cwd + checkpointing.
+    // No `sessionId` option (CLI rejects --session-id combined with --resume).
+    expect(query).toHaveBeenCalledWith({
+      prompt: '',
+      options: {
+        resume: 'session-abc',
+        cwd: '/test/path',
+        enableFileCheckpointing: true,
+      },
+    });
+    // Delegates to the SDK rewind with positional uuid + dryRun flag
+    expect(mockRewindFiles).toHaveBeenCalledWith('msg-123', { dryRun: true });
+    // Returns the RewindFilesResult verbatim
+    expect(result).toEqual({
+      canRewind: true,
+      filesChanged: ['src/index.ts', 'src/utils.ts'],
+      insertions: 10,
+      deletions: 5,
+    });
+    // Side effects: markRewindDirty(cwd, sessionId) BEFORE close()
+    expect(markSpy).toHaveBeenCalledWith('/test/path', 'session-abc');
+    expect(mockClose).toHaveBeenCalled();
+  });
+
+  it('should return a canRewind:false result without throwing (defaults dryRun to false)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockClose = vi.fn();
+    const mockRewindFiles = vi.fn().mockResolvedValue({
+      canRewind: false,
+      error: 'No checkpoint available for this message',
+    });
+    vi.mocked(query).mockReturnValue(
+      { rewindFiles: mockRewindFiles, close: mockClose } as unknown as ReturnType<typeof query>
+    );
+    const markSpy = vi
+      .spyOn(SessionService.prototype, 'markRewindDirty')
+      .mockImplementation(() => {});
+
+    const result = await service.rewindFiles({
+      sessionId: 'session-abc',
+      messageUuid: 'msg-123',
+    });
+
+    expect(result.canRewind).toBe(false);
+    expect(result.error).toBe('No checkpoint available for this message');
+    // dryRun omitted → SDK called with { dryRun: false }
+    expect(mockRewindFiles).toHaveBeenCalledWith('msg-123', { dryRun: false });
+    // Side effects still run on the cannot-rewind path
+    expect(markSpy).toHaveBeenCalledWith('/test/path', 'session-abc');
+    expect(mockClose).toHaveBeenCalled();
+  });
+
+  it('should still markRewindDirty and close when the SDK rewind rejects, then propagate', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockClose = vi.fn();
+    const mockRewindFiles = vi.fn().mockRejectedValue(new Error('rewind boom'));
+    vi.mocked(query).mockReturnValue(
+      { rewindFiles: mockRewindFiles, close: mockClose } as unknown as ReturnType<typeof query>
+    );
+    const markSpy = vi
+      .spyOn(SessionService.prototype, 'markRewindDirty')
+      .mockImplementation(() => {});
+
+    await expect(
+      service.rewindFiles({ sessionId: 'session-abc', messageUuid: 'msg-123', dryRun: false })
+    ).rejects.toThrow('rewind boom');
+
+    // finally ran despite the rejection
+    expect(markSpy).toHaveBeenCalledWith('/test/path', 'session-abc');
+    expect(mockClose).toHaveBeenCalled();
   });
 });

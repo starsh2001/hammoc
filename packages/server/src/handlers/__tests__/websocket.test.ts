@@ -9,24 +9,32 @@ import {
   getConnectedClientsCount,
 } from '../websocket.js';
 import { ERROR_CODES } from '@hammoc/shared';
+import { projectService } from '../../services/projectService.js';
+// Story 37.7: real (un-mocked) session-lifetime screen cache — the late-join snapshot
+// push reads it on session:join. Tests seed/clear it directly.
+import { setCliScreen, setCliScreenStall, deleteCliScreen } from '../../services/cliScreenCache.js';
 
 // Shared mock state — accessible via vi.hoisted() for vi.mock factories
 const { mockState } = vi.hoisted(() => {
   const mockState = {
     sendImpl: vi.fn().mockResolvedValue({}),
+    // Story 32.3: the rewind handler now delegates to the engine's rewindFiles
+    rewindImpl: vi.fn(),
     lastCtorArgs: undefined as unknown,
+    // Story 35.1: lets a test drive the engine's permission mode so the
+    // auto-approve branches in canUseTool (ExitPlanMode / safety-check in
+    // bypassPermissions) can be exercised. Defaults to 'default'.
+    permissionMode: 'default' as string,
   };
   return { mockState };
 });
 
-// Mock SDK query for session:rewind-files tests
-const { mockSdkQuery } = vi.hoisted(() => {
-  const mockSdkQuery = vi.fn();
-  return { mockSdkQuery };
-});
-
+// Stub the Agent SDK module. Story 32.3 moved the rewind handler's SDK call
+// behind the ChatEngine seam, so the handler no longer drives `query` directly.
+// This stub only prevents the real SDK from loading via transitive importers
+// (e.g. summarizeService, which websocket.ts imports) during these socket tests.
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query: mockSdkQuery,
+  query: vi.fn(),
 }));
 
 // Mock fs module used by logger and other imports
@@ -53,13 +61,29 @@ vi.mock('../../services/chatService.js', () => ({
     constructor(...args: unknown[]) { mockState.lastCtorArgs = args[0]; }
     sendMessageWithCallbacks(...args: unknown[]) { return mockState.sendImpl(...args); }
     setPermissionMode() {}
-    getPermissionMode() { return 'default'; }
+    getPermissionMode() { return mockState.permissionMode; }
+    rewindFiles(...args: unknown[]) { return mockState.rewindImpl(...args); }
   },
 }));
 
-// Mock SessionService - must be a real class (used with `new`)
-vi.mock('../../services/sessionService.js', () => ({
-  SessionService: class MockSessionService {
+// Mock CliChatEngine — the factory returns this when the effective engine mode is 'cli'.
+// Delegates to the SAME mockState as the SDK mock so a CLI-mode test drives the same seam;
+// existing tests stay on 'sdk' (the default getEffectiveEngineMode mock) and never touch this.
+vi.mock('../../services/cliChatEngine.js', () => ({
+  CliChatEngine: class MockCliChatEngine {
+    constructor(...args: unknown[]) { mockState.lastCtorArgs = args[0]; }
+    sendMessageWithCallbacks(...args: unknown[]) { return mockState.sendImpl(...args); }
+    setPermissionMode() {}
+    getPermissionMode() { return mockState.permissionMode; }
+    rewindFiles(...args: unknown[]) { return mockState.rewindImpl(...args); }
+  },
+}));
+
+// Mock SessionService - must be a real class (used with `new`). Also exposes the
+// `sessionService` singleton consumed by websocket.ts (chat:send uses it to derive
+// the project slug for the active-stream session list).
+vi.mock('../../services/sessionService.js', () => {
+  class MockSessionService {
     saveSessionId = vi.fn().mockResolvedValue(undefined);
     getSessionId = vi.fn().mockResolvedValue(null);
     encodeProjectPath = vi.fn().mockReturnValue('mock-project-slug');
@@ -76,8 +100,9 @@ vi.mock('../../services/sessionService.js', () => ({
         modified: new Date('2026-01-30T11:00:00Z'),
       },
     ]);
-  },
-}));
+  }
+  return { SessionService: MockSessionService, sessionService: new MockSessionService() };
+});
 
 // Mock preferencesService (Story 10.2)
 vi.mock('../../services/preferencesService.js', () => ({
@@ -126,6 +151,9 @@ vi.mock('../../config/index.js', () => ({
 // Mock notificationService (Story 10.4)
 vi.mock('../../services/notificationService.js', () => ({
   notificationService: {
+    // Story 35.1: canUseTool consults shouldNotify before notifying; default to
+    // false so the permission-wait tests don't branch into Telegram formatting.
+    shouldNotify: vi.fn().mockReturnValue(false),
     notifyInputRequired: vi.fn().mockResolvedValue(undefined),
     notifyComplete: vi.fn().mockResolvedValue(undefined),
     notifyError: vi.fn().mockResolvedValue(undefined),
@@ -231,6 +259,9 @@ vi.mock('../../services/projectService.js', () => ({
     resolveProjectPath: vi.fn().mockResolvedValue('/mock/project/path'),
     resolveOriginalPath: vi.fn().mockResolvedValue('/mock/project/path'),
     findProjectByPath: vi.fn().mockResolvedValue({ projectSlug: 'test-project' }),
+    // Story 33.3: the chat-send + rewind paths resolve the effective engine mode before
+    // creating the engine. Default 'sdk' keeps these tests on the mocked ChatService path.
+    getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
   },
 }));
 
@@ -281,6 +312,7 @@ describe('WebSocket Handler', () => {
     // Reset shared ChatService mock state
     mockState.sendImpl = vi.fn().mockResolvedValue({});
     mockState.lastCtorArgs = undefined;
+    mockState.permissionMode = 'default';
 
     // Create HTTP server
     httpServer = createServer();
@@ -445,6 +477,81 @@ describe('WebSocket Handler', () => {
     });
   });
 
+  describe('permission:mode-change — verified-mode readback + originator convergence (Story 37.5)', () => {
+    let clientSocket2: ClientSocket;
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      vi.mocked(existsSync).mockReturnValue(true);
+    });
+
+    afterEach(() => {
+      if (clientSocket2?.connected) clientSocket2.disconnect();
+    });
+
+    // Open two clients, start a RUNNING stream owned by clientSocket (sendImpl never resolves so
+    // status stays 'running' and setPermissionMode is actually invoked), and join clientSocket2 as a
+    // room viewer. `verifiedMode` is what the engine's getPermissionMode() reports back (the read-back
+    // the handler broadcasts) — set ≠ request to model a CLI fail-safe / off-cycle landing.
+    async function runningStreamWithViewer(sessionId: string, verifiedMode: string): Promise<void> {
+      mockState.sendImpl = vi.fn(() => new Promise<never>(() => {})); // never resolves → stays running
+      mockState.permissionMode = verifiedMode; // mock getPermissionMode() returns this (the verified mode)
+
+      clientSocket = ioc(`http://localhost:${TEST_PORT}`, { transports: ['websocket'] });
+      clientSocket2 = ioc(`http://localhost:${TEST_PORT}`, { transports: ['websocket'] });
+      await Promise.all([
+        new Promise<void>((r) => clientSocket.on('connect', () => r())),
+        new Promise<void>((r) => clientSocket2.on('connect', () => r())),
+      ]);
+
+      clientSocket.emit('chat:send', { sessionId, content: 'hi', workingDirectory: '/valid/path' });
+      await new Promise((r) => setTimeout(r, 150)); // let the stream reach running + chatService set
+      expect(mockState.sendImpl).toHaveBeenCalled();
+
+      clientSocket2.emit('session:join', sessionId); // join the broadcast room as a viewer
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    it('broadcasts the VERIFIED applied mode (getPermissionMode read-back), not the requested mode', async () => {
+      // Engine "lands" on plan though bypassPermissions was requested (fail-safe / off-cycle).
+      await runningStreamWithViewer('perm-375-readback', 'plan');
+
+      const viewerMsg = new Promise<{ mode: string }>((r) =>
+        clientSocket2.on('permission:mode-change', (m) => r(m)),
+      );
+      const originatorMsg = new Promise<{ mode: string }>((r) =>
+        clientSocket.on('permission:mode-change', (m) => r(m)),
+      );
+
+      clientSocket.emit('permission:mode-change', { mode: 'bypassPermissions', projectSlug: 'mock-project-slug' });
+
+      // Viewer (room broadcast, sender excluded) gets the VERIFIED mode — NOT the inbound request.
+      await expect(viewerMsg).resolves.toEqual({ mode: 'plan' });
+      // Originator convergence: on divergence the sender ALSO receives the verified mode (its
+      // optimistic selector was on the wrong request value).
+      await expect(originatorMsg).resolves.toEqual({ mode: 'plan' });
+    });
+
+    it('does NOT self-echo to the originator when the verified mode equals the request (normal path)', async () => {
+      // Engine verifies exactly the requested mode → no divergence → no redundant self-echo.
+      await runningStreamWithViewer('perm-375-noecho', 'acceptEdits');
+
+      let selfEcho = false;
+      clientSocket.on('permission:mode-change', () => {
+        selfEcho = true;
+      });
+      const viewerMsg = new Promise<{ mode: string }>((r) =>
+        clientSocket2.on('permission:mode-change', (m) => r(m)),
+      );
+
+      clientSocket.emit('permission:mode-change', { mode: 'acceptEdits', projectSlug: 'mock-project-slug' });
+
+      await expect(viewerMsg).resolves.toEqual({ mode: 'acceptEdits' }); // viewer still gets the broadcast
+      await new Promise((r) => setTimeout(r, 100));
+      expect(selfEcho).toBe(false); // sender (socket.to excludes it) gets no echo on the normal path
+    });
+  });
+
   describe('chat:send event handler', () => {
     beforeEach(() => {
       vi.clearAllMocks();
@@ -530,7 +637,11 @@ describe('WebSocket Handler', () => {
         expect.any(Object),
         expect.any(Object),
         expect.any(Function),
-        expect.any(Function)
+        expect.any(Function),
+        undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
+        undefined, // onPhase gated off in SDK mode (Story 36.2)
+        undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
+        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
       );
     });
 
@@ -563,7 +674,11 @@ describe('WebSocket Handler', () => {
         expect.any(Object),
         expect.objectContaining({ resume: 'resume-session-id', abortController: expect.any(AbortController) }),
         expect.any(Function),
-        expect.any(Function)
+        expect.any(Function),
+        undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
+        undefined, // onPhase gated off in SDK mode (Story 36.2)
+        undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
+        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
       );
     });
 
@@ -600,7 +715,11 @@ describe('WebSocket Handler', () => {
           rewindToMessageUuid: 'user-uuid-456',
         }),
         expect.any(Function),
-        expect.any(Function)
+        expect.any(Function),
+        undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
+        undefined, // onPhase gated off in SDK mode (Story 36.2)
+        undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
+        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
       );
     });
 
@@ -637,7 +756,11 @@ describe('WebSocket Handler', () => {
           enableFileCheckpointing: true,
         }),
         expect.any(Function),
-        expect.any(Function)
+        expect.any(Function),
+        undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
+        undefined, // onPhase gated off in SDK mode (Story 36.2)
+        undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
+        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
       );
     });
 
@@ -667,7 +790,11 @@ describe('WebSocket Handler', () => {
           enableFileCheckpointing: true,
         }),
         expect.any(Function),
-        expect.any(Function)
+        expect.any(Function),
+        undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
+        undefined, // onPhase gated off in SDK mode (Story 36.2)
+        undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
+        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
       );
     });
   });
@@ -902,7 +1029,11 @@ describe('WebSocket Handler', () => {
           abortController: expect.any(AbortController),
         }),
         expect.any(Function),
-        expect.any(Function)
+        expect.any(Function),
+        undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
+        undefined, // onPhase gated off in SDK mode (Story 36.2)
+        undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
+        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
       );
     });
 
@@ -1119,9 +1250,14 @@ describe('WebSocket Handler', () => {
       const { AbortedError } = await import('../../utils/errors.js');
 
 
-      // Simulate timeout by throwing AbortedError
-      mockState.sendImpl =vi.fn().mockRejectedValue(
-        new AbortedError()
+      // Simulate a GENUINE inactivity timeout: the handler's timer aborts the controller with reason
+      // 'timeout', then the SDK throws AbortedError. (Only reason==='timeout' maps to the timeout
+      // message now — a bare AbortedError with no reason surfaces its real message, not "timeout".)
+      mockState.sendImpl = vi.fn().mockImplementation(
+        async (_content: string, _callbacks: unknown, options: { abortController?: AbortController }) => {
+          options.abortController?.abort('timeout');
+          throw new AbortedError();
+        },
       );
 
       clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
@@ -1220,6 +1356,209 @@ describe('WebSocket Handler', () => {
       // This implicitly tests that config.chat.timeoutMs (300000ms) is being used
       // If timeout was 0 or very small, the call would abort immediately
       expect(mockState.sendImpl).toHaveBeenCalled();
+    });
+  });
+
+  describe('Story 35.1: inactivity timer pause/resume during input wait', () => {
+    // The chat inactivity timer is a setTimeout/clearTimeout pair. We fake ONLY those
+    // so it becomes deterministically advanceable, while socket.io I/O (setImmediate,
+    // ping setInterval, Date, microtasks) stays real — letting chat:send / permission
+    // events still flow over the live socket. We connect first (real timers), then
+    // switch to fake timers right before chat:send so the handler's own timer is faked.
+    const TIMEOUT_MS = 300000; // mirrors mocked config.chat.timeoutMs
+
+    // canUseTool as the handler passes it to the engine (4th arg of sendMessageWithCallbacks).
+    type TestCanUseTool = (
+      tool: string,
+      input: Record<string, unknown>,
+      opts: { toolUseID?: string; signal?: AbortSignal; title?: string },
+    ) => Promise<{ behavior: string; updatedInput?: unknown }>;
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Drive real macrotasks (setImmediate is NOT faked) until `predicate` holds, so
+    // socket delivery + the handler's mocked-async chain progress even though the
+    // chat timer's setTimeout is frozen.
+    const flushUntil = async (predicate: () => boolean, maxTicks = 300): Promise<void> => {
+      for (let i = 0; i < maxTicks && !predicate(); i++) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    };
+
+    const connect = async (): Promise<void> => {
+      clientSocket = ioc(`http://localhost:${TEST_PORT}`, { transports: ['websocket'] });
+      await new Promise<void>((resolve) => clientSocket.on('connect', () => resolve()));
+    };
+
+    it('pauses the timer while awaiting permission — no abort past the timeout (AC1)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      let captured: AbortController | null = null;
+      let enteredWait = false;
+      let releaseSend!: () => void;
+      const sendHeld = new Promise<void>((r) => { releaseSend = r; });
+
+      mockState.sendImpl = vi.fn().mockImplementation(
+        async (_c: string, _cb: unknown, options: { abortController?: AbortController }, canUseTool: TestCanUseTool) => {
+          captured = options.abortController ?? null;
+          // Entering the wait synchronously pauses the timer before the await yields.
+          void canUseTool('Bash', { command: 'ls' }, { toolUseID: 'perm-1', signal: options.abortController?.signal });
+          enteredWait = true;
+          await sendHeld; // keep the SDK call open so the paused state persists
+          return {};
+        },
+      );
+
+      await connect();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      clientSocket.emit('chat:send', { content: 'Hi', workingDirectory: '/valid/path' });
+      await flushUntil(() => enteredWait);
+
+      // Timer was cleared on wait-entry. Advancing well past the timeout must NOT abort.
+      vi.advanceTimersByTime(TIMEOUT_MS * 3);
+      expect(captured).toBeInstanceOf(AbortController);
+      expect(captured!.signal.aborted).toBe(false);
+
+      releaseSend();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+
+    it('resumes the timer after the user responds — aborts on later inactivity (AC2)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      let captured: AbortController | null = null;
+      let enteredWait = false;
+      let resolved = false;
+      let releaseSend!: () => void;
+      const sendHeld = new Promise<void>((r) => { releaseSend = r; });
+
+      mockState.sendImpl = vi.fn().mockImplementation(
+        async (_c: string, _cb: unknown, options: { abortController?: AbortController }, canUseTool: TestCanUseTool) => {
+          captured = options.abortController ?? null;
+          // .then fires AFTER canUseTool's finally re-armed the timer.
+          void canUseTool('Bash', { command: 'ls' }, { toolUseID: 'perm-2', signal: options.abortController?.signal })
+            .then(() => { resolved = true; });
+          enteredWait = true;
+          await sendHeld; // keep the SDK call open so the re-armed timer can fire
+          return {};
+        },
+      );
+
+      await connect();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      clientSocket.emit('chat:send', { content: 'Hi', workingDirectory: '/valid/path' });
+      await flushUntil(() => enteredWait);
+
+      // Respond — the finally clears the pause and re-arms the timer.
+      clientSocket.emit('permission:respond', { requestId: 'perm-2', approved: true, interactionType: 'permission' });
+      await flushUntil(() => resolved);
+
+      // Re-armed but not yet elapsed → not aborted.
+      expect(captured!.signal.aborted).toBe(false);
+      // Elapse the resumed timer with no further activity → hang detection fires.
+      vi.advanceTimersByTime(TIMEOUT_MS + 1000);
+      expect(captured!.signal.aborted).toBe(true);
+      expect(captured!.signal.reason).toBe('timeout');
+
+      releaseSend();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+
+    it('still fires during generation when no wait is entered — hang detection intact (AC4)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      let captured: AbortController | null = null;
+      let started = false;
+      let releaseSend!: () => void;
+      const sendHeld = new Promise<void>((r) => { releaseSend = r; });
+
+      mockState.sendImpl = vi.fn().mockImplementation(
+        async (_c: string, _cb: unknown, options: { abortController?: AbortController }) => {
+          captured = options.abortController ?? null;
+          started = true;
+          await sendHeld; // a generation that produces no activity (hang)
+          return {};
+        },
+      );
+
+      await connect();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      clientSocket.emit('chat:send', { content: 'Hi', workingDirectory: '/valid/path' });
+      await flushUntil(() => started);
+
+      // No wait entered → the initial timer is live. Elapsing it aborts (hang).
+      vi.advanceTimersByTime(TIMEOUT_MS + 1000);
+      expect(captured!.signal.aborted).toBe(true);
+      expect(captured!.signal.reason).toBe('timeout');
+
+      releaseSend();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+
+    it('does not pause for auto-approved tools (ExitPlanMode in bypass) — timer still fires', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      mockState.permissionMode = 'bypassPermissions';
+      let captured: AbortController | null = null;
+      let autoApproved = false;
+      let releaseSend!: () => void;
+      const sendHeld = new Promise<void>((r) => { releaseSend = r; });
+
+      mockState.sendImpl = vi.fn().mockImplementation(
+        async (_c: string, _cb: unknown, options: { abortController?: AbortController }, canUseTool: TestCanUseTool) => {
+          captured = options.abortController ?? null;
+          const result = await canUseTool('ExitPlanMode', {}, { toolUseID: 'perm-4', signal: options.abortController?.signal });
+          autoApproved = result?.behavior === 'allow';
+          await sendHeld;
+          return {};
+        },
+      );
+
+      await connect();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      clientSocket.emit('chat:send', { content: 'Hi', workingDirectory: '/valid/path' });
+      await flushUntil(() => autoApproved);
+
+      // Auto-approve returned immediately without entering the wait → timer never paused.
+      expect(autoApproved).toBe(true);
+      vi.advanceTimersByTime(TIMEOUT_MS + 1000);
+      expect(captured!.signal.aborted).toBe(true);
+      expect(captured!.signal.reason).toBe('timeout');
+
+      releaseSend();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+
+    it('CLI mode never arms the inactivity timer — quiet generation is not aborted', async () => {
+      // The user removed the CLI timeout: a CLI turn can be legitimately quiet (deep thinking,
+      // a long tool run) yet the spinner stops repainting, so a blind timer would kill healthy
+      // work. The genuine stuck case (usage limit) is caught directly on the PTY by the engine.
+      vi.mocked(existsSync).mockReturnValue(true);
+      vi.mocked(projectService.getEffectiveEngineMode).mockResolvedValueOnce('cli');
+      let captured: AbortController | null = null;
+      let started = false;
+      let releaseSend!: () => void;
+      const sendHeld = new Promise<void>((r) => { releaseSend = r; });
+
+      mockState.sendImpl = vi.fn().mockImplementation(
+        async (_c: string, _cb: unknown, options: { abortController?: AbortController }) => {
+          captured = options.abortController ?? null;
+          started = true;
+          await sendHeld; // a quiet generation — SDK mode would abort here (AC4)
+          return {};
+        },
+      );
+
+      await connect();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      clientSocket.emit('chat:send', { content: 'Hi', workingDirectory: '/valid/path' });
+      await flushUntil(() => started);
+
+      // No timer was armed for CLI mode → advancing far past the timeout must NOT abort.
+      vi.advanceTimersByTime(TIMEOUT_MS * 3);
+      expect(captured).toBeInstanceOf(AbortController);
+      expect(captured!.signal.aborted).toBe(false);
+
+      releaseSend();
+      await new Promise<void>((resolve) => setImmediate(resolve));
     });
   });
 
@@ -2061,14 +2400,12 @@ describe('WebSocket Handler', () => {
     });
 
     it('should emit session:rewind-result {success:true} when canRewind is true', async () => {
-      const mockClose = vi.fn();
-      const mockRewindFiles = vi.fn().mockResolvedValue({
+      mockState.rewindImpl.mockResolvedValue({
         canRewind: true,
         filesChanged: ['src/index.ts', 'src/utils.ts'],
         insertions: 10,
         deletions: 5,
       });
-      mockSdkQuery.mockReturnValue({ rewindFiles: mockRewindFiles, close: mockClose });
 
       clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
         transports: ['websocket'],
@@ -2098,14 +2435,15 @@ describe('WebSocket Handler', () => {
       expect(result.success).toBe(true);
       expect(result.dryRun).toBe(true);
       expect(result.filesChanged).toEqual(['src/index.ts', 'src/utils.ts']);
-      expect(mockRewindFiles).toHaveBeenCalledWith(VALID_MSG_UUID, { dryRun: true });
+      // Handler delegated to the engine's rewind op with the right params
+      expect(mockState.rewindImpl).toHaveBeenCalledWith({
+        sessionId: VALID_SESSION_UUID,
+        messageUuid: VALID_MSG_UUID,
+        dryRun: true,
+      });
     });
 
     it('should silently reject rewind when socket has not joined the session room', async () => {
-      const mockClose = vi.fn();
-      const mockRewindFiles = vi.fn();
-      mockSdkQuery.mockReturnValue({ rewindFiles: mockRewindFiles, close: mockClose });
-
       clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
         transports: ['websocket'],
       });
@@ -2125,18 +2463,15 @@ describe('WebSocket Handler', () => {
       // Wait enough time for handler to potentially fire
       await new Promise((r) => setTimeout(r, 200));
 
-      // rewindFiles should never be called since socket is not in the session room
-      expect(mockRewindFiles).not.toHaveBeenCalled();
-      expect(mockClose).not.toHaveBeenCalled();
+      // The engine's rewind op must never be reached — the room gate short-circuits first
+      expect(mockState.rewindImpl).not.toHaveBeenCalled();
     });
 
     it('should emit session:rewind-result {success:false} when canRewind is false', async () => {
-      const mockClose = vi.fn();
-      const mockRewindFiles = vi.fn().mockResolvedValue({
+      mockState.rewindImpl.mockResolvedValue({
         canRewind: false,
         error: 'No checkpoint available for this message',
       });
-      mockSdkQuery.mockReturnValue({ rewindFiles: mockRewindFiles, close: mockClose });
 
       clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
         transports: ['websocket'],
@@ -2165,6 +2500,12 @@ describe('WebSocket Handler', () => {
       expect(result.success).toBe(false);
       expect(result.dryRun).toBe(false);
       expect(result.error).toBe('No checkpoint available for this message');
+      // Handler delegated to the engine with dryRun:false
+      expect(mockState.rewindImpl).toHaveBeenCalledWith({
+        sessionId: VALID_SESSION_UUID,
+        messageUuid: VALID_MSG_UUID,
+        dryRun: false,
+      });
     });
   });
 
@@ -2445,6 +2786,93 @@ describe('WebSocket Handler', () => {
 
       const newResult = await newResultPromise;
       expect(newResult.summary).toBe('## New Summary');
+    });
+  });
+
+  describe('Story 37.8: CLI mirror late-join screen frame', () => {
+    const SNAP_SESSION = '00000000-0000-4000-8000-0000000037a7';
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      deleteCliScreen(SNAP_SESSION);
+    });
+
+    afterEach(() => {
+      deleteCliScreen(SNAP_SESSION);
+    });
+
+    const connect = async (): Promise<ClientSocket> => {
+      const s = ioc(`http://localhost:${TEST_PORT}`, { transports: ['websocket'] });
+      await new Promise<void>((resolve) => s.on('connect', () => resolve()));
+      return s;
+    };
+
+    it('pushes a one-time cli:screen-frame to a joining socket when the cache has a frame', async () => {
+      const frame = '\x1b[31mclaude\x1b[0m > prompt\r\noutput line';
+      setCliScreen(SNAP_SESSION, frame);
+
+      clientSocket = await connect();
+      const snapshot = new Promise<{ sessionId: string; frame: string }>((resolve) => {
+        clientSocket.on('cli:screen-frame', (d) => resolve(d));
+      });
+
+      clientSocket.emit('session:join', SNAP_SESSION, 'test-project');
+
+      await expect(snapshot).resolves.toEqual({ sessionId: SNAP_SESSION, frame });
+    });
+
+    it('emits NO frame on a cache miss (e.g. SDK mode / before first turn ends)', async () => {
+      // No setCliScreen — cache is empty for this session.
+      clientSocket = await connect();
+      let received = false;
+      clientSocket.on('cli:screen-frame', () => { received = true; });
+
+      clientSocket.emit('session:join', SNAP_SESSION, 'test-project');
+      await new Promise((resolve) => setTimeout(resolve, 120));
+
+      expect(received).toBe(false);
+    });
+
+    it('does NOT re-push the frame when the SAME socket re-joins the same session (dedup)', async () => {
+      setCliScreen(SNAP_SESSION, 'screen');
+
+      clientSocket = await connect();
+      let count = 0;
+      clientSocket.on('cli:screen-frame', () => { count += 1; });
+
+      clientSocket.emit('session:join', SNAP_SESSION, 'test-project');
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      // Same socket re-emits session:join for the same session → past the alreadyJoinedSame
+      // dedup, no second frame. (A browser refresh would be a NEW socket id, not this case.)
+      clientSocket.emit('session:join', SNAP_SESSION, 'test-project');
+      await new Promise((resolve) => setTimeout(resolve, 120));
+
+      expect(count).toBe(1);
+    });
+
+    it('re-sends cli:screen-stall {stalled:true} on join when the session is currently stalled', async () => {
+      // A socket that joins AFTER the stall transition fired must still be told it's stalled.
+      setCliScreen(SNAP_SESSION, 'frozen screen');
+      setCliScreenStall(SNAP_SESSION, true);
+
+      clientSocket = await connect();
+      const stall = new Promise<{ sessionId: string; stalled: boolean }>((resolve) => {
+        clientSocket.on('cli:screen-stall', (d) => resolve(d));
+      });
+
+      clientSocket.emit('session:join', SNAP_SESSION, 'test-project');
+      await expect(stall).resolves.toEqual({ sessionId: SNAP_SESSION, stalled: true });
+    });
+
+    it('does NOT re-send cli:screen-stall on join when the session is live (not stalled)', async () => {
+      setCliScreen(SNAP_SESSION, 'live screen'); // frame cached, but the stall flag stays false
+      clientSocket = await connect();
+      let received = false;
+      clientSocket.on('cli:screen-stall', () => { received = true; });
+
+      clientSocket.emit('session:join', SNAP_SESSION, 'test-project');
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(received).toBe(false);
     });
   });
 });

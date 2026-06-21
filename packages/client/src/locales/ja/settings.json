@@ -1,4 +1,7 @@
 {
+    "sync": {
+        "deviceNotice": "これらの設定は、このサーバーに接続しているすべてのデバイス間で共有されます（「このデバイスのみ」と表示された項目を除く）。"
+    },
     "global": {
         "theme": "テーマ",
         "themeOption": {
@@ -22,6 +25,35 @@
             "acceptEdits": "ファイル編集を自動的に実行します",
             "bypass": "すべての権限チェックをスキップします（Bashを含む）",
             "latest": "新しいセッションは前回のセッションの権限モードを引き継ぎます"
+        },
+        "engineMode": "会話エンジン",
+        "engineModeOption": {
+            "sdk": "SDK",
+            "cli": "CLI"
+        },
+        "engineModeBadge": {
+            "recommended": "推奨",
+            "beta": "ベータ"
+        },
+        "engineModeDesc": {
+            "sdk": {
+                "summary": "Hammoc の標準エンジン — 最も安定し、機能を幅広くサポート",
+                "points": [
+                    { "label": "応答", "value": "トークン単位のリアルタイムストリーミング、回答がすぐに続く" },
+                    { "label": "機能", "value": "すべてのモデルと Hammoc の機能を制限なく利用可能" },
+                    { "label": "実行環境", "value": "Anthropic の Agent SDK を直接呼び出す正式な経路" },
+                    { "label": "成熟度", "value": "正式サポート段階、長いセッションでも安定" }
+                ]
+            },
+            "cli": {
+                "summary": "ターミナルの Claude Code をそのまま起動 — サブスクリプション環境を同じく使用",
+                "points": [
+                    { "label": "応答", "value": "段落やツール実行などのブロック単位で更新（トークン単位の表示ではない）" },
+                    { "label": "機能", "value": "主要なチャット機能が中心、一部の機能はまだ制限あり" },
+                    { "label": "実行環境", "value": "サブスクリプション（Max）環境でそのまま実行、課金ポリシー変更の影響なし" },
+                    { "label": "成熟度", "value": "ベータ段階、最初の応答開始まで少し準備時間がかかる場合あり" }
+                ]
+            }
         },
         "autoApproveSafetyChecks": "Bypassモードで安全チェックを自動承認",
         "autoApproveSafetyChecksDesc": "有効にすると、Bypassモードで安全チェックプロンプトをユーザー確認なしで自動承認します。",
@@ -68,12 +100,31 @@
             "5mDefault": "5分（デフォルト）",
             "10m": "10分",
             "30m": "30分"
-        }
+        },
+        "cliSettingsTitle": "CLIモード設定",
+        "cliSettingsDesc": "CLI会話エンジンが有効なときに適用されます。",
+        "cliShowThinkingSummaries": "思考サマリーを表示",
+        "cliShowThinkingSummariesDesc": "CLIエンジンが応答を生成している間、Claudeの思考サマリーを表示します。(セッションごとに要求されます。実際に表示されるかは Claude のバージョン/認証環境によって異なる場合があります。)",
+        "cliResumeChoice": "Resume 確認メニュー",
+        "cliResumeChoiceAsk": "毎回確認 (カードで表示)",
+        "cliResumeChoiceSummary": "自動: サマリーから再開",
+        "cliResumeChoiceFull": "自動: フルセッションを再開",
+        "cliResumeChoiceDesc": "大きい/古いセッションを再開する際、Claude が「サマリー vs フルセッション」のどちらで再開するか尋ねます。「毎回確認」はカードで表示して選ばせ、自動オプションは代わりに選んでターンが止まらないようにします。CLI モード専用です。",
+        "cliShowGenerationProgress": "生成の進捗を表示",
+        "cliShowGenerationProgressDesc": "応答の生成中に「↓ N tokens · Ns」のリアルタイムインジケーターを表示します。",
+        "cliMirrorThrottleMs": "画面ミラー更新間隔 (ms)",
+        "cliMirrorThrottleMsDesc": "ミラーが現在の claude 画面に更新される間隔です。低いほど滑らかで帯域を多く使い、高いほど穏やかです（デフォルト200ms）。",
+        "cliBinaryPath": "claudeバイナリのパス",
+        "cliBinaryPathDesc": "claude実行ファイルのパスを手動で指定します。空欄の場合は自動検出します。",
+        "cliBinaryPathPlaceholder": "自動検出（空欄）",
+        "cliPtyMirror": "claude 画面ミラー",
+        "cliPtyMirrorDesc": "CLIモードの会話中に、claudeの画面をそのまま映す読み取り専用ターミナルを表示します（既定はオン — ここでオフにできます）。新しいブラウザや再読み込み時に現在の画面へ同期されるため、どの端末でも同じ画面が表示されます。"
     },
     "toast": {
         "themeChanged": "テーマが変更されました",
         "modelChanged": "デフォルトモデルが変更されました",
         "permissionChanged": "権限モードが変更されました",
+        "engineModeChanged": "会話エンジンを変更しました",
         "timeoutChanged": "チャットタイムアウトが変更されました",
         "markdownModeChanged": "Markdownの既定モードが変更されました",
         "fileExplorerViewChanged": "ファイルエクスプローラーの既定表示が変更されました",
@@ -152,7 +203,17 @@
         "queueCheckpointing": "キューランナー",
         "queueCheckpointingDesc": "キュー実行中にファイルスナップショットを保存（JSONLファイルサイズが増加します）",
         "showThinkingBlocks": "Claudeの思考プロセスを表示",
-        "showThinkingBlocksDesc": "Opus 4.7などの最新モデルで応答上部に折りたたまれた「thinking」ブロックを表示します。オフにすると最初の応答トークンが少し早く届きます（コストは変わりません）。"
+        "showThinkingBlocksDesc": "Opus 4.7などの最新モデルで応答上部に折りたたまれた「thinking」ブロックを表示します。オフにすると最初の応答トークンが少し早く届きます（コストは変わりません）。",
+        "cardEntranceAnimation": "カード登場アニメーション",
+        "cardEntranceAnimationDesc": "ストリーミング中、メッセージやツールのカードが一度に表示されるのではなく、下からふわっと1枚ずつフェードインします。両エンジンに適用（装飾用・既定でオン）。",
+        "autoCompactEnabled": "コンテキストが一杯になったら自動圧縮",
+        "autoCompactEnabledDesc": "コンテキストウィンドウが一杯になると、会話を自動的に圧縮（古いやり取りを要約）して、停止せずにセッションを継続します。両エンジンに適用・既定でオン。オフにすると全履歴を保持し、/compact で手動圧縮します。",
+        "groupCommon": "共通（両エンジン）",
+        "groupCommonDesc": "SDK・CLI 両エンジンに適用される設定です。",
+        "groupSdk": "SDK 専用",
+        "groupSdkDesc": "会話エンジンが SDK のときだけ適用される設定です。",
+        "groupCli": "CLI 専用",
+        "groupCliDesc": "会話エンジンが CLI のときだけ適用される設定です。"
     },
     "confirm": {
         "serverRestart": "リビルドしてサーバーを再起動します。続行しますか？",
@@ -207,6 +268,7 @@
         "projectOverride": "（プロジェクトオーバーライド）",
         "useGlobalDefault": "グローバルデフォルトを使用（現在：{{value}}）",
         "permissionOverride": "権限モードオーバーライド",
+        "engineModeOverride": "会話エンジンの上書き",
         "hideInSidebar": "このプロジェクトをサイドバーから非表示にする",
         "resetToGlobal": "グローバルデフォルトにリセット",
         "noOverrides": "現在、プロジェクトのオーバーライドは設定されていません。"
@@ -1718,6 +1780,7 @@
         "planDescription": "Claudeはプランのみ作成し、ファイルを変更しません",
         "askDescription": "ファイル変更前に承認を求めます",
         "autoDescription": "ファイルの変更を自動的に承認します",
+        "classifierDescription": "安全な操作は自動承認し、リスクのある操作のみ確認します",
         "bypassDescription": "すべての権限リクエストをスキップします",
         "selectorAria": "権限モード：{{label}}。{{description}}。クリックして次のモードに切り替え"
     },

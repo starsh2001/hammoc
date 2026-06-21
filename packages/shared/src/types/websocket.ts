@@ -13,6 +13,8 @@ import type { DashboardStatusChangeEvent } from './dashboard.js';
 import type { HistoryMessage } from './history.js';
 import type { SnippetItem } from './command.js';
 import type { HarnessScope, HarnessExternalChangeEvent } from './harness.js';
+import type { UserPreferences } from './preferences.js';
+import type { ProjectSettingsApiResponse } from './project.js';
 
 // ===== Prompt Chain =====
 
@@ -64,6 +66,13 @@ export interface ClientToServerEvents {
   'permission:mode-change': (data: { mode: PermissionMode; projectSlug?: string }) => void;
   'session:join': (sessionId: string, projectSlug?: string) => void;
   'session:leave': (sessionId: string) => void;
+  // Story 37.8: CLI mirror collapse/expand + remount restore. The mirror panel emits this
+  // (no payload) whenever it (re)mounts; the server resolves the socket's current session
+  // and pushes a one-time cli:screen-frame from the screen cache (cache miss / SDK → no-op).
+  // A control channel separate from the cli:screen-frame display event, so collapse/expand —
+  // which does NOT re-fire session:join — can still pull the current screen.
+  'cli:request-screen-frame': () => void;
+  'cli:debug-log': (data: { ts: string; ev: string; d?: Record<string, unknown> }) => void;
   // Story 15.2: Queue runner events
   'queue:start': (data: { items: QueueItem[]; sessionId?: string; projectSlug: string; permissionMode?: PermissionMode }) => void;
   'queue:pause': (data: { projectSlug: string }) => void;
@@ -127,7 +136,7 @@ export interface ServerToClientEvents {
   'message:complete': (data: Message) => void;
   'tool:call': (data: ToolCall) => void;
   'tool:input-update': (data: { toolCallId: string; input: Record<string, unknown> }) => void;
-  'tool:result': (data: { toolCallId: string; result: ToolResult }) => void;
+  'tool:result': (data: { toolCallId: string; result: ToolResult; provisional?: boolean }) => void;
   'permission:request': (data: PermissionRequest) => void;
   'error': (data: { code: string; message: string }) => void;
   'session:created': (data: { sessionId: string; model?: string }) => void;
@@ -136,9 +145,36 @@ export interface ServerToClientEvents {
   'context:usage': (data: ChatUsage) => void;
   'assistant:usage': (data: { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number }) => void;
   'context:estimate': (data: { estimatedTokens: number; contextWindow: number }) => void;
-  'thinking:chunk': (data: { content: string }) => void;
+  'thinking:chunk': (data: { content: string; provisional?: boolean }) => void;
   'system:compact': (data: CompactMetadata) => void;
   'tool:progress': (data: { toolUseId: string; elapsedTimeSeconds: number; toolName: string }) => void;
+  // Story 32.7: CLI-engine generation progress — transient "↓ N tokens · Ns" signal
+  // parsed from the claude TUI spinner (live-only; skipped on buffer replay). Story 37.11:
+  // `thinking?` flags the THINKING phase (spinner reads "· [still ]thinking …") so the client
+  // labels the indicator "Thinking…" — additive optional, absent = generic generation (shape unchanged).
+  'generation:progress': (data: { tokens: number; elapsedSeconds: number; thinking?: boolean }) => void;
+  // Story 36.2: CLI-engine pre-generation phase (boot/inject window). Transient,
+  // live-only (skipped on buffer replay); a null phase hands off to generation:progress.
+  'cli:phase': (data: { phase: 'launching' | 'submitting' | 'waiting' | null }) => void;
+  // CLI-engine full-screen mirror frame (Story 37.8). The server-side @xterm/headless
+  // emulator's CURRENT screen, serialized to a string WITH ANSI/color via the serialize
+  // addon, pushed on a ~100ms trailing throttle. Each frame is SELF-CONTAINED (a complete
+  // screen, not an in-place delta), so the read-only mirror restores fully on collapse/
+  // expand, late-join, and refresh by simply reset()+write(frame). Transient, live-only
+  // (skipped on buffer replay). Gated on CLI mode + the cliPtyMirror preference (default
+  // ON, opt-out). Also pushed once to a joining socket on session:join (cache hit) and in
+  // response to cli:request-screen-frame. Replaces the old cli:pty-raw delta + cli:screen-
+  // snapshot grid pair (unified — one self-contained frame covers live + restore).
+  'cli:screen-frame': (data: { sessionId: string; frame: string }) => void;
+  // Soft CLI screen-stall signal (cliScreenStallMs watchdog). `stalled:true` when the reconstructed
+  // screen showed no content change for the configured window during an active CLI turn (and no modal
+  // awaited input); `stalled:false` when it moves again or the turn ends. Advisory only — the client
+  // surfaces a "looks stuck — Stop?" affordance; the server never auto-aborts. Transient, live-only.
+  'cli:screen-stall': (data: { sessionId: string; stalled: boolean }) => void;
+  // Background-wait state. Emitted when the main assistant response ended but background
+  // tasks are still pending. waiting:true enters the wait, waiting:false when all tasks
+  // complete. pendingCount tracks how many background tasks remain.
+  'background:waiting': (data: { sessionId: string; waiting: boolean; pendingCount: number }) => void;
   'system:task-notification': (data: TaskNotificationData) => void;
   'tool:summary': (data: { summary: string; precedingToolUseIds: string[] }) => void;
   'result:error': (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => void;
@@ -209,6 +245,14 @@ export interface ServerToClientEvents {
   // Intentionally a separate channel from 'file:external-change' so the editor
   // and file-explorer panels do not over-react to harness edits.
   'harness:external-change': (data: HarnessExternalChangeEvent) => void;
+  // Settings multi-device sync: broadcast persisted settings changes to OTHER
+  // connected browsers so their open settings screens reflect the change live.
+  // The originating browser is excluded server-side (via a socket-id header) so
+  // it never receives its own echo. `preferences:changed` carries the full
+  // merged global preferences; `project:settings-changed` is keyed by
+  // projectSlug and the client ignores payloads for projects it isn't viewing.
+  'preferences:changed': (data: { preferences: UserPreferences }) => void;
+  'project:settings-changed': (data: { projectSlug: string; settings: ProjectSettingsApiResponse }) => void;
 }
 
 // ===== Inter-server Events =====

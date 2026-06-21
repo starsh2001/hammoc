@@ -17,6 +17,8 @@ import { openProjectFile } from '../utils/fileOpenUtils';
 import { isImagePath } from '../utils/languageDetect';
 import { useProjectStore } from '../stores/projectStore';
 import { usePermissionTimeout } from '../hooks/usePermissionTimeout';
+import { sanitizeToolResultContent } from '@hammoc/shared';
+import { ProvisionalBadge } from './ProvisionalBadge';
 
 export interface ToolCardProps {
   toolName: string;
@@ -40,6 +42,9 @@ export interface ToolCardProps {
   onPlanModeExit?: (mode: 'bypassPermissions' | 'acceptEdits' | 'default') => void;
   /** When true, render with background-flow styling (amber accents) */
   isBackgroundFlow?: boolean;
+  /** Story 37.11/37.12: a CLI screen-scrape live estimate (not yet the file-parsed canonical) — shows a
+   *  "preview" chip beside the tool name. Undefined/false for SDK + history cards (no chip). */
+  provisional?: boolean;
 }
 
 /** Real-time elapsed timer for pending tool calls */
@@ -122,10 +127,10 @@ function computeLineChanges(original: string, modified: string): { added: number
   };
 }
 
-/** Strip SDK XML wrapper tags (e.g. <tool_use_error>...</tool_use_error>) from tool output */
+/** Strip SDK XML wrapper tags + <system-reminder> blocks from tool output */
 function stripXmlWrapperTags(text: string | undefined): string | undefined {
   if (!text) return text;
-  return text.replace(/<\/?(?:tool_use_error|error|result)>/g, '').trim();
+  return sanitizeToolResultContent(text);
 }
 
 /** ExitPlanMode: collapsible plan content and allowed prompts */
@@ -201,6 +206,7 @@ export function ToolCard({
   onPermissionRespond,
   onPlanModeExit,
   isBackgroundFlow,
+  provisional,
 }: ToolCardProps) {
   const { t } = useTranslation('chat');
   const { projectSlug } = useParams<{ projectSlug: string }>();
@@ -273,7 +279,7 @@ export function ToolCard({
                 : t('tool.completedAria', { name: toolDisplayName })
         }
       >
-        <div data-tool-card className={`max-w-[80%] rounded-lg p-3 border ${
+        <div data-tool-card className={`max-w-[92%] md:max-w-[88%] rounded-lg p-3 border ${
           isDenied || isError
             ? 'bg-gray-100 dark:bg-[#263240] border-red-200 dark:border-red-800'
             : isBackgroundFlow
@@ -283,9 +289,10 @@ export function ToolCard({
           {/* Header: icon + name + status + duration */}
           <div className="flex items-center gap-2 min-w-0">
             <ToolIcon className="w-4 h-4 text-blue-500 flex-shrink-0" aria-hidden="true" />
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-200 min-w-0 break-all">
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-200 min-w-0 truncate" title={toolDisplayName}>
               {toolDisplayName}
             </span>
+            {provisional && <ProvisionalBadge />}
             {isDenied ? (
               <>
                 <XCircle className="w-4 h-4 text-red-500" aria-hidden="true" />
@@ -296,7 +303,7 @@ export function ToolCard({
             ) : isError ? (
               <XCircle className="w-4 h-4 text-red-500" aria-hidden="true" />
             ) : isPending ? (
-              <Loader2 className="w-4 h-4 text-blue-500 animate-spin" aria-hidden="true" />
+              <Loader2 className="w-4 h-4 text-blue-500 animate-spin flex-shrink-0" aria-hidden="true" />
             ) : (
               <CheckCircle className="w-4 h-4 text-green-500" aria-hidden="true" />
             )}

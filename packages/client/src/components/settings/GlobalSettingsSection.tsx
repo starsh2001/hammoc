@@ -12,7 +12,11 @@ import { usePanelStore } from '../../stores/panelStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useTheme, type Theme } from '../../hooks/useTheme';
 import { MODEL_GROUPS } from '../ModelSelector';
-import type { PermissionMode, PermissionSyncPolicy, SupportedLanguage, ThinkingEffort } from '@hammoc/shared';
+import { SettingsSyncNotice } from './SettingsSyncNotice';
+import { DeviceLocalBadge } from '../DeviceLocalBadge';
+import { EngineModeBadge } from './EngineModeBadge';
+import { EngineModeDescription } from './EngineModeDescription';
+import type { EngineMode, PermissionMode, PermissionSyncPolicy, SupportedLanguage, ThinkingEffort } from '@hammoc/shared';
 import { SUPPORTED_LANGUAGES } from '@hammoc/shared';
 
 const EFFORT_OPTIONS: { value: ThinkingEffort; labelKey: string }[] = [
@@ -37,6 +41,7 @@ export function GlobalSettingsSection() {
   const { preferences, overrides, updatePreference, setLanguage } = usePreferencesStore();
   const { theme, setTheme } = useTheme();
   const permissionModePref = preferences.permissionMode ?? 'default';
+  const engineModePref = preferences.engineMode ?? 'sdk';
   const setPermissionMode = useChatStore((s) => s.setPermissionMode);
   const isOverridden = useCallback((field: string) => overrides.includes(field), [overrides]);
 
@@ -59,6 +64,11 @@ export function GlobalSettingsSection() {
     toast.success(t('toast.permissionChanged'));
   }, [updatePreference, setPermissionMode, t]);
 
+  const handleEngineModeChange = useCallback((value: EngineMode) => {
+    updatePreference('engineMode', value);
+    toast.success(t('toast.engineModeChanged'));
+  }, [updatePreference, t]);
+
   const handleTimeoutChange = useCallback((value: number) => {
     updatePreference('chatTimeoutMs', value);
     toast.success(t('toast.timeoutChanged'));
@@ -74,10 +84,65 @@ export function GlobalSettingsSection() {
 
   return (
     <div className="space-y-8">
+      <SettingsSyncNotice />
+
+      {/* Engine Mode Setting (Epic 33 — conversation engine: SDK or CLI). Top of Global: the primary,
+          highest-impact choice — it gates which engine every chat below runs on. */}
+      <fieldset>
+        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
+          {t('global.engineMode')}
+        </legend>
+        {/* Side-by-side cards (two prominent choices read better than a tall stack of wide buttons). */}
+        <div className="grid grid-cols-2 gap-3">
+          {([
+            { value: 'sdk' as const, labelKey: 'global.engineModeOption.sdk', descKey: 'global.engineModeDesc.sdk', badgeTone: 'recommended' as const },
+            { value: 'cli' as const, labelKey: 'global.engineModeOption.cli', descKey: 'global.engineModeDesc.cli', badgeTone: 'beta' as const },
+          ]).map((opt) => (
+            <label
+              key={opt.value}
+              className={`
+                relative flex flex-col gap-2 p-4 rounded-lg border cursor-pointer transition-colors
+                ${engineModePref === opt.value
+                  ? 'border-blue-500 ring-1 ring-blue-500 bg-blue-50 dark:bg-blue-900/20'
+                  : 'border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240]'
+                }
+              `}
+            >
+              <input
+                type="radio"
+                name="engineMode"
+                value={opt.value}
+                checked={engineModePref === opt.value}
+                onChange={() => handleEngineModeChange(opt.value)}
+                className="sr-only"
+                aria-describedby={`engine-desc-${opt.value}`}
+              />
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className={`w-4 h-4 rounded-full border-2 flex-shrink-0 flex items-center justify-center ${
+                  engineModePref === opt.value
+                    ? 'border-blue-500'
+                    : 'border-gray-400 dark:border-gray-500'
+                }`}>
+                  {engineModePref === opt.value && (
+                    <div className="w-2 h-2 rounded-full bg-blue-500" />
+                  )}
+                </div>
+                <span className={`text-base font-semibold ${engineModePref === opt.value ? 'text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-white'}`}>
+                  {t(opt.labelKey)}
+                </span>
+                <EngineModeBadge tone={opt.badgeTone} />
+              </div>
+              <EngineModeDescription descKey={opt.descKey} id={`engine-desc-${opt.value}`} />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       {/* Theme Setting */}
       <fieldset>
         <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
           {t('global.theme')}
+          <DeviceLocalBadge className="ml-2" />
         </legend>
         <div className="flex flex-wrap gap-3">
           {([

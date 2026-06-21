@@ -17,7 +17,8 @@ import i18n from '../i18n';
 import { getSocket } from '../services/socket';
 import { useChatStore } from '../stores/chatStore';
 import { useMessageStore } from '../stores/messageStore';
-import { debugLog } from '../utils/debugLogger';
+import { usePreferencesStore } from '../stores/preferencesStore';
+import { debugLog, setCLILogSocket } from '../utils/debugLogger';
 
 // Module-scoped cache: SDK returns filesChanged=0 for actual rewind,
 // so we remember the count from the preceding dryRun for the success toast.
@@ -26,6 +27,69 @@ let __dryRunFileCount = 0;
 import { useChainStore } from '../stores/chainStore';
 import type { StreamChunk, Message, ChatUsage, PermissionRequest, ToolResult, CompactMetadata, TaskNotificationData, SubscriptionRateLimit, ApiHealthStatus, PromptChainItem, PermissionMode, HistoryMessage, ImageRef } from '@hammoc/shared';
 import type { InteractiveStatus, StreamingSegment, StreamingToolCall, ResultErrorData } from '../stores/chatStore';
+
+/**
+ * Convert in-flight streaming segments into history messages so a give-up teardown does not
+ * discard an un-persisted turn. Used by the reconnect give-up timeout: when the socket dropped
+ * before the turn was confirmed (mobile sleep/wake) no stream:complete-messages / stream:history
+ * ever landed, so the answer lives ONLY as live segments — completeStreaming would otherwise wipe
+ * it and the whole turn vanishes. Mirrors the buffer-replay conversion's id/shape conventions; a
+ * later authoritative reload replaces these via setMessages, so any minor divergence self-corrects.
+ * Transient UI cards (system / tool_summary / task_notification / result_error) are not part of the
+ * persisted transcript and are intentionally skipped.
+ */
+function salvageSegmentsToMessages(
+  segments: StreamingSegment[],
+  messageId: string | null,
+  baseTs: number,
+): HistoryMessage[] {
+  const out: HistoryMessage[] = [];
+  const mid = messageId ?? `salvage-${baseTs}`;
+  let pendingThinking: string | undefined;
+  for (const seg of segments) {
+    const ts = new Date(baseTs + out.length).toISOString();
+    if (seg.type === 'thinking') {
+      pendingThinking = seg.content;
+    } else if (seg.type === 'text') {
+      out.push({ id: `${mid}-text-${out.length}`, type: 'assistant', content: seg.content, timestamp: ts, thinking: pendingThinking });
+      pendingThinking = undefined;
+    } else if (seg.type === 'tool') {
+      out.push({
+        id: `${mid}-tool-${seg.toolCall.id}`,
+        type: 'tool_use',
+        content: `Calling ${seg.toolCall.name}`,
+        timestamp: ts,
+        toolName: seg.toolCall.name,
+        toolInput: seg.toolCall.input,
+        thinking: pendingThinking,
+        ...(seg.status !== 'pending' && seg.toolCall.output !== undefined && {
+          toolResult: {
+            success: seg.status === 'completed',
+            output: seg.status === 'completed' ? seg.toolCall.output : undefined,
+            error: seg.status === 'error' ? seg.toolCall.output : undefined,
+          },
+        }),
+      });
+      pendingThinking = undefined;
+    } else if (seg.type === 'interactive') {
+      const tcId = seg.toolCall?.id || seg.id;
+      out.push({
+        id: `${mid}-tool-${tcId}`,
+        type: 'tool_use',
+        content: `Calling ${seg.toolCall?.name || 'AskUserQuestion'}`,
+        timestamp: ts,
+        toolName: seg.toolCall?.name || 'AskUserQuestion',
+        toolInput: seg.toolCall?.input,
+        thinking: pendingThinking,
+      });
+      pendingThinking = undefined;
+    }
+  }
+  if (pendingThinking) {
+    out.push({ id: `${mid}-thinking`, type: 'assistant', content: '', timestamp: new Date(baseTs + out.length).toISOString(), thinking: pendingThinking });
+  }
+  return out;
+}
 
 export function useStreaming() {
   const {
@@ -78,6 +142,7 @@ export function useStreaming() {
 
   useEffect(() => {
     const socket = getSocket();
+    setCLILogSocket(socket);
     let reconnectTimeoutId: ReturnType<typeof setTimeout> | null = null;
     const RECONNECT_TIMEOUT = 10000; // 10 seconds
 
@@ -89,19 +154,40 @@ export function useStreaming() {
     // inserted, the buffer is flushed so text stays in its correct segment.
     let frameBuffer = '';
     let frameRequestId: number | null = null;
+    // Story 37.11 (AC4): the provisional state of the coalesced frame buffer. CLI streaming text is
+    // provisional (grid screen-scrape) until the authoritative file-drain / reload; SDK text never
+    // is. A frame's chunks share one source, so the latest chunk's flag is the segment's flag.
+    let frameBufferProvisional: boolean | undefined;
+    let frameBufferMessageId: string | undefined;
 
+    // --- Frame coalescing (all CLI/SDK streaming text) ---
+    // CLI mode delivers assistant text one COMPLETED block at a time; SDK mode streams real
+    // tokens. Either way, chunks are coalesced into one state update per animation frame so
+    // rapid arrivals don't thrash React. (The old opt-in synthetic-typing/stagger layer was
+    // removed — the provisional-card algorithm already conveys live progress, and queueing the
+    // tool-completion behind a typing queue could leave a tool card spinning indefinitely.)
     const flushFrameBuffer = () => {
       frameRequestId = null;
       if (frameBuffer.length > 0) {
         const text = frameBuffer;
+        const prov = frameBufferProvisional;
+        const mid = frameBufferMessageId;
         frameBuffer = '';
-        appendStreamingContent(text);
+        frameBufferProvisional = undefined;
+        frameBufferMessageId = undefined;
+        appendStreamingContent(text, prov, mid);
       }
     };
 
     /** Enqueue text content for coalesced rendering (one state update per frame) */
-    const enqueueChunk = (content: string) => {
+    const enqueueChunk = (content: string, provisional?: boolean, messageId?: string) => {
+      if (frameBuffer.length > 0 && frameBufferMessageId !== messageId) {
+        flushChunkQueue();
+      }
       frameBuffer += content;
+      // Story 37.11: a frame's chunks share one source; the latest flag wins for the coalesced segment.
+      frameBufferProvisional = provisional;
+      frameBufferMessageId = messageId;
       if (frameRequestId === null) {
         frameRequestId = requestAnimationFrame(flushFrameBuffer);
       }
@@ -115,18 +201,37 @@ export function useStreaming() {
       }
       if (frameBuffer.length > 0) {
         const text = frameBuffer;
+        const prov = frameBufferProvisional;
+        const mid = frameBufferMessageId;
         frameBuffer = '';
-        appendStreamingContent(text);
+        frameBufferProvisional = undefined;
+        frameBufferMessageId = undefined;
+        appendStreamingContent(text, prov, mid);
       }
     };
 
     /** Discard all pending text (for abort/error) */
     const clearChunkQueue = () => {
       frameBuffer = '';
+      frameBufferProvisional = undefined;
+      frameBufferMessageId = undefined;
       if (frameRequestId !== null) {
         cancelAnimationFrame(frameRequestId);
         frameRequestId = null;
       }
+    };
+
+    /**
+     * Segment helpers. A NEW card (reveal) flushes any buffered text first so the card is ordered
+     * AFTER the text being typed; an UPDATE applies in place. Both run immediately — there is no
+     * typewriter/stagger to wait on.
+     */
+    const revealSegment = (mutate: () => void) => {
+      flushChunkQueue();
+      mutate();
+    };
+    const updateSegment = (mutate: () => void) => {
+      mutate();
     };
 
     // Handle user:message — server broadcasts to ALL sockets (including sender).
@@ -157,7 +262,7 @@ export function useStreaming() {
     };
 
     // Handle incoming thinking chunks
-    const handleThinkingChunk = (data: { content: string }) => {
+    const handleThinkingChunk = (data: { content: string; provisional?: boolean }) => {
       const state = useChatStore.getState();
       // Start streaming if not yet active — covers both first chunk (sessionId null)
       // and passive viewer (another browser set streamingSessionId via session:resumed
@@ -169,9 +274,9 @@ export function useStreaming() {
       if (state.isCompacting) {
         useChatStore.setState({ isCompacting: false });
       }
-      // Flush pending text before thinking segment to maintain correct ordering
-      flushChunkQueue();
-      addStreamingThinking(data.content);
+      // Reveal the thinking card: flush any buffered text first, then insert. Story 37.11: provisional flag.
+      debugLog.cliLog('recv-thinking', { len: data.content.length, provisional: data.provisional, segCount: useChatStore.getState().streamingSegments.length });
+      revealSegment(() => addStreamingThinking(data.content, data.provisional));
     };
 
     // Handle incoming stream chunks
@@ -225,7 +330,15 @@ export function useStreaming() {
       // This is a safety net for reconnect replay scenarios.
       autoResolveStaleInteractiveSegments();
 
-      enqueueChunk(data.content);
+      // Story 37.11: a canonical (provisional === false) block FINALIZES the provisional text segment in
+      // place. It runs through revealSegment (which flushes buffered text first) so it lands right after
+      // the provisional segment exists → in-place replace, never a duplicate.
+      debugLog.cliLog('recv-text', { len: data.content.length, provisional: data.provisional, messageId: data.messageId, preview: data.content.slice(0, 60) });
+      if (data.provisional === false) {
+        revealSegment(() => appendStreamingContent(data.content, false, data.messageId));
+      } else {
+        enqueueChunk(data.content, data.provisional, data.messageId);
+      }
     };
 
     /**
@@ -256,7 +369,7 @@ export function useStreaming() {
 
     // Handle stream completion
     const handleComplete = async (data: Message) => {
-      // Flush any buffered chunks before completing
+      // Flush any buffered chunks before completing.
       flushChunkQueue();
 
       // Update streamingSessionId with the actual sessionId from result
@@ -334,40 +447,43 @@ export function useStreaming() {
     };
 
     // Handle tool call start - add tool segment (skip AskUserQuestion — handled via permission:request)
-    const handleToolCall = (data: { id: string; name: string; input?: Record<string, unknown>; startedAt?: number }) => {
-      // Skip AskUserQuestion from stream events — stream-based tool:call has empty input
-      // because input_json_delta hasn't been fully received yet. The interactive card is
-      // created later via permission:request (from canUseTool) which has the full input.
+    const handleToolCall = (data: { id: string; name: string; input?: Record<string, unknown>; startedAt?: number; provisional?: boolean }) => {
       if (data.name === 'AskUserQuestion') {
+        debugLog.cliLog('recv-tool-skip', { name: data.name, id: data.id, reason: 'AskUserQuestion' });
         return;
       }
+      debugLog.cliLog('recv-tool', { name: data.name, id: data.id, provisional: data.provisional });
 
-      // Flush pending text BEFORE inserting tool segment to prevent message splitting.
-      // Without this, buffered text would drain after the tool segment and create a
-      // new text segment (visually splitting the assistant's response).
-      flushChunkQueue();
-
-      addStreamingToolCall({
+      // Reveal the tool card. Synthetic mode: queue it so it bubbles in AFTER the assistant
+      // text finishes typing (staggered). Otherwise: flush buffered text first to prevent the
+      // response from splitting, then insert immediately (original behavior).
+      // Story 37.11/37.20: a CLI grid tool card is provisional (name-only, empty input until the file
+      // confirms it). The canonical re-sends with `provisional: false` to FINALIZE it in place (real
+      // name+input, badge dropped) — both go through revealSegment so the finalize lands on the same
+      // ordered chain as the provisional card (flush buffered text first, then apply).
+      const applyTool = () => addStreamingToolCall({
         id: data.id,
         name: data.name,
         input: data.input,
         startedAt: data.startedAt,
+        ...(data.provisional !== undefined ? { provisional: data.provisional } : {}),
       });
+      revealSegment(applyTool);
     };
 
     // Handle permission:request event — add interactive segment for permission or question (Story 7.1)
     const handlePermissionRequest = (data: PermissionRequest) => {
       // Flush pending text before interactive/permission segment
       flushChunkQueue();
-      debugLog.stream('permission:request received', {
+      const isQuestion = data.toolCall.name === 'AskUserQuestion';
+      debugLog.cliLog('recv-permission', {
         permissionId: data.id,
-        toolCallId: data.toolCall.id,
         toolName: data.toolCall.name,
+        isQuestion,
+        standalone: !!(data as { standalone?: boolean }).standalone,
+        hasQuestions: isQuestion && !!(data.toolCall.input?.questions),
         alreadySeen: seenPermissionIds.current.has(data.id),
-        segmentCount: useChatStore.getState().streamingSegments.length,
-        existingToolIds: useChatStore.getState().streamingSegments
-          .filter(s => s.type === 'tool')
-          .map(s => (s as { type: 'tool'; toolCall: { id: string } }).toolCall.id),
+        segCount: useChatStore.getState().streamingSegments.length,
       });
       // Ignore duplicate requests (reconnect guard)
       if (seenPermissionIds.current.has(data.id)) return;
@@ -395,16 +511,34 @@ export function useStreaming() {
           }));
           // First question's choices as top-level for backward compat
           const firstQuestion = mappedQuestions[0];
-          addInteractiveSegment({
+          // Ride the presentation queue (delay 0 = no stagger) so the card lands AFTER any
+          // Ride revealSegment so the question card lands AFTER any preceding text (flushed first),
+          // not ahead of its own answer.
+          revealSegment(() => addInteractiveSegment({
             id: data.id,
             interactionType: 'question',
             toolCall: { id: data.toolCall.id, name: data.toolCall.name, input: data.toolCall.input },
             choices: firstQuestion.choices,
             questions: mappedQuestions,
             multiSelect: firstQuestion.multiSelect,
-          });
+          }));
           return;
         }
+      }
+
+      // CLI engine path: no tool:call was emitted, so there is no tool segment to attach
+      // to. Render the permission as an INDEPENDENT card — the same mechanism
+      // AskUserQuestion already uses. SDK mode leaves `standalone` falsy and keeps the
+      // tool-attached behavior below.
+      if (data.standalone) {
+        // Ride revealSegment so the standalone permission card lands after any preceding text/cards.
+        revealSegment(() => addInteractiveSegment({
+          id: data.id,
+          interactionType: 'permission',
+          toolCall: { id: data.toolCall.id, name: data.toolCall.name, input: data.toolCall.input },
+          choices: [],
+        }));
+        return;
       }
 
       // Update tool input with enriched data from permission request
@@ -465,39 +599,41 @@ export function useStreaming() {
 
     // Handle tool input update (for real-time file path display)
     const handleToolInputUpdate = (data: { toolCallId: string; input: Record<string, unknown> }) => {
-      updateStreamingToolCallInput(data.toolCallId, data.input);
+      updateSegment(() => updateStreamingToolCallInput(data.toolCallId, data.input));
     };
 
     // Handle tool result - update tool segment status
-    const handleToolResult = (data: { toolCallId: string; result: ToolResult }) => {
-      const { success, output, error } = data.result;
-      updateStreamingToolCall(data.toolCallId, output ?? error ?? '', !success);
+    const handleToolResult = (data: { toolCallId: string; result: ToolResult; provisional?: boolean }) => {
+      updateSegment(() => {
+        const { success, output, error } = data.result;
+        // Story 37.11 (AC4): a provisional grid flip keeps the card live-badged (not finalized early).
+        updateStreamingToolCall(data.toolCallId, output ?? error ?? '', !success, data.provisional);
 
-      // Auto-resolve interactive segments (e.g., AskUserQuestion) associated
-      // with this tool call. During reconnect replay, tool:result arrives for
-      // questions that were already answered — mark them as responded.
-      const segments = useChatStore.getState().streamingSegments;
-      const staleIdx = segments.findIndex(
-        (s) => s.type === 'interactive' && s.status === 'waiting' &&
-               s.toolCall?.id === data.toolCallId
-      );
-      if (staleIdx !== -1) {
-        const updated = [...segments];
-        const seg = updated[staleIdx];
-        if (seg.type === 'interactive') {
-          updated[staleIdx] = {
-            ...seg,
-            status: 'responded' as InteractiveStatus,
-            response: i18n.t('notification:streaming.respondedBeforeReconnect'),
-          };
-          useChatStore.setState({ streamingSegments: updated });
+        // Auto-resolve interactive segments (e.g., AskUserQuestion) associated
+        // with this tool call. During reconnect replay, tool:result arrives for
+        // questions that were already answered — mark them as responded.
+        const segments = useChatStore.getState().streamingSegments;
+        const staleIdx = segments.findIndex(
+          (s) => s.type === 'interactive' && s.status === 'waiting' &&
+                 s.toolCall?.id === data.toolCallId
+        );
+        if (staleIdx !== -1) {
+          const updated = [...segments];
+          const seg = updated[staleIdx];
+          if (seg.type === 'interactive') {
+            updated[staleIdx] = {
+              ...seg,
+              status: 'responded' as InteractiveStatus,
+              response: i18n.t('notification:streaming.respondedBeforeReconnect'),
+            };
+            useChatStore.setState({ streamingSegments: updated });
+          }
         }
-      }
+      });
     };
 
     // Handle context compaction notification
     const handleCompact = (data: CompactMetadata) => {
-      flushChunkQueue();
       // Story 27.1: cooldown guard removed — messages arrive via WebSocket only
       // Update context usage with actual pre-compact token count from SDK
       // This is the real context size when compact was triggered (more accurate than stale assistant:usage)
@@ -515,30 +651,54 @@ export function useStreaming() {
         });
       }
       useChatStore.setState({ isCompacting: true });
-      addSystemSegment(`Context compaction (${data.trigger})...`, 'compact');
+      revealSegment(() => addSystemSegment(`Context compaction (${data.trigger})...`, 'compact'));
     };
 
     // Handle tool:progress — update elapsed time on existing tool segment
     const handleToolProgress = (data: { toolUseId: string; elapsedTimeSeconds: number; toolName: string }) => {
-      updateToolProgress(data.toolUseId, data.elapsedTimeSeconds);
+      updateSegment(() => updateToolProgress(data.toolUseId, data.elapsedTimeSeconds));
+    };
+
+    // Story 32.7: handle generation:progress — store the transient CLI "↓ N tokens · Ns"
+    // signal. Live-only (not buffered/replayed); cleared by start/complete/abort.
+    // getState() avoids adding to the effect's dependency array (matches handleSessionForked).
+    const handleGenerationProgress = (data: { tokens: number; elapsedSeconds: number; thinking?: boolean }) => {
+      useChatStore.getState().setGenerationProgress(data);
+    };
+
+    // Story 36.2: handle cli:phase — store the transient CLI boot/inject phase
+    // (launching/submitting/waiting/null). Live-only, same lifecycle as generation:progress.
+    const handleCliPhase = (data: { phase: 'launching' | 'submitting' | 'waiting' | null }) => {
+      useChatStore.getState().setCliPhase(data.phase);
+    };
+
+    // Soft CLI screen-stall signal — the server's screen-frame watchdog says the reconstructed CLI
+    // screen has shown no change for the configured window (looks frozen). Advisory: the UI surfaces
+    // a "looks stuck — Stop?" affordance; no auto-abort. Cleared when the screen moves / turn ends,
+    // and reset locally on completeStreaming/abortStreaming alongside cliPhase.
+    const handleScreenStall = (data: { sessionId: string; stalled: boolean }) => {
+      useChatStore.getState().setCliScreenStalled(data.stalled);
+    };
+
+    const handleBackgroundWaiting = (data: { sessionId: string; waiting: boolean; pendingCount: number }) => {
+      const viewingSessionId = useMessageStore.getState().currentSessionId;
+      if (viewingSessionId && data.sessionId !== viewingSessionId) return;
+      useChatStore.getState().setBackgroundWaiting(data.waiting, data.pendingCount);
     };
 
     // Handle system:task-notification — add task notification segment
     const handleTaskNotification = (data: TaskNotificationData) => {
-      flushChunkQueue();
-      addTaskNotification(data);
+      revealSegment(() => addTaskNotification(data));
     };
 
     // Handle tool:summary — add tool summary segment
     const handleToolSummary = (data: { summary: string; precedingToolUseIds: string[] }) => {
-      flushChunkQueue();
-      addToolSummary(data.summary, data.precedingToolUseIds);
+      revealSegment(() => addToolSummary(data.summary, data.precedingToolUseIds));
     };
 
     // Handle result:error — add result error segment before completion
     const handleResultError = (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => {
-      flushChunkQueue();
-      addResultError(data);
+      revealSegment(() => addResultError(data));
     };
 
     // Handle session:created / session:resumed — earliest streaming signal from server.
@@ -806,6 +966,21 @@ export function useStreaming() {
             sessionId,
           });
           if (useChatStore.getState().isStreaming) {
+            // Give-up path: 10s elapsed with no stream:status. The server emits stream:history and
+            // stream:status back-to-back, so "no status received" means "no authoritative copy
+            // arrived" either — the in-flight turn exists ONLY as live streamingSegments. Salvage it
+            // into the message store BEFORE handleStreamStatus → completeStreaming tears it down,
+            // otherwise the whole turn vanishes (the mobile sleep/wake disappearance). addMessages
+            // dedups by id and a later authoritative reload (stream:history → setMessages) replaces
+            // these, so re-salvage or a late server response can't leave a duplicate.
+            const st = useChatStore.getState();
+            if (st.streamingSegments.length > 0) {
+              const salvaged = salvageSegmentsToMessages(st.streamingSegments, st.streamingMessageId, Date.now());
+              if (salvaged.length > 0) {
+                debugLog.reconnect('timeout salvage: preserving un-persisted turn before teardown', { count: salvaged.length });
+                useMessageStore.getState().addMessages(salvaged);
+              }
+            }
             // Treat as inactive stream (stream completed or server unreachable)
             handleStreamStatus({ active: false, sessionId });
           }
@@ -882,23 +1057,49 @@ export function useStreaming() {
       let activeModel: string | null = null;
       let isCompacting = false;
       let pendingTextBuffer = '';
+      // Story 37.11 (AC4): carry the provisional flag through the buffered-text accumulator so a
+      // reconnect mid-turn restores the dimmed + live-badged state (until the authoritative reload).
+      let pendingTextProvisional: boolean | undefined;
       const localSeenPermissionIds = new Set<string>();
       // Track completed turns — when message:complete arrives, convert segments to messages
       const completedMessages: HistoryMessage[] = [];
       let lastResultError: ResultErrorData | null = null;
+      // CLI progress restoration (Story 36.2 / 32.7). The server buffers cli:phase and
+      // generation:progress like every other event, so re-entering a chat mid-turn can
+      // restore the LAST value of each instead of resetting the indicator. Reset on every
+      // message:complete so only the still-running turn's progress survives. currentTurnStartTs
+      // = the first buffered event of that turn (each entry carries `ts`), used to realign the
+      // elapsed clock so it continues instead of restarting at 0 on restore.
+      let lastCliPhase: 'launching' | 'submitting' | 'waiting' | null = null;
+      let lastBackgroundWaiting: { sessionId: string; waiting: boolean; pendingCount: number; ts?: number } | null = null;
+      let lastGenerationProgress: { tokens: number; elapsedSeconds: number } | null = null;
+      let currentTurnStartTs: number | null = null;
 
       /** Flush accumulated text into a text segment */
       const flushText = () => {
-        if (pendingTextBuffer.length > 0) {
-          // Merge into last text segment if possible
-          const lastSeg = segments[segments.length - 1];
-          if (lastSeg && lastSeg.type === 'text') {
-            (lastSeg as { type: 'text'; content: string }).content += pendingTextBuffer;
-          } else {
-            segments.push({ type: 'text', content: pendingTextBuffer });
+        if (pendingTextBuffer.length === 0) return;
+        // Canonical flush REPLACES the oldest still-provisional text segment in place (mirrors
+        // chatStore.appendStreamingContent). The buffer interleaves blocks, so the right target is the
+        // OLDEST provisional — not the last segment (another block's provisional can sit after it).
+        if (pendingTextProvisional === false) {
+          const idx = segments.findIndex((s) => s.type === 'text' && (s as { provisional?: boolean }).provisional);
+          if (idx >= 0) {
+            segments[idx] = { type: 'text', content: pendingTextBuffer };
+            pendingTextBuffer = '';
+            pendingTextProvisional = undefined;
+            return;
           }
-          pendingTextBuffer = '';
         }
+        // Merge only into a SAME-state trailing text segment; otherwise start a new one. Merging a
+        // canonical flush into a provisional segment (or vice-versa) is what left both copies alive.
+        const lastSeg = segments[segments.length - 1];
+        if (lastSeg && lastSeg.type === 'text' && Boolean((lastSeg as { provisional?: boolean }).provisional) === Boolean(pendingTextProvisional)) {
+          (lastSeg as { type: 'text'; content: string }).content += pendingTextBuffer;
+        } else {
+          segments.push({ type: 'text', content: pendingTextBuffer, ...(pendingTextProvisional ? { provisional: true } : {}) });
+        }
+        pendingTextBuffer = '';
+        pendingTextProvisional = undefined;
       };
 
       /** Find a tool segment by toolCallId */
@@ -998,6 +1199,13 @@ export function useStreaming() {
       // Process each event in the buffer
       for (const entry of data.events) {
         const { event, data: eventData } = entry;
+        // Each buffered entry carries the server timestamp (createStreamEmit stamps `ts`).
+        // The first event after the last message:complete marks the running turn's start —
+        // used below to restore the elapsed clock without restarting it at 0.
+        const entryTs = (entry as { ts?: number }).ts;
+        if (currentTurnStartTs === null && typeof entryTs === 'number') {
+          currentTurnStartTs = entryTs;
+        }
 
         switch (event) {
           case 'user:message': {
@@ -1026,30 +1234,82 @@ export function useStreaming() {
             if (!sessionId && d.sessionId) sessionId = d.sessionId;
             if (!messageId && d.messageId) messageId = d.messageId;
             isCompacting = false;
+            // Story 37.11 + reconnect parity: the buffer INTERLEAVES provisional (screen-scrape) and
+            // canonical (file) text across blocks. Accumulate same-state chunks; when the provisional
+            // flag flips, flush first so each flush is purely one or the other. flushText() then routes a
+            // canonical flush to REPLACE the oldest still-provisional text in place (drop its badge) —
+            // mirrors chatStore.appendStreamingContent. A plain "last segment" replace missed the right
+            // block when another block's provisional was interleaved after it, leaving the provisional +
+            // canonical copies BOTH alive ("sleep/wake 후 잠정+정본 둘 다 남는" 재연결 중복).
+            const incomingProv = d.provisional === false ? false : (d.provisional ? true : undefined);
+            if (pendingTextBuffer.length > 0 && pendingTextProvisional !== incomingProv) {
+              flushText();
+            }
+            pendingTextProvisional = incomingProv;
             pendingTextBuffer += d.content;
             break;
           }
           case 'thinking:chunk': {
-            const d = eventData as { content: string };
+            const d = eventData as { content: string; provisional?: boolean };
             flushText();
             isCompacting = false;
-            // Merge into last thinking segment
-            const lastSeg = segments[segments.length - 1];
-            if (lastSeg && lastSeg.type === 'thinking') {
-              (lastSeg as { type: 'thinking'; content: string }).content += d.content;
+            // reconnect parity (Story 37.11): a canonical thinking chunk FINALIZES the matching provisional
+            // ∴-scrape preview IN PLACE (replace + drop badge). Because the buffer interleaves blocks, the
+            // target is the OLDEST still-provisional thinking (findIndex) — not the last segment — mirroring
+            // chatStore.addStreamingThinking. Same-state chunks merge into the trailing thinking; else a new
+            // card. The old "last segment" check left the provisional + canonical thinking BOTH alive.
+            if (d.provisional === false) {
+              const idx = segments.findIndex((s) => s.type === 'thinking' && (s as { provisional?: boolean }).provisional);
+              if (idx >= 0) {
+                segments[idx] = { type: 'thinking', content: d.content };
+              } else {
+                const lastSeg = segments[segments.length - 1];
+                if (lastSeg && lastSeg.type === 'thinking' && !(lastSeg as { provisional?: boolean }).provisional) {
+                  (lastSeg as { type: 'thinking'; content: string }).content += d.content;
+                } else {
+                  segments.push({ type: 'thinking', content: d.content });
+                }
+              }
             } else {
-              segments.push({ type: 'thinking', content: d.content });
+              const lastSeg = segments[segments.length - 1];
+              if (lastSeg && lastSeg.type === 'thinking' && Boolean((lastSeg as { provisional?: boolean }).provisional) === Boolean(d.provisional)) {
+                (lastSeg as { type: 'thinking'; content: string }).content += d.content;
+              } else {
+                segments.push({ type: 'thinking', content: d.content, ...(d.provisional ? { provisional: true } : {}) });
+              }
             }
             break;
           }
           case 'tool:call': {
-            const d = eventData as { id: string; name: string; input?: Record<string, unknown>; startedAt?: number };
+            const d = eventData as { id: string; name: string; input?: Record<string, unknown>; startedAt?: number; provisional?: boolean };
             if (d.name === 'AskUserQuestion') break;
             flushText();
+            // Mirror chatStore.addStreamingToolCall (Story 37.11/37.21): a NON-provisional (canonical)
+            // tool call FINALIZES the matching provisional card IN PLACE (prefer exact synthId, else the
+            // oldest still-provisional tool), keeping its id + status. Without this, a reconnect mid-turn
+            // rebuilt every CLI tool as TWO cards — friendly provisional + real canonical — and the
+            // completion (tool:result, which binds by id) attached to only ONE, leaving the other stuck
+            // spinning forever (the "Read 초록인데 카드 spinner" reconnect symptom).
+            if (!d.provisional) {
+              let idx = segments.findIndex((s) => s.type === 'tool' && (s as { provisional?: boolean }).provisional === true && s.toolCall.id === d.id);
+              if (idx < 0) idx = segments.findIndex((s) => s.type === 'tool' && (s as { provisional?: boolean }).provisional === true);
+              if (idx >= 0) {
+                const seg = segments[idx];
+                if (seg.type === 'tool') {
+                  seg.toolCall.name = d.name;
+                  seg.toolCall.input = d.input;
+                  delete (seg as { provisional?: boolean }).provisional; // badge dropped, id + status kept
+                }
+                break;
+              }
+            }
+            // Dedup: never create a second card for an id already present (defensive).
+            if (segments.some((s) => s.type === 'tool' && s.toolCall.id === d.id)) break;
             segments.push({
               type: 'tool',
               toolCall: { id: d.id, name: d.name, input: d.input, startedAt: d.startedAt },
               status: 'pending',
+              ...(d.provisional ? { provisional: true } : {}),
             });
             break;
           }
@@ -1062,12 +1322,18 @@ export function useStreaming() {
             break;
           }
           case 'tool:result': {
-            const d = eventData as { toolCallId: string; result: ToolResult };
+            const d = eventData as { toolCallId: string; result: ToolResult; provisional?: boolean };
             const found = findToolSegment(d.toolCallId);
             if (found) {
-              const toolSeg = found.seg as { type: 'tool'; toolCall: StreamingToolCall; status: string };
+              const toolSeg = found.seg as { type: 'tool'; toolCall: StreamingToolCall; status: string; provisional?: boolean };
               toolSeg.toolCall.output = d.result.output ?? d.result.error ?? '';
               toolSeg.status = d.result.success ? 'completed' : 'error';
+              // Story 37.11 + 37.20 (reconnect parity): a provisional grid flip keeps the badge ONLY
+              // while the card is STILL provisional. On evaluate-order reconnect the canonical tool:call
+              // FINALIZES this card (badge dropped) BEFORE the flip arrives — re-stamping would wrongly
+              // re-badge a completed tool. Gate on the card still being provisional, exactly like
+              // chatStore.updateStreamingToolCall L769.
+              if (d.provisional && toolSeg.provisional === true) toolSeg.provisional = true;
             }
             // Auto-resolve interactive segments for this tool call
             for (const seg of segments) {
@@ -1104,6 +1370,16 @@ export function useStreaming() {
                 });
                 break;
               }
+            }
+            // CLI engine path (see handlePermissionRequest): render as an independent
+            // permission card on buffer replay too.
+            if (d.standalone) {
+              segments.push({
+                type: 'interactive', id: d.id, interactionType: 'permission',
+                toolCall: { id: d.toolCall.id, name: d.toolCall.name, input: d.toolCall.input },
+                choices: [], status: 'waiting',
+              });
+              break;
             }
             // Default: attach permission to existing tool segment
             if (d.toolCall.input) {
@@ -1149,12 +1425,10 @@ export function useStreaming() {
             segments.push({ type: 'tool_summary', summary: d.summary, precedingToolUseIds: d.precedingToolUseIds });
             break;
           }
-          case 'system:task-notification': {
-            const d = eventData as TaskNotificationData;
-            flushText();
-            segments.push({ type: 'task_notification', ...d });
-            break;
-          }
+          // system:task-notification: skip during replay — already in the authoritative
+          // history at its correct chronological position. Re-adding it here would show
+          // stale completion cards at the top of the current turn on every reconnect.
+          case 'system:task-notification': break;
           case 'result:error': {
             const d = eventData as ResultErrorData;
             flushText();
@@ -1180,6 +1454,16 @@ export function useStreaming() {
             }
             // Reset per-turn identity so next turn doesn't inherit stale ID
             messageId = null;
+            // Turn boundary: clear segments from the completed turn so task notifications,
+            // system cards, and other transient segments don't carry over to the next turn.
+            // The authoritative messages were already delivered via stream:complete-messages.
+            segments.length = 0;
+            // The just-finished turn's CLI progress is stale. Clear it (and
+            // the turn-start marker) so only a still-running next turn restores an indicator.
+            lastCliPhase = null;
+            lastGenerationProgress = null;
+            lastBackgroundWaiting = null;
+            currentTurnStartTs = null;
             break;
           }
           case 'context:usage': {
@@ -1228,6 +1512,23 @@ export function useStreaming() {
           case 'chain:update': {
             const d = eventData as { sessionId: string; items: PromptChainItem[] };
             useChainStore.getState().applyUpdate(d.sessionId, d.items);
+            break;
+          }
+          // CLI progress indicators (Story 36.2 / 32.7). Unlike tool:progress these ARE
+          // replayed — but only as the LAST value (tracked here, applied once after the loop),
+          // so re-entering a chat mid-turn restores the live phase/counter instead of a reset
+          // spinner. message:complete clears them so a finished turn leaves no indicator.
+          case 'cli:phase': {
+            lastCliPhase = (eventData as { phase: 'launching' | 'submitting' | 'waiting' | null }).phase;
+            break;
+          }
+          case 'generation:progress': {
+            lastGenerationProgress = eventData as { tokens: number; elapsedSeconds: number; thinking?: boolean };
+            break;
+          }
+          case 'background:waiting': {
+            const d = eventData as { sessionId: string; waiting: boolean; pendingCount: number };
+            lastBackgroundWaiting = { ...d, ts: entryTs };
             break;
           }
           // Skip tool:progress during replay (only elapsed times, final state is in tool:result)
@@ -1295,6 +1596,26 @@ export function useStreaming() {
       if (isCompacting) chatStateUpdate.isCompacting = true;
       if (lastResultError) chatStateUpdate.lastResultError = lastResultError;
 
+      // Restore the in-flight CLI progress indicator (Story 36.2 / 32.7). Only when the stream
+      // is actually running (server said active:true → restoreStreaming already set isStreaming);
+      // a completed/aborted stream leaves these null. Set unconditionally (even to null) so a
+      // stale live value can't linger after restore. Realign streamingStartedAt to the running
+      // turn's first buffered event so the elapsed clock continues from the real start instead of
+      // restarting at 0 (overrides the `new Date()` set in the active-segments branch above).
+      if (useChatStore.getState().isStreaming) {
+        chatStateUpdate.cliPhase = lastCliPhase;
+        chatStateUpdate.generationProgress = lastGenerationProgress;
+        if (currentTurnStartTs !== null) {
+          chatStateUpdate.streamingStartedAt = new Date(currentTurnStartTs);
+        }
+      }
+      // Restore background-waiting state from the last buffered event (survives sleep/wake)
+      if (lastBackgroundWaiting) {
+        chatStateUpdate.backgroundWaiting = lastBackgroundWaiting.waiting;
+        chatStateUpdate.backgroundWaitingSince = lastBackgroundWaiting.waiting ? (lastBackgroundWaiting.ts ?? Date.now()) : null;
+        chatStateUpdate.backgroundPendingCount = lastBackgroundWaiting.pendingCount;
+      }
+
       // Update seen permission IDs for live event dedup
       for (const id of localSeenPermissionIds) {
         seenPermissionIds.current.add(id);
@@ -1345,6 +1666,10 @@ export function useStreaming() {
     socket.on('context:estimate', handleContextEstimate);
     socket.on('system:compact', handleCompact);
     socket.on('tool:progress', handleToolProgress);
+    socket.on('generation:progress', handleGenerationProgress);
+    socket.on('cli:phase', handleCliPhase);
+    socket.on('cli:screen-stall', handleScreenStall);
+    socket.on('background:waiting', handleBackgroundWaiting);
     socket.on('system:task-notification', handleTaskNotification);
     socket.on('tool:summary', handleToolSummary);
     socket.on('result:error', handleResultError);
@@ -1392,7 +1717,7 @@ export function useStreaming() {
     // Replaces messages with confirmed data, processes usage, and ends streaming state.
     // Abort is treated the same as normal completion — messages are replaced with
     // confirmed data and a cancellation message card is appended.
-    const handleStreamCompleteMessages = (data: { sessionId: string; messages: HistoryMessage[]; usage?: ChatUsage; aborted?: boolean }) => {
+    const handleStreamCompleteMessages = async (data: { sessionId: string; messages: HistoryMessage[]; usage?: ChatUsage; aborted?: boolean }) => {
       debugLog.stream('stream:complete-messages received', {
         sessionId: data.sessionId,
         messageCount: data.messages.length,
@@ -1549,6 +1874,10 @@ export function useStreaming() {
       socket.off('context:estimate', handleContextEstimate);
       socket.off('system:compact', handleCompact);
       socket.off('tool:progress', handleToolProgress);
+      socket.off('generation:progress', handleGenerationProgress);
+      socket.off('cli:phase', handleCliPhase);
+      socket.off('cli:screen-stall', handleScreenStall);
+      socket.off('background:waiting', handleBackgroundWaiting);
       socket.off('system:task-notification', handleTaskNotification);
       socket.off('tool:summary', handleToolSummary);
       socket.off('result:error', handleResultError);
@@ -1568,6 +1897,7 @@ export function useStreaming() {
       socket.off('session:summary-result', handleSummaryResult);
       socket.io.off('reconnect_failed', handleReconnectFailed);
       document.removeEventListener('keydown', handleKeyDown);
+      setCLILogSocket(null);
     };
   }, [
     startStreaming,

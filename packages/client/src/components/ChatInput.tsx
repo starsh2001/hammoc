@@ -15,7 +15,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Send, Square, Paperclip, X, Lock, Link2, Plus, Mic } from 'lucide-react';
+import { Send, Square, Loader2, Paperclip, X, Lock, Link2, Plus, Mic } from 'lucide-react';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatStore } from '../stores/chatStore';
 import { useClickOutside } from '../hooks/useClickOutside';
@@ -24,7 +24,7 @@ import { CommandPalette } from './CommandPalette';
 import { filterCommands } from './CommandPalette';
 import { StarCommandPalette, filterStarCommands } from './StarCommandPalette';
 import { SnippetPalette, filterSnippets } from './SnippetPalette';
-import { PermissionModeSelector } from './PermissionModeSelector';
+import { PermissionModeSelector, PERMISSION_CYCLE } from './PermissionModeSelector';
 import { ModelSelector } from './ModelSelector';
 import { BmadAgentButton } from './BmadAgentButton';
 import { FavoritesPopup } from './FavoritesPopup';
@@ -58,6 +58,11 @@ const MODE_COLORS: Record<PermissionMode, { ring: string; border: string; button
     ring: 'focus-within:ring-red-500/40 dark:focus-within:ring-red-400/40',
     border: 'focus-within:border-red-500 dark:focus-within:border-red-400',
     button: 'bg-red-600 hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600',
+  },
+  auto: {
+    ring: 'focus-within:ring-cyan-500/40 dark:focus-within:ring-cyan-400/40',
+    border: 'focus-within:border-cyan-500 dark:focus-within:border-cyan-400',
+    button: 'bg-cyan-600 hover:bg-cyan-700 dark:bg-cyan-500 dark:hover:bg-cyan-600',
   },
   dontAsk: {
     ring: 'focus-within:ring-yellow-500/40 dark:focus-within:ring-yellow-400/40',
@@ -257,6 +262,12 @@ export function ChatInput({
 
   // WebSocket connection status
   const { isConnected } = useWebSocket();
+
+  // Abort feedback state
+  const [isAborting, setIsAborting] = useState(false);
+  useEffect(() => {
+    if (!isStreaming) setIsAborting(false);
+  }, [isStreaming]);
 
   // Speech recognition (voice-to-text)
   const handleSpeechTranscript = useCallback((text: string) => {
@@ -808,9 +819,8 @@ export function ChatInput({
       // Shift+Tab: cycle permission mode
       if (e.key === 'Tab' && e.shiftKey && permissionMode && onPermissionModeChange) {
         e.preventDefault();
-        const modes: PermissionMode[] = ['plan', 'default', 'acceptEdits', 'bypassPermissions'];
-        const idx = modes.indexOf(permissionMode);
-        onPermissionModeChange(modes[(idx + 1) % modes.length]);
+        const idx = PERMISSION_CYCLE.indexOf(permissionMode);
+        onPermissionModeChange(PERMISSION_CYCLE[(idx + 1) % PERMISSION_CYCLE.length]);
         return;
       }
 
@@ -897,7 +907,7 @@ export function ChatInput({
   }, []);
 
   const isChainFull = chainMode && chainCount >= chainMax;
-  const isButtonDisabled = !content.trim() || isChainFull;
+  const isButtonDisabled = !content.trim() || isChainFull || !isConnected;
 
   const isAttachDisabled = attachments.length >= IMAGE_CONSTRAINTS.MAX_COUNT;
 
@@ -1280,9 +1290,9 @@ export function ChatInput({
         ) : isStreaming && onAbort && !chainMode ? (
           <button
             type="button"
-            onClick={onAbort}
+            onClick={() => { setIsAborting(true); onAbort!(); }}
             onPointerDown={preventFocusLoss}
-            disabled={queueLocked || actionsDisabled}
+            disabled={isAborting || queueLocked || actionsDisabled}
             aria-label={t('input.abort')}
             className="p-1 rounded-md flex-shrink-0 flex items-center justify-center
                        bg-red-600 hover:bg-red-700
@@ -1293,7 +1303,9 @@ export function ChatInput({
                        transition-all duration-150"
             style={{ height: '28px', width: '28px' }}
           >
-            <Square size={16} aria-hidden="true" />
+            {isAborting
+              ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              : <Square size={16} aria-hidden="true" />}
           </button>
         ) : (
           <button

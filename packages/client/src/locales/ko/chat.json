@@ -170,7 +170,9 @@
   },
   "streamingMessage": {
     "ariaLabel": "Claude 응답 중",
-    "assistantName": "Claude"
+    "assistantName": "Claude",
+    "liveBadge": "잠정",
+    "provisionalAriaLabel": "화면에서 읽은 잠정 표시 — 곧 확정본으로 교체됩니다"
   },
   "messageActionBar": {
     "copy": "복사",
@@ -299,7 +301,18 @@
     "forking": "세션 포크 중...",
     "generating": "응답 생성 중...",
     "restoring": "대화 복원 중...",
-    "compactionHint": "컨텍스트 압축 중일 수 있음"
+    "compactionHint": "컨텍스트 압축 중일 수 있음",
+    "screenStalled": "claude 화면이 한동안 멈춰 있어요",
+    "screenStallStop": "중단",
+    "backgroundWaiting": "백그라운드 작업 진행 중 ({{count}}) — {{time}}",
+    "backgroundStop": "중단",
+    "generationProgress": "{{time}} · ↓ {{tokens}} 토큰",
+    "thinking": "생각 중",
+    "cliPhase": {
+      "launching": "Claude Code 실행 중",
+      "submitting": "프롬프트 전송 중",
+      "waiting": "응답 대기 중"
+    }
   },
   "markdown": {
     "openFile": "파일 열기: {{href}}"
@@ -336,7 +349,11 @@
     "claude3x": "Claude 3.x",
     "mostCapable": "최고 성능",
     "selectorAria": "모델: {{label}}. 클릭하여 모델 변경",
-    "selectAria": "모델 선택"
+    "selectAria": "모델 선택",
+    "oneMContext": "1M 컨텍스트",
+    "oneMIncludedMax": "Max 구독 포함",
+    "oneMCreditsWarning": "크레딧 필요",
+    "oneMAria": "1M 컨텍스트 창 토글"
   },
   "branch": {
     "prev": "이전 브랜치",

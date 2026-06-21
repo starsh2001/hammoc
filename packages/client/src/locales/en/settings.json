@@ -1,4 +1,7 @@
 {
+    "sync": {
+        "deviceNotice": "These settings are shared across every device signed in to this server, except items marked 'This device only'."
+    },
     "global": {
         "theme": "Theme",
         "themeOption": {
@@ -23,6 +26,35 @@
             "default": "Always asks for confirmation before editing files",
             "acceptEdits": "Automatically performs file edits",
             "bypass": "Skips all permission checks (including Bash)"
+        },
+        "engineMode": "Conversation Engine",
+        "engineModeOption": {
+            "sdk": "SDK",
+            "cli": "CLI"
+        },
+        "engineModeBadge": {
+            "recommended": "Recommended",
+            "beta": "Beta"
+        },
+        "engineModeDesc": {
+            "sdk": {
+                "summary": "Hammoc's default engine — most stable, broadest feature support",
+                "points": [
+                    { "label": "Response", "value": "Real-time, token-by-token streaming; answers flow in immediately" },
+                    { "label": "Features", "value": "Every model and Hammoc feature, no restrictions" },
+                    { "label": "Environment", "value": "Direct call to Anthropic's Agent SDK (the official path)" },
+                    { "label": "Maturity", "value": "Generally available and stable, even in long sessions" }
+                ]
+            },
+            "cli": {
+                "summary": "Runs your terminal's interactive Claude Code as-is — same subscription environment",
+                "points": [
+                    { "label": "Response", "value": "Block-by-block updates (paragraphs, tool runs), not token by token" },
+                    { "label": "Features", "value": "Core chat focus; some features still limited" },
+                    { "label": "Environment", "value": "Runs in your subscription (Max) environment; unaffected by billing-policy changes" },
+                    { "label": "Maturity", "value": "Beta; first response may take a brief moment to start" }
+                ]
+            }
         },
         "autoApproveSafetyChecks": "Auto-approve safety checks in Bypass mode",
         "autoApproveSafetyChecksDesc": "When enabled, CLI safety check prompts are automatically approved without user confirmation in Bypass mode.",
@@ -69,12 +101,33 @@
             "5mDefault": "5 min (default)",
             "10m": "10 min",
             "30m": "30 min"
-        }
+        },
+        "cliSettingsTitle": "CLI Mode Settings",
+        "cliSettingsDesc": "Applied when the CLI conversation engine is active.",
+        "cliShowThinkingSummaries": "Show thinking summaries",
+        "cliShowThinkingSummariesDesc": "Surface Claude's thinking summaries while the CLI engine generates a response. (Requested per session; whether summaries actually appear can depend on your Claude version/auth.)",
+        "cliResumeChoice": "Resume confirm prompt",
+        "cliResumeChoiceAsk": "Ask each time (show a card)",
+        "cliResumeChoiceSummary": "Auto: resume from summary",
+        "cliResumeChoiceFull": "Auto: resume full session",
+        "cliResumeChoiceDesc": "When resuming a large/old session, Claude asks whether to resume from a summary or the full session. 'Ask each time' shows it as a card so you choose; the auto options pick for you so the turn never blocks. CLI mode only.",
+        "cliShowGenerationProgress": "Show generation progress",
+        "cliShowGenerationProgressDesc": "Display a live '↓ N tokens · Ns' indicator while a response is being generated.",
+        "cliMirrorThrottleMs": "Screen mirror refresh interval (ms)",
+        "cliMirrorThrottleMsDesc": "How often the mirror refreshes to claude's current screen. Lower = smoother / more bandwidth, higher = calmer (default 200ms).",
+        "cliScreenStallMs": "Screen-stall detection (ms)",
+        "cliScreenStallMsDesc": "If claude's screen shows no change at all for this long during a reply, surface a \"looks stuck — Stop?\" prompt (advisory — never auto-aborts; you decide). 0 disables; default 20000ms. Only active while the mirror is on.",
+        "cliBinaryPath": "Claude binary path",
+        "cliBinaryPathDesc": "Manual override for the claude executable path. Leave empty to auto-detect.",
+        "cliBinaryPathPlaceholder": "Auto-detect (leave empty)",
+        "cliPtyMirror": "claude screen mirror",
+        "cliPtyMirrorDesc": "Show a read-only terminal mirroring claude's screen during CLI-mode chats (default on — turn it off here). New or refreshed browsers sync to the current screen, so every device shows the same view."
     },
     "toast": {
         "themeChanged": "Theme changed",
         "modelChanged": "Default model changed",
         "permissionChanged": "Permission Mode changed",
+        "engineModeChanged": "Conversation engine changed",
         "timeoutChanged": "Chat timeout changed",
         "markdownModeChanged": "Markdown default mode changed",
         "fileExplorerViewChanged": "File explorer default view changed",
@@ -153,7 +206,17 @@
         "queueCheckpointing": "Queue runner",
         "queueCheckpointingDesc": "Save file snapshots during queue execution (increases JSONL file size)",
         "showThinkingBlocks": "Show Claude's thinking blocks",
-        "showThinkingBlocksDesc": "Displays collapsed 'thinking' blocks above responses on recent models (Opus 4.7+). Turn off for slightly faster first-token latency (cost is unchanged)."
+        "showThinkingBlocksDesc": "Displays collapsed 'thinking' blocks above responses on recent models (Opus 4.7+). Turn off for slightly faster first-token latency (cost is unchanged).",
+        "cardEntranceAnimation": "Card entrance animation",
+        "cardEntranceAnimationDesc": "Streaming message and tool cards fade and slide up one by one as they appear, instead of popping in all at once. Applies to both engines (cosmetic; on by default).",
+        "autoCompactEnabled": "Auto-compact when context fills",
+        "autoCompactEnabledDesc": "When the context window fills up, automatically compact the conversation (summarize older turns) so the session keeps going instead of stalling. Applies to both engines; on by default. Turn off to keep the full history and compact manually with /compact.",
+        "groupCommon": "Common (both engines)",
+        "groupCommonDesc": "Settings that apply to both the SDK and CLI engines.",
+        "groupSdk": "SDK engine only",
+        "groupSdkDesc": "Settings used only when the conversation engine is set to SDK.",
+        "groupCli": "CLI engine only",
+        "groupCliDesc": "Settings used only when the conversation engine is set to CLI."
     },
     "confirm": {
         "serverRestart": "This will rebuild and restart the server. Continue?",
@@ -208,6 +271,7 @@
         "projectOverride": "(project override)",
         "useGlobalDefault": "Use global default (current: {{value}})",
         "permissionOverride": "Permission Mode Override",
+        "engineModeOverride": "Conversation Engine Override",
         "hideInSidebar": "Hide this project from sidebar",
         "resetToGlobal": "Reset to Global Defaults",
         "noOverrides": "No project overrides currently set."
@@ -1719,6 +1783,7 @@
         "planDescription": "Claude only plans and does not modify files",
         "askDescription": "Asks for approval before modifying files",
         "autoDescription": "Automatically approves file modifications",
+        "classifierDescription": "Auto-approves safe tool calls; only risky ones ask for confirmation",
         "bypassDescription": "Skips all permission requests",
         "selectorAria": "Permission mode: {{label}}. {{description}}. Click to switch to next mode"
     },

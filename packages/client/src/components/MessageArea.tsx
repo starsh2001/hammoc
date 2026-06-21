@@ -10,17 +10,39 @@ import { ChevronDown, FileText, XOctagon, Database, Info } from 'lucide-react';
 import { MessageBubble } from './MessageBubble';
 import { StreamingErrorBoundary } from './StreamingErrorBoundary';
 import { MessageListSkeleton } from './MessageListSkeleton';
-import { StreamingIndicator } from './StreamingIndicator';
+import { StreamingIndicator, SPARKLE_FRAMES } from './StreamingIndicator';
+import { CliScreenStallNotice } from './CliScreenStallNotice';
+import { BackgroundWaitNotice } from './BackgroundWaitNotice';
 import { ToolCard } from './ToolCard';
 import { InteractiveResponseCard } from './InteractiveResponseCard';
 import { ThinkingBlock } from './ThinkingBlock';
 import { TaskNotificationCard } from './TaskNotificationCard';
-import { getContextUsagePercent } from '@hammoc/shared';
+import { getContextUsagePercent, isInterruptFillerText } from '@hammoc/shared';
 import type { StreamingSegment } from '../stores/chatStore';
 import { isTextSegment, isToolSegment, isInteractiveSegment, isThinkingSegment, isSystemSegment, isTaskNotificationSegment, isToolSummarySegment, isResultErrorSegment, useChatStore } from '../stores/chatStore';
+import { usePreferencesStore } from '../stores/preferencesStore';
 import { debugLogger } from '../utils/debugLogger';
 import { scrollElementIntoContainer } from '../utils/scrollUtils';
+import { formatElapsed, formatTokensK } from '../utils/formatStreamingProgress';
 import { ScrollProvider } from '../contexts/ScrollContext';
+
+/**
+ * Progress label with animated trailing dots (CLI sparkle mode). The i18n string's own trailing
+ * ellipsis is stripped and replaced with `dots` visible dots; the remaining slots of the 3 stay as
+ * an invisible spacer so the count can change (1 → 2 → 3) without shifting the text/counter after it.
+ */
+function GeneratingLabel({ text, dots }: { text: string; dots: number }) {
+  const base = text.replace(/[\s.·…]+$/u, '');
+  return (
+    <>
+      {base}
+      <span aria-hidden="true">
+        {'.'.repeat(dots)}
+        <span className="invisible">{'.'.repeat(Math.max(0, 3 - dots))}</span>
+      </span>
+    </>
+  );
+}
 
 
 interface UseAutoScrollOptions {
@@ -59,7 +81,7 @@ interface MessageAreaProps {
  * Hook for managing auto-scroll behavior
  */
 function useAutoScroll(
-  dependencies: unknown[],
+  depSignature: string,
   options: UseAutoScrollOptions = {}
 ) {
   const { threshold = 100, smooth = true, isLoadingMore = false, isStreaming = false } = options;
@@ -255,7 +277,7 @@ function useAutoScroll(
       isAtBottomRef.current = true;
       isInitialMountRef.current = false;
     }
-  }, [dependencies, isUserScrolledUp, smooth, isLoadingMore, isStreaming]);
+  }, [depSignature, isUserScrolledUp, smooth, isLoadingMore, isStreaming]);
 
   // Force scroll to bottom (for "new messages" button and ScrollContext)
   const scrollToBottom = useCallback((options?: { smooth?: boolean }) => {
@@ -369,6 +391,22 @@ function useAutoScroll(
     };
   }, [threshold, scheduleGuardReset]);
 
+  // On mobile sleep/wake the browser suspends JS. When the page becomes visible again,
+  // the scroll position can land mid-content (the container resized or content reflowed
+  // while suspended). Reset to the bottom so the user sees the latest messages.
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const container = containerRef.current;
+      if (!container) return;
+      scheduleGuardReset(false);
+      container.scrollTop = container.scrollHeight;
+      setIsUserScrolledUp(false);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [scheduleGuardReset]);
+
   return {
     containerRef,
     bottomRef,
@@ -390,6 +428,37 @@ export interface MessageAreaHandle {
   adjustScrollBy: (deltaY: number) => void;
 }
 
+/**
+ * Build a stable, value-comparable signature of everything that should trigger an auto-scroll,
+ * returned as a STRING (compared by value). The auto-scroll effect keys off this so it fires only
+ * when scroll-relevant content actually changes — never on a cosmetic re-render. In CLI mode the
+ * spinner frame, the 1-second elapsed clock, and the "↓ N tokens" counter re-render MessageArea
+ * several times a second; none of those are inputs here, so they no longer move the scroll
+ * position. (The previous dependency was a fresh ARRAY every render, so the effect ran — and
+ * snapped a scrolled-up reader back to the bottom — on every spinner tick.) Streaming text uses
+ * total LENGTH (grows as it streams) instead of the joined string, and tool *statuses* are
+ * included so a pending→done transition, which appends result content, still scrolls.
+ */
+export function computeScrollSignature(
+  scrollDependencies: unknown[],
+  streamingSegments: StreamingSegment[],
+): string {
+  const streamingTextLength = streamingSegments
+    .filter(isTextSegment)
+    .reduce((acc, s) => acc + s.content.length, 0);
+  const thinkingContentLength = streamingSegments
+    .filter(isThinkingSegment)
+    .reduce((acc, s) => acc + s.content.length, 0);
+  const toolStatuses = streamingSegments
+    .filter(isToolSegment)
+    .map((s) => s.status)
+    .join(',');
+  const depPart = scrollDependencies
+    .map((d) => (Array.isArray(d) ? d.length : d == null ? '' : typeof d === 'object' ? '·' : String(d)))
+    .join(',');
+  return [depPart, streamingTextLength, streamingSegments.length, thinkingContentLength, toolStatuses].join('|');
+}
+
 export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(function MessageArea({
   children,
   scrollDependencies = [],
@@ -402,29 +471,12 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   isLoadingMore = false,
 }, ref) {
   const { t } = useTranslation('chat');
-  // Include streaming content changes in scroll dependencies for auto-scroll during streaming
-  const lastTextContent = streamingSegments.length > 0
-    ? streamingSegments.filter(isTextSegment).map((s) => s.content).join('')
-    : '';
-  // Track thinking content growth for auto-scroll during thinking
-  const thinkingContentLength = streamingSegments
-    .filter(isThinkingSegment)
-    .reduce((acc, s) => acc + s.content.length, 0);
-  // Track tool status changes for auto-scroll when tool results arrive
-  const toolStatuses = streamingSegments
-    .filter(isToolSegment)
-    .map((s) => s.status)
-    .join(',');
-  const allScrollDependencies = [
-    ...scrollDependencies,
-    lastTextContent,
-    streamingSegments.length,
-    thinkingContentLength,
-    toolStatuses,
-  ];
+  // Value-comparable content signature (see computeScrollSignature) so auto-scroll fires only on
+  // genuine content change — never on a cosmetic CLI spinner / elapsed-clock / token-counter tick.
+  const scrollSignature = computeScrollSignature(scrollDependencies, streamingSegments);
 
   const { containerRef, bottomRef, isUserScrolledUp, scrollToBottom, scrollToElement, adjustScrollBy, handleScroll } =
-    useAutoScroll(allScrollDependencies, { ...autoScrollOptions, isLoadingMore, isStreaming });
+    useAutoScroll(scrollSignature, { ...autoScrollOptions, isLoadingMore, isStreaming });
 
   // Expose scroll functions to parent via ref
   useImperativeHandle(ref, () => ({
@@ -443,6 +495,67 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   // Detect buffer replay restoration (stream:status received but buffer not yet processed)
   const streamingMessageId = useChatStore((s) => s.streamingMessageId);
   const isRestoringStream = isStreaming && streamingMessageId === 'restoring';
+
+  // Story 32.7: transient CLI generation progress ("↓ N tokens · Ns"). Additive next
+  // to the streaming indicators below — null in SDK mode (real token streaming), so the
+  // indicators keep their existing text unchanged. Its presence is the CLI-mode signal
+  // (the SDK engine never emits it) and also switches the spinner to the sparkle variant.
+  const generationProgress = useChatStore((s) => s.generationProgress);
+
+  // Story 36.2: CLI pre-generation phase (launching/submitting/waiting); null in SDK mode
+  // and once the first block arrives. Drives the waiting-indicator label + sparkle spinner
+  // so the ~3s boot/inject window reads as "working" instead of a frozen spinner.
+  const cliPhase = useChatStore((s) => s.cliPhase);
+
+  // Card entrance animation (Advanced toggle, default ON): streaming cards bubble in
+  // (fade + slide up) one by one as they mount, instead of popping in all at once.
+  // Applies to BOTH engines, streaming segments only — history/reload is left static.
+  const cardEntranceAnimation = usePreferencesStore((s) => s.preferences.cardEntranceAnimation ?? true);
+
+  // Elapsed seconds SCRAPED from claude's spinner (generationProgress.elapsedSeconds) — the user opted
+  // for the parsed value over a client-side wall-clock so the counter matches the claude/mirror screen
+  // exactly. Accepted trade-off: the scraped value freezes when the token count stalls and reads 0 on
+  // counter-only frames, so the clock can hitch instead of ticking smoothly. CLI-style format: "Ns" under
+  // a minute, "Nm Ns" otherwise (700s → "11m 40s"). See formatElapsed.
+  const elapsedClock = formatElapsed(generationProgress?.elapsedSeconds ?? 0);
+  // Story 37.11: while claude's spinner reports the THINKING phase, the LEFT indicator label reads
+  // "Thinking" (vs "Generating response") — see `thinkingActive` below. The RIGHT counter is ALWAYS the
+  // plain token/elapsed readout, so "Thinking" isn't duplicated on both sides (the user's report). The
+  // reasoning content itself streams separately as a provisional `∴` card when it lands.
+  const thinkingActive = generationProgress?.thinking === true;
+  const generationProgressLabel = generationProgress
+    // Story 37.2 fallback: before claude paints the first "↓ N tokens" counter only the elapsed clock
+    // exists (tokens 0). Show the time alone instead of "↓ 0 토큰", which reads as a stalled counter.
+    ? (generationProgress.tokens > 0
+        ? t('streaming.generationProgress', { tokens: formatTokensK(generationProgress.tokens), time: elapsedClock })
+        : elapsedClock)
+    : null;
+
+  // Story 36.2: localized phase label, shown in the waiting indicator before the first block.
+  const cliPhaseLabel = cliPhase ? t(`streaming.cliPhase.${cliPhase}`) : null;
+
+  // CLI sparkle spinner + the "생성 중…" dots share ONE timer so they advance together. Gated on
+  // CLI mode (project override > global pref > sdk) and isStreaming — NOT on a progress/phase
+  // signal having arrived — so the sparkle shows from the very first frame instead of flashing the
+  // SDK pulse dots at send time or across the phase→generation gap. The 100ms tick is held for 2
+  // ticks per glyph (≈200ms, half speed), and the dot count cycles 1 → 2 → 3 once per full spin of
+  // the star (one turn of SPARKLE_FRAMES). frame is handed to StreamingIndicator so the two never
+  // drift. (SDK mode keeps the static i18n label + its own CSS-pulse dots.)
+  const engineModeOverride = useChatStore((s) => s.projectSettings?.engineModeOverride);
+  const globalEngineMode = usePreferencesStore((s) => s.preferences.engineMode);
+  const isCliMode = (engineModeOverride ?? globalEngineMode ?? 'sdk') === 'cli';
+  const sparkleActive = isStreaming && isCliMode;
+  const [spinnerTick, setSpinnerTick] = useState(0);
+  useEffect(() => {
+    if (!sparkleActive) {
+      setSpinnerTick(0);
+      return;
+    }
+    const id = setInterval(() => setSpinnerTick((tk) => tk + 1), 100);
+    return () => clearInterval(id);
+  }, [sparkleActive]);
+  const spinnerFrame = Math.floor(spinnerTick / 2);
+  const dotCount = Math.floor(((spinnerFrame % SPARKLE_FRAMES.length) * 3) / SPARKLE_FRAMES.length) + 1;
 
   // Show compaction hint when waiting too long with high context usage
   const isWaitingWithNoContent = isStreaming && !isCompacting && !isRestoringStream && streamingSegments.length === 0;
@@ -524,13 +637,18 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
 
         {/* Streaming segments - rendered in order (hidden after pending permission, hidden during restore) */}
         {!isRestoringStream && shouldRenderSegments && visibleSegments.map((seg, index) => {
+          // Story 37.11/37.12: a PROVISIONAL segment is a CLI screen scrape (live estimate). The card is
+          // dimmed (wrapper below) AND a "preview" chip sits beside that card's OWN title (tool name /
+          // "Claude" / thinking header) — passed into each card component here.
+          const segProvisional = (seg as { provisional?: boolean }).provisional === true;
+          const el: ReactNode = (() => {
           if (isThinkingSegment(seg)) {
             // Thinking is still streaming only if it's the last segment and overall streaming is active
             const isThinkingStillStreaming = isStreaming && isLastSegmentIndex(index);
             return (
               <div key={`seg-thinking-${index}`} className="flex justify-start">
                 <div className="max-w-[90%] md:max-w-[80%]">
-                  <ThinkingBlock content={seg.content} isStreaming={isThinkingStillStreaming} />
+                  <ThinkingBlock content={seg.content} isStreaming={isThinkingStillStreaming} provisional={segProvisional} />
                 </div>
               </div>
             );
@@ -558,6 +676,9 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
           if (isTextSegment(seg)) {
             // Skip empty/whitespace-only text segments (e.g., before thinking blocks)
             if (!seg.content.trim()) return null;
+            // Skip harness interrupt/empty-turn filler (e.g. "No response requested.")
+            // so it never flashes as a live bubble; the authoritative reload omits it too.
+            if (isInterruptFillerText(seg.content)) return null;
             const isStillStreaming = isStreaming && isLastSegmentIndex(index);
             const startedAt = useChatStore.getState().streamingStartedAt;
             return (
@@ -570,6 +691,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
                     timestamp: startedAt?.toISOString() ?? new Date().toISOString(),
                   }}
                   isStreaming={isStillStreaming}
+                  provisional={segProvisional}
                 />
               </StreamingErrorBoundary>
             );
@@ -614,6 +736,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
                     useChatStore.getState().setPermissionMode(mode);
                     useChatStore.getState().respondToolPermission(seg.toolCall.id, true);
                   } : undefined}
+                  provisional={segProvisional}
                 />
               </div>
             );
@@ -680,6 +803,30 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
           }
 
           return null;
+          })();
+          if (el == null) return null;
+          // Story 37.11 (AC4): a PROVISIONAL card is a CLI grid SCREEN-SCRAPE (preview estimate) not yet
+          // replaced by the file-parsed authoritative copy — DIM it (opacity, not a color-only cue) and
+          // tag it for a11y + selectors. The WORDED "preview" indicator no longer rides each card; it sits
+          // once on the streaming status line (the in-progress response's title) — see
+          // `hasProvisionalSegments` above. The turn-end authoritative reload clears streamingSegments, so
+          // the dimming disappears on completion. `data-provisional` is the locale-independent test hook.
+          const isProvisional = segProvisional;
+          const card: ReactNode = isProvisional ? (
+            <div
+              key={`seg-prov-${index}`}
+              className="opacity-[0.65] transition-opacity"
+              data-provisional="true"
+              aria-label={t('streamingMessage.provisionalAriaLabel')}
+            >
+              {el}
+            </div>
+          ) : el;
+          // Bubble each streaming card in as it mounts. A new segment mounts fresh → the
+          // animation plays once; an existing segment keeps the same wrapper key, so its
+          // text can keep growing without replaying. Toggle off → original static render.
+          if (!cardEntranceAnimation) return card;
+          return <div key={`seg-anim-${index}`} className="animate-fadeInUp">{card}</div>;
         })}
 
         {/* Last result error (persisted after streaming completes) */}
@@ -742,9 +889,17 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         {isStreaming && !isCompacting && streamingSegments.length > 0 && (
           <div className="flex justify-start">
             <div className="max-w-[80%] bg-gray-50 dark:bg-[#263240] rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e] p-3 shadow-sm">
-              <div className="flex items-center gap-2">
-                <StreamingIndicator />
-                <span className="text-sm text-gray-500 dark:text-gray-300">{t('streaming.generating')}</span>
+              <div className="flex items-center gap-2.5">
+                <StreamingIndicator variant={sparkleActive ? 'sparkle' : 'default'} frame={sparkleActive ? spinnerFrame : undefined} />
+                <span className="text-sm text-gray-500 dark:text-gray-300">
+                  {(() => {
+                    const label = thinkingActive ? t('streaming.thinking') : t('streaming.generating');
+                    return sparkleActive ? <GeneratingLabel text={label} dots={dotCount} /> : label;
+                  })()}
+                </span>
+                {generationProgressLabel && (
+                  <span className="text-xs text-gray-400 dark:text-gray-400 tabular-nums">{generationProgressLabel}</span>
+                )}
               </div>
             </div>
           </div>
@@ -754,18 +909,31 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         {isWaitingWithNoContent && (
           <div className="flex justify-start">
             <div className="max-w-[80%] bg-gray-50 dark:bg-[#263240] rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e] p-3 shadow-sm">
-              <div className="flex items-center gap-2">
-                <StreamingIndicator />
+              <div className="flex items-center gap-2.5">
+                <StreamingIndicator variant={sparkleActive ? 'sparkle' : 'default'} frame={sparkleActive ? spinnerFrame : undefined} />
                 <span className="text-sm text-gray-500 dark:text-gray-300">
-                  {isForking ? t('streaming.forking') : t('streaming.waiting')}
-                  {!isForking && showCompactionHint && (
+                  {(() => {
+                    const label = thinkingActive
+                      ? t('streaming.thinking')
+                      : (cliPhaseLabel ?? (isForking ? t('streaming.forking') : t('streaming.waiting')));
+                    return sparkleActive ? <GeneratingLabel text={label} dots={dotCount} /> : label;
+                  })()}
+                  {!isForking && !cliPhaseLabel && showCompactionHint && (
                     <span className="text-amber-600 dark:text-amber-400"> ({t('streaming.compactionHint')})</span>
                   )}
                 </span>
+                {generationProgressLabel && (
+                  <span className="text-xs text-gray-400 dark:text-gray-400 tabular-nums">{generationProgressLabel}</span>
+                )}
               </div>
             </div>
           </div>
         )}
+
+        {/* Soft "CLI screen looks frozen" affordance — self-gates on stalled + streaming. */}
+        <CliScreenStallNotice />
+        {/* Background task wait card — self-gates on backgroundWaiting + streaming. */}
+        <BackgroundWaitNotice />
 
         <div ref={bottomRef} aria-hidden="true" />
       </div>

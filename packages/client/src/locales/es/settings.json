@@ -1,4 +1,7 @@
 {
+    "sync": {
+        "deviceNotice": "Estos ajustes se comparten entre todos los dispositivos conectados a este servidor, excepto los marcados como 'Solo este dispositivo'."
+    },
     "global": {
         "theme": "Tema",
         "themeOption": {
@@ -22,6 +25,35 @@
             "acceptEdits": "Realiza ediciones de archivos automáticamente",
             "bypass": "Omite todas las verificaciones de permisos (incluyendo Bash)",
             "latest": "Las nuevas sesiones mantienen el modo de permiso de la sesión anterior"
+        },
+        "engineMode": "Motor de conversación",
+        "engineModeOption": {
+            "sdk": "SDK",
+            "cli": "CLI"
+        },
+        "engineModeBadge": {
+            "recommended": "Recomendado",
+            "beta": "Beta"
+        },
+        "engineModeDesc": {
+            "sdk": {
+                "summary": "Motor predeterminado de Hammoc — el más estable y con mayor soporte de funciones",
+                "points": [
+                    { "label": "Respuesta", "value": "Transmisión en tiempo real, token a token; respuestas inmediatas" },
+                    { "label": "Funciones", "value": "Todos los modelos y funciones de Hammoc, sin restricciones" },
+                    { "label": "Entorno", "value": "Llamada directa al Agent SDK de Anthropic (la vía oficial)" },
+                    { "label": "Madurez", "value": "Disponible de forma general y estable, incluso en sesiones largas" }
+                ]
+            },
+            "cli": {
+                "summary": "Ejecuta tal cual el Claude Code interactivo de la terminal — mismo entorno de suscripción",
+                "points": [
+                    { "label": "Respuesta", "value": "Actualización por bloques (párrafos, ejecuciones de herramientas), no token a token" },
+                    { "label": "Funciones", "value": "Centrado en el chat principal; algunas funciones aún limitadas" },
+                    { "label": "Entorno", "value": "Se ejecuta en tu entorno de suscripción (Max); sin afectación por cambios de facturación" },
+                    { "label": "Madurez", "value": "En beta; la primera respuesta puede tardar un momento en empezar" }
+                ]
+            }
         },
         "autoApproveSafetyChecks": "Aprobar automáticamente verificaciones de seguridad en modo Bypass",
         "autoApproveSafetyChecksDesc": "Cuando está habilitado, las solicitudes de verificación de seguridad del CLI se aprueban automáticamente sin confirmación del usuario en modo Bypass.",
@@ -68,12 +100,31 @@
             "5mDefault": "5 min (predeterminado)",
             "10m": "10 min",
             "30m": "30 min"
-        }
+        },
+        "cliSettingsTitle": "Ajustes del modo CLI",
+        "cliSettingsDesc": "Se aplica cuando el motor de conversación CLI está activo.",
+        "cliShowThinkingSummaries": "Mostrar resúmenes de razonamiento",
+        "cliShowThinkingSummariesDesc": "Muestra los resúmenes de razonamiento de Claude mientras el motor CLI genera una respuesta. (Se solicitan por sesión; que aparezcan realmente puede depender de tu versión/autenticación de Claude.)",
+        "cliResumeChoice": "Aviso de confirmación de Resume",
+        "cliResumeChoiceAsk": "Preguntar cada vez (mostrar tarjeta)",
+        "cliResumeChoiceSummary": "Auto: reanudar desde resumen",
+        "cliResumeChoiceFull": "Auto: reanudar sesión completa",
+        "cliResumeChoiceDesc": "Al reanudar una sesión grande/antigua, Claude pregunta si reanudar desde un resumen o la sesión completa. 'Preguntar cada vez' lo muestra como tarjeta para que elijas; las opciones automáticas eligen por ti para que el turno no se bloquee. Solo modo CLI.",
+        "cliShowGenerationProgress": "Mostrar progreso de generación",
+        "cliShowGenerationProgressDesc": "Muestra un indicador en vivo '↓ N tokens · Ns' mientras se genera una respuesta.",
+        "cliMirrorThrottleMs": "Intervalo de actualización del espejo (ms)",
+        "cliMirrorThrottleMsDesc": "Con qué frecuencia el espejo se actualiza a la pantalla actual de claude. Menor = más fluido / más ancho de banda, mayor = más tranquilo (200 ms por defecto).",
+        "cliBinaryPath": "Ruta del binario de claude",
+        "cliBinaryPathDesc": "Sobrescritura manual de la ruta del ejecutable claude. Déjalo vacío para la detección automática.",
+        "cliBinaryPathPlaceholder": "Detección automática (dejar vacío)",
+        "cliPtyMirror": "Espejo de pantalla de claude",
+        "cliPtyMirrorDesc": "Muestra una terminal de solo lectura que refleja la pantalla de claude durante los chats en modo CLI (activado por defecto: puedes desactivarlo aquí). Los navegadores nuevos o recargados se sincronizan con la pantalla actual, por lo que todos los dispositivos muestran la misma vista."
     },
     "toast": {
         "themeChanged": "Tema cambiado",
         "modelChanged": "Modelo predeterminado cambiado",
         "permissionChanged": "Modo de permisos cambiado",
+        "engineModeChanged": "Motor de conversación cambiado",
         "timeoutChanged": "Tiempo de espera del chat cambiado",
         "markdownModeChanged": "Modo predeterminado de Markdown cambiado",
         "fileExplorerViewChanged": "Vista predeterminada del explorador de archivos cambiada",
@@ -152,7 +203,17 @@
         "queueCheckpointing": "Ejecutor de cola",
         "queueCheckpointingDesc": "Guardar instantáneas de archivos durante la ejecución de cola (aumenta el tamaño del archivo JSONL)",
         "showThinkingBlocks": "Mostrar el proceso de pensamiento de Claude",
-        "showThinkingBlocksDesc": "Muestra bloques 'thinking' plegados sobre las respuestas en modelos recientes (Opus 4.7+). Desactívalo para obtener un primer token ligeramente más rápido (el coste no cambia)."
+        "showThinkingBlocksDesc": "Muestra bloques 'thinking' plegados sobre las respuestas en modelos recientes (Opus 4.7+). Desactívalo para obtener un primer token ligeramente más rápido (el coste no cambia).",
+        "cardEntranceAnimation": "Animación de entrada de tarjetas",
+        "cardEntranceAnimationDesc": "Las tarjetas de mensajes y herramientas aparecen una a una con un efecto de desvanecimiento y deslizamiento hacia arriba durante la transmisión, en lugar de aparecer todas de golpe. Se aplica a ambos motores (estético; activado por defecto).",
+        "autoCompactEnabled": "Compactar automáticamente al llenarse el contexto",
+        "autoCompactEnabledDesc": "Cuando la ventana de contexto se llena, compacta automáticamente la conversación (resume los turnos antiguos) para que la sesión continúe en lugar de detenerse. Se aplica a ambos motores; activado por defecto. Desactívalo para conservar todo el historial y compactar manualmente con /compact.",
+        "groupCommon": "Común (ambos motores)",
+        "groupCommonDesc": "Ajustes que se aplican a los motores SDK y CLI.",
+        "groupSdk": "Solo motor SDK",
+        "groupSdkDesc": "Ajustes que solo se aplican cuando el motor de conversación es SDK.",
+        "groupCli": "Solo motor CLI",
+        "groupCliDesc": "Ajustes que solo se aplican cuando el motor de conversación es CLI."
     },
     "confirm": {
         "serverRestart": "Esto recompilará y reiniciará el servidor. ¿Continuar?",
@@ -207,6 +268,7 @@
         "projectOverride": "(anulación del proyecto)",
         "useGlobalDefault": "Usar predeterminado global (actual: {{value}})",
         "permissionOverride": "Anulación del modo de permisos",
+        "engineModeOverride": "Anulación del motor de conversación",
         "hideInSidebar": "Ocultar este proyecto de la barra lateral",
         "resetToGlobal": "Restablecer a valores globales predeterminados",
         "noOverrides": "No hay anulaciones de proyecto configuradas actualmente."
@@ -1718,6 +1780,7 @@
         "planDescription": "Claude solo planifica y no modifica archivos",
         "askDescription": "Pide aprobación antes de modificar archivos",
         "autoDescription": "Aprueba automáticamente las modificaciones de archivos",
+        "classifierDescription": "Aprueba automáticamente las acciones seguras; solo las arriesgadas piden confirmación",
         "bypassDescription": "Omite todas las solicitudes de permisos",
         "selectorAria": "Modo de permisos: {{label}}. {{description}}. Haz clic para cambiar al siguiente modo"
     },

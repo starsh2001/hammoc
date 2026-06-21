@@ -20,13 +20,18 @@ import { createLogger } from './logger.js';
 const log = createLogger('bundledBinaryModelSupport');
 
 /** Claude model ids embedded in the binary, e.g. claude-opus-4-8, claude-sonnet-4-6, claude-opus-4-20250514. */
-const MODEL_ID_RE = /claude-(?:opus|sonnet|haiku)-[0-9]+(?:-[0-9]+)*/g;
+const MODEL_ID_RE = /claude-(?:opus|sonnet|haiku|fable|mythos)-[0-9]+(?:-[0-9]+)*/g;
 
 let cache: { path: string; mtimeMs: number; models: Set<string> } | null = null;
 let scanPromise: Promise<Set<string>> | null = null;
 
-/** Resolve the platform binary path (claude.exe on Windows, claude elsewhere), or null if not installed. */
-function resolveBundledBinaryPath(): string | null {
+/**
+ * Resolve the platform binary path (claude.exe on Windows, claude elsewhere) bundled inside
+ * @anthropic-ai/claude-agent-sdk, or null if not installed. Exported so CLI mode
+ * (cliSessionPool) can prefer this version-pinned engine over a system install — it is the
+ * same Claude Code CLI binary, so SDK and CLI modes run the identical engine.
+ */
+export function resolveBundledBinaryPath(): string | null {
   const pkg = `@anthropic-ai/claude-agent-sdk-${os.platform()}-${os.arch()}`;
   const exe = os.platform() === 'win32' ? 'claude.exe' : 'claude';
   try {
@@ -86,7 +91,7 @@ export async function modelMissingNative1MSupport(model?: string): Promise<boole
   const base = model.replace(/\[1m\]$/i, '');
   // Only fully-versioned ids are checkable against the binary; bare aliases like
   // 'opus'/'sonnet' resolve to a concrete model server-side, so skip them.
-  if (!/^claude-(?:opus|sonnet|haiku)-[0-9]/.test(base)) return false;
+  if (!/^claude-(?:opus|sonnet|haiku|fable|mythos)-[0-9]/.test(base)) return false;
   if (!isNative1MModel(base)) return false;
 
   const recognized = await getRecognizedModels();

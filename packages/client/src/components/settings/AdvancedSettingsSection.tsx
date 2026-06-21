@@ -13,6 +13,8 @@ import { useSessionStore } from '../../stores/sessionStore';
 import { preferencesApi } from '../../services/api/preferences';
 import { projectsApi } from '../../services/api/projects';
 import { api } from '../../services/api/client.js';
+import { SettingsSyncNotice } from './SettingsSyncNotice';
+import { CliModeSettingsPanel } from './CliModeSettingsPanel';
 
 /**
  * Poll server health after restart/update.
@@ -70,6 +72,9 @@ export function AdvancedSettingsSection() {
   // Local state for system prompt with debounced save
   const [promptText, setPromptText] = useState('');
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // True while the textarea is focused — guards against a multi-device sync
+  // update overwriting in-progress typing (see the sync effect below).
+  const isPromptFocusedRef = useRef(false);
   const isCustomized = preferences.customSystemPrompt != null;
 
   // Fetch default template (project-independent)
@@ -101,8 +106,11 @@ export function AdvancedSettingsSection() {
       });
   }, [currentProjectSlug]);
 
-  // Sync local state when preferences load from server
+  // Sync local state when preferences load from server, or when another device
+  // changes the system prompt (multi-device sync). Skip while the textarea is
+  // focused so an incoming change never clobbers in-progress typing.
   useEffect(() => {
+    if (isPromptFocusedRef.current) return;
     if (preferences.customSystemPrompt != null) {
       setPromptText(preferences.customSystemPrompt);
     } else if (defaultTemplate) {
@@ -219,6 +227,8 @@ export function AdvancedSettingsSection() {
 
   return (
     <div className="space-y-8">
+      <SettingsSyncNotice />
+
       {/* Server Management - conditional on dev/user mode */}
       {isDevMode !== null && (
         <div>
@@ -299,6 +309,14 @@ export function AdvancedSettingsSection() {
         </div>
       )}
 
+      {/* ===== SDK-only group ===== */}
+      <div className="pt-2 border-t border-gray-200 dark:border-[#3a4d5e]">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+          {t('advanced.groupSdk')}
+        </h3>
+        <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{t('advanced.groupSdkDesc')}</p>
+      </div>
+
       {/* System Prompt Template */}
       <div>
         <div className="flex items-center justify-between mb-2">
@@ -346,6 +364,8 @@ export function AdvancedSettingsSection() {
             id="custom-system-prompt"
             value={promptText}
             onChange={(e) => handlePromptChange(e.target.value)}
+            onFocus={() => { isPromptFocusedRef.current = true; }}
+            onBlur={() => { isPromptFocusedRef.current = false; }}
             rows={16}
             className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
                        bg-white dark:bg-[#263240] text-gray-900 dark:text-white font-mono text-sm
@@ -481,6 +501,33 @@ export function AdvancedSettingsSection() {
         </p>
       </div>
 
+      {/* Thinking block visibility (Opus 4.7+ flipped API default to 'omitted'; same on 4.8) */}
+      <div>
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={preferences.showThinkingBlocks ?? true}
+            onChange={(e) => {
+              updatePreference('showThinkingBlocks', e.target.checked);
+              toast.success(t('toast.settingChanged', { label: t('advanced.showThinkingBlocks') }));
+            }}
+            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+          />
+          <div>
+            <span className="text-sm text-gray-900 dark:text-white">{t('advanced.showThinkingBlocks')}</span>
+            <p className="text-xs text-gray-500 dark:text-gray-300">{t('advanced.showThinkingBlocksDesc')}</p>
+          </div>
+        </label>
+      </div>
+
+      {/* ===== Common group (both engines) ===== */}
+      <div className="pt-2 border-t border-gray-200 dark:border-[#3a4d5e]">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+          {t('advanced.groupCommon')}
+        </h3>
+        <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{t('advanced.groupCommonDesc')}</p>
+      </div>
+
       {/* File Checkpointing */}
       <div>
         <p className="text-sm font-medium text-gray-900 dark:text-white mb-3">
@@ -523,26 +570,52 @@ export function AdvancedSettingsSection() {
         </div>
       </div>
 
-      {/* Thinking block visibility (Opus 4.7+ flipped API default to 'omitted'; same on 4.8) */}
+      {/* Card entrance animation: streaming cards bubble in one by one (both engines) */}
       <div>
         <label className="flex items-center gap-3 cursor-pointer">
           <input
             type="checkbox"
-            checked={preferences.showThinkingBlocks ?? true}
+            checked={preferences.cardEntranceAnimation ?? true}
             onChange={(e) => {
-              updatePreference('showThinkingBlocks', e.target.checked);
-              toast.success(t('toast.settingChanged', { label: t('advanced.showThinkingBlocks') }));
+              updatePreference('cardEntranceAnimation', e.target.checked);
+              toast.success(t('toast.settingChanged', { label: t('advanced.cardEntranceAnimation') }));
             }}
             className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
           />
           <div>
-            <span className="text-sm text-gray-900 dark:text-white">{t('advanced.showThinkingBlocks')}</span>
-            <p className="text-xs text-gray-500 dark:text-gray-300">{t('advanced.showThinkingBlocksDesc')}</p>
+            <span className="text-sm text-gray-900 dark:text-white">{t('advanced.cardEntranceAnimation')}</span>
+            <p className="text-xs text-gray-500 dark:text-gray-300">{t('advanced.cardEntranceAnimationDesc')}</p>
           </div>
         </label>
       </div>
 
-      {/* Default Thinking Effort — moved to GlobalSettingsSection */}
+      {/* Auto-compaction master switch — autoCompactEnabled preference (both engines) */}
+      <div>
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={preferences.autoCompactEnabled ?? true}
+            onChange={(e) => {
+              updatePreference('autoCompactEnabled', e.target.checked);
+              toast.success(t('toast.settingChanged', { label: t('advanced.autoCompactEnabled') }));
+            }}
+            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+          />
+          <div>
+            <span className="text-sm text-gray-900 dark:text-white">{t('advanced.autoCompactEnabled')}</span>
+            <p className="text-xs text-gray-500 dark:text-gray-300">{t('advanced.autoCompactEnabledDesc')}</p>
+          </div>
+        </label>
+      </div>
+
+      {/* ===== CLI-only group (moved from Global settings) ===== */}
+      <div className="pt-2 border-t border-gray-200 dark:border-[#3a4d5e]">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+          {t('advanced.groupCli')}
+        </h3>
+        <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">{t('advanced.groupCliDesc')}</p>
+      </div>
+      <CliModeSettingsPanel />
     </div>
   );
 }
