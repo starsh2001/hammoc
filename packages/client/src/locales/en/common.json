@@ -228,7 +228,8 @@
     "tasks": "Next tasks",
     "newSession": "New session",
     "queueTask": "Queue task",
-    "fileExplore": "Browse files"
+    "fileExplore": "Browse files",
+    "refreshing": "Updating project status…"
   },
   "phase": {
     "prePrd": "Pre-PRD",
@@ -289,13 +290,14 @@
     "activeSessionsFormat": "{{active}}/{{total}} active sessions",
     "activeSessionsCount": "{{count}} active session(s)",
     "activeFormat": "{{active}}/{{total}} active",
-    "queueStatusFormat": "queue {{status}}",
-    "terminalsFormat": "{{count}} terminal(s)"
+    "queueStatusFormat": "{{status}}",
+    "terminalsFormat": "{{count}} terminal(s)",
+    "pendingQuestionCount": "{{count}} awaiting selection"
   },
   "queueStatus": {
-    "running": "Running",
-    "paused": "Paused",
-    "error": "Error",
+    "running": "Queue running",
+    "paused": "Queue paused",
+    "error": "Queue error",
     "statusLabel": "Queue status: {{status}}"
   },
   "files": {
@@ -440,6 +442,13 @@
     "hoursAgo": "{{count}}h ago",
     "daysAgo": "{{count}}d ago",
     "binaryFileDiffers": "Binary file differs",
+    "notInstalled": "Git is not installed. Install Git to use version control features.",
+    "installButton": "Download Git",
+    "authFailed": {
+      "title": "Git authentication failed",
+      "description": "Set up SSH keys or credentials to access the remote repository.",
+      "docsLink": "View authentication setup guide"
+    },
     "notInitialized": "Git repository is not initialized",
     "changesCount": "{{count}} changes",
     "commitMessagePlaceholder": "Enter commit message...",
@@ -640,7 +649,10 @@
     "openInTab": "Open in terminal tab",
     "disabledDescriptionShort": "Enable terminal in settings.",
     "securityDescriptionShort": "Please connect from a local network.",
-    "imeInputPlaceholder": "Type non-ASCII text here, then send",
+    "inputPlaceholder": "Enter command...",
+    "send": "Send",
+    "copy": "Copy terminal content",
+    "copyAction": "Copy",
     "createNotConnected": "Cannot create terminal: socket not connected",
     "createTimeout": "Terminal create timed out — please try again"
   },

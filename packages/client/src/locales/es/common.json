@@ -227,7 +227,8 @@
     "tasks": "Próximas tareas",
     "newSession": "Nueva sesión",
     "queueTask": "Tarea de cola",
-    "fileExplore": "Explorar archivos"
+    "fileExplore": "Explorar archivos",
+    "refreshing": "Actualizando estado del proyecto…"
   },
   "phase": {
     "prePrd": "Pre-PRD",
@@ -288,13 +289,14 @@
     "activeSessionsFormat": "{{active}}/{{total}} sesiones activas",
     "activeSessionsCount": "{{count}} sesión(es) activa(s)",
     "activeFormat": "{{active}}/{{total}} activos",
-    "queueStatusFormat": "cola {{status}}",
-    "terminalsFormat": "{{count}} terminal(es)"
+    "queueStatusFormat": "{{status}}",
+    "terminalsFormat": "{{count}} terminal(es)",
+    "pendingQuestionCount": "{{count}} esperando selección"
   },
   "queueStatus": {
-    "running": "Ejecutando",
-    "paused": "Pausado",
-    "error": "Error",
+    "running": "Cola en ejecución",
+    "paused": "Cola pausada",
+    "error": "Error de cola",
     "statusLabel": "Estado de la cola: {{status}}"
   },
   "files": {
@@ -409,6 +411,13 @@
     "hoursAgo": "hace {{count}}h",
     "daysAgo": "hace {{count}}d",
     "binaryFileDiffers": "Archivo binario modificado",
+    "notInstalled": "Git no está instalado. Instale Git para usar las funciones de control de versiones.",
+    "installButton": "Descargar Git",
+    "authFailed": {
+      "title": "Autenticación de Git fallida",
+      "description": "Configure claves SSH o credenciales para acceder al repositorio remoto.",
+      "docsLink": "Ver guía de configuración de autenticación"
+    },
     "notInitialized": "El repositorio Git no está inicializado",
     "changesCount": "{{count}} cambios",
     "commitMessagePlaceholder": "Ingresa mensaje de commit...",
@@ -602,7 +611,10 @@
     "openInTab": "Abrir en pestaña de terminal",
     "disabledDescriptionShort": "Habilitar terminal en configuración.",
     "securityDescriptionShort": "Por favor, conéctate desde una red local.",
-    "imeInputPlaceholder": "Escribe texto no ASCII aquí y envía",
+    "inputPlaceholder": "Ingrese comando...",
+    "send": "Enviar",
+    "copy": "Copiar contenido del terminal",
+    "copyAction": "Copiar",
     "createNotConnected": "No se puede crear el terminal: socket no conectado",
     "createTimeout": "Se agotó el tiempo para crear el terminal — inténtalo de nuevo"
   },
