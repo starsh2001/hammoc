@@ -19,6 +19,7 @@ import sessionsRoutes from './routes/sessions.js';
 import commandsRoutes from './routes/commands.js';
 import preferencesRoutes from './routes/preferences.js';
 import accountRoutes from './routes/account.js';
+import accountsRoutes from './routes/accounts.js';
 import debugRoutes from './routes/debug.js';
 import fileSystemRoutes from './routes/fileSystem.js';
 import bmadStatusRoutes from './routes/bmadStatus.js';
@@ -28,6 +29,7 @@ import dashboardRoutes from './routes/dashboard.js';
 import boardRoutes from './routes/board.js';
 import imageRoutes from './routes/images.js';
 import serverRoutes from './routes/server.js';
+import configRoutes from './routes/config.js';
 import harnessRoutes from './routes/harness.js';
 import snippetsRoutes from './routes/snippets.js';
 import systemBrowseRoutes from './routes/systemBrowse.js';
@@ -35,6 +37,7 @@ import { createSessionMiddleware } from './middleware/session.js';
 import { authMiddlewareWithExclusions } from './middleware/auth.js';
 import { i18nMiddleware } from './middleware/i18n.js';
 import { config } from './config/index.js';
+import { preferencesService } from './services/preferencesService.js';
 import { createLogger } from './utils/logger.js';
 
 // Initialize server i18n (Epic 22)
@@ -149,6 +152,10 @@ export async function createApp(): Promise<Express> {
   // Account info routes (Claude Code subscription/provider)
   app.use('/api/account', accountRoutes);
 
+  // Multi-account management routes (Story BS-8) — credential store + switch/remove.
+  // Plural path to keep the URL boundary distinct from the singular active-account info above.
+  app.use('/api/accounts', accountsRoutes);
+
   // File System routes (Story 11.1) - file reading and directory listing
   app.use('/api/projects', fileSystemRoutes);
 
@@ -188,13 +195,31 @@ export async function createApp(): Promise<Express> {
   // Server management routes (restart)
   app.use('/api/server', serverRoutes);
 
+  // Config routes (BS-9: API key persistence)
+  app.use('/api/config', configRoutes);
+
   // Debug routes (server-side logging + test helpers) — dev mode or explicit opt-in.
   // Integration test launcher runs in production mode but sets ENABLE_TEST_ENDPOINTS=true
   // to enable R-01-01 kill-ws test helper.
-  if (
+  if (config.debug.enabled) {
+    // Story BS-6: under the HAMMOC_DEBUG gate the routes are always mounted, but wrapped
+    // with a runtime guard so the "Test Endpoints" toggle (debugTestEndpoints preference)
+    // can enable/disable /api/debug/* live without a restart. The original env var still
+    // works as a fallback when the preference is unset.
+    app.use('/api/debug', async (req: Request, res: Response, next: express.NextFunction) => {
+      const prefs = await preferencesService.readPreferences();
+      const allowed = prefs.debugTestEndpoints || process.env.ENABLE_TEST_ENDPOINTS === 'true';
+      if (!allowed) {
+        res.status(403).json({ error: { code: 'DEBUG_ENDPOINTS_DISABLED', message: 'Debug endpoints disabled' } });
+        return;
+      }
+      next();
+    }, debugRoutes);
+  } else if (
     process.env.NODE_ENV === 'development' ||
     process.env.ENABLE_TEST_ENDPOINTS === 'true'
   ) {
+    // Existing behavior when HAMMOC_DEBUG is not set: static env var check only.
     app.use('/api/debug', debugRoutes);
   }
 

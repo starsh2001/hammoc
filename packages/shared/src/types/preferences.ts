@@ -30,6 +30,9 @@ export interface UserPreferences {
   // How the agent should address the user (injected into system prompt).
   // Empty or absent → no specific address, and the agent must not guess.
   displayName?: string;
+  // Set to true when the onboarding wizard completes. AuthGuard checks this flag
+  // to decide whether to redirect to /onboarding.
+  onboardingComplete?: boolean;
   permissionMode?: PermissionMode | 'latest';
   /** Stores the actual last-used mode when permissionMode is 'latest' */
   lastPermissionMode?: PermissionMode;
@@ -80,7 +83,9 @@ export interface UserPreferences {
   telegram?: TelegramSettings;
   webPush?: WebPushSettings;
   // Advanced settings
-  customSystemPrompt?: string;      // replaces default Claude Code system prompt
+  customSystemPrompt?: string;      // user-editable additions appended after fixed system prompt sections
+  _systemPromptMigrated?: boolean;  // set by migration when legacy prompt needed manual review
+  _systemPromptMigrationDone?: boolean; // persistent marker: migration ran to completion, do not re-run
   maxThinkingTokens?: number;       // SDK maxThinkingTokens
   maxTurns?: number;                // SDK maxTurns (conversation turn limit)
   maxBudgetUsd?: number;            // SDK maxBudgetUsd (cost limit per query)
@@ -129,6 +134,16 @@ export interface UserPreferences {
   // Global preference; the panel toggle writes here. Absent → 'size/4'.
   // Per spike #1 only 'size/4' is currently selectable.
   observabilityTokenizer?: ObservabilityTokenizer;
+  // Story BS-6 — debug/diagnostics toggles, surfaced only when HAMMOC_DEBUG=1.
+  // All optional; absence means "use the original env var as fallback" (backward compatible).
+  // Session-start options (CLI traces) take effect on the NEXT CLI session; runtime
+  // options (log levels, test endpoints) take effect immediately on the origin device.
+  debugCliTrace?: boolean;          // ↔ HAMMOC_CLI_DEBUG — per-turn decision JSONL
+  debugPtyDump?: boolean;           // ↔ HAMMOC_CLI_PTY_DUMP — raw PTY frame capture
+  debugToolTrace?: boolean;         // ↔ HAMMOC_CLI_TOOL_TRACE — tool-completion parser trace
+  debugServerLogLevel?: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' | 'VERBOSE'; // ↔ LOG_LEVEL (runtime)
+  debugClientLogLevel?: 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' | 'VERBOSE'; // ↔ VITE_LOG_LEVEL (runtime)
+  debugTestEndpoints?: boolean;     // ↔ ENABLE_TEST_ENDPOINTS — /api/debug/* routes
 }
 
 /** Controls when permission mode changes are broadcast to other browsers viewing the same session */
@@ -232,4 +247,30 @@ export interface WebPushSubscribeRequest {
  */
 export interface PromptHistoryData {
   history: string[];
+}
+
+/** Response from GET /api/preferences/system-prompt */
+export interface SystemPromptSectionsResponse {
+  sections: {
+    common: string;
+    sdk: string;
+    cli: string;
+    bmad: string;
+  };
+  userArea?: string;
+  variables: readonly { name: string; description: string }[];
+}
+
+/** Response from GET /api/projects/:slug/system-prompt */
+export interface ProjectSystemPromptResponse {
+  sections: {
+    common: string;
+    engineSpecific: string;
+    bmad?: string;
+  };
+  engineType: 'sdk' | 'cli';
+  isBmadProject: boolean;
+  assembled: string;
+  resolved: string;
+  variables: readonly { name: string; description: string }[];
 }

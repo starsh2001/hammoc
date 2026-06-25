@@ -58,6 +58,9 @@ import { buildRawMessageTree, getActiveRawBranch, getDefaultRawBranchSelections,
 import { sessionBufferManager } from '../services/sessionBufferManager.js';
 import { imageStorageService } from '../services/imageStorageService.js';
 import { isSnippetRef, resolveSnippet, listSnippets, SnippetError } from '../utils/snippetResolver.js';
+import { ClaudeLoginSession, deleteCredentials, type LoginMethod } from '../services/claudeLoginService.js';
+import { accountInfoService } from '../services/accountInfoService.js';
+import { accountStorageService } from '../services/accountStorageService.js';
 import type { HistoryMessage, ImageRef } from '@hammoc/shared';
 const log = createLogger('websocket');
 
@@ -69,6 +72,9 @@ const warnedMissing1M = new Set<string>();
 
 // Socket-to-terminal mapping: socket.id → Set of terminalIds (Story 17.1)
 const socketTerminals = new Map<string, Set<string>>();
+
+// Story BS-7: one in-flight Claude Code login session per socket (disposable PTY).
+const socketLoginSessions = new Map<string, ClaudeLoginSession>();
 
 // Story 20.1: Session-to-project mapping for dashboard triggers
 const sessionProjectMap = new Map<string, string>();
@@ -956,11 +962,13 @@ export async function initializeWebSocket(
   // Session middleware for WebSocket (Story 2.5 - Task 4)
   const sessionMiddleware = await createSessionMiddleware();
 
-  // Parse session from cookie for Socket.io connections
+  // Parse session from cookie for Socket.io connections.
+  // cookie-session + on-headers expect a response-like object; a real
+  // ServerResponse would try to send headers over the upgraded WebSocket.
   io.use((socket, next) => {
-    // Express middleware adapter for Socket.io
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    sessionMiddleware(socket.request as any, {} as any, next as any);
+    const res = { getHeader() {}, setHeader() {}, writeHead() {} } as any;
+    sessionMiddleware(socket.request as any, res, next as any);
   });
 
   // Authentication middleware (Story 2.5 - Task 4)
@@ -2390,8 +2398,70 @@ export async function initializeWebSocket(
       }
     });
 
+    // Story BS-7: Claude Code in-app login flow over a disposable PTY.
+    // auth:start spawns the login session; the session drives boot → /login and reports each
+    // phase back through these socket emits. One session per socket (a re-start disposes the prior).
+    socket.on('auth:start', async () => {
+      const prior = socketLoginSessions.get(socket.id);
+      if (prior) {
+        prior.dispose();
+        socketLoginSessions.delete(socket.id);
+      }
+      // The login PTY uses the same binary-path override as chat (global preference).
+      let cliBinaryPath: string | undefined;
+      try {
+        cliBinaryPath = (await preferencesService.readPreferences()).cliBinaryPath;
+      } catch {
+        cliBinaryPath = undefined;
+      }
+      const session = new ClaudeLoginSession({
+        onMethodPrompt: () => socket.emit('auth:method-prompt'),
+        onUrl: (url) => socket.emit('auth:url', { url }),
+        onCodePrompt: () => socket.emit('auth:code-prompt'),
+        onComplete: (account) => {
+          socket.emit('auth:complete', { account });
+          socketLoginSessions.delete(socket.id);
+          // Story BS-8: accumulate the just-written credential into the multi-account store.
+          // Login already made this account active, so the credentials file holds its credential
+          // and accountInfoService supplied the email (or null → fallback key, AC1a). Fire-and-forget.
+          accountStorageService.captureActiveCredential(account?.email ?? null).catch((err) => {
+            log.warn(`BS-8: failed to capture credential after login: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        },
+        onError: (message) => {
+          socket.emit('auth:error', { message });
+          socketLoginSessions.delete(socket.id);
+        },
+      });
+      socketLoginSessions.set(socket.id, session);
+      session.start(cliBinaryPath);
+    });
+
+    socket.on('auth:select-method', (data: { method: LoginMethod }) => {
+      socketLoginSessions.get(socket.id)?.selectMethod(data.method);
+    });
+
+    socket.on('auth:submit-code', (data: { code: string }) => {
+      socketLoginSessions.get(socket.id)?.submitCode(data.code);
+    });
+
+    socket.on('auth:logout', async () => {
+      const ok = deleteCredentials();
+      // Re-read usage credentials freshly (the deleted file → no token) so probing reflects logout.
+      rateLimitProbeService.invalidateTokenCache();
+      if (!ok) {
+        socket.emit('auth:error', { message: 'Failed to delete credentials' });
+        return;
+      }
+      // Refresh the in-memory account cache so a subsequent /account read reflects the logout.
+      // The client transitions to the inline login flow optimistically (no success event needed).
+      accountInfoService.refresh().catch(() => {
+        /* best-effort — the file is gone regardless */
+      });
+    });
+
     // Disconnect: detach socket from stream, DON'T abort or deny permissions
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       const sessionId = socketToSession.get(socket.id);
       if (sessionId) {
         const stream = activeStreams.get(sessionId);
@@ -2465,8 +2535,16 @@ export async function initializeWebSocket(
         socketTerminals.delete(socket.id);
       }
 
+      // Story BS-7: dispose any in-flight login PTY for this socket (the disposable login session
+      // must not outlive its only client — it has no background-completion semantics like chat).
+      const loginSession = socketLoginSessions.get(socket.id);
+      if (loginSession) {
+        loginSession.dispose();
+        socketLoginSessions.delete(socket.id);
+      }
+
       connectedClients--;
-      log.info(`Client disconnected. Total: ${connectedClients}`);
+      log.info(`Client disconnected (reason=${reason}). Total: ${connectedClients}`);
 
       // Stop polling when no clients connected
       if (connectedClients === 0) {
@@ -2802,7 +2880,10 @@ async function handleChatSend(
     // Story 33.3: resolve the effective engine mode (override > global > 'sdk' default).
     // Captured once into a local so the progress-callback gating below reuses the same
     // decision (no second resolve, and `engineMode === 'cli'` stays consistent).
-    const engineMode = await projectService.getEffectiveEngineMode(workingDirectory);
+    const [engineMode, isBmadProject] = await Promise.all([
+      projectService.getEffectiveEngineMode(workingDirectory),
+      projectService.checkBmadProject(workingDirectory),
+    ]);
     // Auto-compaction master switch (both engines). Default ON. Gates the engine-internal
     // auto-compact (forwarded into each engine's settings) AND Hammoc's overflow-triggered
     // /compact recovery below, so one toggle controls all auto-compaction.
@@ -2838,6 +2919,7 @@ async function handleChatSend(
       // Advanced settings from preferences
       customSystemPrompt: effectivePrefs.customSystemPrompt,
       displayName: effectivePrefs.displayName,
+      isBmadProject,
       // maxThinkingTokens: legacy path; SDK docs say it takes precedence for backward-compat,
       // which conflicts with adaptive mode on Opus 4.7+ (rejects enabled+budget). Skip on
       // adaptive-capable models so the explicit `thinking` field governs.

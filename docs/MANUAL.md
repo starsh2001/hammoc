@@ -57,11 +57,17 @@ npm run dev
 
 ### 1.3 First Launch
 
-1. Open http://localhost:3000 in your browser
-2. **Password Setup**: Set an admin password on first visit. This protects your instance from unauthorized access.
-3. **Login**: Enter your password to sign in. **"Stay signed in"** keeps you logged in for 30 days (checked by default). After too many failed attempts, login is temporarily locked with a countdown timer.
-4. **CLI Verification**: The onboarding wizard checks that Claude Code CLI is installed and authenticated. Follow the prompts if any step fails.
-5. **Project Selection**: Choose an existing Claude Code project or create a new one.
+Open http://localhost:3000 in your browser. A multi-step onboarding wizard walks you through initial setup. Steps that are already configured are automatically skipped — returning users go straight to the login screen.
+
+1. **Display Name** — Optionally set a name for the AI to use when addressing you (can also be changed later in Settings, see §13.12). Click **Next** or **Skip**
+2. **Password** — Set an admin password (minimum 4 characters) to protect your instance. On return visits this step becomes a login screen instead. After too many failed attempts, login is temporarily locked with a countdown timer
+3. **Auth Method** — Choose how to connect to Claude:
+   - **Claude subscription** — Sign in with a Pro, Max, Team, or Enterprise account. An OAuth flow opens the authorization page in a new tab; copy the authorization code back into the wizard to complete sign-in
+   - **API key** — Enter an Anthropic API key directly (format: `sk-ant-...`)
+4. **First Project** — Enter a project directory path or click **Browse** to pick a folder visually (see §5.2 for the directory picker). Click **Skip** to add a project later
+5. **All Set** — Confirmation screen with auto-redirect to the home page
+
+Use the **Back** button or `Escape` to return to a previous step at any time.
 
 ### 1.4 Mobile Access
 
@@ -452,6 +458,7 @@ Access the session list via the sidebar or quick panel:
 - **Pending question indicator** — Cyan pulsing dot with "Awaiting selection" badge when a session has an active `AskUserQuestion` waiting for user input. Appears alongside the session entry so you can spot sessions that need attention without opening each one
 - **Queue badge** — Shown when queue runner is active on the session
 - **Early visibility** — New sessions appear in the list as soon as a message is sent, with no brief delay
+- **Active session promotion** — When a session starts streaming, it jumps to the top of the list so the session you're actively using stays the most visible
 - Empty sessions are hidden by default (toggle with the eye icon)
 
 ### 3.2 Creating a New Session
@@ -571,6 +578,7 @@ Type `%` in the chat input to open the snippet autocomplete popup:
 
 - **Grouped by source** — Sections labeled "Project", "Global", and "Bundled"
 - **Preview** — Shows the first line of each snippet's content (up to 80 characters)
+- **Expand full content** — Each row has a chevron (▸) toggle on the right; click it to reveal an inline, scrollable preview of the snippet's entire body in monospace, so you can confirm what you're inserting before committing to it. Only one snippet stays expanded at a time, and arrow-key navigation does not auto-expand — you expand on demand. Content is cached after the first load for instant reopen
 - **Real-time filtering** — Type after `%` to filter by name or preview text (case-insensitive)
 - **Keyboard navigation** — ArrowUp/Down to navigate, Enter or Tab to select, Escape to close
 - **Click** to select a snippet
@@ -2065,12 +2073,36 @@ Get notified on your phone when Claude needs attention:
 
 ### 13.14 Claude Account
 
-Shows the Claude Code account that Hammoc is using, plus live subscription usage:
+Shows the Claude Code account that Hammoc is using, plus live subscription usage. Also provides in-app sign-in and multi-account management.
+
+**Active account info:**
 
 - **Account info** — Email, Subscription plan, Provider (e.g., Claude API / Claude.ai), Organization (if applicable), and the timestamp of the last fetch
 - **Usage bars** — Two progress bars showing consumption of the **5-hour window** and **7-day window** quotas, with color thresholds (green / yellow / red at 50% / 80%) and reset times
 - **Refresh** — Manually fetch the latest account info and usage from the API (spinner shown while refreshing). Toast confirms success or failure
+- **Sign out** — Log out of the active Claude account
 - If no data has been fetched yet, a helper line explains that account info fills in automatically after the first chat or after clicking Refresh
+
+**In-app sign-in:**
+
+Sign in to Claude directly from Hammoc — no terminal needed:
+
+1. Click **"Sign in to Claude"** (shown when no account is linked, or when adding an account)
+2. Click **"Open authorization page"** to open the OAuth page in a new browser tab (or use **"Copy link"** to copy the URL)
+3. Approve access on the Claude website, then paste the authorization code into the input field
+4. Click **"Submit code"** to complete sign-in
+
+If an error occurs, a **"Try again"** button restarts the flow. The same sign-in flow is also available during onboarding (see §1.3).
+
+**Multi-account management:**
+
+Store and switch between multiple Claude accounts without re-authenticating each time:
+
+- **Accounts list** — All stored accounts are shown below the active account info. The active account is highlighted with a green border and checkmark
+- **Switch** — Click the **Switch** button on any inactive account to make it the active account. If the session has expired, Hammoc prompts a re-login
+- **Remove** — Click the trash icon on an inactive account to permanently delete its stored credential (with confirmation dialog). The active account cannot be removed — switch to another account first
+- **Add account** — Click **"+ Add account"** at the bottom of the list to sign in to another Claude account using the same OAuth flow. Click **Cancel** to close without adding
+- Account changes sync across all open browser tabs in real-time
 
 ### 13.15 Hammoc User
 
@@ -2081,17 +2113,17 @@ Local Hammoc authentication (independent of your Claude Code account):
 
 ### 13.16 System Prompt
 
-Customize Claude's behavior with a fully editable system prompt template:
+Customize Claude's behavior by adding your own instructions on top of Hammoc's maintained base prompt. The editor is split into a read-only **system-managed** area and an editable **additions** area, so you layer your customizations on top instead of replacing the entire prompt:
 
-- **Warning banner** — Displayed at the top, cautioning about the impact of modifications
-- **Editable textarea** — Edit the system prompt with **auto-save**
-- **Character count** — Shown below the editor
-- **"Customized" indicator** — Blue banner when a custom prompt is active
-- **Restore to Default** button — Appears when the prompt has been modified
+- **System-managed sections (read-only)** — A collapsible accordion showing the base prompt Hammoc assembles automatically: a common section (Hammoc identity, code-reference conventions, feature pointers), an engine-specific section (SDK or CLI), and a BMad section when the project is a BMad project. Labeled "Auto-assembled — not editable"; expand it to see exactly what is being sent
+- **Your additions** — An editable textarea (with **auto-save**) where you append your own instructions. These are added to the base prompt rather than overwriting it. A **"Custom additions in use"** badge appears when the area is non-empty
+- **Migration banner** — If you previously customized the prompt in the old single-textarea editor, a one-time notice explains that the prompt was restructured; review your additions, remove anything that now duplicates the managed sections, and dismiss it
+- **Character count** — Total characters shown below the editor; hover to see the **system + you** breakdown
+- **Restore Default** button — Appears once you have additions; clears your additions back to empty (the managed sections are always present and cannot be removed)
 - **Template variables** — Listed below the editor with descriptions (e.g., `{gitBranch}`, `{gitMainBranch}`, `{gitStatus}`); variables are resolved at runtime
-- **Resolved preview** — Toggle to see the fully rendered prompt with variables replaced for the current project
+- **Preview Full Prompt** — Toggle to see the fully assembled prompt (managed sections plus your additions) with variables resolved for the current project
 
-The system prompt applies to both conversation engines (SDK and CLI). The default template focuses Claude on Hammoc-specific features (snippets, queue runner, board, BMAD, permission modes, sessions) and points at the manual + internals docs that Hammoc syncs to `~/.hammoc/docs/` on every server boot, so agents always have current docs even when run from a fresh install.
+The system prompt applies to both conversation engines (SDK and CLI). The managed base focuses Claude on Hammoc-specific features (snippets, queue runner, board, BMAD, permission modes, sessions) and points at the manual + internals docs that Hammoc syncs to `~/.hammoc/docs/` on every server boot, so agents always have current docs even when run from a fresh install.
 
 ### 13.17 Conversation Engine
 
@@ -2121,7 +2153,7 @@ CLI engine settings have moved to **Advanced Settings** (see §13.18) under the 
 Settings in the Advanced tab are organized into three groups: Common (both engines), SDK engine only, and CLI engine only.
 
 **Common (both engines):**
-- **System prompt** — Customizable prompt template that applies to both engines (see §13.16)
+- **System prompt** — Add your own instructions on top of the managed base prompt; applies to both engines (see §13.16)
 - **Server management** — Development mode: "Server Rebuild" button. Production mode: version display, update check, and install
 - **File checkpointing** — Chat sessions (default on, required for code rewind §2.20) and queue runner (default off)
 - **Card entrance animation** — Streaming cards fade/slide in one at a time (default on, both engines)
@@ -2281,17 +2313,14 @@ Claude Code CLI must be installed and in your PATH:
 claude --version
 ```
 
-If not installed, follow the [Claude Code documentation](https://docs.anthropic.com/en/docs/claude-code). The Onboarding page shows CLI installation, authentication, and API key status at a glance.
+If not installed, follow the [Claude Code documentation](https://docs.anthropic.com/en/docs/claude-code). The onboarding wizard checks CLI status automatically on first launch (see §1.3).
 
 ### 16.2 "Authentication required" / `claude login`
 
-If the chat displays an authentication error, Claude Code CLI needs to be logged in:
+If the chat displays an authentication error, Claude Code needs to be logged in. Two options:
 
-```bash
-claude login
-```
-
-The Onboarding page (shown when CLI is not authenticated) displays the current auth status and provides setup commands.
+- **In-app** — Go to **Settings > Claude Account** and click **"Sign in to Claude"** to complete the OAuth flow without leaving Hammoc (see §13.14)
+- **Terminal** — Run `claude login` in a terminal session
 
 ### 16.3 API rate limit exceeded
 

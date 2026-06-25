@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import type { RateLimitInfo } from '@hammoc/shared';
 import { authApi } from '../services/api/auth';
 import { ApiError, setUnauthorizedHandler } from '../services/api/client';
-import { disconnectSocket } from '../services/socket';
+import { disconnectSocket, forceReconnect } from '../services/socket';
 import i18n from '../i18n';
 
 interface AuthState {
@@ -52,6 +52,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     try {
       await authApi.login({ password, rememberMe });
       set({ isAuthenticated: true, isLoading: false });
+      forceReconnect();
       return true;
     } catch (err) {
       if (err instanceof ApiError) {
@@ -143,6 +144,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     try {
       await authApi.setup({ password, confirmPassword });
       set({ isAuthenticated: true, isPasswordConfigured: true, isLoading: false });
+      forceReconnect();
       return true;
     } catch (err) {
       if (err instanceof ApiError) {
