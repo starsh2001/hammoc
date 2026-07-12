@@ -1,0 +1,14 @@
+Read the agent configuration file at `{arg1}`.
+
+The problem: a non-standard tool name was found in the agent's tools list — {arg2}
+
+The tool name is not in the standard Claude Code tool set. This may be intentional (e.g. referencing an MCP tool via `mcp__server__tool` syntax), but such references are not officially documented and may not work as expected.
+
+Review the tools list and either:
+- Remove the non-standard entry if it was a typo
+- Replace it with the correct standard tool name
+- Keep it as-is if you confirm it is an intentional MCP tool reference (add a comment explaining why)
+
+Standard tool names include: Read, Write, Edit, Bash, Glob, Grep, Agent, etc.
+
+Explain what you will change before applying the fix.

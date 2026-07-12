@@ -70,3 +70,6 @@ coverage/
 docs/*
 !docs/MANUAL.md
 !docs/queue-templates/
+
+# Local research / scratch notes (kept on disk, not tracked)
+harness-engineering-report.md

@@ -44,7 +44,7 @@ Click any text file to open it in the built-in editor:
 - **Close** — `Escape` key or the X button
 - **Unsaved changes warning** — Confirmation dialog prevents accidental data loss
 - **File size limit** — Files over 1MB are truncated and read-only
-- **Binary files** — When a binary file is opened (images, PDFs, executables, etc.), the editor body shows the file's human-readable size (e.g., `104 B`, `5.0 MB`) together with a **Download** button for direct download
+- **Binary files** — When a binary file is opened (executables, archives, etc.), the editor body shows the file's human-readable size (e.g., `104 B`, `5.0 MB`) together with a **Download** button for direct download. Images open in the image viewer (§6.4) and PDFs in the PDF viewer (§6.6) instead
 
 **External change detection**
 
@@ -55,13 +55,20 @@ The server watches open files and pushes a notification if the file changes on d
 - **File deleted on disk** — Red banner with a **Dismiss** button (no reload is possible)
 - **Stale-write conflict** — If you try to save a file that was modified on disk since you opened it, the save is rejected and a red banner offers **Reload** (discard your edits) or **Overwrite** (force-save over the external changes)
 
-### 6.3 Markdown Preview
+### 6.3 Markdown & HTML Preview
 
 For `.md` files:
 
 - Toggle between **Edit** and **Preview** modes via the header button
 - Preview renders full markdown with styles
 - Default mode (Edit or Preview) configurable in settings
+
+For `.html` / `.htm` files:
+
+- The same **Edit / Preview** header toggle is available
+- HTML files always open in **Preview** first (the markdown default-mode setting does not apply to them)
+- The preview runs in a sandboxed frame isolated from the app; external resources (fonts, CDN scripts, images) are allowed so the page renders as intended
+- Links open in a new browser tab instead of navigating inside the preview frame
 
 ### 6.4 Image Viewer
 
@@ -87,4 +94,16 @@ Access files without leaving the chat:
 - **Recently opened** files appear at the top (max 5 per session)
 - Search and navigate the file tree
 - Click to open in the editor overlay
+- **Open in full tab** — The maximize button in the panel header jumps to the full Files tab (see §3.5)
+
+### 6.6 PDF Viewer
+
+Click any `.pdf` file — in the file explorer, the quick file panel, or search results — to open it in a fullscreen PDF viewer:
+
+- **Page navigation** — Previous / Next buttons or the `←` / `→` arrow keys, with the current page and total count shown in the header
+- **Zoom** — In / Out buttons from 25% to 400%; at 100% the page fits the viewer width
+- **Download** — Download the original file
+- **Close** — `Escape` key or the X button
+
+PDFs render in-app with no browser plugin. (Previously PDFs fell through to the generic binary-file view with only a size readout and Download button.)
 

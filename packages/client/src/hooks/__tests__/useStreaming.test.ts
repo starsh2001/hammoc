@@ -573,6 +573,71 @@ describe('useStreaming', () => {
       expect(thinks.map((s) => (s.type === 'thinking' ? s.content : ''))).toEqual(['plan A canonical', 'plan B canonical']);
       expect(texts.map((s) => (s.type === 'text' ? s.content : ''))).toEqual(['answer A canonical', 'answer B canonical']);
     });
+
+    // SDK replay parity with the live path: chunks of one text block share a block-stable
+    // messageId. A tool card interleaved mid-block (routine while a background subagent streams
+    // its activity) must not split the text on replay, and the segment keeps the id so
+    // post-replay LIVE deltas of the same block re-attach seamlessly.
+    it('SDK: same-id chunks interleaved by tool cards re-attach to ONE text segment on replay', () => {
+      renderHook(() => useStreaming());
+      useChatStore.getState().restoreStreaming('session-1');
+      mockSocket.trigger('stream:buffer-replay', {
+        sessionId: 'session-1',
+        engineMode: 'sdk',
+        events: [
+          { event: 'message:chunk', data: { sessionId: 'session-1', messageId: 'msg-5', content: '63개 진실 파일' }, ts: 1000 },
+          { event: 'tool:call', data: { id: 'toolu_bg_read1', name: 'Read', input: { file_path: 't038.md' } }, ts: 1010 },
+          { event: 'message:chunk', data: { sessionId: 'session-1', messageId: 'msg-5', content: ' + tree.md가 glob에 매칭' }, ts: 1020 },
+          { event: 'tool:call', data: { id: 'toolu_bg_read2', name: 'Read', input: { file_path: 't039.md' } }, ts: 1030 },
+        ],
+      });
+      const segs = useChatStore.getState().streamingSegments;
+      const texts = segs.filter((s) => s.type === 'text');
+      expect(texts).toHaveLength(1); // NOT split by the interleaved tool cards
+      if (texts[0].type === 'text') {
+        expect(texts[0].content).toBe('63개 진실 파일 + tree.md가 glob에 매칭');
+        expect((texts[0] as { messageId?: string }).messageId).toBe('msg-5');
+      }
+      expect(segs.filter((s) => s.type === 'tool')).toHaveLength(2);
+    });
+
+    it('SDK: chunks with DIFFERENT block ids stay separate segments on replay', () => {
+      renderHook(() => useStreaming());
+      useChatStore.getState().restoreStreaming('session-1');
+      mockSocket.trigger('stream:buffer-replay', {
+        sessionId: 'session-1',
+        engineMode: 'sdk',
+        events: [
+          { event: 'message:chunk', data: { sessionId: 'session-1', messageId: 'msg-5', content: 'first block' }, ts: 1000 },
+          { event: 'tool:call', data: { id: 'toolu_x', name: 'Read', input: {} }, ts: 1010 },
+          { event: 'message:chunk', data: { sessionId: 'session-1', messageId: 'msg-6', content: 'second block' }, ts: 1020 },
+        ],
+      });
+      const texts = useChatStore.getState().streamingSegments.filter((s) => s.type === 'text');
+      expect(texts.map((s) => (s.type === 'text' ? s.content : ''))).toEqual(['first block', 'second block']);
+    });
+
+    it('SDK: same-id THINKING chunks interleaved by a tool card re-attach to ONE thinking segment on replay', () => {
+      renderHook(() => useStreaming());
+      useChatStore.getState().restoreStreaming('session-1');
+      mockSocket.trigger('stream:buffer-replay', {
+        sessionId: 'session-1',
+        engineMode: 'sdk',
+        events: [
+          { event: 'thinking:chunk', data: { content: 'pondering the plan', messageId: 'msg-7' }, ts: 1000 },
+          { event: 'tool:call', data: { id: 'toolu_bg', name: 'Read', input: { file_path: 't038.md' } }, ts: 1010 },
+          { event: 'thinking:chunk', data: { content: ' and its edge cases', messageId: 'msg-7' }, ts: 1020 },
+        ],
+      });
+      const segs = useChatStore.getState().streamingSegments;
+      const thinks = segs.filter((s) => s.type === 'thinking');
+      expect(thinks).toHaveLength(1); // NOT split by the interleaved tool card
+      if (thinks[0].type === 'thinking') {
+        expect(thinks[0].content).toBe('pondering the plan and its edge cases');
+        expect((thinks[0] as { messageId?: string }).messageId).toBe('msg-7');
+      }
+      expect(segs.filter((s) => s.type === 'tool')).toHaveLength(1);
+    });
   });
 
   // Real harness capture (_harness_cli.ts, opus-4-8): 6 interleaved Read/Search tools in ONE live

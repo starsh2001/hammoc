@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ExternalLink, Minus, Plus, ShieldAlert, Terminal, X } from 'lucide-react';
+import { Minus, Plus, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useTerminal } from '../../hooks/useTerminal';
 import { useTerminalStore } from '../../stores/terminalStore';
 import { TerminalEmulator } from './TerminalEmulator';
@@ -21,12 +21,10 @@ function getShellName(shellPath: string): string {
 
 interface QuickTerminalProps {
   projectSlug: string;
-  onNavigateToTerminalTab?: () => void;
 }
 
 export function QuickTerminal({
   projectSlug,
-  onNavigateToTerminalTab,
 }: QuickTerminalProps) {
   const { t } = useTranslation('common');
   const { terminalId, terminals, terminalAccess, create, closeById, switchTerminal, listTerminals } = useTerminal(projectSlug);
@@ -120,17 +118,6 @@ export function QuickTerminal({
             <Plus className="w-3 h-3" />
             <Terminal className="w-3 h-3" />
           </button>
-          {onNavigateToTerminalTab && (
-            <button
-              onClick={onNavigateToTerminalTab}
-              className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-600
-                         dark:text-blue-400 dark:hover:text-blue-300 transition-colors
-                         focus:outline-none focus:ring-2 focus:ring-blue-500 rounded px-1"
-            >
-              {t('terminal.openInTab')}
-              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-            </button>
-          )}
         </div>
       </div>
 

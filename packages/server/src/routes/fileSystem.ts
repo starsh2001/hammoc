@@ -51,6 +51,9 @@ function handleUpload(req: Request, res: Response, next: NextFunction) {
   });
 }
 
+// HTML preview echo (returns posted content as text/html with relaxed CSP)
+router.post('/:projectSlug/fs/html-preview', express.urlencoded({ extended: false, limit: '5mb' }), fileSystemController.htmlPreview);
+
 // Read routes (Story 11.1)
 router.get('/:projectSlug/fs/read', fileSystemController.readFile);
 router.get('/:projectSlug/fs/raw', fileSystemController.readFileRaw);

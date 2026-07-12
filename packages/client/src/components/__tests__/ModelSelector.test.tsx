@@ -2,9 +2,10 @@
  * ModelSelector Tests (Story 26.2)
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, screen } from '@testing-library/react';
 import { ModelSelector } from '../ModelSelector';
+import { usePreferencesStore } from '../../stores/preferencesStore';
 
 // Mock react-i18next
 vi.mock('react-i18next', () => ({
@@ -34,6 +35,7 @@ vi.mock('react-i18next', () => ({
       if (key === 'model.oneMIncludedMax') return 'Included with Max';
       if (key === 'model.oneMCreditsWarning') return 'Requires usage credits';
       if (key === 'model.oneMAria') return 'Toggle 1M context window';
+      if (key === 'model.creditBadge') return 'Credit';
       return key;
     },
   }),
@@ -75,6 +77,22 @@ describe('ModelSelector', () => {
       fireEvent.click(screen.getByRole('button', { name: /Model/i }));
       const radios = screen.getAllByRole('radio');
       expect(radios).toHaveLength(4);
+    });
+
+    it('renders 5 effort bars when model is Sonnet 5 (xhigh + max, unlike Sonnet 4.6)', () => {
+      const onEffortChange = vi.fn();
+      render(
+        <ModelSelector
+          {...defaultProps}
+          model="claude-sonnet-5"
+          effort={undefined}
+          onEffortChange={onEffortChange}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Model/i }));
+      const radios = screen.getAllByRole('radio');
+      expect(radios).toHaveLength(5);
     });
 
     it('does not render effort bars when onEffortChange is not provided', () => {
@@ -280,6 +298,16 @@ describe('ModelSelector', () => {
       expect(onModelChange).toHaveBeenCalledWith('claude-sonnet-4-6');
     });
 
+    it('is ON and locked for Sonnet 5 (auto-1M, subscription-included like Opus)', () => {
+      const onModelChange = renderOpen('claude-sonnet-5');
+      const sw = screen.getByRole('switch');
+      expect(sw).toHaveAttribute('aria-checked', 'true');
+      expect(sw).toBeDisabled();
+      expect(screen.getByText('Included with Max')).toBeInTheDocument();
+      fireEvent.click(sw);
+      expect(onModelChange).not.toHaveBeenCalled(); // locked → no-op
+    });
+
     it('normalizes [1m] for the button label and selected-row checkmark', () => {
       render(<ModelSelector model="claude-sonnet-4-6[1m]" onModelChange={vi.fn()} activeModel={null} />);
       // Trigger aria-label uses the bare display name, not the raw `[1m]` value
@@ -288,6 +316,46 @@ describe('ModelSelector', () => {
       // The Sonnet 4.6 option is marked selected despite the `[1m]` suffix
       const option = screen.getByRole('option', { name: /Sonnet 4\.6/i });
       expect(option).toHaveAttribute('aria-selected', 'true');
+    });
+  });
+
+  describe('credit-only model gate (Mythos-class)', () => {
+    beforeEach(() => {
+      usePreferencesStore.setState({ preferences: {}, overrides: [], loaded: true });
+    });
+
+    const renderOpen = (model = '') => {
+      render(<ModelSelector model={model} onModelChange={vi.fn()} activeModel={null} />);
+      fireEvent.click(screen.getByRole('button', { name: /Model/i }));
+    };
+
+    it('hides Fable (and its group) when allowCreditOnlyModels is off (default)', () => {
+      renderOpen();
+      expect(screen.queryByRole('option', { name: /Fable 5/i })).not.toBeInTheDocument();
+      expect(screen.queryByText('Mythos-class')).not.toBeInTheDocument();
+    });
+
+    it('shows Fable with a Credit badge and amber label when the preference is on', () => {
+      usePreferencesStore.setState({ preferences: { allowCreditOnlyModels: true }, overrides: [], loaded: true });
+      renderOpen();
+      const option = screen.getByRole('option', { name: /Fable 5/i });
+      expect(option).toBeInTheDocument();
+      expect(screen.getByText('Credit')).toBeInTheDocument();
+      const label = screen.getByText('Fable 5');
+      expect(label.className).toContain('text-amber-700');
+    });
+
+    it('keeps the currently selected Fable visible even when the preference is off', () => {
+      renderOpen('claude-fable-5');
+      const option = screen.getByRole('option', { name: /Fable 5/i });
+      expect(option).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('never renders the 1M toggle for Fable (always-1M, credits are model-level)', () => {
+      usePreferencesStore.setState({ preferences: { allowCreditOnlyModels: true }, overrides: [], loaded: true });
+      renderOpen('claude-fable-5');
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+      expect(screen.queryByText('Requires usage credits')).not.toBeInTheDocument();
     });
   });
 });

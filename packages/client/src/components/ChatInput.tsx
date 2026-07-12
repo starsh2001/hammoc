@@ -15,7 +15,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Send, Square, Loader2, Paperclip, X, Lock, Link2, Plus, Mic } from 'lucide-react';
+import { Send, Square, Loader2, Paperclip, X, Lock, Link2, Plus, Mic, FileText } from 'lucide-react';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatStore } from '../stores/chatStore';
 import { useClickOutside } from '../hooks/useClickOutside';
@@ -24,6 +24,7 @@ import { CommandPalette } from './CommandPalette';
 import { filterCommands } from './CommandPalette';
 import { StarCommandPalette, filterStarCommands } from './StarCommandPalette';
 import { SnippetPalette, filterSnippets } from './SnippetPalette';
+import { PromptHistoryPalette } from './PromptHistoryPalette';
 import { PermissionModeSelector, PERMISSION_CYCLE } from './PermissionModeSelector';
 import { ModelSelector } from './ModelSelector';
 import { BmadAgentButton } from './BmadAgentButton';
@@ -33,7 +34,7 @@ import { ContextUsageDisplay } from './ContextUsageDisplay';
 import { UsageStatusBar } from './UsageStatusBar';
 import { useSpeechRecognition, getSpeechLang } from '../hooks/useSpeechRecognition';
 import type { SlashCommand, StarCommand, SnippetItem, Attachment, PermissionMode, ChatUsage, CommandFavoriteEntry, ThinkingEffort } from '@hammoc/shared';
-import { IMAGE_CONSTRAINTS } from '@hammoc/shared';
+import { IMAGE_CONSTRAINTS, PDF_CONSTRAINTS, ATTACHMENT_TOTAL_MAX_SIZE_BYTES, ATTACHMENT_ACCEPT_STRING } from '@hammoc/shared';
 import { generateUUID } from '../utils/uuid';
 import { debugLogger } from '../utils/debugLogger';
 
@@ -73,10 +74,22 @@ const MODE_COLORS: Record<PermissionMode, { ring: string; border: string; button
 
 const DEFAULT_MODE_COLORS = MODE_COLORS.default;
 
+// Swipe-up-to-open-history thresholds (px) — deliberate upward motion with
+// bounded horizontal drift, so taps and sideways pans never trigger it.
+const HISTORY_SWIPE_MIN_DISTANCE = 40;
+const HISTORY_SWIPE_MAX_DRIFT = 60;
+
 // Client-only extended attachment with preview URL and File reference
 interface ClientAttachment extends Attachment {
-  preview: string; // data:${mimeType};base64,${data} Data URL for img src
+  preview: string; // data:${mimeType};base64,${data} Data URL for img src — empty string for PDFs (no <img> preview)
   file: File; // Original File object reference (not sent to server)
+}
+
+/** Human-readable byte formatter (B / KB / MB) — small + local to avoid coupling. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -302,8 +315,13 @@ export function ChatInput({
   // Detect touch device (mobile) - Enter becomes newline, send via button only
   const isTouchDevice = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
 
-  // Prompt history (ArrowUp/Down navigation)
-  const { addToHistory, navigateUp, navigateDown, resetNavigation, isNavigating } = usePromptHistory();
+  // Prompt history + draft persistence (ArrowUp/Down navigation + session draft)
+  const { addToHistory, navigateUp, navigateDown, resetNavigation, getHistory, hasHistory, isNavigating, saveDraft, clearDraft } = usePromptHistory(setContent);
+
+  // Prompt history palette (touch devices) — opened by swiping up on the empty input.
+  // Touch counterpart of ArrowUp history navigation; mobile keyboards have no arrow keys.
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState<string[]>([]);
 
   // Refs
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -312,6 +330,64 @@ export function ChatInput({
   const warningTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const validationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userHasFocusedRef = useRef(false);
+  const historySwipeRef = useRef<{ x: number; y: number; identifier: number } | null>(null);
+
+  // Swipe-up on the empty input opens the prompt history palette (touch only).
+  // The empty-input guard mirrors the desktop cursor-at-start condition and
+  // avoids fighting the textarea's own scroll once content spans multiple lines.
+  const handleHistoryTouchStart = useCallback((e: React.TouchEvent<HTMLTextAreaElement>) => {
+    if (!isTouchDevice || e.touches.length > 1) {
+      historySwipeRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    historySwipeRef.current = { x: touch.clientX, y: touch.clientY, identifier: touch.identifier };
+  }, [isTouchDevice]);
+
+  const handleHistoryTouchEnd = useCallback((e: React.TouchEvent<HTMLTextAreaElement>) => {
+    const start = historySwipeRef.current;
+    historySwipeRef.current = null;
+    if (!start || isSessionLocked || queueLocked || actionsDisabled) return;
+
+    let touch: React.Touch | undefined;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === start.identifier) {
+        touch = e.changedTouches[i];
+        break;
+      }
+    }
+    if (!touch) return;
+
+    const upward = start.y - touch.clientY;
+    const drift = Math.abs(touch.clientX - start.x);
+    const isSwipeUp = upward >= HISTORY_SWIPE_MIN_DISTANCE && drift <= HISTORY_SWIPE_MAX_DRIFT;
+
+    if (isSwipeUp && !content.trim()) {
+      setHistoryItems(getHistory());
+      setShowHistory(true);
+      setShowCommands(false);
+      setShowStarCommands(false);
+      setShowSnippets(false);
+      setShowFavorites(false);
+      return;
+    }
+
+    // Re-tapping the input while the palette is open dismisses it. The input
+    // sits INSIDE the outside-tap container, so the generic close path can
+    // never fire here — without this, only taps elsewhere would close it.
+    if (showHistory && !isSwipeUp) {
+      setShowHistory(false);
+    }
+  }, [content, isSessionLocked, queueLocked, actionsDisabled, getHistory, showHistory]);
+
+  // The palette's premise is an empty input. Content can arrive through
+  // programmatic paths that never fire onChange (voice transcript, a late
+  // server draft restore) — close the palette the moment that premise breaks,
+  // so it cannot overlap a content-driven palette or silently overwrite the
+  // injected text on entry tap.
+  useEffect(() => {
+    if (showHistory && content.trim()) setShowHistory(false);
+  }, [showHistory, content]);
 
   // Compute filter and filtered commands count for keyboard navigation
   const commandFilter = useMemo(() => {
@@ -474,65 +550,85 @@ export function ChatInput({
     }, 3000);
   }, []);
 
-  // Process files for attachment (Story 5.5)
+  // Process files for attachment (Story 5.5, PDF: Story BS-11)
   const processFiles = useCallback(async (files: File[]) => {
-    const imageFiles = files.filter(f => f.type.startsWith('image/'));
+    const attachableFiles = files.filter(f => f.type.startsWith('image/') || f.type === 'application/pdf');
 
-    if (files.length > 0 && imageFiles.length === 0) {
+    if (files.length > 0 && attachableFiles.length === 0) {
       showValidationError(t('validation.onlyImages'));
       return;
     }
 
-    for (const file of imageFiles) {
-      if (!(IMAGE_CONSTRAINTS.ACCEPTED_TYPES as readonly string[]).includes(file.type)) {
-        showValidationError(t('validation.unsupportedFormat'));
-        return;
-      }
-      if (file.size > IMAGE_CONSTRAINTS.MAX_SIZE_BYTES) {
-        showValidationError(t('validation.fileTooLarge'));
-        return;
+    for (const file of attachableFiles) {
+      if (file.type === 'application/pdf') {
+        if (!(PDF_CONSTRAINTS.ACCEPTED_TYPES as readonly string[]).includes(file.type)) {
+          showValidationError(t('validation.unsupportedFormat'));
+          return;
+        }
+        if (file.size > PDF_CONSTRAINTS.MAX_SIZE_BYTES) {
+          showValidationError(t('validation.pdfTooLarge'));
+          return;
+        }
+      } else {
+        if (!(IMAGE_CONSTRAINTS.ACCEPTED_TYPES as readonly string[]).includes(file.type)) {
+          showValidationError(t('validation.unsupportedFormat'));
+          return;
+        }
+        if (file.size > IMAGE_CONSTRAINTS.MAX_SIZE_BYTES) {
+          showValidationError(t('validation.fileTooLarge'));
+          return;
+        }
       }
     }
 
-    if (imageFiles.length === 0) return;
+    if (attachableFiles.length === 0) return;
 
-    // Check count limit against current state
+    // Check count limit against current state (shared cap across images + PDFs)
     const currentCount = attachments.length;
     const remaining = IMAGE_CONSTRAINTS.MAX_COUNT - currentCount;
     if (remaining <= 0) {
       showValidationError(t('validation.maxImagesExceeded'));
       return;
     }
-    const toAdd = imageFiles.slice(0, remaining);
-    if (imageFiles.length > remaining) {
+    const toAdd = attachableFiles.slice(0, remaining);
+    if (attachableFiles.length > remaining) {
       showValidationError(t('validation.maxImagesExceeded'));
+    }
+
+    // Combined raw-size cap: existing attachments + files being added (AC 9)
+    const currentTotal = attachments.reduce((sum, a) => sum + a.size, 0);
+    const addedTotal = toAdd.reduce((sum, f) => sum + f.size, 0);
+    if (currentTotal + addedTotal > ATTACHMENT_TOTAL_MAX_SIZE_BYTES) {
+      showValidationError(t('validation.attachmentsTooLarge'));
+      return;
     }
 
     // Read files and create attachments
     const newAttachments: ClientAttachment[] = [];
     for (const file of toAdd) {
+      const isPdf = file.type === 'application/pdf';
       try {
         const base64Data = await readFileAsBase64(file);
-        const preview = `data:${file.type};base64,${base64Data}`;
         newAttachments.push({
           id: generateUUID(),
-          type: 'image',
+          type: isPdf ? 'pdf' : 'image',
           name: file.name,
           size: file.size,
           mimeType: file.type,
           data: base64Data,
-          preview,
+          // PDFs have no <img>-renderable preview — icon branch handles display
+          preview: isPdf ? '' : `data:${file.type};base64,${base64Data}`,
           file,
         });
       } catch (err) {
-        debugLogger.error('Failed to read image file', { error: err instanceof Error ? err.message : String(err), fileName: file.name });
+        debugLogger.error('Failed to read attachment file', { error: err instanceof Error ? err.message : String(err), fileName: file.name });
         showValidationError(t('validation.failedToReadImage', { name: file.name }));
       }
     }
     if (newAttachments.length > 0) {
       setAttachments(current => [...current, ...newAttachments]);
     }
-  }, [showValidationError, attachments.length]);
+  }, [showValidationError, attachments]);
 
   // File input change handler (Story 5.5)
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -563,26 +659,26 @@ export function ChatInput({
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
+    const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/') || f.type === 'application/pdf');
     if (files.length > 0) {
       processFiles(files);
     }
   }, [processFiles]);
 
-  // Clipboard paste handler (Story 5.5)
+  // Clipboard paste handler (Story 5.5, PDF: Story BS-11 — best-effort, falls back to text paste)
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
     const items = Array.from(e.clipboardData.items);
-    const imageItems = items.filter(item => item.type.startsWith('image/'));
-    if (imageItems.length === 0) return; // Let default text paste happen
+    const fileItems = items.filter(item => item.type.startsWith('image/') || item.type === 'application/pdf');
+    if (fileItems.length === 0) return; // Let default text paste happen
 
     e.preventDefault();
-    const files = imageItems
+    const files = fileItems
       .map(item => item.getAsFile())
       .filter((f): f is File => f !== null)
       .map(f => {
-        // Clipboard images have no filename, assign a default
+        // Clipboard files have no filename, assign a default
         const ext = f.type.split('/')[1] || 'png';
-        return new File([f], `clipboard-image-${Date.now()}.${ext}`, { type: f.type });
+        return new File([f], `clipboard-file-${Date.now()}.${ext}`, { type: f.type });
       });
     if (files.length > 0) {
       processFiles(files);
@@ -594,7 +690,8 @@ export function ChatInput({
     if (showCommands) setShowCommands(false);
     if (showStarCommands) setShowStarCommands(false);
     if (showSnippets) setShowSnippets(false);
-  }, [showCommands, showStarCommands, showSnippets]));
+    if (showHistory) setShowHistory(false);
+  }, [showCommands, showStarCommands, showSnippets, showHistory]));
 
   // Favorites popup: close on outside click (Story 9.6)
   useClickOutside(favoritesContainerRef, useCallback(() => {
@@ -662,6 +759,19 @@ export function ChatInput({
     textareaRef.current?.focus();
   }, []);
 
+  // History entry tap — fill the input (not send), focus with cursor at end.
+  const handleHistorySelect = useCallback((text: string) => {
+    setContent(text);
+    saveDraft(text);
+    setShowHistory(false);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(text.length, text.length);
+    });
+  }, [saveDraft]);
+
   // Command selection handler (Story 5.1)
   const handleCommandSelect = useCallback((command: SlashCommand) => {
     setContent(command.command + ' ');
@@ -710,13 +820,14 @@ export function ChatInput({
     addToHistory(trimmedContent);
     onSend(trimmedContent, attachments.length > 0 ? attachments : undefined);
     setContent('');
+    clearDraft();
     setAttachments([]);
 
     // Reset height after clearing
     if (textareaRef.current) {
       textareaRef.current.style.height = '0px';
     }
-  }, [content, isConnected, isSessionLocked, isStreaming, queueLocked, actionsDisabled, onSend, attachments, chainMode, chainMax, getChainLength, chainCount, speechRecognition.stop]);
+  }, [content, isConnected, isSessionLocked, isStreaming, queueLocked, actionsDisabled, onSend, attachments, chainMode, chainMax, getChainLength, chainCount, speechRecognition.stop, clearDraft]);
 
   // Keyboard handler
   const handleKeyDown = useCallback(
@@ -834,6 +945,13 @@ export function ChatInput({
         return;
       }
 
+      // Close prompt history palette on Escape (mobile back button sends Escape)
+      if (e.key === 'Escape' && showHistory) {
+        e.preventDefault();
+        setShowHistory(false);
+        return;
+      }
+
       // Mobile: back button sends Escape — blur textarea to dismiss keyboard cleanly
       if (e.key === 'Escape' && isTouchDevice) {
         textareaRef.current?.blur();
@@ -873,7 +991,7 @@ export function ChatInput({
       }
       // Shift+Enter (desktop) / Enter (mobile): default behavior (newline)
     },
-    [handleSubmit, showCommands, showFavorites, showStarCommands, showSnippets, filteredCommandsCount, filteredStarCommandsCount, filteredSnippetsCount, commands, commandFilter, selectedIndex, handleCommandSelect, starCommands, starCommandFilter, starSelectedIndex, handleStarCommandSelect, snippets, snippetFilter, snippetSelectedIndex, handleSnippetSelect, content, navigateUp, navigateDown, isNavigating, isTouchDevice, permissionMode, onPermissionModeChange]
+    [handleSubmit, showCommands, showFavorites, showStarCommands, showSnippets, showHistory, filteredCommandsCount, filteredStarCommandsCount, filteredSnippetsCount, commands, commandFilter, selectedIndex, handleCommandSelect, starCommands, starCommandFilter, starSelectedIndex, handleStarCommandSelect, snippets, snippetFilter, snippetSelectedIndex, handleSnippetSelect, content, navigateUp, navigateDown, isNavigating, isTouchDevice, permissionMode, onPermissionModeChange]
   );
 
   // Button click handler
@@ -928,7 +1046,7 @@ export function ChatInput({
         </div>
       )}
 
-      {/* Image preview area (Story 5.5) */}
+      {/* Attachment preview area (Story 5.5, PDF: Story BS-11) */}
       {attachments.length > 0 && (
         <div
           className="flex gap-2 overflow-x-auto py-1 px-1"
@@ -937,23 +1055,35 @@ export function ChatInput({
           {attachments.map(attachment => (
             <div key={attachment.id} className="relative flex-shrink-0 flex flex-col items-center gap-1">
               <div className="relative w-16 h-16">
-                <img
-                  src={attachment.preview}
-                  alt={attachment.name}
-                  className="w-16 h-16 object-cover rounded border border-gray-300 dark:border-[#455568]"
-                  onError={(e) => {
-                    const target = e.currentTarget;
-                    target.style.display = 'none';
-                    const fallback = target.nextElementSibling as HTMLElement;
-                    if (fallback) fallback.style.display = 'flex';
-                  }}
-                />
-                <div
-                  className="w-16 h-16 rounded border border-gray-300 dark:border-[#455568] items-center justify-center text-xs text-gray-500 dark:text-gray-300 bg-gray-100 dark:bg-[#253040] p-1 text-center break-all"
-                  style={{ display: 'none' }}
-                >
-                  {attachment.name}
-                </div>
+                {attachment.type === 'pdf' ? (
+                  <div
+                    className="w-16 h-16 flex flex-col rounded border border-gray-300 dark:border-[#455568] items-center justify-center gap-0.5 text-gray-500 dark:text-gray-300 bg-gray-100 dark:bg-[#253040] p-1"
+                    data-testid="pdf-attachment-preview"
+                  >
+                    <FileText size={20} aria-hidden="true" />
+                    <span className="text-[10px] leading-tight">{formatBytes(attachment.size)}</span>
+                  </div>
+                ) : (
+                  <>
+                    <img
+                      src={attachment.preview}
+                      alt={attachment.name}
+                      className="w-16 h-16 object-cover rounded border border-gray-300 dark:border-[#455568]"
+                      onError={(e) => {
+                        const target = e.currentTarget;
+                        target.style.display = 'none';
+                        const fallback = target.nextElementSibling as HTMLElement;
+                        if (fallback) fallback.style.display = 'flex';
+                      }}
+                    />
+                    <div
+                      className="w-16 h-16 rounded border border-gray-300 dark:border-[#455568] items-center justify-center text-xs text-gray-500 dark:text-gray-300 bg-gray-100 dark:bg-[#253040] p-1 text-center break-all"
+                      style={{ display: 'none' }}
+                    >
+                      {attachment.name}
+                    </div>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => handleRemoveAttachment(attachment.id)}
@@ -1037,7 +1167,7 @@ export function ChatInput({
       <input
         ref={fileInputRef}
         type="file"
-        accept={IMAGE_CONSTRAINTS.ACCEPT_STRING}
+        accept={ATTACHMENT_ACCEPT_STRING}
         multiple
         onChange={handleFileSelect}
         className="hidden"
@@ -1079,6 +1209,15 @@ export function ChatInput({
           />
         )}
 
+        {/* Prompt history palette — opened by swipe-up on the empty input (touch) */}
+        {showHistory && (
+          <PromptHistoryPalette
+            items={historyItems}
+            onSelect={handleHistorySelect}
+            onClose={() => setShowHistory(false)}
+          />
+        )}
+
         {/* Star Command palette (Story 9.9) */}
         {showStarCommands && activeAgent && starCommands && starCommands.length > 0 && (
           <StarCommandPalette
@@ -1105,10 +1244,14 @@ export function ChatInput({
             onChange={(e) => {
               if (isSessionLocked || queueLocked || actionsDisabled) return;
               setContent(e.target.value);
+              saveDraft(e.target.value);
               resetNavigation();
+              if (showHistory) setShowHistory(false);
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
+            onTouchStart={handleHistoryTouchStart}
+            onTouchEnd={handleHistoryTouchEnd}
             onFocus={() => {
               userHasFocusedRef.current = true;
             }}
@@ -1116,7 +1259,7 @@ export function ChatInput({
               userHasFocusedRef.current = false;
             }}
             disabled={isSessionLocked || queueLocked || actionsDisabled || undefined}
-            placeholder={isSessionLocked ? t('input.lockedOtherBrowser') : queueLocked ? t('input.queueControlled') : isStreaming && chainMode ? (isChainFull ? t('input.chainFull') : t('input.chainAdd')) : placeholder || t('input.placeholder')}
+            placeholder={isSessionLocked ? t('input.lockedOtherBrowser') : queueLocked ? t('input.queueControlled') : isStreaming && chainMode ? (isChainFull ? t('input.chainFull') : t('input.chainAdd')) : placeholder || (isTouchDevice && hasHistory ? t('input.historyHint') : t('input.placeholder'))}
             role={showCommands || showStarCommands || showSnippets ? 'combobox' : undefined}
             aria-label={t('input.ariaLabel')}
             aria-describedby="input-hint"

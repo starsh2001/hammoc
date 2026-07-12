@@ -161,7 +161,7 @@ describe('FavoritesPopup', () => {
 
   // Scope distinction tests (BS-1)
   describe('scope distinction (BS-1)', () => {
-    // TC-G1: Global favorites show purple left-border and (Global) badge
+    // TC-G1: Global favorites show purple left-border and a read-only (Global) badge
     it('shows purple left-border and (Global) badge for global favorites', () => {
       render(
         <FavoritesPopup
@@ -174,17 +174,50 @@ describe('FavoritesPopup', () => {
       expect(item.className).toContain('border-l-2');
       expect(item.className).toContain('border-purple-400');
 
-      const badge = screen.getByTestId('favorite-global-badge-0');
+      const badge = screen.getByTestId('favorite-scope-badge-0');
       expect(badge).toBeInTheDocument();
-      expect(badge.textContent).toContain('(');
+      // Read-only badge — no longer a toggle button. Assert on the color class
+      // (language-independent) rather than the translated label text.
+      expect(badge.tagName).toBe('SPAN');
+      expect(badge.className).toContain('purple');
     });
 
-    // TC-G2: Project favorites show no badge
-    it('does not show badge for project favorites', () => {
+    // TC-G2: Project favorites show a gray (project) badge
+    it('shows project badge for project favorites', () => {
       render(<FavoritesPopup {...defaultProps} />);
 
-      expect(screen.queryByTestId('favorite-global-badge-0')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('favorite-global-badge-1')).not.toBeInTheDocument();
+      const badge0 = screen.getByTestId('favorite-scope-badge-0');
+      expect(badge0.className).toContain('bg-gray-100');
+    });
+
+    // TC-G5: The badge is derived from the command's live source, not the stored
+    // entry.scope — a project-tagged favorite whose command loads globally is purple.
+    it('derives the badge from the command source, overriding a stale stored scope', () => {
+      render(
+        <FavoritesPopup
+          {...defaultProps}
+          favoriteCommands={[{ command: '/my-global-skill', scope: 'project' }]}
+        />
+      );
+
+      const badge = screen.getByTestId('favorite-scope-badge-0');
+      expect(badge.className).toContain('purple');
+    });
+
+    // TC-G6: A favorite whose command is absent in this project is marked
+    // "Unavailable" (amber) but stays listed so it can still be removed.
+    it('marks a favorite unavailable when its command is not in this project', () => {
+      render(
+        <FavoritesPopup
+          {...defaultProps}
+          favoriteCommands={[{ command: '/only-in-other-project', scope: 'project' }]}
+        />
+      );
+
+      const badge = screen.getByTestId('favorite-scope-badge-0');
+      expect(badge.className).toContain('amber');
+      // Still removable for management.
+      expect(screen.getByTestId('favorite-remove-0')).toBeInTheDocument();
     });
 
     // TC-G3: Remove callback passes CommandFavoriteEntry for global

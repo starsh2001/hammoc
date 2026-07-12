@@ -156,6 +156,7 @@ Claude's responses stream in real-time, character by character. You'll see:
 - **Timestamps** — Each message shows a relative timestamp (e.g., "2 hours ago")
 - **Copy button** — Click the copy icon on any message to copy its content to the clipboard
 - **Scroll to bottom** — When scrolled up, a down-arrow button appears to jump back to the latest message
+- **Turn grouping** — When one response arrives as several fragments (text, tool calls, more text), the fragments are grouped tightly together as a single turn instead of rendering as widely-spaced separate messages
 
 ### 2.3 Markdown & Code Blocks
 
@@ -182,18 +183,25 @@ Messages support full GitHub-flavored markdown:
 - Copy button (top-right corner)
 - File reference links that open directly in the editor
 
-### 2.4 Image Attachments
+**Mermaid diagrams:**
+- Code blocks tagged `mermaid` get a **"View diagram"** button in the block header
+- Clicking it renders the diagram in a fullscreen viewer with zoom controls (25%–400%), a fit-reset button, and `Escape` / X to close
+- The diagram engine loads on demand the first time you open a diagram, so it adds nothing to normal page loads
 
-Attach images to your messages for Claude to analyze:
+### 2.4 Attachments (Images & PDFs)
+
+Attach images or PDF documents to your messages for Claude to analyze:
 
 - Click the attachment button (paperclip icon) in the input area
-- Drag and drop images directly onto the input area
+- Drag and drop files directly onto the input area
 - Paste from clipboard (`Ctrl+V` / `Cmd+V`)
-- Supported formats: PNG, JPEG, GIF, WebP
-- Maximum: 5 images per message, 10MB per image
-- Images preview in the input area before sending
+- Supported formats: PNG, JPEG, GIF, WebP images and PDF documents
+- Limits: **5 attachments per message** (images and PDFs combined), 10MB per image, 20MB per PDF, and 20MB combined per message
+- Attachments preview in the input area before sending — images as thumbnails, PDFs as a file chip with name and size
 - Sent images display as clickable thumbnails above the message text. Clicking a thumbnail opens the full image viewer with multi-image navigation (see §6.4)
+- Sent PDFs display as a file chip (icon + filename). The chip is informational only — it is not yet clickable
 - Image attachments work with both conversation engines (SDK and CLI). With the CLI engine the image is passed to Claude by file reference instead of being embedded inline, but you attach it exactly the same way — the model still sees it
+- **PDF attachments require the SDK engine.** On the CLI engine, sending a message with a PDF attached is rejected with an error — remove the PDF or switch engines (see §13.17)
 
 ### 2.5 Tool Call Visualization
 
@@ -262,7 +270,7 @@ Monitor token usage in real-time:
 - **Usage donut** — Visual indicator showing used/limit tokens and percentage
 - **Cost display** — Estimated cost for the session
 - **Cache tokens** — Cache creation and read token counts
-- **Rate limit dots** — 5h/7d utilization indicators in the input area
+- **Rate limit dots** — 5h/7d utilization indicators in the input area. When a subscription window is fully used and extra-usage credits are enabled, the indicator alternates every few seconds with your remaining **credit balance** (see §13.14)
 - **Color thresholds** — Green (normal), Yellow (moderate), Red (high usage)
 - **Context compaction** — Click the usage donut to trigger compaction, which summarizes the conversation to free up context space. At critical usage levels, clicking instead creates a new session
 - **Auto-compact on overflow** — When message history hits the context window limit, Hammoc automatically compacts the context and retries the message instead of losing the session. A master switch in Advanced Settings (see §13.18) lets you disable auto-compaction entirely and manage compaction manually instead
@@ -282,6 +290,7 @@ Navigate through your previous inputs:
 - Press `↑` (Up arrow) to recall the previous prompt
 - Press `↓` (Down arrow) to go forward
 - History is per-session
+- **On touch devices** — Swipe up on the empty input field to open the prompt history list above it. Tap an entry to fill the input (it is not sent automatically). Dismiss by tapping the input again, the ✕ button in the list header, tapping outside, or just starting to type
 
 ### 2.13 Voice Input (Speech Recognition)
 
@@ -307,11 +316,11 @@ When Claude uses extended thinking, the reasoning is shown in a collapsible bloc
 
 The model selector button is located in the chat input toolbar. It displays the current model family name (e.g., "Opus", "Sonnet", "Haiku") directly on the button. When using the default model, it shows "Default". Click to open a dropdown for choosing a different model and adjusting thinking effort.
 
-**1M context window** — For models that support a 1-million-token context window (Opus 4.8, Sonnet 4.6), a **"1M context"** toggle appears near the top of the dropdown:
+**1M context window** — For models that support a 1-million-token context window, a **"1M context"** toggle appears near the top of the dropdown:
 
-- **Opus** — Locked on. The 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
-- **Sonnet** (and other non-Opus 1M-capable models) — Off by default. Sonnet's 1M window bills to usage credits rather than your subscription, so you opt in explicitly. The toggle shows a "Requires usage credits" hint that turns amber once enabled. Left off, Sonnet runs at the standard 200K context window.
-- **Fable 5** — Opt-in, same as Sonnet. The toggle appears and defaults to off.
+- **Opus 4.8 / Sonnet 5** — Locked on. Their 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
+- **Sonnet 4.6** — Off by default. Its 1M window bills to usage credits rather than your subscription, so you opt in explicitly. The toggle shows a "Requires usage credits" hint that turns amber once enabled. Left off, Sonnet 4.6 runs at the standard 200K context window. The bare **Sonnet** alias follows the same opt-in rule, since it may resolve to a version whose 1M window is credit-billed.
+- **Fable 5** — No toggle at all. Mythos-class models always run at 1M; their billing is per-model (usage credits, see §13.3), not per-window, so there is nothing to opt into.
 
 The toggle only appears for 1M-capable models; every other model uses its native context window and shows no toggle.
 
@@ -320,8 +329,8 @@ The toggle only appears for 1M-capable models; every other model uses its native
 Control how much Claude "thinks" before responding. The intensity bar appears inside the model selector dropdown. The number of bars depends on the selected model:
 
 - **Low / Medium / High** — 3 levels, available for all models
-- **Max** — 4th level, added for Opus 4.6 / Sonnet 4.6
-- **XHigh** — 5th level, added for **Opus 4.7+** and **Fable 5** (the default effort for these models is XHigh)
+- **Max** — 4th level, added for Opus 4.6 / Sonnet 4.6 / Sonnet 5
+- **XHigh** — 5th level, added for **Opus 4.7+**, **Sonnet 5**, and **Fable 5** (the default effort for Opus 4.7+ and Fable 5 is XHigh; Sonnet 5 defaults to High)
 
 Behavior:
 
@@ -439,6 +448,14 @@ When Claude launches background tasks (e.g., background `Agent` sub-tasks), an a
 
 The card disappears automatically once all background tasks complete.
 
+### 2.26 Input Drafts
+
+Text you type in the chat input but haven't sent is kept as a per-session draft:
+
+- Switching to another session, navigating to other tabs, or closing the browser does not lose it — the draft is restored when you return to that session
+- The draft is cleared the moment the message is sent
+- Only text is kept; attachments are not part of the draft
+
 ---
 
 ## 3. Sessions
@@ -458,7 +475,7 @@ Access the session list via the sidebar or quick panel:
 - **Pending question indicator** — Cyan pulsing dot with "Awaiting selection" badge when a session has an active `AskUserQuestion` waiting for user input. Appears alongside the session entry so you can spot sessions that need attention without opening each one
 - **Queue badge** — Shown when queue runner is active on the session
 - **Early visibility** — New sessions appear in the list as soon as a message is sent, with no brief delay
-- **Active session promotion** — When a session starts streaming, it jumps to the top of the list so the session you're actively using stays the most visible
+- **Active session promotion** — When a session starts streaming, it jumps to the top of the list and its relative timestamp stays current for the whole turn (it no longer shows the previous turn's time while streaming). Project cards on the project list follow the same live ordering
 - Empty sessions are hidden by default (toggle with the eye icon)
 
 ### 3.2 Creating a New Session
@@ -478,9 +495,11 @@ Two distinct search modes:
 ### 3.4 Session Operations
 
 - **Rename** — Click the edit icon next to the session name
+- **Export** — Download the session as a Markdown file from the row's kebab menu (see §3.6)
 - **Delete** — Remove a session (with confirmation)
 - **Selection mode** — Select multiple sessions for batch delete
 - **Delete empty sessions** — Bulk-delete all empty sessions at once
+- **Streaming guard** — A session that is currently streaming cannot be deleted: its delete action is disabled with a "Cannot delete while streaming" hint, and batch deletion skips streaming sessions
 
 ### 3.5 Quick Session Panel
 
@@ -490,7 +509,26 @@ Access sessions without leaving the chat:
 - Switch between sessions instantly
 - See session previews and status
 - **Side toggle** — Move the panel to the left or right side using the button in the panel header
+- **Open in full tab** — A maximize button in the panel header jumps to the corresponding full project tab. All four quick panels (Sessions, Files, Git, Terminal) share this button
 - **Mobile swipe** — Swipe inward from the screen edge to open, swipe back toward the edge to close
+
+### 3.6 Session Export (Markdown)
+
+Download an entire conversation as a single Markdown file:
+
+- **From the chat header** — Click the download icon (desktop); on mobile it lives in the header's ⋮ overflow menu
+- **From the session list** — Open a session row's kebab menu (⋮) and choose **Export**
+
+Export is a one-click browser download with no options dialog. The file is named after the session name (or the session ID if unnamed), with unsafe characters sanitized.
+
+**What the file contains:**
+
+- A header with the session title, session ID, project, export time, and message count
+- Every user and assistant message, including **all conversation branches** — fork points are marked with `━━━ Branch N/M ━━━` dividers and the latest branch is labeled
+- Thinking blocks and tool results wrapped in collapsible `<details>` sections; tool calls listed with their input parameters
+- Compaction boundaries and background-task notifications as compact markers
+
+Image and PDF attachments are noted by count only — binary content is not embedded.
 
 ---
 
@@ -555,7 +593,7 @@ Prompt snippets are reusable prompt templates stored as files. Invoke them with 
 
 1. **Project snippets** — `.hammoc/snippets/` in the project directory
 2. **Global snippets** — `~/.hammoc/snippets/`
-3. **Bundled snippets** — Built-in snippets shipped with Hammoc (~22 standard snippets)
+3. **Bundled snippets** — Built-in snippets shipped with Hammoc (~30 standard snippets)
 
 If the same snippet name exists in multiple tiers, the highest-priority source is used. You can override bundled snippets by placing a file with the same name in your project or global snippets directory.
 
@@ -571,6 +609,7 @@ If the same snippet name exists in multiple tiers, the highest-priority source i
 - Architecture: `create-backend-arch`, `create-frontend-arch`, `create-fullstack-arch`, `create-frontend-spec`
 - Stories: `develop-story`, `draft-story`, `brownfield-create-story`, `brownfield-create-epic`
 - QA: `qa-review`, `validate-story`
+- Harness lint fixes: `fix-lint-duplicate-name`, `fix-lint-regex-invalid`, `fix-lint-yaml-parse-error`, `fix-lint-command-not-on-path`, `fix-lint-url-invalid`, `fix-lint-tools-non-standard`, `fix-lint-env-var-undefined`, `fix-malformed-skill` — used by the workbench's inline lint **Fix** buttons (see §12.12)
 
 ### 4.7 Snippet Autocomplete
 
@@ -663,6 +702,7 @@ Each project card displays:
 - **Last modified** — When the project was last active
 - **BMad badge** — Indicates BMAD-METHOD enabled projects
 - **Status indicators** — Active sessions (green dot), pending question count (cyan dot), queue status badge, terminal count (updates in real-time)
+- **Live ordering** — Cards sort by latest activity; a project whose session starts streaming moves to the top and its timestamp stays current during the stream
 
 Each card has a **kebab menu** (⋮) with:
 
@@ -784,7 +824,7 @@ Click any text file to open it in the built-in editor:
 - **Close** — `Escape` key or the X button
 - **Unsaved changes warning** — Confirmation dialog prevents accidental data loss
 - **File size limit** — Files over 1MB are truncated and read-only
-- **Binary files** — When a binary file is opened (images, PDFs, executables, etc.), the editor body shows the file's human-readable size (e.g., `104 B`, `5.0 MB`) together with a **Download** button for direct download
+- **Binary files** — When a binary file is opened (executables, archives, etc.), the editor body shows the file's human-readable size (e.g., `104 B`, `5.0 MB`) together with a **Download** button for direct download. Images open in the image viewer (§6.4) and PDFs in the PDF viewer (§6.6) instead
 
 **External change detection**
 
@@ -795,13 +835,20 @@ The server watches open files and pushes a notification if the file changes on d
 - **File deleted on disk** — Red banner with a **Dismiss** button (no reload is possible)
 - **Stale-write conflict** — If you try to save a file that was modified on disk since you opened it, the save is rejected and a red banner offers **Reload** (discard your edits) or **Overwrite** (force-save over the external changes)
 
-### 6.3 Markdown Preview
+### 6.3 Markdown & HTML Preview
 
 For `.md` files:
 
 - Toggle between **Edit** and **Preview** modes via the header button
 - Preview renders full markdown with styles
 - Default mode (Edit or Preview) configurable in settings
+
+For `.html` / `.htm` files:
+
+- The same **Edit / Preview** header toggle is available
+- HTML files always open in **Preview** first (the markdown default-mode setting does not apply to them)
+- The preview runs in a sandboxed frame isolated from the app; external resources (fonts, CDN scripts, images) are allowed so the page renders as intended
+- Links open in a new browser tab instead of navigating inside the preview frame
 
 ### 6.4 Image Viewer
 
@@ -827,6 +874,18 @@ Access files without leaving the chat:
 - **Recently opened** files appear at the top (max 5 per session)
 - Search and navigate the file tree
 - Click to open in the editor overlay
+- **Open in full tab** — The maximize button in the panel header jumps to the full Files tab (see §3.5)
+
+### 6.6 PDF Viewer
+
+Click any `.pdf` file — in the file explorer, the quick file panel, or search results — to open it in a fullscreen PDF viewer:
+
+- **Page navigation** — Previous / Next buttons or the `←` / `→` arrow keys, with the current page and total count shown in the header
+- **Zoom** — In / Out buttons from 25% to 400%; at 100% the page fits the viewer width
+- **Download** — Download the original file
+- **Close** — `Escape` key or the X button
+
+PDFs render in-app with no browser plugin. (Previously PDFs fell through to the generic binary-file view with only a size readout and Download button.)
 
 ---
 
@@ -895,7 +954,7 @@ Lightweight Git access from the quick panel side bar:
 - **"Stage All & Commit"** — Single green button that automatically stages all unstaged/untracked files and commits in one action
 - **Success message** — Displayed briefly after a successful commit
 - **Recent commits** — Shows only the 3 most recent commits (hash, timestamp, message)
-- **"View in Git Tab"** link — Navigates to the full Git tab for advanced operations
+- **Open in full tab** — The maximize button in the panel header navigates to the full Git tab for advanced operations (replaces the old "View in Git Tab" footer link)
 - **Git init support** — If the project is not a Git repository, shows an init button
 
 ### 7.8 Diff Viewer
@@ -1005,7 +1064,7 @@ Lightweight terminal access from the quick panel side bar:
 
 - **Multi-terminal support** — Same tab management as the full Terminal tab (create, switch, close, max 5)
 - **Font size controls** — Minus, size display (click to reset), Plus buttons in the header
-- **"Open in Tab"** link — Navigate to the full Terminal tab
+- **Open in full tab** — The maximize button in the panel header navigates to the full Terminal tab (replaces the old "Open in Tab" link)
 - **Tab keyboard navigation** — ArrowLeft/Right to switch, Delete to close
 - **Security warning** — Same access denied warning when terminal access is restricted
 
@@ -1634,7 +1693,7 @@ The same Settings tab also hosts four sibling harness-engineering panels next to
 
 ### 12.1 Layout
 
-The workbench has two stacked headers above an eight-section navigator:
+The workbench has two stacked headers above a nine-section navigator:
 
 - **Mode banner** — Workbench-wide; explains whether the project's `.claude/` is git-tracked or ignored (see §12.2)
 - **Lint preferences button** — Top-right; opens a dialog to toggle the seven static-lint rules (see §12.12)
@@ -1648,7 +1707,8 @@ The section navigator is a vertical sidebar on desktop and a horizontally-scroll
 5. **Commands** — Slash command files (see §12.8)
 6. **Agents** — Sub-agent definitions (see §12.9)
 7. **CLAUDE.md** — Project and global instruction documents (see §12.10)
-8. **Snippets** — Hammoc `%snippet` library + Claude Code slash-command favorites (see §12.11)
+8. **Snippets** — Hammoc `%snippet` library (see §12.11)
+9. **Favorites** — Slash-command favorites with scope management (see §12.20)
 
 When the workbench loads, every section's data is fetched in parallel and cached, so switching between sections feels instant. Each section's data also stays in sync with disk: any external change (made outside Hammoc) updates the corresponding card without a reload.
 
@@ -1667,9 +1727,9 @@ The banner is derived from the project root's `.gitignore`. Edit the rules and t
 
 Every editable card (skill, MCP, hook, command, agent, `CLAUDE.md`, snippet) shows a small **share badge** indicating that specific file's git scope:
 
-- **Shared** (blue) — File tracked by git; team will see your edits after a commit
 - **Local** (gray) — File exists but is not tracked
 - **Ignored** (amber) — `.claude/` is fully git-excluded; this file will not be committed
+- Git-tracked files show **no badge** — shared-in-repo is the normal state, so only the exceptions are flagged. (Earlier versions put a blue "Shared" badge on every tracked file; that badge has been retired as noise)
 
 The badge is computed per-file so a single project can mix shared and local items.
 
@@ -1747,11 +1807,9 @@ Each column is a CodeMirror Markdown editor with edit/preview toggle and the sam
 
 Both files load into every Claude Code session in this project; the project version takes precedence when an instruction is defined in both.
 
-### 12.11 Snippets & Favorites Panel
+### 12.11 Snippets Panel
 
-A single panel manages both Hammoc-native snippets and Claude Code slash-command favorites.
-
-**Snippets section** (top):
+Manages Hammoc-native `%name` snippets. (Slash-command favorites moved to their own panel — see §12.20.)
 
 - Manages `%name` snippets from `<project-root>/.hammoc/snippets/`, `~/.hammoc/snippets/`, and the bundled set shipped with Hammoc (see §4.6)
 - **Scope filter** — All / Project / Global / Bundled
@@ -1760,20 +1818,15 @@ A single panel manages both Hammoc-native snippets and Claude Code slash-command
 - **Kebab menu** — Copy to the other scope, delete (with confirmation)
 - **Bundled snippets** are read-only — copy to Project or Global scope first to customize
 
-**Command Favorites section** (bottom):
-
-- Drag-reorder list of slash command favorites (the same favorites shown in the chat input's favorites bar, see §4.3)
-- Each entry shows the command name, scope, and a star toggle that moves it between regular and star favorites
-- **Invalid chip** marker on favorites whose underlying command no longer exists on disk
-- Up to 20 regular + 10 star favorites per scope
-
 ### 12.12 Static Lint
 
 Every harness panel (skills, MCP, hooks, commands, agents) runs a background static-lint pass against its files. Lint output surfaces in three places:
 
 - **Count badges on section nav** — A red dot with the error count and an amber dot with the warning count appear on the section tab when issues exist
 - **Inline marker on cards** — The card header shows a small red or amber pill with the issue count; clicking jumps to the card detail or opens the editor
-- **Issues list at the top of each panel** — Expandable list of every issue with file path, severity, message, and a "Open" link
+- **Issues list at the top of each panel** — Expandable list of every issue with file path, severity, and message. Each row carries two actions: **Go to file** and **Fix** (see below)
+
+**Inline Fix with Claude:** Every lint issue row has a **Fix** button (labeled **Override & Fix** for plugin-provided files, since the fix is applied to an editable copy). Clicking it opens a new chat session pre-loaded with a bundled fix snippet matched to that rule (see §4.6), so Claude repairs the file for you. **Go to file** jumps to the card, or opens the raw file in the editor when no card exists. This also covers **malformed files**: a skill/command/agent whose frontmatter cannot be parsed may not render a card at all, but its lint row still offers both actions — Go to file opens the broken `.md` directly, and Fix launches the repair session with the file's path. Available in all five domains (skills, MCP, hooks, commands, agents).
 
 **Rule preferences:** The **Lint preferences** button at the top-right of the workbench opens a dialog listing all seven rules. Each rule has an on/off toggle plus a description, and a **Restore defaults** button reverts the preferences. Preferences are stored globally (not per-project).
 
@@ -1781,7 +1834,7 @@ Every harness panel (skills, MCP, hooks, commands, agents) runs a background sta
 
 | Rule | Default | Catches |
 |------|---------|---------|
-| `naming/duplicate-across-sources` | on | The same name exists in two scopes (project + global, etc.) — surfaces which copy will actually load |
+| `naming/duplicate-across-sources` | on | The same name is declared twice within one scope (e.g. an MCP server in both `.mcp.json` and `.claude/.mcp.json`), so one copy silently wins. Same names across different scopes are normal precedence and are not flagged — the active scope is shown on the card badges |
 | `hook/matcher-regex-invalid` | on | Hook `matcher` regex won't compile |
 | `parse/yaml-json-error` | on | Frontmatter or JSON config can't be parsed |
 | `mcp/command-not-on-path` | off | MCP `stdio` command is not on the server's `PATH` |
@@ -1882,6 +1935,17 @@ The **Marketplace** panel lets you discover Claude Code plugins from the marketp
 - **Auto-refresh** — After you install or remove a plugin in your CLI session, Hammoc detects the on-disk change and updates both this catalog's **Installed** badges and the Plugins panel cards automatically.
 - **Resilience** — If one marketplace's catalog file can't be read, only that marketplace shows an error badge and the rest still load. If the installed-plugins file is in an unrecognized format, a warning banner notes that installed state may be incomplete.
 
+### 12.20 Command Favorites Panel
+
+A dedicated workbench section for the slash-command favorites shown in the chat input's favorites bar (see §4.3):
+
+- **Scope filter** — All / Project / Global tabs
+- **Scope badges** — Each favorite shows where its command actually lives: **Project** (only in this project) or **Global** (available in every project — user-global, plugin-provided, and built-in commands all count as Global). The scope is derived from the command's real source at render time and cannot be set manually; the old manual scope picker is gone
+- **Add favorite** — A star button opens a dialog listing every available `/slash` command not yet favorited; pick one to add it
+- **Drag-reorder** — Drag the grip handle (arrow buttons on mobile) to rearrange
+- **"Not found" marker** — Favorites whose underlying command no longer exists in the current project are flagged; they can be removed but not used
+- Up to **20 favorites** total
+
 ---
 
 ## 13. Settings
@@ -1925,8 +1989,11 @@ Choose the default Claude model:
 - **Opus** — Latest Opus
 - **Haiku** — Latest Haiku
 
-**Mythos-class:**
-- Fable 5 (1M opt-in)
+**Mythos-class** (hidden unless credit-only models are allowed — see below):
+- Fable 5 (always 1M, bills to usage credits)
+
+**Claude 5:**
+- Sonnet 5 (1M context)
 
 **Claude 4.x:**
 - Opus 4.8 (most capable, 1M context), 4.7, 4.6, 4.5, 4.1, 4
@@ -1938,7 +2005,9 @@ Choose the default Claude model:
 - Haiku 3.5
 - Opus 3, Sonnet 3, Haiku 3
 
-> **1M context window**: Opus 4.8 always runs with its 1M window (included with Max). Sonnet 4.6's 1M window is **opt-in** and bills to usage credits — enable it per session with the "1M context" toggle in the model selector (see §2.15). Left off, Sonnet uses a 200K window.
+> **1M context window**: Opus 4.8 and Sonnet 5 always run with their 1M window (included with Max). Sonnet 4.6's 1M window is **opt-in** and bills to usage credits — enable it per session with the "1M context" toggle in the model selector (see §2.15). Left off, Sonnet 4.6 uses a 200K window. Fable 5 always runs at 1M; its billing is per-model, not per-window.
+
+**Allow credit-only models** — A separate checkbox in Global settings, **off by default**. Mythos-class models (e.g., Fable 5) bill to Anthropic usage credits instead of your subscription, so they are hidden from every model picker until you enable this. Once enabled, credit-only models appear in the pickers with an amber **Credit** badge and amber label text; selecting one requires no further confirmation — the badge is the cost signal. Your credit balance is visible under Settings > Claude Account (see §13.14).
 
 Can be overridden per-project (see §5.3).
 
@@ -2002,8 +2071,8 @@ The timeout resets on every activity, and it only guards Claude's own generation
 Set the default thinking effort for new sessions:
 
 - **SDK Default** / Low / Medium / High / XHigh / Max
-- Max is available on Opus 4.6, Sonnet 4.6, Opus 4.7, and Opus 4.8
-- XHigh is available on Opus 4.7 and Opus 4.8 (and is the SDK default for those models)
+- Max is available on Opus 4.6, Sonnet 4.6, Opus 4.7, Opus 4.8, and Sonnet 5
+- XHigh is available on Opus 4.7+, Sonnet 5, and Fable 5 (and is the SDK default for Opus 4.7+ and Fable 5)
 - If the active model does not support the configured level, it falls back to High automatically — the saved preference is kept, only the request to the SDK is clamped
 - The chosen level is preserved while the active model is still resolving (no flicker back to Default during project switches)
 
@@ -2078,7 +2147,9 @@ Shows the Claude Code account that Hammoc is using, plus live subscription usage
 **Active account info:**
 
 - **Account info** — Email, Subscription plan, Provider (e.g., Claude API / Claude.ai), Organization (if applicable), and the timestamp of the last fetch
-- **Usage bars** — Two progress bars showing consumption of the **5-hour window** and **7-day window** quotas, with color thresholds (green / yellow / red at 50% / 80%) and reset times
+- **Usage bars** — Progress bars showing consumption of the **5-hour window** and **7-day window** quotas, with color thresholds (green / yellow / red at 50% / 80%) and reset times. Plans with per-model weekly quotas show an additional bar per capped model (e.g., "7-day window (Fable)") — these extra bars appear only here, never in the input-area status dots
+- **Extra usage credits** — When the account has usage credits, a credit section (laid out after claude.ai's billing page) appears below the usage bars showing **Spent this month** (as a progress bar when a monthly limit is set), the **Monthly spending limit**, and the **Current balance**. A negative balance (overdraft) is shown in red — it is a valid state, not an error. If extra usage is turned off or exhausted, an amber notice says so
+- **Rate-limit notice** — If usage lookups get throttled by the API (for example after rapid account switching), an amber note replaces the bars and states when checks resume automatically
 - **Refresh** — Manually fetch the latest account info and usage from the API (spinner shown while refreshing). Toast confirms success or failure
 - **Sign out** — Log out of the active Claude account
 - If no data has been fetched yet, a helper line explains that account info fills in automatically after the first chat or after clicking Refresh
@@ -2201,6 +2272,15 @@ Displays app information:
 - **Server version**
 - **Server time** — Localized timestamp
 
+### 13.21 Resident Engine (SDK)
+
+With the SDK engine, Hammoc keeps recently used chat sessions "warm" between turns so a follow-up message starts instantly instead of paying an engine cold-start. Two Global settings bound this:
+
+- **Resident Engine Limit** — How many sessions stay warm at once: 4 / **8 (default)** / 16 / 32 / 64. Beyond the limit, the least-recently-used session is retired; your next message to it restarts the engine (about 3 seconds) with no loss of history
+- **Resident Engine Idle Timeout** — How long an idle session stays warm before being retired to free resources: 5 / **10 (default)** / 30 / 60 minutes
+
+Turns in progress are never affected — retirement only happens between turns. Both settings are ignored by the CLI engine.
+
 ---
 
 ## 14. Keyboard Shortcuts
@@ -2213,7 +2293,7 @@ Displays app information:
 | `Shift+Enter` | New line in message |
 | `ESC` | Abort generation / close command palette |
 | `Ctrl+C` | Abort generation (only when no text is selected; otherwise copies) |
-| `↑` / `↓` | Navigate prompt history (when cursor is at start/end of input) |
+| `↑` / `↓` | Navigate prompt history (when cursor is at start/end of input; on touch devices, swipe up on the empty input instead) |
 | `/` | Open slash command palette (auto-triggered when input starts with `/`) |
 | `*` | Open star command palette (auto-triggered when input starts with `*`, requires active agent) |
 | `%` | Open snippet autocomplete palette (auto-triggered when input starts with `%`) |
@@ -2260,6 +2340,13 @@ Note: Quick panel shortcuts are disabled when an input or textarea is focused.
 |----------|--------|
 | `←` / `→` | Previous / next image (when multiple images form a set) |
 | `ESC` | Close image viewer |
+
+### PDF Viewer
+
+| Shortcut | Action |
+|----------|--------|
+| `←` / `→` | Previous / next page |
+| `ESC` | Close PDF viewer |
 
 ### Terminal
 

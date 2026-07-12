@@ -51,7 +51,7 @@ export function TokenAttributionChart({
         <Hash size={15} className="text-gray-400" />
         <h4 className="text-sm font-semibold text-gray-100">{t('harness.observability.tokens.title')}</h4>
       </div>
-      <p className="mb-2 text-xs text-gray-500">{t('harness.observability.tokens.help')}</p>
+      <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.tokens.help')}</p>
 
       {/* Context-window overlay (AC-B1.b) — whole harness vs the window */}
       <div className="mb-3 rounded border border-gray-700 bg-gray-800/40 p-2" data-testid="observability-token-overlay">
@@ -71,9 +71,9 @@ export function TokenAttributionChart({
       </div>
 
       {loading ? (
-        <p className="px-3 py-4 text-center text-xs text-gray-500">{t('harness.observability.common.loading')}</p>
+        <p className="px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.common.loading')}</p>
       ) : items.length === 0 ? (
-        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500" data-testid="observability-token-empty">
+        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400" data-testid="observability-token-empty">
           {t('harness.observability.tokens.empty')}
         </p>
       ) : (
@@ -103,7 +103,7 @@ export function TokenAttributionChart({
                       data-testid="observability-token-bar"
                     />
                   </div>
-                  <span className="shrink-0 tabular-nums text-gray-500">
+                  <span className="shrink-0 tabular-nums text-gray-500 dark:text-gray-400">
                     {t('harness.observability.tokens.ofHarness', { pct: sharePct })}
                   </span>
                   {/* exact count control */}
@@ -132,7 +132,7 @@ export function TokenAttributionChart({
         </ul>
       )}
 
-      <p className="mt-2 text-[11px] text-gray-600" data-testid="observability-token-approx-note">
+      <p className="mt-2 text-[11px] text-gray-600 dark:text-gray-400" data-testid="observability-token-approx-note">
         {t('harness.observability.tokens.approxNote')}
       </p>
     </section>

@@ -11,6 +11,8 @@
  * API response or a WebSocket payload — those carry the token-free {@link AccountSummary}.
  */
 
+import type { AccountInfoResponse } from './sdk.js';
+
 /**
  * The `claudeAiOauth` block from `~/.claude/.credentials.json`, captured verbatim.
  * Shape verified against the live file (BS-8 Dev Notes › Credential File Structure):
@@ -47,6 +49,16 @@ export interface StoredAccount {
   lastUsedAt: number;
   /** True when keyed by the `account:<hash>` fallback and the email needs back-fill (AC1a). */
   needsEmailBackfill?: boolean;
+  /**
+   * The CLI's cached identity block (`oauthAccount` from `~/.claude.json`), captured verbatim
+   * when it verifiably belongs to this account (its `emailAddress` matches {@link email}).
+   * The CLI reports "who is logged in" from that on-disk cache — NOT from the credential
+   * file — so a switch must write this back alongside the credential, or every identity
+   * readout keeps showing the previously logged-in account. Server-side only, like
+   * {@link credential}. Absent for accounts captured before this field existed; the switch
+   * then drops the stale cache and the CLI re-derives it from the live token.
+   */
+  identity?: Record<string, unknown>;
 }
 
 /**
@@ -97,6 +109,8 @@ export interface AccountSwitchResponse {
    */
   reauthRequired: boolean;
   accounts: AccountSummary[];
+  /** Refreshed account info for the now-active credential (null when the bootstrap fetch fails). */
+  accountInfo?: AccountInfoResponse | null;
 }
 
 /** WebSocket `account:switched` payload — token-free (AC15). */

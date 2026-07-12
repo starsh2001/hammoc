@@ -150,7 +150,11 @@
   "usage": {
     "ariaLabel": "Rate Limit usage",
     "resetTooltip": "{{label}}: {{pct}}% (Reset: {{reset}})",
-    "tooltip": "{{label}}: {{pct}}%"
+    "tooltip": "{{label}}: {{pct}}%",
+    "creditLabel": "Credit",
+    "creditBalanceTooltip": "Credit balance: {{balance}} (spent this month: {{used}})",
+    "creditTooltip": "Extra usage credits: {{used}} / {{limit}} ({{pct}}%)",
+    "creditTooltipNoLimit": "Extra usage spend: {{used}}"
   },
   "time": {
     "daysAgo": "{{count}}d ago",
@@ -375,7 +379,8 @@
     "refreshing": "Refreshing...",
     "refresh": "Refresh",
     "branchViewer": "View branch history",
-    "exitBranchViewer": "Exit branch viewer"
+    "exitBranchViewer": "Exit branch viewer",
+    "export": "Export"
   },
   "pullToRefresh": "Refreshing...",
   "editor": {
@@ -406,6 +411,24 @@
     "reloadedFromDisk": "Reloaded from disk.",
     "expand": "Expand",
     "readOnly": "read-only"
+  },
+  "mermaidViewer": {
+    "title": "Diagram",
+    "close": "Close viewer",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "resetZoom": "Reset zoom",
+    "loading": "Rendering diagram...",
+    "renderFailed": "Failed to render diagram."
+  },
+  "pdfViewer": {
+    "prevPage": "Previous page",
+    "nextPage": "Next page",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "close": "Close viewer",
+    "loading": "Loading PDF...",
+    "loadFailed": "Failed to load PDF."
   },
   "imageViewer": {
     "close": "Close viewer",
@@ -455,7 +478,6 @@
     "stageAllCommit": "Stage All & Commit",
     "commitSuccess": "Commit successful",
     "recentCommits": "Recent commits",
-    "viewInGitTab": "View details in Git tab",
     "unstageAll": "Unstage All",
     "stageAll": "Stage All",
     "all": "All",
@@ -613,7 +635,8 @@
     "toolbar": "Quick panel",
     "gitPanel": "Git panel",
     "terminalSecurityTooltip": "Terminal is not available outside the local network for security reasons",
-    "moveToOtherSide": "Move panel to other side"
+    "moveToOtherSide": "Move panel to other side",
+    "openInTab": "Open in full tab"
   },
   "cliPtyMirror": {
     "title": "Claude Code CLI Mirror (Read-only)",
@@ -646,7 +669,6 @@
     "newTerminal": "New terminal",
     "emptyMessage": "No active terminals",
     "emptyHelpText": "Press the New terminal button to start a terminal",
-    "openInTab": "Open in terminal tab",
     "disabledDescriptionShort": "Enable terminal in settings.",
     "securityDescriptionShort": "Please connect from a local network.",
     "inputPlaceholder": "Enter command...",
@@ -727,7 +749,8 @@
     "copied": "Copied",
     "copyFailed": "Copy failed",
     "copyCode": "Copy code",
-    "blockAria": "{{lang}} code block"
+    "blockAria": "{{lang}} code block",
+    "viewDiagram": "View diagram"
   },
   "onboarding": {
     "statusComplete": "Complete",

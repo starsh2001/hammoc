@@ -334,4 +334,96 @@ describe('MessageBubble', () => {
       expect(screen.getByText(/# This is not rendered as heading/)).toBeInTheDocument();
     });
   });
+
+  describe('PDF attachment rendering (Story BS-11)', () => {
+    const pdfRef = { url: '', mimeType: 'application/pdf', name: 'report.pdf' };
+    const imageRef = { url: '/api/projects/p/sessions/s/images/abc123.png', mimeType: 'image/png', name: 'image-1' };
+
+    it('renders PDF attachment as icon + filename chip (no <img>)', () => {
+      const msg: HistoryMessage = {
+        id: 'msg-pdf',
+        type: 'user',
+        content: 'See attached PDF',
+        timestamp: '2026-01-15T10:00:00Z',
+        images: [pdfRef],
+      };
+
+      render(<MessageBubble message={msg} />);
+
+      const chip = screen.getByTestId('pdf-attachment-bubble');
+      expect(chip).toBeInTheDocument();
+      expect(chip).toHaveTextContent('report.pdf');
+      // No <img> rendered for the PDF (url is empty)
+      expect(document.querySelector('img')).toBeNull();
+    });
+
+    it('does not fall into the "file attached" fallback for PDFs despite empty url', () => {
+      const msg: HistoryMessage = {
+        id: 'msg-pdf-2',
+        type: 'user',
+        content: 'PDF here',
+        timestamp: '2026-01-15T10:00:00Z',
+        images: [pdfRef],
+      };
+
+      render(<MessageBubble message={msg} />);
+
+      // The generic no-url fallback text must NOT appear — PDF branch takes precedence
+      expect(screen.queryByText('파일 첨부됨')).not.toBeInTheDocument();
+      expect(screen.getByTestId('pdf-attachment-bubble')).toBeInTheDocument();
+    });
+
+    it('renders mixed image + PDF attachments with their own branches', () => {
+      const msg: HistoryMessage = {
+        id: 'msg-mixed',
+        type: 'user',
+        content: 'Both kinds',
+        timestamp: '2026-01-15T10:00:00Z',
+        images: [imageRef, pdfRef],
+      };
+
+      render(<MessageBubble message={msg} />);
+
+      // Image renders as <img>
+      expect(screen.getByAltText('image-1')).toBeInTheDocument();
+      // PDF renders as chip
+      expect(screen.getByTestId('pdf-attachment-bubble')).toBeInTheDocument();
+    });
+
+    it('does not open ImageViewer when PDF chip is clicked', async () => {
+      const { useImageViewerStore } = await import('../../stores/imageViewerStore');
+      const openSpy = vi.spyOn(useImageViewerStore.getState(), 'openImageViewerUrls');
+
+      const msg: HistoryMessage = {
+        id: 'msg-pdf-3',
+        type: 'user',
+        content: 'Click test',
+        timestamp: '2026-01-15T10:00:00Z',
+        images: [pdfRef],
+      };
+
+      render(<MessageBubble message={msg} />);
+
+      const user = userEvent.setup();
+      await user.click(screen.getByTestId('pdf-attachment-bubble'));
+
+      expect(openSpy).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    it('falls back to the generic attached-file text for a non-PDF ref without url', () => {
+      const msg: HistoryMessage = {
+        id: 'msg-nourl',
+        type: 'user',
+        content: 'Old session image',
+        timestamp: '2026-01-15T10:00:00Z',
+        images: [{ url: '', mimeType: 'image/png', name: 'lost.png' }],
+      };
+
+      render(<MessageBubble message={msg} />);
+
+      expect(screen.getByText('파일 첨부됨')).toBeInTheDocument();
+      expect(screen.queryByTestId('pdf-attachment-bubble')).not.toBeInTheDocument();
+    });
+  });
 });

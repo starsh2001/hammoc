@@ -31,6 +31,8 @@ vi.mock('../../components/settings/ProjectSettingsSection', () => ({
 }));
 vi.mock('../../components/settings/HarnessWorkbenchSection', () => ({
   HarnessWorkbenchSection: () => <div data-testid="harness-section" />,
+  // The page derives its harness sub-nav from this const — a missing export crashes render.
+  HARNESS_SUB_SECTIONS: ['plugins', 'skills', 'mcps', 'hooks', 'commands', 'agents', 'claudeMd', 'snippets'],
 }));
 vi.mock('../../components/settings/BmadConfigPanel', () => ({
   BmadConfigPanel: () => <div data-testid="bmad-config-panel-mock" />,

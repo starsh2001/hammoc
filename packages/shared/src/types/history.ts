@@ -41,12 +41,27 @@ export interface ImageContentBlock {
   };
 }
 
+/**
+ * PDF document block (Story BS-11). Local interface mirroring the SDK's
+ * DocumentBlockParam shape — shared must not depend on @anthropic-ai/sdk.
+ */
+export interface DocumentContentBlock {
+  type: 'document';
+  source: {
+    type: 'base64';
+    media_type: string;
+    data: string;
+  };
+  title?: string | null;
+}
+
 export type ContentBlock =
   | TextContentBlock
   | ThinkingContentBlock
   | ToolUseContentBlock
   | ToolResultContentBlock
-  | ImageContentBlock;
+  | ImageContentBlock
+  | DocumentContentBlock;
 
 /**
  * Raw JSONL message structure from Claude Code session file

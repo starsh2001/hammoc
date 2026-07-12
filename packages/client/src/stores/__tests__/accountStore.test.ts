@@ -4,15 +4,24 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { AccountListResponse, AccountSwitchResponse } from '@hammoc/shared';
+import type { AccountListResponse, AccountSwitchResponse, SubscriptionRateLimit } from '@hammoc/shared';
 import { useAccountStore } from '../accountStore';
+import { useChatStore } from '../chatStore';
 import { accountsApi } from '../../services/api/accountsApi';
+import { accountApi } from '../../services/api/account';
 
 vi.mock('../../services/api/accountsApi', () => ({
   accountsApi: {
     list: vi.fn(),
     switch: vi.fn(),
     remove: vi.fn(),
+  },
+}));
+
+// onSwitched pulls the usage/throttle state once per broadcast — keep it deterministic.
+vi.mock('../../services/api/account', () => ({
+  accountApi: {
+    getUsage: vi.fn(async () => ({ rateLimit: null, throttledUntil: null })),
   },
 }));
 
@@ -103,12 +112,54 @@ describe('accountStore', () => {
     socketHandlers['account:removed']({ key: 'b@example.com' });
     expect(useAccountStore.getState().accounts.map((a) => a.key)).toEqual(['a@example.com']);
 
-    // account:switched triggers a re-fetch
+    // account:switched triggers a re-fetch AND clears the usage bars: they still hold the
+    // PREVIOUS account's numbers (usage data has no account identity), so the display drops to
+    // "unknown" until the server's post-switch broadcast delivers the new account's figures.
+    const staleUsage: SubscriptionRateLimit = {
+      fiveHour: { utilization: 0.5, reset: 'r', status: 'normal' },
+    };
+    useChatStore.getState().setSubscriptionRateLimit(staleUsage);
     socketHandlers['account:switched']({ key: 'b@example.com', email: 'b@example.com', tier: 'pro' });
     expect(mockedList).toHaveBeenCalled();
+    expect(useChatStore.getState().subscriptionRateLimit).toBeNull();
+    expect(accountApi.getUsage).toHaveBeenCalled();
 
     unsubscribe();
     expect(mockOff).toHaveBeenCalledWith('account:switched', expect.any(Function));
     expect(mockOff).toHaveBeenCalledWith('account:removed', expect.any(Function));
+  });
+
+  it('account:switched propagates an active usage-API throttle window to the chat store', async () => {
+    mockedList.mockResolvedValue(listResponse);
+    const until = Date.now() + 290_000;
+    vi.mocked(accountApi.getUsage).mockResolvedValue({ rateLimit: null, throttledUntil: until });
+    useChatStore.setState({ subscriptionRateLimit: null, usageThrottledUntil: null });
+
+    const unsubscribe = useAccountStore.getState().subscribe();
+    socketHandlers['account:switched']({ key: 'b@example.com', email: 'b@example.com', tier: 'pro' });
+
+    await vi.waitFor(() => {
+      expect(useChatStore.getState().usageThrottledUntil).toBe(until);
+    });
+    // No data was fabricated while throttled.
+    expect(useChatStore.getState().subscriptionRateLimit).toBeNull();
+    unsubscribe();
+  });
+
+  it('rateLimit:throttled push flips the store to the honest throttle notice without a refetch', () => {
+    // During a rapid-switch burst the server often learns of the Retry-After window only AFTER
+    // this tab's usage fetch already resolved (the 429 landed on a probe made stale by the next
+    // switch) — the push is the only channel that reaches an already-parked page.
+    useChatStore.setState({ subscriptionRateLimit: null, usageThrottledUntil: null });
+
+    const unsubscribe = useAccountStore.getState().subscribe();
+    expect(socketHandlers['rateLimit:throttled']).toBeTypeOf('function');
+
+    const until = Date.now() + 300_000;
+    socketHandlers['rateLimit:throttled']({ throttledUntil: until });
+    expect(useChatStore.getState().usageThrottledUntil).toBe(until);
+
+    unsubscribe();
+    expect(mockOff).toHaveBeenCalledWith('rateLimit:throttled', expect.any(Function));
   });
 });

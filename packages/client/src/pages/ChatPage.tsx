@@ -23,8 +23,10 @@ import { useProjectStore } from '../stores/projectStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useChainStore } from '../stores/chainStore';
 import type { Attachment, HistoryMessage } from '@hammoc/shared';
+import { COMPACT_MESSAGE_PREFIX, COMPACT_COMMAND_ECHO } from '@hammoc/shared';
 import type { EditSubmitParams } from '../components/MessageBubble';
 import { projectsApi } from '../services/api/projects';
+import { sessionsApi } from '../services/api/sessions';
 import { useStreaming } from '../hooks/useStreaming';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import { useSnippets } from '../hooks/useSnippets';
@@ -66,7 +68,6 @@ import { BudgetWarningBanner } from '../components/BudgetWarningBanner';
 import { useEdgeSwipe } from '../hooks/useEdgeSwipe';
 import { useMessageTree } from '../hooks/useMessageTree';
 import { getBaseUuid } from '../utils/messageTree';
-import { loadSnapshot } from '../utils/sessionSnapshotCache';
 
 
 /**
@@ -74,8 +75,6 @@ import { loadSnapshot } from '../utils/sessionSnapshotCache';
  * Handles AskUserQuestion → InteractiveResponseCard, tool messages → ToolCallCard,
  * and text messages → MessageBubble. (Story 7.1 - QA fix MAINT-001)
  */
-const COMPACT_MESSAGE_PREFIX = 'This session is being continued from a previous conversation';
-
 function renderHistoryMessage(
   message: HistoryMessage,
   index: number,
@@ -146,7 +145,7 @@ function renderHistoryMessage(
   //   before compact), but the SDK places it inside the compact epoch tree.
   if (message.type === 'user' && typeof message.content === 'string') {
     if (message.content.startsWith(COMPACT_MESSAGE_PREFIX)) return null;
-    if (message.content === '/compact' &&
+    if (message.content === COMPACT_COMMAND_ECHO &&
         messages.some((m, j) => j < index && m.type === 'system' && (m as HistoryMessage).subtype === 'compact_boundary')) {
       return null;
     }
@@ -258,6 +257,21 @@ export function ChatPage() {
       renameSession(projectSlug, sessionId, name);
     }
   }, [projectSlug, sessionId, renameSession]);
+
+  // Handle session export (all branches → Markdown download)
+  const [isExporting, setIsExporting] = useState(false);
+  const handleExport = useCallback(async () => {
+    if (!projectSlug || !sessionId || isExporting) return;
+    setIsExporting(true);
+    try {
+      await sessionsApi.exportSession(projectSlug, sessionId, sessionName || undefined);
+      toast.success(t('session.exportSuccess'));
+    } catch {
+      toast.error(t('session.exportError'));
+    } finally {
+      setIsExporting(false);
+    }
+  }, [projectSlug, sessionId, sessionName, isExporting, t]);
 
   // Get working directory and isBmadProject from project
   const currentProject = useMemo(() => {
@@ -526,31 +540,21 @@ export function ChatPage() {
       // if messageStore is momentarily cleared during unmount/remount cycles.
       useChainStore.getState().bindSession(sessionId);
       // Set session context so stream:history / stream:complete-messages can match.
-      // Pre-paint this browser's last-seen transcript instantly if we cached one, so a refresh /
-      // reconnect / mobile sleep-wake shows the conversation immediately instead of a skeleton;
-      // the incoming stream:history overwrites it (stale-while-revalidate). With no snapshot, keep
-      // the original behavior: show the skeleton (isLoading) until stream:history arrives.
-      const snapshot = loadSnapshot(sessionId);
-      useMessageStore.setState(
-        snapshot && snapshot.messages.length > 0
-          ? {
-              currentProjectSlug: projectSlug,
-              currentSessionId: sessionId,
-              messages: snapshot.messages,
-              isLoading: false,
-            }
-          : {
-              currentProjectSlug: projectSlug,
-              currentSessionId: sessionId,
-              // Clear any prior session's messages so a self-navigation to a new
-              // sessionId (e.g. from an overlay panel like QuickGitPanel, which does
-              // not remount ChatPage) starts empty. stream:history overwrites this for
-              // existing sessions; for a brand-new session it stays empty, which the
-              // URL task-param auto-send below depends on (messages.length === 0 guard).
-              messages: [],
-              isLoading: true,
-            },
-      );
+      // Show the skeleton (isLoading) until the server's authoritative stream:history arrives,
+      // then render the whole transcript in one paint. A local last-seen pre-paint was tried
+      // here and reverted: entering a session whose conversation had advanced painted the stale
+      // snapshot first and the missing turns visibly popped in a beat later (two-stage render).
+      useMessageStore.setState({
+        currentProjectSlug: projectSlug,
+        currentSessionId: sessionId,
+        // Clear any prior session's messages so a self-navigation to a new
+        // sessionId (e.g. from an overlay panel like QuickGitPanel, which does
+        // not remount ChatPage) starts empty. stream:history overwrites this for
+        // existing sessions; for a brand-new session it stays empty, which the
+        // URL task-param auto-send below depends on (messages.length === 0 guard).
+        messages: [],
+        isLoading: true,
+      });
 
       // Fail-safe: clear loading after timeout if stream:status never arrives
       // (e.g., server error, dropped connection, transport failure)
@@ -826,15 +830,24 @@ export function ChatPage() {
   const terminalAccess = useTerminalStore((state) => state.terminalAccess);
   const isTerminalAccessible = terminalAccess?.allowed ?? true;
 
-  const handleNavigateToGitTab = useCallback(() => {
-    navigate(`/project/${projectSlug}/git`, { replace: true });
-    usePanelStore.setState({ activePanel: null });
-  }, [navigate, projectSlug]);
-
-  const handleNavigateToTerminalTab = useCallback(() => {
-    navigate(`/project/${projectSlug}/terminal`, { replace: true });
-    usePanelStore.setState({ activePanel: null });
-  }, [navigate, projectSlug]);
+  const handleNavigateToTab = useCallback(() => {
+    const panelType = usePanelStore.getState().activePanel;
+    if (!panelType) return;
+    const url = `/project/${projectSlug}/${panelType}`;
+    if (panelOverlay) {
+      // Mobile overlay: closing the panel triggers history.back() via the
+      // overlay back handler. Navigate only after that popstate settles.
+      const onPop = () => {
+        window.removeEventListener('popstate', onPop);
+        navigate(url, { replace: true });
+      };
+      window.addEventListener('popstate', onPop);
+      usePanelStore.setState({ activePanel: null });
+    } else {
+      navigate(url, { replace: true });
+      usePanelStore.setState({ activePanel: null });
+    }
+  }, [navigate, projectSlug, panelOverlay]);
 
   // Execute confirmed action (after user confirms in modal)
   const executeConfirmedAction = useCallback(() => {
@@ -896,7 +909,7 @@ export function ChatPage() {
     window.location.reload();
   }, []);
 
-  const { displayMessages, branchPoints: _branchPoints, navigateBranch, isBranchNavigationDisabled } = useMessageTree(messages);
+  const { displayMessages, turnGroups, branchPoints: _branchPoints, navigateBranch, isBranchNavigationDisabled } = useMessageTree(messages);
 
   // True when viewing a non-latest (non-active) branch via pagination.
   // SDK cannot operate on non-active branch messages, so all actions and input must be disabled.
@@ -1086,8 +1099,7 @@ export function ChatPage() {
       projectSlug={projectSlug}
       currentSessionId={sessionId}
       onSelectSession={handleSessionSelect}
-      onNavigateToGitTab={handleNavigateToGitTab}
-      onNavigateToTerminalTab={handleNavigateToTerminalTab}
+      onNavigateToTab={handleNavigateToTab}
       panelWidth={panelWidth}
       onWidthChange={handlePanelWidthChange}
       isMobile={panelOverlay}
@@ -1335,6 +1347,7 @@ export function ChatPage() {
         onEnterBranchViewer={enterBranchViewer}
         onExitBranchViewer={exitBranchViewer}
         isStreaming={isStreaming}
+        onExport={handleExport}
       />
       {queueBannerElement}
       {promptChainBannerElement}
@@ -1361,32 +1374,38 @@ export function ChatPage() {
             ) : undefined
           }
         >
-          {/* Message list */}
+          {/* Message list — grouped by turn so same-turn fragments share a tight container */}
           {/* Disable all actions when viewing a non-latest branch (SDK limitation) */}
           {(() => {
             const actionsLocked = isRewinding || isSummarizing || !!editingMessageUuid || isOnOldBranch || isBranchViewerMode;
-            return displayMessages.map((msg, idx) => (
-            <Fragment key={msg.id}>
-              <div data-message-id={msg.id}>
-                {renderHistoryMessage(
-                  msg, idx, displayMessages, t,
-                  msg.branchInfo,
-                  isBranchViewerMode ? navigateBranch : undefined,
-                  isBranchNavigationDisabled || isRewinding || isSummarizing || !!editingMessageUuid,
-                  isOnOldBranch || isBranchViewerMode || isCliMode || (msg.type === 'user' && !msg.parentId) ? undefined : handleEditSubmit,
-                  isStreaming,
-                  isOnOldBranch || isBranchViewerMode || isCliMode ? undefined : handleRewind,
-                  isRewinding,
-                  isOnOldBranch || isBranchViewerMode || isCliMode || (msg.type === 'user' && !msg.parentId) ? undefined : handleSummarize,
-                  isSummarizing,
-                  summarizingMessageUuid,
-                  summaryResult,
-                  clearSummaryResult,
-                  actionsLocked,
-                  isOnOldBranch || isBranchViewerMode || isCliMode ? undefined : handleForkClick,
-                )}
-              </div>
-            </Fragment>
+            let flatIdx = 0;
+            return turnGroups.map((group) => (
+            <div key={`turn-${group.groupId}`} className={group.messages.length > 1 ? 'space-y-1' : undefined}>
+              {group.messages.map((msg) => {
+                const idx = flatIdx++;
+                return (
+                  <div key={msg.id} data-message-id={msg.id}>
+                    {renderHistoryMessage(
+                      msg, idx, displayMessages, t,
+                      msg.branchInfo,
+                      isBranchViewerMode ? navigateBranch : undefined,
+                      isBranchNavigationDisabled || isRewinding || isSummarizing || !!editingMessageUuid,
+                      isOnOldBranch || isBranchViewerMode || isCliMode || (msg.type === 'user' && !msg.parentId) ? undefined : handleEditSubmit,
+                      isStreaming,
+                      isOnOldBranch || isBranchViewerMode || isCliMode ? undefined : handleRewind,
+                      isRewinding,
+                      isOnOldBranch || isBranchViewerMode || isCliMode || (msg.type === 'user' && !msg.parentId) ? undefined : handleSummarize,
+                      isSummarizing,
+                      summarizingMessageUuid,
+                      summaryResult,
+                      clearSummaryResult,
+                      actionsLocked,
+                      isOnOldBranch || isBranchViewerMode || isCliMode ? undefined : handleForkClick,
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           ));
           })()}
         </MessageArea>
@@ -1403,7 +1422,9 @@ export function ChatPage() {
           onAbort={handleAbort}
           queueLocked={isQueueLocked}
           actionsDisabled={isOnOldBranch || isBranchViewerMode}
-          placeholder={isStreaming ? t('chatPage.streaming') : isBranchViewerMode ? t('chatPage.branchViewer') : isOnOldBranch ? t('chatPage.oldBranch') : t('chatPage.default')}
+          // Only pass state-specific placeholders; when idle, leave it undefined so
+          // ChatInput's own default (incl. the touch swipe-up history hint) applies.
+          placeholder={isStreaming ? t('chatPage.streaming') : isBranchViewerMode ? t('chatPage.branchViewer') : isOnOldBranch ? t('chatPage.oldBranch') : undefined}
           commands={commands}
           onCommandRefresh={refreshCommands}
           snippets={snippets}

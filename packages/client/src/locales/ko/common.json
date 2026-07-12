@@ -150,7 +150,11 @@
   "usage": {
     "ariaLabel": "Rate Limit 사용률",
     "resetTooltip": "{{label}}: {{pct}}% (리셋: {{reset}})",
-    "tooltip": "{{label}}: {{pct}}%"
+    "tooltip": "{{label}}: {{pct}}%",
+    "creditLabel": "크레딧",
+    "creditBalanceTooltip": "크레딧 잔액: {{balance}} (이번 달 사용: {{used}})",
+    "creditTooltip": "엑스트라 크레딧: {{used}} / {{limit}} ({{pct}}%)",
+    "creditTooltipNoLimit": "엑스트라 크레딧 사용액: {{used}}"
   },
   "time": {
     "daysAgo": "{{count}}일 전",
@@ -380,7 +384,8 @@
     "refreshing": "새로고침 중...",
     "refresh": "새로고침",
     "branchViewer": "분기 기록 보기",
-    "exitBranchViewer": "분기 뷰어 종료"
+    "exitBranchViewer": "분기 뷰어 종료",
+    "export": "내보내기"
   },
   "pullToRefresh": "새로고침 중...",
   "editor": {
@@ -411,6 +416,24 @@
     "reloadedFromDisk": "디스크에서 다시 불러왔습니다.",
     "expand": "확장",
     "readOnly": "읽기 전용"
+  },
+  "mermaidViewer": {
+    "title": "다이어그램",
+    "close": "닫기",
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "resetZoom": "원래 크기",
+    "loading": "다이어그램 그리는 중...",
+    "renderFailed": "다이어그램을 그리지 못했습니다."
+  },
+  "pdfViewer": {
+    "prevPage": "이전 페이지",
+    "nextPage": "다음 페이지",
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "close": "닫기",
+    "loading": "PDF 불러오는 중...",
+    "loadFailed": "PDF를 불러오지 못했습니다."
   },
   "imageViewer": {
     "close": "뷰어 닫기",
@@ -460,7 +483,6 @@
     "stageAllCommit": "전체 스테이지 & 커밋",
     "commitSuccess": "커밋 완료",
     "recentCommits": "최근 커밋",
-    "viewInGitTab": "Git 탭에서 상세 보기",
     "unstageAll": "전체 언스테이지",
     "stageAll": "전체 스테이지",
     "all": "전체",
@@ -622,7 +644,8 @@
     "toolbar": "퀵 패널",
     "gitPanel": "Git 패널",
     "terminalSecurityTooltip": "보안상 로컬 네트워크 외부에서는 터미널을 이용할 수 없습니다",
-    "moveToOtherSide": "패널을 반대쪽으로 이동"
+    "moveToOtherSide": "패널을 반대쪽으로 이동",
+    "openInTab": "전체 탭에서 열기"
   },
   "cliPtyMirror": {
     "title": "Claude Code CLI Mirror (Read-only)",
@@ -655,7 +678,6 @@
     "newTerminal": "새 터미널",
     "emptyMessage": "활성 터미널이 없습니다",
     "emptyHelpText": "새 터미널 버튼을 눌러 터미널을 시작하세요",
-    "openInTab": "터미널 탭에서 열기",
     "disabledDescriptionShort": "설정에서 터미널을 활성화하세요.",
     "securityDescriptionShort": "로컬 네트워크에서 접속해 주세요.",
     "inputPlaceholder": "명령어 입력...",
@@ -736,7 +758,8 @@
     "copied": "복사됨",
     "copyFailed": "복사 실패",
     "copyCode": "코드 복사",
-    "blockAria": "{{lang}} 코드 블록"
+    "blockAria": "{{lang}} 코드 블록",
+    "viewDiagram": "다이어그램 보기"
   },
   "onboarding": {
     "statusComplete": "완료됨",

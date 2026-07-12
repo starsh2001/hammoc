@@ -163,6 +163,8 @@ describe('cliModalDetect (Story 37.4 — pure grid readers)', () => {
         multiSelect: false,
         // Affordance rows (Type something / Chat about this) dropped; order is top-to-bottom.
         options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+        // The "Type something" row's PRESENCE survives as the custom-answer drivability flag.
+        hasCustomOption: true,
       });
     });
 
@@ -191,6 +193,7 @@ describe('cliModalDetect (Story 37.4 — pure grid readers)', () => {
           { label: 'Green', description: 'A calm color.' },
           { label: 'Blue' }, // no prose row below → stays a bare label
         ],
+        hasCustomOption: true, // "4. Type something." row present
       });
     });
 
@@ -227,6 +230,8 @@ describe('cliModalDetect (Story 37.4 — pure grid readers)', () => {
         header: 'Pets',
         multiSelect: true,
         options: [{ label: 'Cat' }, { label: 'Dog' }, { label: 'Fish' }],
+        // No "Type something" row on THIS modal (the real screens vary) → custom not drivable.
+        hasCustomOption: false,
       });
     });
 
@@ -303,6 +308,7 @@ describe('cliModalDetect (Story 37.4 — pure grid readers)', () => {
           question: 'Which color do you want?',
           multiSelect: false,
           options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+          hasCustomOption: false, // this tab renders no "Type something" row
         });
       });
 
@@ -311,7 +317,22 @@ describe('cliModalDetect (Story 37.4 — pure grid readers)', () => {
           question: 'Pick the sizes. Choose any.',
           multiSelect: true,
           options: [{ label: 'Small' }, { label: 'Large' }],
+          hasCustomOption: false,
         });
+      });
+
+      it('sets hasCustomOption per tab — a tab WITH a "Type something" row reads true', () => {
+        const TAB_WITH_CUSTOM = [
+          ' ←  ☐ Color  ☐ Size  ✔ Submit  →',
+          ' Which color do you want?',
+          ' ❯ 1. Red',
+          '   2. Green',
+          '   3. Type something.',
+          '   4. Chat about this',
+          ' Enter to select · ↑/↓ to navigate · Esc to cancel',
+        ];
+        expect(parseQuestionTabBody(TAB_WITH_CUSTOM)?.hasCustomOption).toBe(true);
+        expect(parseQuestionTabBody(TAB_COLOR)?.hasCustomOption).toBe(false);
       });
 
       it('returns null for a tab with no real options (half-painted frame)', () => {
@@ -721,6 +742,9 @@ describe('cliModalDetect (Story 37.4 — pure grid readers)', () => {
         'Resume full session as-is',
         "Don't ask me again",
       ]);
+      // Fixed options only — a confirm menu has no "Type something" free-text row, so the card
+      // hides Other and the key driver refuses a custom answer (would type into a bare menu).
+      expect(parsed!.hasCustomOption).toBe(false);
     });
 
     it('returns null without the confirm footer (quoted scrollback is not a live menu)', () => {

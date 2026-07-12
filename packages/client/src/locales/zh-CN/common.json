@@ -150,7 +150,11 @@
   "usage": {
     "ariaLabel": "速率限制使用情况",
     "resetTooltip": "{{label}}：{{pct}}%（重置时间：{{reset}}）",
-    "tooltip": "{{label}}：{{pct}}%"
+    "tooltip": "{{label}}：{{pct}}%",
+    "creditLabel": "额度",
+    "creditBalanceTooltip": "额度余额：{{balance}}（本月已用：{{used}}）",
+    "creditTooltip": "额外用量额度：{{used}} / {{limit}}（{{pct}}%）",
+    "creditTooltipNoLimit": "额外用量支出：{{used}}"
   },
   "time": {
     "daysAgo": "{{count}}天前",
@@ -355,7 +359,8 @@
     "refreshing": "正在刷新...",
     "refresh": "刷新",
     "branchViewer": "查看分支历史",
-    "exitBranchViewer": "退出分支查看器"
+    "exitBranchViewer": "退出分支查看器",
+    "export": "导出"
   },
   "pullToRefresh": "正在刷新...",
   "editor": {
@@ -424,7 +429,6 @@
     "stageAllCommit": "全部暂存并提交",
     "commitSuccess": "提交成功",
     "recentCommits": "最近提交",
-    "viewInGitTab": "在 Git 标签页中查看详情",
     "unstageAll": "全部取消暂存",
     "stageAll": "全部暂存",
     "all": "全部",
@@ -578,7 +582,8 @@
     "toolbar": "快捷面板",
     "gitPanel": "Git 面板",
     "terminalSecurityTooltip": "出于安全原因，终端在非本地网络中不可用",
-    "moveToOtherSide": "将面板移到另一侧"
+    "moveToOtherSide": "将面板移到另一侧",
+    "openInTab": "在完整标签页中打开"
   },
   "cliPtyMirror": {
     "title": "Claude Code CLI Mirror (Read-only)",
@@ -608,7 +613,6 @@
     "newTerminal": "新建终端",
     "emptyMessage": "没有活跃的终端",
     "emptyHelpText": "按「新建终端」按钮启动终端",
-    "openInTab": "在终端标签页中打开",
     "disabledDescriptionShort": "请在设置中启用终端。",
     "securityDescriptionShort": "请从本地网络连接。",
     "inputPlaceholder": "输入命令...",
@@ -665,6 +669,24 @@
     "invalidChip": "此命令已不再可用",
     "globalBadge": "(全局)"
   },
+  "mermaidViewer": {
+    "title": "图表",
+    "close": "关闭查看器",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "resetZoom": "重置缩放",
+    "loading": "正在渲染图表...",
+    "renderFailed": "无法渲染图表。"
+  },
+  "pdfViewer": {
+    "prevPage": "上一页",
+    "nextPage": "下一页",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "close": "关闭查看器",
+    "loading": "正在加载 PDF...",
+    "loadFailed": "无法加载 PDF。"
+  },
   "imageViewer": {
     "close": "关闭查看器",
     "zoomIn": "放大",
@@ -700,7 +722,8 @@
     "copied": "已复制",
     "copyFailed": "复制失败",
     "copyCode": "复制代码",
-    "blockAria": "{{lang}} 代码块"
+    "blockAria": "{{lang}} 代码块",
+    "viewDiagram": "查看图表"
   },
   "onboarding": {
     "statusComplete": "已完成",

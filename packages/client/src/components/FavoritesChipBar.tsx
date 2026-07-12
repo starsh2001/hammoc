@@ -13,8 +13,9 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import { Star, AlertTriangle } from 'lucide-react';
+import { Star } from 'lucide-react';
 import type { SlashCommand, CommandFavoriteEntry } from '@hammoc/shared';
+import { isGlobalCommandSource } from '../utils/commandScope';
 
 interface FavoritesChipBarProps {
   /** Favorite command entries (ordered, with scope) */
@@ -60,44 +61,28 @@ export function FavoritesChipBar({
     return null;
   }
 
-  const findCommand = (commandStr: string): SlashCommand | undefined => {
-    return commands.find((c) => c.command === commandStr);
-  };
+  // Resolve each favorite against the current project's available commands.
+  // The chip's scope (color/group) is DERIVED from where the command actually
+  // loads from — a user-global skill/command (~/.claude/…) or plugin surfaces as
+  // a global chip everywhere; a project-only skill surfaces as a project chip in
+  // its own project. Favorites whose command isn't available in this project
+  // (e.g. another project's skill) are dropped entirely rather than shown as a
+  // broken chip.
+  const resolvedFavorites = favoriteCommands
+    .map((entry) => {
+      const cmd = commands.find((c) => c.command === entry.command);
+      return cmd ? { entry, cmd, isGlobal: isGlobalCommandSource(cmd) } : null;
+    })
+    .filter((r): r is { entry: CommandFavoriteEntry; cmd: SlashCommand; isGlobal: boolean } => r !== null);
 
-  // Split favorites by scope
-  const projectFavorites = favoriteCommands.filter((e) => e.scope !== 'global');
-  const globalFavorites = favoriteCommands.filter((e) => e.scope === 'global');
+  const projectFavorites = resolvedFavorites.filter((r) => !r.isGlobal);
+  const globalFavorites = resolvedFavorites.filter((r) => r.isGlobal);
   const hasProjectFavorites = projectFavorites.length > 0;
   const hasGlobalFavorites = globalFavorites.length > 0;
 
-  const renderChip = (entry: CommandFavoriteEntry, isGlobal: boolean) => {
-    const cmd = findCommand(entry.command);
+  const renderChip = (cmd: SlashCommand, entry: CommandFavoriteEntry, isGlobal: boolean) => {
     const label = getChipLabel(entry.command, cmd);
-    const isInvalid = !cmd;
     const scopeLabel = isGlobal ? '(global)' : '(project)';
-
-    if (isInvalid) {
-      return (
-        <button
-          key={`${entry.scope}-${entry.command}`}
-          type="button"
-          role="button"
-          disabled
-          title={t('favorites.invalidChip')}
-          aria-label={`${label} ${scopeLabel} - ${t('favorites.invalidChip')}`}
-          className={`px-2 py-1 rounded-full text-xs
-                     bg-gray-100 dark:bg-[#253040]
-                     text-gray-700 dark:text-gray-200
-                     whitespace-nowrap flex-shrink-0
-                     transition-colors min-h-[28px]
-                     flex items-center gap-1 opacity-50 cursor-not-allowed`}
-          data-testid={`favorite-chip-${entry.command}`}
-        >
-          <AlertTriangle className="w-3 h-3 text-yellow-500" />
-          <span>{label}</span>
-        </button>
-      );
-    }
 
     const baseClasses = `px-2 py-1 rounded-full text-xs whitespace-nowrap flex-shrink-0 transition-colors min-h-[28px] flex items-center gap-1`;
     const colorClasses = isGlobal
@@ -106,7 +91,7 @@ export function FavoritesChipBar({
 
     return (
       <button
-        key={`${entry.scope}-${entry.command}`}
+        key={`${isGlobal ? 'g' : 'p'}-${entry.command}`}
         type="button"
         role="button"
         disabled={disabled}
@@ -116,7 +101,7 @@ export function FavoritesChipBar({
         className={`${baseClasses} ${colorClasses}`}
         data-testid={`favorite-chip-${entry.command}`}
       >
-        {cmd?.icon && <span className="text-sm">{cmd.icon}</span>}
+        {cmd.icon && <span className="text-sm">{cmd.icon}</span>}
         <span>{label}</span>
       </button>
     );
@@ -180,7 +165,7 @@ export function FavoritesChipBar({
         )}
 
         {/* Project slash favorites (gray) */}
-        {projectFavorites.map((entry) => renderChip(entry, false))}
+        {projectFavorites.map((r) => renderChip(r.cmd, r.entry, false))}
 
         {/* Divider between project and global groups */}
         {hasProjectFavorites && hasGlobalFavorites && (
@@ -189,7 +174,7 @@ export function FavoritesChipBar({
         )}
 
         {/* Global slash favorites (purple) */}
-        {globalFavorites.map((entry) => renderChip(entry, true))}
+        {globalFavorites.map((r) => renderChip(r.cmd, r.entry, true))}
       </div>
     </div>
   );

@@ -68,6 +68,18 @@ vi.mock('../../services/sessionService.js', () => ({
     getSessionFilePath = vi.fn().mockReturnValue('/mock/.claude/projects/mock-project-slug/session.jsonl');
     getProjectDir = vi.fn().mockReturnValue('/mock/.claude/projects/mock-project-slug');
   },
+  // websocket.ts also imports this singleton; drain/permission-persist paths call it in
+  // fire-and-forget contexts, where a missing export surfaces as unhandled rejections
+  // (5 per run) that vitest warns may mask real failures.
+  sessionService: {
+    saveSessionId: vi.fn().mockResolvedValue(undefined),
+    getSessionId: vi.fn().mockResolvedValue(null),
+    listSessions: vi.fn().mockResolvedValue([]),
+    updateSessionIndex: vi.fn().mockResolvedValue(undefined),
+    encodeProjectPath: vi.fn().mockReturnValue('mock-project-slug'),
+    getSessionFilePath: vi.fn().mockReturnValue('/mock/.claude/projects/mock-project-slug/session.jsonl'),
+    getProjectDir: vi.fn().mockReturnValue('/mock/.claude/projects/mock-project-slug'),
+  },
 }));
 
 // Mock preferencesService
@@ -142,6 +154,7 @@ vi.mock('../../services/rateLimitProbeService.js', () => ({
     stopPolling: vi.fn(),
     getCachedResult: vi.fn().mockReturnValue(null),
     getApiHealth: vi.fn().mockReturnValue(null),
+    getThrottledUntil: vi.fn().mockReturnValue(null),
   },
 }));
 
@@ -167,6 +180,8 @@ vi.mock('../../services/projectService.js', () => ({
     writeChainFailures: vi.fn().mockResolvedValue(undefined),
     // Story 33.3: chat-send resolves the effective engine mode (default 'sdk' here).
     getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
+    // chat:send resolves BMad-ness for the system prompt; default non-BMad.
+    checkBmadProject: vi.fn().mockResolvedValue(false),
   },
 }));
 
@@ -773,10 +788,21 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       clientKeepAlive.emit('session:join', SESSION_ID);
       await new Promise((r) => setTimeout(r, 50));
 
-      // Add 2 chain items
+      // Add 2 chain items. Attach the keep-alive waiter in the same tick as the emits —
+      // before any broadcast can round-trip — and drain its add updates NOW: a "1 item"
+      // add broadcast still in flight when the drain wait below attaches would false-match
+      // its "fewer than 2" predicate.
       clientA.emit('chain:add', { sessionId: SESSION_ID, content: 'Drain 1', workingDirectory: '/test' });
       clientA.emit('chain:add', { sessionId: SESSION_ID, content: 'Drain 2', workingDirectory: '/test' });
+      const keepAliveSynced = waitForChainUpdate(clientKeepAlive, (items) => items.length === 2);
       await waitForChainUpdate(clientA, (items) => items.length === 2);
+      await keepAliveSynced;
+
+      // Wait for the broadcast that the drain consumed the first item. Drain progress is
+      // timer-driven (turn end → 1s drain timer → item processed + disk I/O), so a fixed
+      // sleep races machine load — observed flaking right at the old 1800ms boundary. The
+      // keep-alive client is the listener because it stays connected through what follows.
+      const drainProgress = waitForChainUpdate(clientKeepAlive, (items) => items.length < 2, 5000);
 
       // Trigger drain via chat:send
       clientA.emit('chat:send', {
@@ -784,9 +810,7 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
         workingDirectory: '/test',
         sessionId: SESSION_ID,
       });
-
-      // Wait for stream completion + drain to process first item
-      await new Promise((r) => setTimeout(r, 1800));
+      await drainProgress;
 
       // Disconnect clientA
       clientA.disconnect();

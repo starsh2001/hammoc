@@ -57,6 +57,61 @@ describe('useSessionStore', () => {
     });
   });
 
+  describe('updateSessionStreaming', () => {
+    const baseSessions: SessionListItem[] = [
+      { sessionId: 'top', firstPrompt: 'First', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-03T00:00:00Z' },
+      { sessionId: 'mid', firstPrompt: 'Second', messageCount: 2, created: '2026-01-01T00:00:00Z', modified: '2026-01-02T00:00:00Z' },
+      { sessionId: 'bot', firstPrompt: 'Third', messageCount: 3, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+    ];
+
+    beforeEach(() => {
+      useSessionStore.setState({ sessions: baseSessions.map(s => ({ ...s })) });
+    });
+
+    it('moves a session to the top and refreshes its timestamp on stream start', () => {
+      const before = Date.now();
+      useSessionStore.getState().updateSessionStreaming('mid', true);
+
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['mid', 'top', 'bot']);
+      expect(sessions[0].isStreaming).toBe(true);
+      expect(new Date(sessions[0].modified).getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it('refreshes the timestamp on stream start even when already at the top', () => {
+      const before = Date.now();
+      useSessionStore.getState().updateSessionStreaming('top', true);
+
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['top', 'mid', 'bot']);
+      expect(sessions[0].isStreaming).toBe(true);
+      expect(new Date(sessions[0].modified).getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it('refreshes the timestamp in place on stream end', () => {
+      useSessionStore.setState({
+        sessions: [
+          { ...baseSessions[0], isStreaming: true, hasPendingQuestion: true },
+          ...baseSessions.slice(1).map(s => ({ ...s })),
+        ],
+      });
+
+      const before = Date.now();
+      useSessionStore.getState().updateSessionStreaming('top', false);
+
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['top', 'mid', 'bot']);
+      expect(sessions[0].isStreaming).toBeUndefined();
+      expect(sessions[0].hasPendingQuestion).toBeUndefined();
+      expect(new Date(sessions[0].modified).getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it('ignores sessions not present in the list', () => {
+      useSessionStore.getState().updateSessionStreaming('unknown', true);
+      expect(useSessionStore.getState().sessions).toEqual(baseSessions);
+    });
+  });
+
   describe('fetchSessions', () => {
     const mockSessions = [
       {

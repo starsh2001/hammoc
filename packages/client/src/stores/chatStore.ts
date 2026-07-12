@@ -68,6 +68,14 @@ export interface InteractiveQuestion {
   header: string;
   choices: InteractiveChoice[];
   multiSelect?: boolean;
+  /**
+   * Whether this question can take a free-text ("Other/직접 입력") answer. CLI-engine questions
+   * scrape it from the terminal modal (the "Type something" row exists on some modals and not on
+   * others — e.g. the resume confirm menu is fixed-options-only); an explicit `false` hides the
+   * card's Other button. SDK-mode questions never carry the field (undefined) and always support
+   * custom answers, so only `=== false` disables it.
+   */
+  hasCustomOption?: boolean;
 }
 
 /** Interactive segment status */
@@ -92,8 +100,8 @@ export interface ResultErrorData {
  * sets it; CLI file-drain / reload leave it unset).
  */
 export type StreamingSegment =
-  | { type: 'text'; content: string; provisional?: boolean; messageId?: string }
-  | { type: 'thinking'; content: string; provisional?: boolean }
+  | { type: 'text'; content: string; provisional?: boolean; messageId?: string; createdAt?: string }
+  | { type: 'thinking'; content: string; provisional?: boolean; messageId?: string }
   | { type: 'system'; subtype: 'compact' | 'info' | 'abort'; message: string }
   | { type: 'tool'; toolCall: StreamingToolCall; status: 'pending' | 'completed' | 'error'; permissionId?: string; permissionStatus?: 'waiting' | 'approved' | 'denied'; provisional?: boolean }
   | {
@@ -203,6 +211,9 @@ interface ChatState {
   contextUsage: ChatUsage | null;
   /** Subscription rate limit from OAuth polling (null for non-subscription users) */
   subscriptionRateLimit: SubscriptionRateLimit | null;
+  /** Epoch ms until which the usage API refuses queries (Retry-After window), or null.
+   *  Lets the account section explain WHY usage is empty instead of an indefinite "checking". */
+  usageThrottledUntil: number | null;
   /** Last result error (persisted after completeStreaming clears segments) */
   lastResultError: ResultErrorData | null;
   /** Selected model for next message */
@@ -276,8 +287,9 @@ interface ChatActions {
   startStreaming: (sessionId: string, messageId: string) => void;
   /** Append content to the current streaming text segment. Story 37.11: `provisional` marks a CLI grid screen-scrape (dimmed + live-badged). */
   appendStreamingContent: (content: string, provisional?: boolean, messageId?: string) => void;
-  /** Append content to the current streaming thinking segment. Story 37.11: `provisional` per above. */
-  addStreamingThinking: (content: string, provisional?: boolean) => void;
+  /** Append content to the current streaming thinking segment. Story 37.11: `provisional` per above.
+   *  `messageId` = block-stable chunk id — deltas of one thinking block re-attach to their segment by id. */
+  addStreamingThinking: (content: string, provisional?: boolean, messageId?: string) => void;
   /** Add a streaming tool call segment */
   addStreamingToolCall: (toolCall: StreamingToolCall) => void;
   /** Update a streaming tool call's input. Set buffer=true to queue the update if the segment doesn't exist yet. */
@@ -296,8 +308,10 @@ interface ChatActions {
   setContextUsage: (usage: ChatUsage) => void;
   /** Reset context usage (on session change) */
   resetContextUsage: () => void;
-  /** Update subscription rate limit from polling */
-  setSubscriptionRateLimit: (rateLimit: SubscriptionRateLimit) => void;
+  /** Update subscription rate limit from polling (null = unknown, e.g. right after an account switch) */
+  setSubscriptionRateLimit: (rateLimit: SubscriptionRateLimit | null) => void;
+  /** Update the usage-API throttle window (from /account/usage responses) */
+  setUsageThrottledUntil: (until: number | null) => void;
   /** Update API health status from server */
   setApiHealth: (health: ApiHealthStatus) => void;
   /** Clear leftover streaming segments (on session switch) */
@@ -425,6 +439,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   })(),
   contextUsage: null,
   subscriptionRateLimit: null,
+  usageThrottledUntil: null,
   apiHealth: null,
   isRewinding: false,
   lastDryRunResult: null,
@@ -608,8 +623,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         // replaces the whole block and none is left orphaned. With the append-side repair this is a no-op,
         // but it keeps the FIFO 1:1 even if a future emit path reintroduces a split.
         const finalizedMsgId = (segments[idx] as { messageId?: string }).messageId;
+        const finalizedCreatedAt = (segments[idx] as { createdAt?: string }).createdAt;
         const updated = segments
-          .map((s, i) => (i === idx ? { type: 'text' as const, content } : s))
+          .map((s, i) => (i === idx ? { type: 'text' as const, content, ...(finalizedCreatedAt ? { createdAt: finalizedCreatedAt } : {}) } : s))
           .filter((s, i) => {
             if (i >= sectionStart && i < idx && s.type === 'tool' && (s as { provisional?: boolean }).provisional === true) return false;
             if (i !== idx && s.type === 'text' && (s as { provisional?: boolean }).provisional === true
@@ -622,22 +638,22 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
     }
 
-    // Story 37.11 (split repair): a provisional text block can arrive in several chunks (screen-scrape
-    // GROWTH of the same card). The server tags every chunk of ONE logical block with the SAME messageId
-    // (a fresh id is minted only for a genuinely new card), so same messageId ⇒ same block. If a tool /
-    // thinking card is emitted BETWEEN two chunks of that block, the last segment is no longer text and the
-    // naive "append only to the last segment" rule would START A NEW SEGMENT — splitting one block into two
-    // provisional cards. That breaks the 1:1 count the canonical FIFO finalize relies on (the Nth canonical
-    // replaces the Nth provisional): every later canonical then lands one slot early and the trailing
-    // provisional card is orphaned below its own finalized copy. Fix: for a provisional chunk carrying a
-    // messageId, append to the EXISTING provisional segment with that id wherever it sits, not only when
-    // it is the very last segment. Authoritative / id-less streams keep the contiguous-last-segment rule
-    // (no reorder risk — a fresh block always carries a new id).
+    // Split repair (Story 37.11, extended to SDK streaming): a text block arrives in several chunks
+    // (CLI screen-scrape growth / SDK token deltas). The server tags every chunk of ONE logical block
+    // with the SAME messageId (a fresh id is minted only for a genuinely new block), so same messageId
+    // ⇒ same block. If a tool / thinking card is emitted BETWEEN two chunks of that block — routine
+    // since background subagents stream their tool activity while the main chain is mid-sentence —
+    // the last segment is no longer text and the naive "append only to the last segment" rule would
+    // START A NEW SEGMENT, splitting one block into two cards. (For CLI it also breaks the 1:1 count
+    // the canonical FIFO finalize relies on, orphaning the trailing provisional card.) Fix: for a chunk
+    // carrying a messageId, append to the EXISTING segment with that id wherever it sits, not only when
+    // it is the very last segment. The provisional flag must match so a late CLI provisional chunk can
+    // never grow an already-finalized card. Id-less streams keep the contiguous-last-segment rule.
     let appendIdx = -1;
-    if (messageId && provisional) {
+    if (messageId) {
       appendIdx = segments.findIndex(
         (s) => s.type === 'text'
-          && (s as { provisional?: boolean }).provisional === true
+          && ((s as { provisional?: boolean }).provisional === true) === (provisional === true)
           && (s as { messageId?: string }).messageId === messageId,
       );
     }
@@ -657,16 +673,17 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         content: (target.type === 'text' ? target.content : '') + content,
         ...(provisional ? { provisional: true } : {}),
         ...(messageId ? { messageId } : {}),
+        ...(target.type === 'text' && target.createdAt ? { createdAt: target.createdAt } : {}),
       };
       debugLog.cliLog('seg-text-append', { segIdx: appendIdx, addedLen: content.length });
       set({ streamingSegments: updated });
     } else {
       debugLog.cliLog('seg-text-new', { segIdx: segments.length, len: content.length, provisional: !!provisional, messageId });
-      set({ streamingSegments: [...segments, { type: 'text', content, ...(provisional ? { provisional: true } : {}), ...(messageId ? { messageId } : {}) }] });
+      set({ streamingSegments: [...segments, { type: 'text', content, ...(provisional ? { provisional: true } : {}), ...(messageId ? { messageId } : {}), createdAt: new Date().toISOString() }] });
     }
   },
 
-  addStreamingThinking: (content: string, provisional?: boolean) => {
+  addStreamingThinking: (content: string, provisional?: boolean, messageId?: string) => {
     if (!content) return;
 
     const segments = get().streamingSegments;
@@ -691,19 +708,40 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       }
     }
 
-    const lastSegment = segments[segments.length - 1];
-    if (lastSegment?.type === 'thinking') {
+    // Split repair (same contract as appendStreamingContent): deltas of one thinking block share a
+    // block-stable messageId, so a chunk carrying an id re-attaches to ITS block's segment wherever
+    // it sits — a tool card interleaved mid-block (background subagent activity) can't split the
+    // thinking card. Id-less streams (CLI grow, poller re-broadcast) keep the last-segment rule.
+    let appendIdx = -1;
+    if (messageId) {
+      appendIdx = segments.findIndex(
+        (s) => s.type === 'thinking'
+          && ((s as { provisional?: boolean }).provisional === true) === (provisional === true)
+          && (s as { messageId?: string }).messageId === messageId,
+      );
+    }
+    if (appendIdx < 0) {
+      const lastSegment = segments[segments.length - 1];
+      const lastId = lastSegment && (lastSegment as { messageId?: string }).messageId;
+      if (lastSegment?.type === 'thinking' && (!messageId || !lastId || messageId === lastId)) {
+        appendIdx = segments.length - 1;
+      }
+    }
+
+    if (appendIdx >= 0) {
+      const target = segments[appendIdx];
       const updated = [...segments];
-      updated[updated.length - 1] = {
+      updated[appendIdx] = {
         type: 'thinking',
-        content: lastSegment.content + content,
+        content: (target.type === 'thinking' ? target.content : '') + content,
         ...(provisional ? { provisional: true } : {}),
+        ...(messageId ? { messageId } : {}),
       };
-      debugLog.cliLog('seg-thinking-append', { segIdx: segments.length - 1, addedLen: content.length });
+      debugLog.cliLog('seg-thinking-append', { segIdx: appendIdx, addedLen: content.length });
       set({ streamingSegments: updated });
     } else {
-      debugLog.cliLog('seg-thinking-new', { segIdx: segments.length, len: content.length, provisional: !!provisional });
-      set({ streamingSegments: [...segments, { type: 'thinking', content, ...(provisional ? { provisional: true } : {}) }] });
+      debugLog.cliLog('seg-thinking-new', { segIdx: segments.length, len: content.length, provisional: !!provisional, messageId });
+      set({ streamingSegments: [...segments, { type: 'thinking', content, ...(provisional ? { provisional: true } : {}), ...(messageId ? { messageId } : {}) }] });
     }
   },
 
@@ -920,7 +958,28 @@ export const useChatStore = create<ChatStore>((set, get) => ({
 
   resetContextUsage: () => set({ contextUsage: null }),
 
-  setSubscriptionRateLimit: (rateLimit: SubscriptionRateLimit) => set({ subscriptionRateLimit: rateLimit }),
+  // Fresh usage data arriving (HTTP fill or WS broadcast) means probing works again — any
+  // remembered throttle window is over or irrelevant, so clear it together.
+  setSubscriptionRateLimit: (rateLimit: SubscriptionRateLimit | null) =>
+    set((state) => ({
+      subscriptionRateLimit: rateLimit,
+      usageThrottledUntil: rateLimit ? null : state.usageThrottledUntil,
+    })),
+
+  // Monotonic while a window is active: a declared Retry-After window never lifts early — it
+  // expires by clock or extends. Rapid account switching leaves several usage fetches racing,
+  // and a late response carrying no throttle info (its probe was discarded as stale, or it was
+  // answered before the window opened) must not erase a still-active window — that degraded the
+  // honest throttle notice to an indefinite "checking…". Fresh usage data clearing the window
+  // is handled by setSubscriptionRateLimit above, not by writing null here.
+  setUsageThrottledUntil: (until: number | null) =>
+    set((state) => {
+      const current = state.usageThrottledUntil;
+      if (current !== null && current > Date.now() && (until === null || until < current)) {
+        return {};
+      }
+      return { usageThrottledUntil: until };
+    }),
 
   setApiHealth: (health: ApiHealthStatus) => set({ apiHealth: health }),
 

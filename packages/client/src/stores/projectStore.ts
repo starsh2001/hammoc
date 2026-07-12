@@ -29,11 +29,20 @@ interface ProjectState {
   isFetchingVersions: boolean;
   // Hidden projects (server-based via .hammoc/settings.json)
   showHidden: boolean;
+  /** @internal monotonic counter to discard stale fetchProjects responses */
+  _fetchVersion: number;
 }
 
 interface ProjectActions {
   fetchProjects: () => Promise<void>;
   clearError: () => void;
+  /**
+   * Reflect a conversation-turn boundary in the project list: refresh the card
+   * timestamp, and when a new stream started move the project to the top.
+   * Called from the dashboard status listener when a project's running-stream
+   * count changes.
+   */
+  noteProjectActivity: (projectSlug: string, streamStarted: boolean) => void;
   deleteProject: (projectSlug: string, deleteFiles?: boolean) => Promise<boolean>;
   setupBmad: (projectSlug: string, bmadVersion?: string) => Promise<{ success: boolean; error?: string }>;
   // Story 3.6 - Project creation actions
@@ -54,6 +63,12 @@ type ProjectStore = ProjectState & ProjectActions;
 // AbortController for cancellable requests
 let createAbortController: AbortController | null = null;
 
+// Conversation activity recorded per project (slug → boundary time + card timestamp).
+// fetchProjects reconciles against this so a response whose snapshot predates an
+// activity event doesn't revert the optimistic card move (same pattern as the
+// session store's recentStreamChanges).
+const recentProjectActivity = new Map<string, { at: number; lastModified: string }>();
+
 export const useProjectStore = create<ProjectStore>((set, get) => ({
   // State
   projects: [],
@@ -70,17 +85,53 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   isFetchingVersions: false,
   // Hidden projects
   showHidden: false,
+  _fetchVersion: 0,
 
   // Actions
   fetchProjects: async () => {
     // Only show loading skeleton when there are no cached projects.
     // Otherwise keep stale data visible while revalidating.
     const hasCachedData = get().projects.length > 0;
-    set({ isLoading: !hasCachedData, isRefreshing: hasCachedData, error: null });
+    // Bump fetch version to discard any in-flight responses from previous calls
+    const fetchVersion = get()._fetchVersion + 1;
+    set({ isLoading: !hasCachedData, isRefreshing: hasCachedData, error: null, _fetchVersion: fetchVersion });
+    const fetchStartedAt = Date.now();
     try {
       const { projects } = await projectsApi.list();
-      set({ projects, isLoading: false, isRefreshing: false });
+      // Discard stale response if a newer fetch was issued meanwhile
+      if (get()._fetchVersion !== fetchVersion) return;
+      // Re-apply conversation activity that arrived while this fetch was in flight —
+      // the response snapshot predates it and would otherwise revert the card's
+      // timestamp and position. Keep whichever timestamp is fresher, then restore
+      // the lastModified-descending order the server sorts by.
+      let reconciled = projects;
+      if (recentProjectActivity.size > 0) {
+        let touched = false;
+        reconciled = projects.map((p) => {
+          const activity = recentProjectActivity.get(p.projectSlug);
+          if (
+            activity &&
+            activity.at >= fetchStartedAt &&
+            new Date(activity.lastModified).getTime() > new Date(p.lastModified).getTime()
+          ) {
+            touched = true;
+            return { ...p, lastModified: activity.lastModified };
+          }
+          return p;
+        });
+        if (touched) {
+          reconciled.sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
+        }
+        // Prune stale entries after reconciliation
+        const now = Date.now();
+        for (const [slug, entry] of recentProjectActivity) {
+          if (now - entry.at > 10_000) recentProjectActivity.delete(slug);
+        }
+      }
+      set({ projects: reconciled, isLoading: false, isRefreshing: false });
     } catch (err) {
+      // Discard stale error if a newer fetch was issued meanwhile
+      if (get()._fetchVersion !== fetchVersion) return;
       if (err instanceof ApiError) {
         set({ error: err.message, isLoading: false, isRefreshing: false });
       } else {
@@ -90,6 +141,26 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   },
 
   clearError: () => set({ error: null }),
+
+  noteProjectActivity: (projectSlug: string, streamStarted: boolean) => {
+    const lastModified = new Date().toISOString();
+    // Record before the list lookup — an in-flight fetchProjects reconciles against
+    // this even when the project isn't in the (possibly still empty) local list yet.
+    recentProjectActivity.set(projectSlug, { at: Date.now(), lastModified });
+    const { projects } = get();
+    const idx = projects.findIndex((p) => p.projectSlug === projectSlug);
+    if (idx === -1) return;
+    // Turn start and turn end are both "last activity" — refresh the card timestamp
+    // at both boundaries (mirrors the session list behavior).
+    const project = { ...projects[idx], lastModified };
+    if (streamStarted && idx > 0) {
+      set({ projects: [project, ...projects.slice(0, idx), ...projects.slice(idx + 1)] });
+    } else {
+      const updated = [...projects];
+      updated[idx] = project;
+      set({ projects: updated });
+    }
+  },
 
   deleteProject: async (projectSlug: string, deleteFiles = false) => {
     try {

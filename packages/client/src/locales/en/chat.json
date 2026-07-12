@@ -10,7 +10,8 @@
     "logout": "Logout",
     "panelToggle": "Toggle panel",
     "branchViewer": "View branch history",
-    "exitBranchViewer": "Exit branch viewer"
+    "exitBranchViewer": "Exit branch viewer",
+    "export": "Export"
   },
   "sessionTitle": {
     "placeholder": "Enter session name...",
@@ -36,25 +37,34 @@
     "startVoice": "Start voice input",
     "stopVoice": "Stop voice input",
     "voiceDenied": "Microphone access denied. Please allow microphone permission.",
-    "voiceError": "Voice input failed. Please try again."
+    "voiceError": "Voice input failed. Please try again.",
+    "historyHint": "Message · ⬆ gesture for history"
+  },
+  "history": {
+    "title": "Recent prompts",
+    "listAria": "Prompt history",
+    "empty": "No previous prompts yet",
+    "closeAria": "Close history"
   },
   "chainMode": {
     "off": "Turn off chain mode",
     "on": "Turn on chain mode"
   },
   "validation": {
-    "onlyImages": "Only image files can be attached (PNG, JPEG, GIF, WebP)",
+    "onlyImages": "Only image or PDF files can be attached (PNG, JPEG, GIF, WebP, PDF)",
     "unsupportedFormat": "Unsupported image format",
-    "fileTooLarge": "Files over 10MB cannot be attached",
-    "maxImagesExceeded": "Up to 5 images can be attached",
-    "failedToReadImage": "Failed to read image: {{name}}"
+    "fileTooLarge": "Images over 10MB cannot be attached",
+    "pdfTooLarge": "PDF files over 20MB cannot be attached",
+    "attachmentsTooLarge": "Total attachment size cannot exceed 20MB",
+    "maxImagesExceeded": "Up to 5 files can be attached",
+    "failedToReadImage": "Failed to read file: {{name}}"
   },
   "errors": {
     "apiUnhealthy": "Claude API is not responding. Your message may not be delivered.",
     "disconnected": "Disconnected from server. Please try again after reconnection."
   },
   "attachment": {
-    "remove": "Remove image: {{name}}"
+    "remove": "Remove attachment: {{name}}"
   },
   "interactive": {
     "defaultHeader": "Question",
@@ -95,7 +105,9 @@
     "menu": "Session menu",
     "rename": "Rename",
     "removeName": "Remove name",
-    "delete": "Delete session"
+    "delete": "Delete session",
+    "deleteDisabledStreaming": "Cannot delete while streaming",
+    "export": "Export"
   },
   "messageArea": {
     "ariaLabel": "Message list",
@@ -159,7 +171,9 @@
     "searching": "Searching...",
     "searchError": "Search failed. Please try again.",
     "searchContentCap": "Content search covers up to 100 sessions",
-    "clearSearch": "Clear search"
+    "clearSearch": "Clear search",
+    "exportSuccess": "Session exported",
+    "exportError": "Failed to export session"
   },
   "messageBubble": {
     "ariaLabel": "{{role}} message, {{time}}",
@@ -167,7 +181,8 @@
     "assistantRole": "Claude",
     "assistantName": "Claude",
     "image": "Attached image {{index}}",
-    "imageAttached": "Image attached"
+    "pdf": "Attached PDF {{index}}",
+    "imageAttached": "File attached"
   },
   "streamingMessage": {
     "ariaLabel": "Claude is responding",
@@ -234,7 +249,6 @@
       "description": "Start a new conversation with Claude."
     },
     "streaming": "Responding...",
-    "default": "Type a message...",
     "oldBranch": "Viewing a previous branch (read-only)",
     "branchViewer": "Branch viewer mode (read-only)",
     "loadingMore": "Loading...",
@@ -354,7 +368,8 @@
     "oneMContext": "1M context",
     "oneMIncludedMax": "Included with Max",
     "oneMCreditsWarning": "Requires usage credits",
-    "oneMAria": "Toggle 1M context window"
+    "oneMAria": "Toggle 1M context window",
+    "creditBadge": "Credit"
   },
   "branch": {
     "prev": "Previous branch",

@@ -10,6 +10,8 @@
             "system": "Sistema"
         },
         "defaultModel": "Modelo predeterminado",
+        "allowCreditOnlyModels": "Permitir modelos solo con créditos",
+        "allowCreditOnlyModelsDesc": "Muestra en los selectores los modelos Mythos-class (p. ej. Fable), que se facturan con créditos de uso de Anthropic en lugar de la suscripción.",
         "language": "Idioma",
         "displayName": "Nombre para mostrar",
         "displayNamePlaceholder": "¿Cómo debería llamarte el agente?",
@@ -104,6 +106,23 @@
             "10m": "10 min",
             "30m": "30 min"
         },
+        "residentMax": "Límite de motores residentes",
+        "residentMaxDesc": "Cuántas sesiones de chat se mantienen activas a la vez para continuar al instante. Por encima de este límite, la sesión menos usada recientemente se reinicia (unos 3 s) la próxima vez. Los turnos en curso nunca se ven afectados.",
+        "residentMaxOption": {
+            "n4": "4",
+            "n8": "8 (predeterminado)",
+            "n16": "16",
+            "n32": "32",
+            "n64": "64"
+        },
+        "residentIdle": "Tiempo de inactividad del motor residente",
+        "residentIdleDesc": "Cuánto tiempo permanece activa una sesión inactiva antes de retirarla para liberar recursos. Tu próximo mensaje la reinicia (unos 3 s) sin pérdida de historial.",
+        "residentIdleOption": {
+            "5m": "5 min",
+            "10mDefault": "10 min (predeterminado)",
+            "30m": "30 min",
+            "60m": "60 min"
+        },
         "cliSettingsTitle": "Ajustes del modo CLI",
         "cliSettingsDesc": "Se aplica cuando el motor de conversación CLI está activo.",
         "cliShowThinkingSummaries": "Mostrar resúmenes de razonamiento",
@@ -129,6 +148,8 @@
         "permissionChanged": "Modo de permisos cambiado",
         "engineModeChanged": "Motor de conversación cambiado",
         "timeoutChanged": "Tiempo de espera del chat cambiado",
+        "residentMaxChanged": "Límite de motores residentes cambiado",
+        "residentIdleChanged": "Tiempo de inactividad del motor residente cambiado",
         "markdownModeChanged": "Modo predeterminado de Markdown cambiado",
         "fileExplorerViewChanged": "Vista predeterminada del explorador de archivos cambiada",
         "languageChanged": "Idioma cambiado",
@@ -375,7 +396,17 @@
             "fiveHour": "Ventana de 5 horas",
             "sevenDay": "Ventana de 7 días",
             "resetAt": "Se restablece: {{reset}}",
-            "usageEmpty": "Información de uso no disponible. Solo para suscriptores de Claude.ai."
+            "usageEmpty": "Información de uso no disponible. Solo para suscriptores de Claude.ai.",
+            "usageLoading": "Comprobando uso… aparecerá automáticamente en breve.",
+            "usageThrottled": "Las consultas de uso están temporalmente limitadas por solicitudes frecuentes. Se reanudarán automáticamente en unos {{minutes}} min.",
+            "usageNoWindows": "La respuesta de esta cuenta no incluye datos de ventanas de uso.",
+            "scopedWeekly": "Ventana de 7 días ({{model}})",
+            "credit": "Créditos de uso extra",
+            "creditSpentLabel": "Gastado este mes",
+            "creditMonthlyCapLabel": "Límite de gasto mensual",
+            "creditBalanceLabel": "Saldo actual",
+            "creditOutOfCredits": "Desactivado: créditos agotados. Recarga desde la facturación de claude.ai.",
+            "creditDisabled": "El uso extra está desactivado actualmente."
         },
         "changePassword": "Cambiar contraseña",
         "currentPassword": "Contraseña actual",
@@ -555,7 +586,8 @@
                 "commands": "Comandos",
                 "agents": "Agentes",
                 "claudeMd": "CLAUDE.md",
-                "snippets": "Fragmentos"
+                "snippets": "Fragmentos",
+                "favorites": "Favoritos"
             }
         },
         "skill": {
@@ -652,7 +684,11 @@
                 "staleBanner": "Esta skill cambió externamente — se rechazó tu guardado. Se recargó el contenido más reciente."
             },
             "malformed": {
-                "title": "Algunas skills no se muestran porque su frontmatter es inválido:"
+                "title": "Algunas skills no se muestran porque su frontmatter es inválido:",
+                "action": {
+                    "fix": "Corregir",
+                    "goToFile": "Ir al archivo"
+                }
             },
             "cardOpen": "Abrir {{name}}"
         },
@@ -1563,7 +1599,7 @@
             "shareBadge": {
                 "shared": "Compartido",
                 "local": "Local",
-                "fullyIgnored": "Ignorado",
+                "fullyIgnored": ".gitignore",
                 "gitignorePatternMissing": {
                     "toastTitle": "Primero añade una regla a `.gitignore`",
                     "toastDetail": "Guardar en `{{sibling}}` seguiría siendo rastreado por git. Añade `{{pattern}}` a `.gitignore` para excluir el archivo hermano local.",
@@ -1573,12 +1609,12 @@
             },
             "modeBanner": {
                 "modeA": {
-                    "title": "Proyecto harness compartido en equipo",
-                    "detail": "Archivos como `.claude/settings.json` están rastreados por git."
+                    "title": "Configuración incluida en el repositorio",
+                    "detail": "Esta configuración se incluye en los commits de git."
                 },
                 "modeB": {
-                    "title": "Modo privado",
-                    "detail": "`.claude/` está excluido de git. Para compartir con el equipo, usa la exportación de paquete.",
+                    "title": "Configuración guardada solo en este equipo",
+                    "detail": "Esta configuración no se incluye en git. Usa la exportación de paquete para transferirla.",
                     "exportCta": "Exportar paquete"
                 }
             },
@@ -1611,9 +1647,9 @@
                 "listEmpty": "Sin problemas de lint en esta sección.",
                 "rule": {
                     "namingDuplicate": {
-                        "title": "Nombre duplicado entre fuentes",
-                        "description": "El mismo nombre aparece en más de un alcance (project / user / plugin) o dos veces en el mismo alcance.",
-                        "message": "«{{name}}» queda oculto en el alcance {{scope}} (activo: {{activeScope}})."
+                        "title": "Nombre duplicado dentro de un alcance",
+                        "description": "El mismo nombre está declarado más de una vez dentro de un mismo alcance, así que una copia gana silenciosamente. El mismo nombre en alcances distintos (project / user / plugin) es precedencia normal y no se marca — el alcance activo se muestra en las insignias de la tarjeta.",
+                        "message": "«{{name}}» está declarado más de una vez en el alcance {{scope}} — solo una copia tiene efecto."
                     },
                     "hookMatcherRegexInvalid": {
                         "title": "RegExp inválido en hook matcher",
@@ -1654,7 +1690,7 @@
                     "toggleErrorToast": "No se pudo actualizar la regla de lint. Inténtalo de nuevo.",
                     "disableRule": "Desactivar esta regla",
                     "ruleLabel": {
-                        "namingDuplicate": "Nombres duplicados entre fuentes",
+                        "namingDuplicate": "Nombres duplicados dentro de un alcance",
                         "hookMatcherRegexInvalid": "Validez de RegExp del hook matcher",
                         "parseYamlJsonError": "Errores de análisis YAML / JSON",
                         "mcpCommandNotOnPath": "Comando MCP en el PATH del servidor (opt-in)",
@@ -1663,7 +1699,7 @@
                         "hookEnvVarUndefined": "Variable de entorno no definida en hooks"
                     },
                     "ruleDescription": {
-                        "namingDuplicate": "Avisa cuando el mismo nombre se resuelve en más de un alcance o aparece dos veces en el mismo alcance.",
+                        "namingDuplicate": "Avisa cuando el mismo nombre está declarado dos veces dentro de un alcance. Los nombres iguales entre alcances son anulación/respaldo intencional y no se comprueban — el alcance activo se muestra en las tarjetas.",
                         "hookMatcherRegexInvalid": "Reporta como error cuando un hook matcher no se puede compilar como JavaScript RegExp.",
                         "parseYamlJsonError": "Reporta como error cuando falla el análisis de frontmatter / JSON en cualquiera de los 5 dominios.",
                         "mcpCommandNotOnPath": "Avisa cuando el command de un servidor MCP stdio no está en el PATH del servidor Hammoc. Desactivado por defecto — el PATH del servidor y de tu CLI pueden diferir legítimamente.",
@@ -1671,6 +1707,12 @@
                         "agentToolsNonStandard": "Avisa cuando un sub-agente lista una herramienta fuera del conjunto estándar. Las referencias directas a herramientas MCP siempre se muestran como aviso, nunca como error.",
                         "hookEnvVarUndefined": "Avisa cuando una referencia ${VAR} en un command de hook no está definida en el process.env del servidor Hammoc."
                     }
+                },
+                "action": {
+                    "fix": "Corregir",
+                    "overrideFix": "Anular y corregir",
+                    "goToFile": "Ir al archivo",
+                    "pluginReadOnly": "Los archivos de plugin son de solo lectura. Copie la tarjeta al ámbito de proyecto o usuario primero."
                 }
             },
             "bundle": {

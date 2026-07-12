@@ -39,8 +39,11 @@ Choose the default Claude model:
 - **Opus** — Latest Opus
 - **Haiku** — Latest Haiku
 
-**Mythos-class:**
-- Fable 5 (1M opt-in)
+**Mythos-class** (hidden unless credit-only models are allowed — see below):
+- Fable 5 (always 1M, bills to usage credits)
+
+**Claude 5:**
+- Sonnet 5 (1M context)
 
 **Claude 4.x:**
 - Opus 4.8 (most capable, 1M context), 4.7, 4.6, 4.5, 4.1, 4
@@ -52,7 +55,9 @@ Choose the default Claude model:
 - Haiku 3.5
 - Opus 3, Sonnet 3, Haiku 3
 
-> **1M context window**: Opus 4.8 always runs with its 1M window (included with Max). Sonnet 4.6's 1M window is **opt-in** and bills to usage credits — enable it per session with the "1M context" toggle in the model selector (see §2.15). Left off, Sonnet uses a 200K window.
+> **1M context window**: Opus 4.8 and Sonnet 5 always run with their 1M window (included with Max). Sonnet 4.6's 1M window is **opt-in** and bills to usage credits — enable it per session with the "1M context" toggle in the model selector (see §2.15). Left off, Sonnet 4.6 uses a 200K window. Fable 5 always runs at 1M; its billing is per-model, not per-window.
+
+**Allow credit-only models** — A separate checkbox in Global settings, **off by default**. Mythos-class models (e.g., Fable 5) bill to Anthropic usage credits instead of your subscription, so they are hidden from every model picker until you enable this. Once enabled, credit-only models appear in the pickers with an amber **Credit** badge and amber label text; selecting one requires no further confirmation — the badge is the cost signal. Your credit balance is visible under Settings > Claude Account (see §13.14).
 
 Can be overridden per-project (see §5.3).
 
@@ -116,8 +121,8 @@ The timeout resets on every activity, and it only guards Claude's own generation
 Set the default thinking effort for new sessions:
 
 - **SDK Default** / Low / Medium / High / XHigh / Max
-- Max is available on Opus 4.6, Sonnet 4.6, Opus 4.7, and Opus 4.8
-- XHigh is available on Opus 4.7 and Opus 4.8 (and is the SDK default for those models)
+- Max is available on Opus 4.6, Sonnet 4.6, Opus 4.7, Opus 4.8, and Sonnet 5
+- XHigh is available on Opus 4.7+, Sonnet 5, and Fable 5 (and is the SDK default for Opus 4.7+ and Fable 5)
 - If the active model does not support the configured level, it falls back to High automatically — the saved preference is kept, only the request to the SDK is clamped
 - The chosen level is preserved while the active model is still resolving (no flicker back to Default during project switches)
 
@@ -192,7 +197,9 @@ Shows the Claude Code account that Hammoc is using, plus live subscription usage
 **Active account info:**
 
 - **Account info** — Email, Subscription plan, Provider (e.g., Claude API / Claude.ai), Organization (if applicable), and the timestamp of the last fetch
-- **Usage bars** — Two progress bars showing consumption of the **5-hour window** and **7-day window** quotas, with color thresholds (green / yellow / red at 50% / 80%) and reset times
+- **Usage bars** — Progress bars showing consumption of the **5-hour window** and **7-day window** quotas, with color thresholds (green / yellow / red at 50% / 80%) and reset times. Plans with per-model weekly quotas show an additional bar per capped model (e.g., "7-day window (Fable)") — these extra bars appear only here, never in the input-area status dots
+- **Extra usage credits** — When the account has usage credits, a credit section (laid out after claude.ai's billing page) appears below the usage bars showing **Spent this month** (as a progress bar when a monthly limit is set), the **Monthly spending limit**, and the **Current balance**. A negative balance (overdraft) is shown in red — it is a valid state, not an error. If extra usage is turned off or exhausted, an amber notice says so
+- **Rate-limit notice** — If usage lookups get throttled by the API (for example after rapid account switching), an amber note replaces the bars and states when checks resume automatically
 - **Refresh** — Manually fetch the latest account info and usage from the API (spinner shown while refreshing). Toast confirms success or failure
 - **Sign out** — Log out of the active Claude account
 - If no data has been fetched yet, a helper line explains that account info fills in automatically after the first chat or after clicking Refresh
@@ -314,4 +321,13 @@ Displays app information:
 - **Server status** — Healthy/unhealthy with color indicator dot
 - **Server version**
 - **Server time** — Localized timestamp
+
+### 13.21 Resident Engine (SDK)
+
+With the SDK engine, Hammoc keeps recently used chat sessions "warm" between turns so a follow-up message starts instantly instead of paying an engine cold-start. Two Global settings bound this:
+
+- **Resident Engine Limit** — How many sessions stay warm at once: 4 / **8 (default)** / 16 / 32 / 64. Beyond the limit, the least-recently-used session is retired; your next message to it restarts the engine (about 3 seconds) with no loss of history
+- **Resident Engine Idle Timeout** — How long an idle session stays warm before being retired to free resources: 5 / **10 (default)** / 30 / 60 minutes
+
+Turns in progress are never affected — retirement only happens between turns. Both settings are ignored by the CLI engine.
 

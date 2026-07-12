@@ -18,6 +18,7 @@ import { CommandPanel } from './harness/CommandPanel';
 import { AgentPanel } from './harness/AgentPanel';
 import { ClaudeMdPanel } from './harness/ClaudeMdPanel';
 import { SnippetPanel } from './harness/SnippetPanel';
+import { FavoritesPanel } from './harness/FavoritesPanel';
 import { ModeBanner } from './harness/ModeBanner';
 import { LintRulePreferencesDialog } from './harness/LintRulePreferencesDialog';
 import type { LintCardDomain } from '@hammoc/shared';
@@ -51,7 +52,8 @@ export type HarnessSubSection =
   | 'commands'
   | 'agents'
   | 'claudeMd'
-  | 'snippets';
+  | 'snippets'
+  | 'favorites';
 
 export const HARNESS_SUB_SECTIONS: readonly HarnessSubSection[] = [
   'plugins',
@@ -62,6 +64,7 @@ export const HARNESS_SUB_SECTIONS: readonly HarnessSubSection[] = [
   'agents',
   'claudeMd',
   'snippets',
+  'favorites',
 ] as const;
 
 interface Props {
@@ -184,6 +187,7 @@ export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props
     )}
     {activeSubSection === 'claudeMd' && <ClaudeMdPanel projectSlug={projectSlug} />}
     {activeSubSection === 'snippets' && <SnippetPanel projectSlug={projectSlug} />}
+    {activeSubSection === 'favorites' && <FavoritesPanel projectSlug={projectSlug} />}
     <LintRulePreferencesDialog open={lintPrefsOpen} onClose={() => setLintPrefsOpen(false)} />
     {/* Story 30.6 — Bundle dialogs mount once per workbench. Open/close state
         is owned by harnessBundleStore so dialog lifecycle stays inside the

@@ -43,6 +43,19 @@ export interface ActiveBranchResult {
 const CONVERSATION_TYPES = new Set(['user', 'assistant', 'system']);
 
 /**
+ * Whether a root node should participate in conversation-root selection.
+ * A root qualifies if it IS a conversation type, or if its subtree contains at
+ * least one conversation-type descendant. Pure attachment/metadata orphan chains
+ * (e.g. deferred_tools_delta whose parent was pruned by compaction) are excluded
+ * so they don't inflate the root count and cause "viewing a previous branch".
+ */
+export function isConversationRoot(node: RawTreeNode): boolean {
+  if (CONVERSATION_TYPES.has(node.message.type)) return true;
+  if (node.children.length === 0) return false;
+  return node.children.some((c) => isConversationRoot(c));
+}
+
+/**
  * Detect task-notification user messages injected by background tasks.
  * These are user-type messages whose content starts with <task-notification> —
  * they should not count as branch-creating user messages since they are
@@ -247,6 +260,48 @@ export function getDefaultRawBranchSelections(roots: RawTreeNode[]): Record<stri
     findLeaves(root);
   }
 
+  // When a compact_boundary exists, check whether post-compact messages in
+  // non-compact trees represent real conversation or just compaction artifacts.
+  // Compaction artifacts (/compact command echo, stdout) are all user-type
+  // messages — they never include an assistant response. Real conversation
+  // always produces at least one assistant message. If no post-compact
+  // assistant exists outside the compact epoch, redirect to the compact epoch.
+  const conversationRoots = roots.filter(
+    (r) => isConversationRoot(r),
+  );
+  const newestCompactRoot = conversationRoots.length > 1
+    ? conversationRoots
+      .filter((r) => r.message.type === 'system' && r.message.subtype === 'compact_boundary')
+      .reduce<RawTreeNode | null>((best, r) =>
+        !best || (r.message.timestamp || '') > (best.message.timestamp || '') ? r : best, null)
+    : null;
+
+  if (newestCompactRoot && newestLeaf) {
+    const compactTs = newestCompactRoot.message.timestamp || '';
+    let hasPostCompactDialogue = false;
+
+    function scanForPostCompactAssistant(node: RawTreeNode) {
+      if (hasPostCompactDialogue) return;
+      if (node.message.type === 'assistant' && (node.message.timestamp || '') > compactTs) {
+        hasPostCompactDialogue = true;
+        return;
+      }
+      for (const child of node.children) scanForPostCompactAssistant(child);
+    }
+
+    for (const root of roots) {
+      if (root === newestCompactRoot) continue;
+      scanForPostCompactAssistant(root);
+      if (hasPostCompactDialogue) break;
+    }
+
+    if (!hasPostCompactDialogue) {
+      newestLeaf = null;
+      newestTime = '';
+      findLeaves(newestCompactRoot);
+    }
+  }
+
   if (!newestLeaf) return selections;
 
   // Build parent map for reverse traversal
@@ -279,7 +334,7 @@ export function getDefaultRawBranchSelections(roots: RawTreeNode[]): Record<stri
       // current is a root — check multi-root selection
       // Use conversation-relevant roots only (matching getActiveRawBranch)
       const convRoots = roots.filter((r) =>
-        r.children.length > 0 || CONVERSATION_TYPES.has(r.message.type),
+        isConversationRoot(r),
       );
       if (convRoots.length > 1) {
         const rootIdx = convRoots.indexOf(current);
@@ -317,7 +372,7 @@ export function getActiveRawBranch(
   // wrong root to be selected as the active conversation epoch.
   let activeRoots: RawTreeNode[];
   const conversationRoots = roots.filter((r) =>
-    r.children.length > 0 || CONVERSATION_TYPES.has(r.message.type),
+    isConversationRoot(r),
   );
 
   if (conversationRoots.length > 1) {
@@ -417,7 +472,7 @@ export function findBranchSelectionsForUuid(
 
   // Handle multi-root: check which root tree contains the target
   const conversationRoots = roots.filter((r) =>
-    r.children.length > 0 || CONVERSATION_TYPES.has(r.message.type),
+    isConversationRoot(r),
   );
   if (conversationRoots.length > 1) {
     for (let i = 0; i < conversationRoots.length; i++) {
@@ -435,4 +490,122 @@ export function findBranchSelectionsForUuid(
     if (traverse(root)) return selections;
   }
   return null;
+}
+
+/**
+ * Repair post-compact dialogue that the SDK misparented under the pre-compact
+ * tree. After /compact, the SDK may resume from the JSONL tail (which is in the
+ * pre-compact tree), causing new user→assistant exchanges to land there instead
+ * of the compact epoch. This function detects such dialogue and re-parents it
+ * under the compact epoch's summary, so the tree structure matches the user's
+ * intent: compact summary + new conversation in one epoch.
+ *
+ * Dialogue heads are identified structurally: a post-compact user message whose
+ * children (through non-conversation intermediaries like attachments) include a
+ * post-compact assistant response. This distinguishes real dialogue from compact
+ * command artifacts (cmd-stdout etc.), which never produce assistant responses
+ * through direct paths.
+ *
+ * Mutates the tree in memory only — the on-disk JSONL is not affected.
+ */
+export function repairPostCompactParenting(tree: RawMessageTree): void {
+  const { roots, nodeMap } = tree;
+
+  const conversationRoots = roots.filter(
+    (r) => isConversationRoot(r),
+  );
+
+  const newestCompactRoot = conversationRoots
+    .filter((r) => r.message.type === 'system' && r.message.subtype === 'compact_boundary')
+    .reduce<RawTreeNode | null>((best, r) =>
+      !best || (r.message.timestamp || '') > (best.message.timestamp || '') ? r : best, null);
+
+  if (!newestCompactRoot || conversationRoots.length <= 1) return;
+
+  const compactTs = newestCompactRoot.message.timestamp || '';
+
+  const summaryNode = newestCompactRoot.children.find(
+    (c) => CONVERSATION_TYPES.has(c.message.type),
+  );
+  if (!summaryNode) return;
+
+  function hasDirectAssistantChild(node: RawTreeNode): boolean {
+    for (const child of node.children) {
+      if (child.message.type === 'assistant' && (child.message.timestamp || '') > compactTs) {
+        return true;
+      }
+      if (!CONVERSATION_TYPES.has(child.message.type)) {
+        if (hasDirectAssistantChild(child)) return true;
+      }
+    }
+    return false;
+  }
+
+  function findDialogueHeads(node: RawTreeNode): RawTreeNode[] {
+    if (node.message.type === 'user'
+        && (node.message.timestamp || '') > compactTs
+        && hasDirectAssistantChild(node)) {
+      return [node];
+    }
+    const heads: RawTreeNode[] = [];
+    for (const child of node.children) {
+      heads.push(...findDialogueHeads(child));
+    }
+    return heads;
+  }
+
+  // Collect all misparented dialogue heads across non-compact trees.
+  const heads: RawTreeNode[] = [];
+  for (const root of roots) {
+    if (root === newestCompactRoot) continue;
+    heads.push(...findDialogueHeads(root));
+  }
+  if (heads.length === 0) return;
+
+  // Chronological order so multiple fragments chain in the right sequence.
+  heads.sort((a, b) => (a.message.timestamp || '').localeCompare(b.message.timestamp || ''));
+
+  // Find the newest leaf within a subtree — where the next fragment should attach.
+  function newestLeaf(node: RawTreeNode): RawTreeNode {
+    // Only leaves (childless nodes) are attach candidates. Seeding `best` with
+    // the start node and comparing with `>` would return the (non-leaf) start
+    // node whenever every leaf shares its timestamp — e.g. a summary whose
+    // timestamp equals the compact_boundary — attaching the fragment as a
+    // sibling of the summary instead of at the tail.
+    let best: RawTreeNode | null = null;
+    let bestTs = '';
+    function walk(n: RawTreeNode) {
+      if (n.children.length === 0) {
+        const ts = n.message.timestamp || '';
+        if (best === null || ts > bestTs) { best = n; bestTs = ts; }
+        return;
+      }
+      for (const c of n.children) walk(c);
+    }
+    walk(node);
+    return best ?? node;
+  }
+
+  // Attach each fragment to the TAIL of the compact epoch, chaining linearly.
+  // Appending directly to the summary's children would make a fragment a sibling
+  // of any dialogue already continued inside the epoch, which the branch grouper
+  // would misread as an edit branch (creating a phantom branch point).
+  let attachPoint = newestLeaf(newestCompactRoot);
+  for (const head of heads) {
+    const parent = head.message.parentUuid ? nodeMap.get(head.message.parentUuid) : null;
+    if (parent) {
+      parent.children = parent.children.filter((c) => c !== head);
+    } else {
+      // The head was itself a root (parentless, or an orphan promoted at build
+      // time — e.g. its parent line was stripped from the JSONL). Detach it from
+      // the root list too, or the node stays reachable TWICE — as a root AND
+      // under the epoch: the export walks every conversation root (duplicated
+      // content), and the extra root re-inflates the root count into the phantom
+      // "previous branch" selector this repair exists to prevent.
+      const rootIdx = roots.indexOf(head);
+      if (rootIdx !== -1) roots.splice(rootIdx, 1);
+    }
+    attachPoint.children.push(head);
+    attachPoint = newestLeaf(head);
+  }
 }

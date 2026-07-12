@@ -3,7 +3,7 @@ declare const self: ServiceWorkerGlobalScope;
 
 import { precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { NetworkFirst } from 'workbox-strategies';
+import { NetworkFirst, NetworkOnly } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 
 // `registerType: 'autoUpdate'` with the injectManifest strategy does NOT auto-inject these — a
@@ -16,7 +16,15 @@ self.addEventListener('activate', () => self.clients.claim());
 // Precache static assets (injected by vite-plugin-pwa)
 precacheAndRoute(self.__WB_MANIFEST);
 
-// Runtime caching: API requests use NetworkFirst strategy
+// Account / auth endpoints carry live, per-credential, sensitive data — a cached response could
+// outlive a logout or mask an account switch (e.g. a stale account card surviving logout). Never
+// cache them. Registered BEFORE the generic /api/ rule since Workbox matches routes in order.
+registerRoute(
+  ({ url }) => url.pathname.startsWith('/api/account') || url.pathname.startsWith('/api/auth'),
+  new NetworkOnly(),
+);
+
+// Runtime caching: other API requests use NetworkFirst (network when online, cache as offline fallback).
 registerRoute(
   ({ url }) => url.pathname.startsWith('/api/'),
   new NetworkFirst({

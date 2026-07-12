@@ -320,21 +320,25 @@ export function InteractiveResponseCard({
                 )}
               </button>
             ))}
-            {/* "Other" option */}
-            <button
-              onClick={() => standalone
-                ? handleSingleChoiceClick({ label: t('interactive.other'), value: '__other__' })
-                : handleMultiQuestionChoice(qIndex, { label: t('interactive.other'), value: '__other__', description: undefined })}
-              disabled={isDisabled}
-              className={`text-sm rounded-md border border-dashed
-                border-gray-300 hover:bg-gray-100 text-gray-500
-                dark:border-[#455568] dark:hover:bg-[#253040] dark:text-gray-300
-                disabled:opacity-50 disabled:cursor-not-allowed transition-colors
-                ${hasOptionDescriptions ? 'block w-full px-3 py-2 text-left' : 'px-3 py-1.5'}`}
-              aria-label={t('interactive.otherOption')}
-            >
-              {t('interactive.otherButton')}
-            </button>
+            {/* "Other" option — hidden when the question explicitly says free text is not
+                supported (CLI modals without a "Type something" row, e.g. the resume confirm
+                menu). Undefined (SDK questions) keeps it visible. */}
+            {q.hasCustomOption !== false && (
+              <button
+                onClick={() => standalone
+                  ? handleSingleChoiceClick({ label: t('interactive.other'), value: '__other__' })
+                  : handleMultiQuestionChoice(qIndex, { label: t('interactive.other'), value: '__other__', description: undefined })}
+                disabled={isDisabled}
+                className={`text-sm rounded-md border border-dashed
+                  border-gray-300 hover:bg-gray-100 text-gray-500
+                  dark:border-[#455568] dark:hover:bg-[#253040] dark:text-gray-300
+                  disabled:opacity-50 disabled:cursor-not-allowed transition-colors
+                  ${hasOptionDescriptions ? 'block w-full px-3 py-2 text-left' : 'px-3 py-1.5'}`}
+                aria-label={t('interactive.otherOption')}
+              >
+                {t('interactive.otherButton')}
+              </button>
+            )}
           </div>
         )}
 

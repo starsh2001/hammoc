@@ -398,7 +398,7 @@ export function SkillEditor({ card, projectSlug, onClose }: Props) {
                 );
                 if (next) setSelectedSource(next);
               }}
-              className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
+              className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
             >
               {card.sources.map((src) => (
                 <option key={`${src.scope}#${src.pluginKey ?? ''}`} value={`${src.scope}#${src.pluginKey ?? ''}`}>
@@ -442,7 +442,7 @@ export function SkillEditor({ card, projectSlug, onClose }: Props) {
             </div>
           )}
           {isLoading && (
-            <div className="flex items-center gap-2 text-sm text-gray-500">
+            <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
               <Loader2 className="w-4 h-4 animate-spin" />
               {t('harness.skill.editor.loading', { defaultValue: 'Loading…' })}
             </div>
@@ -469,7 +469,7 @@ export function SkillEditor({ card, projectSlug, onClose }: Props) {
                       scheduleFormSave({ name: e.target.value, description: descDraft, version: versionDraft, body: bodyDraft });
                     }}
                     aria-invalid={nameInvalid}
-                    className={`w-full px-2 py-1 rounded border bg-white dark:bg-gray-900 text-sm ${
+                    className={`w-full px-2 py-1 rounded border bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-gray-100 ${
                       nameInvalid ? 'border-red-400' : 'border-gray-300 dark:border-gray-600'
                     } disabled:opacity-60`}
                   />
@@ -516,7 +516,7 @@ export function SkillEditor({ card, projectSlug, onClose }: Props) {
                       setVersionDraft(e.target.value);
                       scheduleFormSave({ name: nameDraft, description: descDraft, version: e.target.value, body: bodyDraft });
                     }}
-                    className="w-full px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-mono disabled:opacity-60"
+                    className="w-full px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-mono text-gray-900 dark:text-gray-100 disabled:opacity-60"
                     placeholder={t('harness.skill.editor.frontmatter.versionPlaceholder', { defaultValue: '0.1.0' })}
                   />
                 </div>
@@ -826,7 +826,7 @@ function BundleSection({
                 onClick={() => onOpen(entry)}
                 className={`w-full text-left px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-gray-50 dark:hover:bg-gray-800 ${
                   isOpen ? 'bg-blue-50 dark:bg-blue-900/30' : ''
-                } ${entry.isBinary ? 'cursor-not-allowed text-gray-500' : ''}`}
+                } ${entry.isBinary ? 'cursor-not-allowed text-gray-500 dark:text-gray-400' : ''}`}
               >
                 <span className="font-mono truncate">{entry.relativePath}</span>
                 <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">

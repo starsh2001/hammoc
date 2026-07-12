@@ -137,6 +137,7 @@ vi.mock('../../services/rateLimitProbeService.js', () => ({
     stopPolling: vi.fn(),
     getCachedResult: vi.fn().mockReturnValue(null),
     getApiHealth: vi.fn().mockReturnValue(null),
+    getThrottledUntil: vi.fn().mockReturnValue(null),
   },
 }));
 
@@ -162,6 +163,8 @@ vi.mock('../../services/projectService.js', () => ({
     writeChainFailures: vi.fn().mockResolvedValue(undefined),
     // Story 33.3: chat-send resolves the effective engine mode (default 'sdk' here).
     getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
+    // chat:send resolves BMad-ness for the system prompt; default non-BMad.
+    checkBmadProject: vi.fn().mockResolvedValue(false),
   },
 }));
 

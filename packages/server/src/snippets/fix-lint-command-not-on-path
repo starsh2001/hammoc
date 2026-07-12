@@ -1,0 +1,13 @@
+Read the MCP server configuration file at `{arg1}`.
+
+The problem: the stdio MCP server's command was not found on PATH — {arg2}
+
+The command binary could not be resolved on the server's PATH. Possible fixes:
+- Use the full absolute path to the binary instead of a bare command name
+- Install the missing tool (e.g. via npm, pip, or your system package manager)
+- Check for typos in the command name
+- If the command exists in a different shell environment (e.g. WSL vs Windows), adjust the path accordingly
+
+Note: the Hammoc server's PATH may differ from your terminal shell's PATH.
+
+Explain what you will change before applying the fix.

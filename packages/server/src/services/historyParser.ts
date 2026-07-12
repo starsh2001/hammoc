@@ -23,6 +23,7 @@ import type {
   ToolUseContentBlock,
   ToolResultContentBlock,
   ImageContentBlock,
+  DocumentContentBlock,
   ImageRef,
 } from '@hammoc/shared';
 import { sanitizeToolResultContent, isInterruptFillerText } from '@hammoc/shared';
@@ -222,23 +223,42 @@ function extractTextContent(content: string | ContentBlock[] | undefined): strin
 const extractImagesLog = createLogger('historyParser:extractImages');
 
 /**
- * Extract image attachments from message content as URL-based ImageRef[].
+ * Extract image/PDF attachments from message content as URL-based ImageRef[].
  * Story 27.2: Computes SHA-256 hash of base64 data to generate deterministic URLs.
  * Lazy backfill: writes image file to disk if not already present (for pre-existing sessions).
+ * Story BS-11: PDF document blocks bypass the disk/URL/sharp path entirely — they
+ * yield a URL-less ref (empty url, mimeType `application/pdf`) that the client
+ * renders as icon + filename. Stage 2 introduces workspace storage + download.
  */
 function extractImages(content: ContentBlock[] | undefined, projectSlug?: string, sessionId?: string): ImageRef[] | undefined {
   if (!content || !Array.isArray(content)) return undefined;
   if (!projectSlug || !sessionId) return undefined;
 
-  const imageBlocks = content.filter((block): block is ImageContentBlock => block.type === 'image');
-  if (imageBlocks.length === 0) return undefined;
+  const attachmentBlocks = content.filter(
+    (block): block is ImageContentBlock | DocumentContentBlock => block.type === 'image' || block.type === 'document'
+  );
+  if (attachmentBlocks.length === 0) return undefined;
 
   const projectDir = sessionService.getProjectDir(projectSlug);
   const imageDir = getImageDir(projectDir, sessionId);
   const images: ImageRef[] = [];
 
-  for (let i = 0; i < imageBlocks.length; i++) {
-    const block = imageBlocks[i];
+  let imageCount = 0;
+  let pdfCount = 0;
+  for (const block of attachmentBlocks) {
+    if (block.type === 'document') {
+      pdfCount++;
+      images.push({
+        url: '',
+        mimeType: block.source.media_type,
+        // title is set by buildUserMessage on send (Story BS-11 Task 7); older or
+        // externally-written blocks may lack it
+        name: block.title || `pdf-${pdfCount}.pdf`,
+      });
+      continue;
+    }
+    imageCount++;
+    const i = imageCount;
     try {
       const filename = buildImageFilename(block.source.data, block.source.media_type);
       if (!filename) continue;
@@ -283,7 +303,7 @@ function extractImages(content: ContentBlock[] | undefined, projectSlug?: string
         url,
         ...(thumbnailUrl ? { thumbnailUrl } : {}),
         mimeType: block.source.media_type,
-        name: `image-${i + 1}`,
+        name: `image-${i}`,
       });
     } catch (err) {
       extractImagesLog.warn(`Failed to process image block ${i}: ${err}`);

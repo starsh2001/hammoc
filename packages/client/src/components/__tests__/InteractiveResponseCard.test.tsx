@@ -103,6 +103,43 @@ describe('InteractiveResponseCard', () => {
       expect(screen.getByLabelText('기타 (직접 입력)')).toBeInTheDocument();
     });
 
+    it('hides the "Other" button when the question says free text is not supported (hasCustomOption: false)', () => {
+      // CLI-scraped modals without a "Type something" row (e.g. the resume confirm menu) cannot
+      // take a typed answer — offering Other would collect an answer no screen can receive.
+      render(
+        <InteractiveResponseCard
+          {...defaultQuestionProps}
+          questions={[{
+            question: 'Resume this session?',
+            header: 'Resume',
+            choices: [
+              { label: 'Resume from summary', value: 'Resume from summary' },
+              { label: 'Resume full session as-is', value: 'Resume full session as-is' },
+            ],
+            multiSelect: false,
+            hasCustomOption: false,
+          }]}
+        />,
+      );
+      expect(screen.getByLabelText('Resume from summary')).toBeInTheDocument();
+      expect(screen.queryByLabelText('기타 (직접 입력)')).not.toBeInTheDocument();
+    });
+
+    it('keeps the "Other" button when hasCustomOption is undefined (SDK-mode questions)', () => {
+      render(
+        <InteractiveResponseCard
+          {...defaultQuestionProps}
+          questions={[{
+            question: 'Which option do you prefer?',
+            header: 'Preference',
+            choices: questionChoices,
+            multiSelect: false,
+          }]}
+        />,
+      );
+      expect(screen.getByLabelText('기타 (직접 입력)')).toBeInTheDocument();
+    });
+
     it('calls onRespond with selected choice value', async () => {
       const user = userEvent.setup();
       render(<InteractiveResponseCard {...defaultQuestionProps} />);

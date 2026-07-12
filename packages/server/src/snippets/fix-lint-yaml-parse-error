@@ -1,0 +1,14 @@
+Read the configuration file at `{arg1}`.
+
+The problem: YAML or JSON parsing failed — {arg2}
+
+The frontmatter or configuration could not be parsed, so the entry is ignored until fixed. Common causes:
+- Incorrect indentation (YAML is whitespace-sensitive)
+- Missing or mismatched quotes
+- Trailing commas in JSON
+- Invalid escape sequences
+- Missing `---` fences around YAML frontmatter
+
+Diagnose the parse error, fix the syntax, and ensure the file is valid YAML/JSON.
+
+Explain what you will change before applying the fix.

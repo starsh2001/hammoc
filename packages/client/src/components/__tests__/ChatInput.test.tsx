@@ -58,6 +58,18 @@ describe('ChatInput', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks only clears call records — a mockReturnValue set by one test survives
+    // into every later test. Re-pin the connected default here so the connection-warning
+    // tests (which flip it to disconnected) cannot leak that state file-wide.
+    vi.mocked(useWebSocket).mockReturnValue({
+      connectionStatus: 'connected',
+      isConnected: true,
+      isReconnecting: false,
+      reconnectAttempt: 0,
+      lastError: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    });
   });
 
   describe('rendering', () => {
@@ -327,8 +339,10 @@ describe('ChatInput', () => {
       const textarea = screen.getByRole('textbox');
       fireEvent.change(textarea, { target: { value: 'Hello' } });
 
-      const sendButton = screen.getByRole('button', { name: /전송/i });
-      fireEvent.click(sendButton);
+      expect(screen.getByRole('button', { name: /전송/i })).toBeDisabled();
+      // The send button is hard-disabled while disconnected — the desktop Enter path is
+      // the only remaining way to ATTEMPT a send, which is what surfaces the warning.
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
 
       expect(screen.getByTestId('connection-warning')).toBeInTheDocument();
       expect(screen.getByText('서버와 연결이 끊어졌습니다. 재연결 후 다시 시도해주세요.')).toBeInTheDocument();
@@ -393,8 +407,9 @@ describe('ChatInput', () => {
       const textarea = screen.getByRole('textbox');
       fireEvent.change(textarea, { target: { value: 'Hello' } });
 
-      const sendButton = screen.getByRole('button', { name: /전송/i });
-      fireEvent.click(sendButton);
+      // The send button is hard-disabled while disconnected — the desktop Enter path is
+      // the only remaining way to ATTEMPT a send, which is what surfaces the warning.
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
 
       expect(screen.getByTestId('connection-warning')).toBeInTheDocument();
 
@@ -422,8 +437,9 @@ describe('ChatInput', () => {
       const textarea = screen.getByRole('textbox');
       fireEvent.change(textarea, { target: { value: 'Hello' } });
 
-      const sendButton = screen.getByRole('button', { name: /전송/i });
-      fireEvent.click(sendButton);
+      // The send button is hard-disabled while disconnected — the desktop Enter path is
+      // the only remaining way to ATTEMPT a send, which is what surfaces the warning.
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
 
       const warning = screen.getByTestId('connection-warning');
       expect(warning).toHaveAttribute('role', 'alert');
@@ -447,8 +463,9 @@ describe('ChatInput', () => {
       const textarea = screen.getByRole('textbox');
       fireEvent.change(textarea, { target: { value: 'Hello' } });
 
-      const sendButton = screen.getByRole('button', { name: /전송/i });
-      fireEvent.click(sendButton);
+      // The send button is hard-disabled while disconnected — the desktop Enter path is
+      // the only remaining way to ATTEMPT a send, which is what surfaces the warning.
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
 
       expect(screen.getByTestId('connection-warning')).toBeInTheDocument();
 
@@ -787,7 +804,7 @@ describe('ChatInput', () => {
         await vi.runAllTimersAsync();
       });
 
-      const removeButton = screen.getByRole('button', { name: /이미지 제거: test.png/i });
+      const removeButton = screen.getByRole('button', { name: /첨부 제거: test.png/i });
       fireEvent.click(removeButton);
 
       expect(screen.queryByTestId('image-preview-area')).not.toBeInTheDocument();
@@ -809,7 +826,7 @@ describe('ChatInput', () => {
       });
 
       expect(screen.getByTestId('validation-error')).toBeInTheDocument();
-      expect(screen.getByText('10MB를 초과하는 파일은 첨부할 수 없습니다')).toBeInTheDocument();
+      expect(screen.getByText('10MB를 초과하는 이미지는 첨부할 수 없습니다')).toBeInTheDocument();
       vi.useRealTimers();
     });
 
@@ -1047,7 +1064,7 @@ describe('ChatInput', () => {
         await vi.runAllTimersAsync();
       });
 
-      const removeButton = screen.getByRole('button', { name: /이미지 제거: test.png/i });
+      const removeButton = screen.getByRole('button', { name: /첨부 제거: test.png/i });
       fireEvent.keyDown(removeButton, { key: 'Enter' });
 
       expect(screen.queryByTestId('image-preview-area')).not.toBeInTheDocument();
@@ -1066,8 +1083,257 @@ describe('ChatInput', () => {
         await vi.runAllTimersAsync();
       });
 
-      const removeButton = screen.getByRole('button', { name: /이미지 제거: test.png/i });
+      const removeButton = screen.getByRole('button', { name: /첨부 제거: test.png/i });
       fireEvent.keyDown(removeButton, { key: ' ' });
+
+      expect(screen.queryByTestId('image-preview-area')).not.toBeInTheDocument();
+      vi.useRealTimers();
+    });
+  });
+
+  // Story BS-11 - PDF attachment tests
+  describe('PDF attachment (Story BS-11)', () => {
+    const createFile = (name: string, type: string, sizeKB = 10) => {
+      const content = new Uint8Array(sizeKB * 1024);
+      return new File([content], name, { type });
+    };
+
+    let mockFileReaderResult: string;
+    beforeEach(() => {
+      mockFileReaderResult = 'data:application/pdf;base64,JVBERi0=';
+      vi.spyOn(globalThis, 'FileReader').mockImplementation(() => {
+        const reader = {
+          readAsDataURL: vi.fn(function (this: FileReader) {
+            setTimeout(() => {
+              Object.defineProperty(this, 'result', { value: mockFileReaderResult, configurable: true });
+              this.onload?.(new ProgressEvent('load') as ProgressEvent<FileReader>);
+            }, 0);
+          }),
+          onload: null as ((ev: ProgressEvent<FileReader>) => void) | null,
+          onerror: null as ((ev: ProgressEvent<FileReader>) => void) | null,
+          result: null,
+        } as unknown as FileReader;
+        return reader;
+      });
+      vi.spyOn(crypto, 'randomUUID').mockReturnValue('test-uuid-pdf' as `${string}-${string}-${string}-${string}-${string}`);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('attaches a PDF file and shows icon preview with size (no <img>)', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+      const file = createFile('report.pdf', 'application/pdf', 2048); // 2MB
+
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [file] } });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(screen.getByTestId('image-preview-area')).toBeInTheDocument();
+      expect(screen.getByTestId('pdf-attachment-preview')).toBeInTheDocument();
+      // Human-readable size shown on the tile
+      expect(screen.getByText('2.0 MB')).toBeInTheDocument();
+      // Filename below the tile
+      expect(screen.getByText('report.pdf')).toBeInTheDocument();
+      // No <img> is rendered for the PDF
+      expect(screen.queryByAltText('report.pdf')).not.toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('accept attribute includes application/pdf', () => {
+      render(<ChatInput onSend={mockOnSend} />);
+      const fileInput = screen.getByTestId('file-input') as HTMLInputElement;
+      expect(fileInput.accept).toContain('application/pdf');
+      expect(fileInput.accept).toContain('image/png');
+    });
+
+    it('sends PDF attachment with type pdf and mimeType application/pdf', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+      const file = createFile('doc.pdf', 'application/pdf');
+
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [file] } });
+        await vi.runAllTimersAsync();
+      });
+
+      const textarea = screen.getByRole('textbox');
+      fireEvent.change(textarea, { target: { value: 'Read this PDF' } });
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+      expect(mockOnSend).toHaveBeenCalledWith('Read this PDF', expect.arrayContaining([
+        expect.objectContaining({
+          type: 'pdf',
+          name: 'doc.pdf',
+          mimeType: 'application/pdf',
+        }),
+      ]));
+      vi.useRealTimers();
+    });
+
+    it('rejects PDF files exceeding 20MB', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+      const largePdf = createFile('large.pdf', 'application/pdf', 21 * 1024); // 21MB
+
+      fireEvent.change(fileInput, { target: { files: [largePdf] } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(screen.getByTestId('validation-error')).toBeInTheDocument();
+      expect(screen.getByText('20MB를 초과하는 PDF는 첨부할 수 없습니다')).toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('accepts a PDF between 10MB and 20MB (PDF cap, not the image cap)', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+      const pdf = createFile('mid.pdf', 'application/pdf', 15 * 1024); // 15MB — over image 10MB cap
+
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [pdf] } });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(screen.queryByTestId('validation-error')).not.toBeInTheDocument();
+      expect(screen.getByTestId('pdf-attachment-preview')).toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('rejects when combined attachment size exceeds 20MB (AC 9)', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(crypto, 'randomUUID')
+        .mockReturnValueOnce('uuid-a' as `${string}-${string}-${string}-${string}-${string}`)
+        .mockReturnValueOnce('uuid-b' as `${string}-${string}-${string}-${string}-${string}`);
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+
+      // First: a 12MB PDF (within per-file cap)
+      const first = createFile('first.pdf', 'application/pdf', 12 * 1024);
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [first] } });
+        await vi.runAllTimersAsync();
+      });
+      expect(screen.getByTestId('pdf-attachment-preview')).toBeInTheDocument();
+
+      // Second: a 9MB image — combined 21MB exceeds the 20MB total cap.
+      // Only flush microtasks (0ms) — running ALL timers would also fire the
+      // 3s auto-dismiss and remove the validation error before the assertion.
+      const second = createFile('big.png', 'image/png', 9 * 1024);
+      fireEvent.change(fileInput, { target: { files: [second] } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(screen.getByTestId('validation-error')).toBeInTheDocument();
+      expect(screen.getByText('첨부 파일의 총 용량은 20MB를 초과할 수 없습니다')).toBeInTheDocument();
+      // The second file was NOT added
+      expect(screen.queryByAltText('big.png')).not.toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('rejects combined size for images alone (no PDF, AC 9 intended change)', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(crypto, 'randomUUID')
+        .mockReturnValueOnce('uuid-i1' as `${string}-${string}-${string}-${string}-${string}`)
+        .mockReturnValueOnce('uuid-i2' as `${string}-${string}-${string}-${string}-${string}`)
+        .mockReturnValueOnce('uuid-i3' as `${string}-${string}-${string}-${string}-${string}`);
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+
+      // 8MB x 2 images pass (16MB total)
+      for (const name of ['a.png', 'b.png']) {
+        await act(async () => {
+          fireEvent.change(fileInput, { target: { files: [createFile(name, 'image/png', 8 * 1024)] } });
+          await vi.runAllTimersAsync();
+        });
+      }
+      expect(screen.queryByTestId('validation-error')).not.toBeInTheDocument();
+
+      // Third 8MB image → 24MB total exceeds cap. Only flush microtasks (0ms) —
+      // running ALL timers would also fire the 3s auto-dismiss and remove the
+      // validation error before the assertion.
+      fireEvent.change(fileInput, { target: { files: [createFile('c.png', 'image/png', 8 * 1024)] } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(screen.getByTestId('validation-error')).toBeInTheDocument();
+      expect(screen.getByText('첨부 파일의 총 용량은 20MB를 초과할 수 없습니다')).toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('attaches PDF on drop', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const inputArea = screen.getByTestId('chat-input-area');
+      const file = createFile('dropped.pdf', 'application/pdf');
+
+      await act(async () => {
+        fireEvent.drop(inputArea, {
+          dataTransfer: { files: [file] },
+        });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(screen.getByTestId('pdf-attachment-preview')).toBeInTheDocument();
+      expect(screen.getByText('dropped.pdf')).toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('attaches PDF on paste with clipboard-file- default name', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const textarea = screen.getByRole('textbox');
+      const file = createFile('ignored.pdf', 'application/pdf');
+
+      await act(async () => {
+        fireEvent.paste(textarea, {
+          clipboardData: {
+            items: [
+              { type: 'application/pdf', getAsFile: () => file },
+            ],
+          },
+        });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(screen.getByTestId('pdf-attachment-preview')).toBeInTheDocument();
+      // Clipboard files get a generated clipboard-file-*.pdf name
+      expect(screen.getByText(/^clipboard-file-\d+\.pdf$/)).toBeInTheDocument();
+      vi.useRealTimers();
+    });
+
+    it('removes PDF attachment via X button', async () => {
+      vi.useFakeTimers();
+      render(<ChatInput onSend={mockOnSend} />);
+
+      const fileInput = screen.getByTestId('file-input');
+      const file = createFile('trash.pdf', 'application/pdf');
+
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [file] } });
+        await vi.runAllTimersAsync();
+      });
+
+      const removeButton = screen.getByRole('button', { name: /첨부 제거: trash.pdf/i });
+      fireEvent.click(removeButton);
 
       expect(screen.queryByTestId('image-preview-area')).not.toBeInTheDocument();
       vi.useRealTimers();

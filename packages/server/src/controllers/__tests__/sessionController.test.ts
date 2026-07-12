@@ -13,7 +13,7 @@ const {
   mockIsValidPathParam,
   mockSessionFileExists,
   mockReadSessionNamesBySlug,
-  mockGetActiveStreamSessionIds,
+  mockGetActiveStreamStartTimes,
   mockGetJoinedSessionIdsByProject,
   mockGetActiveStreamMetaByProject,
   mockTruncateFirstPrompt,
@@ -22,7 +22,7 @@ const {
   mockIsValidPathParam: vi.fn(() => true),
   mockSessionFileExists: vi.fn(() => false),
   mockReadSessionNamesBySlug: vi.fn(),
-  mockGetActiveStreamSessionIds: vi.fn(),
+  mockGetActiveStreamStartTimes: vi.fn(),
   mockGetJoinedSessionIdsByProject: vi.fn(),
   mockGetActiveStreamMetaByProject: vi.fn(),
   mockTruncateFirstPrompt: vi.fn((s: string) => s),
@@ -47,9 +47,12 @@ vi.mock('../../services/projectService', () => ({
 
 // Mock websocket handler
 vi.mock('../../handlers/websocket', () => ({
-  getActiveStreamSessionIds: mockGetActiveStreamSessionIds,
+  getActiveStreamStartTimes: mockGetActiveStreamStartTimes,
   getJoinedSessionIdsByProject: mockGetJoinedSessionIdsByProject,
   getActiveStreamMetaByProject: mockGetActiveStreamMetaByProject,
+  // list() consults the pending-question badge for every row; leaving this export off the
+  // mock made the whole happy path 500 (TypeError swallowed by the list error handler).
+  sessionHasPendingQuestion: vi.fn(() => false),
 }));
 
 import { sessionController } from '../sessionController';
@@ -76,7 +79,7 @@ describe('sessionController', () => {
     // Default mocks for supporting services (after clearAllMocks)
     mockIsValidPathParam.mockReturnValue(true);
     mockSessionFileExists.mockReturnValue(false);
-    mockGetActiveStreamSessionIds.mockReturnValue([]);
+    mockGetActiveStreamStartTimes.mockReturnValue(new Map());
     mockGetJoinedSessionIdsByProject.mockReturnValue(new Set<string>());
     mockGetActiveStreamMetaByProject.mockReturnValue([]);
     mockTruncateFirstPrompt.mockImplementation((s: string) => s);
@@ -99,7 +102,7 @@ describe('sessionController', () => {
         },
       ];
       mockListSessionsBySlug.mockResolvedValue({ sessions: mockSessions, total: 1 });
-      mockGetActiveStreamSessionIds.mockReturnValue([]);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map());
       mockReadSessionNamesBySlug.mockResolvedValue({});
 
       await sessionController.list(mockReq as Request, mockRes as Response);
@@ -118,7 +121,7 @@ describe('sessionController', () => {
 
     it('should return 200 with empty session list', async () => {
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
-      mockGetActiveStreamSessionIds.mockReturnValue([]);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map());
       mockReadSessionNamesBySlug.mockResolvedValue({});
 
       await sessionController.list(mockReq as Request, mockRes as Response);
@@ -161,7 +164,7 @@ describe('sessionController', () => {
     it('should use projectSlug from request params', async () => {
       mockReq.params = { projectSlug: 'my-custom-project-slug' };
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
-      mockGetActiveStreamSessionIds.mockReturnValue([]);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map());
       mockReadSessionNamesBySlug.mockResolvedValue({});
 
       await sessionController.list(mockReq as Request, mockRes as Response);
@@ -174,7 +177,7 @@ describe('sessionController', () => {
     it('should pass query and searchContent to service', async () => {
       mockReq.query = { query: '  hello  ', searchContent: 'true' };
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
-      mockGetActiveStreamSessionIds.mockReturnValue([]);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map());
       mockReadSessionNamesBySlug.mockResolvedValue({ s1: 'My Session' });
 
       await sessionController.list(mockReq as Request, mockRes as Response);
@@ -189,7 +192,7 @@ describe('sessionController', () => {
     it('should truncate query to 200 chars', async () => {
       mockReq.query = { query: 'A'.repeat(250) };
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
-      mockGetActiveStreamSessionIds.mockReturnValue([]);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map());
       mockReadSessionNamesBySlug.mockResolvedValue({});
 
       await sessionController.list(mockReq as Request, mockRes as Response);
@@ -202,7 +205,7 @@ describe('sessionController', () => {
     it('should treat empty query as undefined', async () => {
       mockReq.query = { query: '   ' };
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
-      mockGetActiveStreamSessionIds.mockReturnValue([]);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map());
       mockReadSessionNamesBySlug.mockResolvedValue({});
 
       await sessionController.list(mockReq as Request, mockRes as Response);
@@ -229,7 +232,7 @@ describe('sessionController', () => {
     it('should merge a file-less running stream as a waiting session even when not joined', async () => {
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
       mockGetJoinedSessionIdsByProject.mockReturnValue(new Set<string>()); // client navigated away
-      mockGetActiveStreamSessionIds.mockReturnValue(['cli-1']);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map([['cli-1', 1700000000000]]));
       mockGetActiveStreamMetaByProject.mockReturnValue([{ sessionId: 'cli-1', firstPrompt: 'review story 1.7' }]);
       mockSessionFileExists.mockReturnValue(false); // JSONL not written yet
 
@@ -251,7 +254,7 @@ describe('sessionController', () => {
     it('should not duplicate a session that is both joined and an active stream', async () => {
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
       mockGetJoinedSessionIdsByProject.mockReturnValue(new Set<string>(['cli-1']));
-      mockGetActiveStreamSessionIds.mockReturnValue(['cli-1']);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map([['cli-1', 1700000000000]]));
       mockGetActiveStreamMetaByProject.mockReturnValue([{ sessionId: 'cli-1', firstPrompt: 'hello' }]);
       mockSessionFileExists.mockReturnValue(false);
 
@@ -264,7 +267,7 @@ describe('sessionController', () => {
 
     it('should not merge an active stream once its JSONL file exists', async () => {
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 0 });
-      mockGetActiveStreamSessionIds.mockReturnValue(['cli-1']);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map([['cli-1', 1700000000000]]));
       mockGetActiveStreamMetaByProject.mockReturnValue([{ sessionId: 'cli-1', firstPrompt: 'hi' }]);
       mockSessionFileExists.mockReturnValue(true); // file now on disk → real list owns it
 
@@ -277,7 +280,7 @@ describe('sessionController', () => {
     it('should not merge waiting sessions on later pages (offset>0)', async () => {
       mockReq.query = { limit: '20', offset: '20' };
       mockListSessionsBySlug.mockResolvedValue({ sessions: [], total: 50 });
-      mockGetActiveStreamSessionIds.mockReturnValue(['cli-1']);
+      mockGetActiveStreamStartTimes.mockReturnValue(new Map([['cli-1', 1700000000000]]));
       mockGetActiveStreamMetaByProject.mockReturnValue([{ sessionId: 'cli-1', firstPrompt: 'hi' }]);
       mockSessionFileExists.mockReturnValue(false);
 

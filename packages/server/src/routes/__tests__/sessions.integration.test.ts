@@ -137,9 +137,12 @@ vi.mock('../../services/projectService.js', () => ({
 
 // Mock websocket handler
 vi.mock('../../handlers/websocket.js', () => ({
-  getActiveStreamSessionIds: vi.fn().mockReturnValue([]),
+  getActiveStreamStartTimes: vi.fn().mockReturnValue(new Map()),
   getJoinedSessionIdsByProject: vi.fn().mockReturnValue(new Set<string>()),
   getActiveStreamMetaByProject: vi.fn().mockReturnValue([]),
+  // list() consults the pending-question badge per row — a missing export TypeErrors the
+  // happy path into the 500 handler.
+  sessionHasPendingQuestion: vi.fn(() => false),
 }));
 
 import { createApp } from '../../app.js';

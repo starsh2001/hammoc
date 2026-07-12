@@ -66,6 +66,23 @@ describe('useMessageTree', () => {
     expect(result.current.displayMessages).toHaveLength(3);
   });
 
+  it('groups same-turn fragments into turnGroups', () => {
+    const messages = [
+      makeMsg({ id: UUID_A, type: 'assistant' }),
+      makeMsg({ id: `${UUID_A}-tool-abc`, type: 'tool_use' }),
+      makeMsg({ id: `${UUID_A}-text-1`, type: 'assistant' }),
+      makeMsg({ id: UUID_B, type: 'user' }),
+    ];
+
+    const { result } = renderHook(() => useMessageTree(messages));
+
+    expect(result.current.turnGroups).toHaveLength(2);
+    expect(result.current.turnGroups[0].groupId).toBe(UUID_A);
+    expect(result.current.turnGroups[0].messages).toHaveLength(3);
+    expect(result.current.turnGroups[1].groupId).toBe(UUID_B);
+    expect(result.current.turnGroups[1].messages).toHaveLength(1);
+  });
+
   it('returns empty branchPoints when serverBranchPoints is null', () => {
     const messages = [makeMsg({ id: 'msg-1' })];
 

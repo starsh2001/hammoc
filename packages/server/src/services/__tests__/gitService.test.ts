@@ -67,7 +67,8 @@ describe('gitService.getStatus', () => {
 
     const result = await gitService.getStatus('/fake/path');
 
-    expect(result).toEqual({ initialized: false });
+    // gitInstalled distinguishes "no repo here" from "git binary missing" for the client hint.
+    expect(result).toEqual({ initialized: false, gitInstalled: true });
     expect(mockStatus).not.toHaveBeenCalled();
   });
 

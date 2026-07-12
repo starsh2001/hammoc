@@ -59,7 +59,7 @@ Prompt snippets are reusable prompt templates stored as files. Invoke them with 
 
 1. **Project snippets** — `.hammoc/snippets/` in the project directory
 2. **Global snippets** — `~/.hammoc/snippets/`
-3. **Bundled snippets** — Built-in snippets shipped with Hammoc (~22 standard snippets)
+3. **Bundled snippets** — Built-in snippets shipped with Hammoc (~30 standard snippets)
 
 If the same snippet name exists in multiple tiers, the highest-priority source is used. You can override bundled snippets by placing a file with the same name in your project or global snippets directory.
 
@@ -75,6 +75,7 @@ If the same snippet name exists in multiple tiers, the highest-priority source i
 - Architecture: `create-backend-arch`, `create-frontend-arch`, `create-fullstack-arch`, `create-frontend-spec`
 - Stories: `develop-story`, `draft-story`, `brownfield-create-story`, `brownfield-create-epic`
 - QA: `qa-review`, `validate-story`
+- Harness lint fixes: `fix-lint-duplicate-name`, `fix-lint-regex-invalid`, `fix-lint-yaml-parse-error`, `fix-lint-command-not-on-path`, `fix-lint-url-invalid`, `fix-lint-tools-non-standard`, `fix-lint-env-var-undefined`, `fix-malformed-skill` — used by the workbench's inline lint **Fix** buttons (see §12.12)
 
 ### 4.7 Snippet Autocomplete
 

@@ -24,8 +24,9 @@ import { CodeBlock } from './CodeBlock';
 import { useThrottle } from '../hooks/useThrottle';
 import { useFileStore } from '../stores/fileStore';
 import { useImageViewerStore } from '../stores/imageViewerStore';
+import { usePdfViewerStore } from '../stores/pdfViewerStore';
 import { useMessageStore } from '../stores/messageStore';
-import { isImagePath } from '../utils/languageDetect';
+import { isImagePath, isPdfPath } from '../utils/languageDetect';
 
 /**
  * Check if a URL is an external link (not a relative file path).
@@ -171,6 +172,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                 if (!projectSlug) return;
                 if (isImagePath(filePath)) {
                   useImageViewerStore.getState().openImageViewer(projectSlug, filePath);
+                } else if (isPdfPath(filePath)) {
+                  usePdfViewerStore.getState().openPdfViewer(projectSlug, filePath);
                 } else {
                   useFileStore.getState().requestFileNavigation(projectSlug, filePath, targetLine);
                 }

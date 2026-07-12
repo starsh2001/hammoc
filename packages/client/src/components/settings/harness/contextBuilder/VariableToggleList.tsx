@@ -35,7 +35,7 @@ export function VariableToggleList({
       <h4 className="mb-2 text-sm font-semibold text-gray-100">
         {t('harness.contextBuilder.variables.title')}
       </h4>
-      <p className="mb-2 text-xs text-gray-500">{t('harness.contextBuilder.variables.help')}</p>
+      <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">{t('harness.contextBuilder.variables.help')}</p>
 
       <ul className="space-y-1">
         {CONTEXT_BUILDER_VARIABLES.map(({ id, hasCount }) => {
@@ -67,7 +67,7 @@ export function VariableToggleList({
                     </label>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-gray-500">
+                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                   {t(`harness.contextBuilder.variable.${id}.description`)}
                 </p>
               </div>

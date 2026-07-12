@@ -543,7 +543,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                   );
                   if (next) setSelectedSource(next);
                 }}
-                className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900"
+                className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
               >
                 {card.sources.map((src) => (
                   <option
@@ -674,7 +674,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
             </div>
           )}
           {isLoading && (
-            <div className="flex items-center gap-2 text-sm text-gray-500">
+            <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
               <Loader2 className="w-4 h-4 animate-spin" />
               {t('harness.mcp.editor.loading', { defaultValue: 'Loading…' })}
             </div>
@@ -690,7 +690,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                   value={typeDraft}
                   disabled={isReadOnly}
                   onChange={(e) => handleTypeRequest(e.target.value as HarnessMcpServerType)}
-                  className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-mono disabled:opacity-60"
+                  className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-mono text-gray-900 dark:text-gray-100 disabled:opacity-60"
                 >
                   <option value="stdio">stdio</option>
                   <option value="sse">sse</option>
@@ -721,7 +721,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                         });
                       }}
                       aria-invalid={commandInvalid}
-                      className={`w-full px-2 py-1 rounded border bg-white dark:bg-gray-900 text-sm font-mono ${
+                      className={`w-full px-2 py-1 rounded border bg-white dark:bg-gray-900 text-sm font-mono text-gray-900 dark:text-gray-100 ${
                         commandInvalid ? 'border-red-400' : 'border-gray-300 dark:border-gray-600'
                       } disabled:opacity-60`}
                     />
@@ -750,7 +750,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                           .filter((s) => s.trim() !== '');
                         scheduleFormSave({ ...buildConfig(), args });
                       }}
-                      className="w-full px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-mono disabled:opacity-60"
+                      className="w-full px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm font-mono text-gray-900 dark:text-gray-100 disabled:opacity-60"
                     />
                   </div>
                 </>
@@ -775,7 +775,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                         scheduleFormSave({ ...buildConfig(), url: e.target.value });
                       }}
                       aria-invalid={urlInvalid}
-                      className={`w-full px-2 py-1 rounded border bg-white dark:bg-gray-900 text-sm font-mono ${
+                      className={`w-full px-2 py-1 rounded border bg-white dark:bg-gray-900 text-sm font-mono text-gray-900 dark:text-gray-100 ${
                         urlInvalid ? 'border-red-400' : 'border-gray-300 dark:border-gray-600'
                       } disabled:opacity-60`}
                     />
@@ -1036,13 +1036,13 @@ function KeyValueRows({
                 value={v}
                 disabled={isReadOnly}
                 onChange={(e) => updateValue(k, e.target.value)}
-                className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono disabled:opacity-60"
+                className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100 disabled:opacity-60"
               />
               <button
                 type="button"
                 aria-label={t('harness.mcp.editor.maskToggle', { defaultValue: 'Show / hide value' })}
                 onClick={() => onToggleMask(k)}
-                className="p-1 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
               >
                 {isMasked ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
               </button>
@@ -1077,14 +1077,14 @@ function KeyValueRows({
             value={draftKey}
             onChange={(e) => setDraftKey(e.target.value)}
             placeholder={t(`harness.mcp.editor.${prefix}Key`, { defaultValue: 'Key' }) as string}
-            className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono w-1/3"
+            className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100 w-1/3"
           />
           <input
             type="text"
             value={draftValue}
             onChange={(e) => setDraftValue(e.target.value)}
             placeholder={t(`harness.mcp.editor.${prefix}Value`, { defaultValue: 'Value' }) as string}
-            className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono"
+            className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100"
           />
           <button
             type="button"

@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, History, FolderOpen, GitBranch, Terminal, PanelLeft, PanelRight } from 'lucide-react';
+import { X, History, FolderOpen, GitBranch, Terminal, PanelLeft, PanelRight, Maximize2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { QuickPanelType, PanelSide } from '../../stores/panelStore';
 import { useOverlayBackHandler } from '../../hooks/useOverlayBackHandler';
@@ -38,8 +38,7 @@ interface QuickPanelProps {
   projectSlug: string;
   currentSessionId?: string;
   onSelectSession?: (sessionId: string) => void;
-  onNavigateToGitTab?: () => void;
-  onNavigateToTerminalTab?: () => void;
+  onNavigateToTab?: () => void;
   panelWidth: number;
   onWidthChange: (width: number) => void;
   isMobile: boolean;
@@ -62,8 +61,7 @@ export function QuickPanel({
   projectSlug,
   currentSessionId,
   onSelectSession,
-  onNavigateToGitTab,
-  onNavigateToTerminalTab,
+  onNavigateToTab,
   panelWidth,
   onWidthChange,
   isMobile,
@@ -239,7 +237,6 @@ export function QuickPanel({
         return (
           <QuickGitPanel
             projectSlug={projectSlug}
-            onNavigateToGitTab={onNavigateToGitTab}
             isOverlay={isMobile}
             onClose={onClose}
           />
@@ -248,7 +245,6 @@ export function QuickPanel({
         return (
           <QuickTerminal
             projectSlug={projectSlug}
-            onNavigateToTerminalTab={onNavigateToTerminalTab}
           />
         );
       default:
@@ -325,6 +321,17 @@ export function QuickPanel({
             gitChangedCount={gitChangedCount}
           />
           <div className="flex items-center gap-1">
+            <button
+              onClick={onNavigateToTab}
+              className="p-1 hover:bg-white/10 dark:hover:bg-gray-700 rounded
+                         text-white/80 dark:text-gray-200
+                         focus:outline-none focus:ring-2 focus:ring-blue-500"
+              aria-label={t('panel.openInTab')}
+              title={t('panel.openInTab')}
+              data-testid="panel-open-in-tab"
+            >
+              <Maximize2 className="w-4 h-4" aria-hidden="true" />
+            </button>
             {!isMobile && (
               <button
                 onClick={onToggleSide}

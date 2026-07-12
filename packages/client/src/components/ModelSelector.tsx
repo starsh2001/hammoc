@@ -18,7 +18,8 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Cpu, Check } from 'lucide-react';
 import type { ThinkingEffort } from '@hammoc/shared';
-import { stripNative1MSuffix, isNative1MModel, isAutoNative1MModel, hasNative1MSuffix } from '@hammoc/shared';
+import { stripNative1MSuffix, isNative1MModel, isAutoNative1MModel, hasNative1MSuffix, isCreditOnlyModel } from '@hammoc/shared';
+import { usePreferencesStore } from '../stores/preferencesStore';
 
 interface ModelSelectorProps {
   model: string;
@@ -56,15 +57,21 @@ export const MODEL_GROUPS: ModelGroup[] = [
     label: 'Aliases (Latest)',
     labelKey: 'model.aliases',
     models: [
-      { value: 'sonnet', label: 'Sonnet', description: 'Latest Sonnet' },
       { value: 'opus', label: 'Opus', description: 'Latest Opus' },
+      { value: 'sonnet', label: 'Sonnet', description: 'Latest Sonnet' },
       { value: 'haiku', label: 'Haiku', description: 'Latest Haiku' },
     ],
   },
   {
     label: 'Mythos-class',
     models: [
-      { value: 'claude-fable-5', label: 'Fable 5', description: 'Mythos-class · 1M opt-in' },
+      { value: 'claude-fable-5', label: 'Fable 5', description: 'Mythos-class · 1M' },
+    ],
+  },
+  {
+    label: 'Claude 5',
+    models: [
+      { value: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Speed + intelligence · 1M ctx' },
     ],
   },
   {
@@ -82,6 +89,23 @@ export const MODEL_GROUPS: ModelGroup[] = [
     ],
   },
 ];
+
+/**
+ * Model groups visible in pickers. Credit-only (Mythos-class) models are hidden
+ * unless the `allowCreditOnlyModels` preference is ON — except the currently
+ * selected value, which stays visible so the selection state never dangles.
+ * Groups left empty by the filter are dropped entirely.
+ */
+export function getVisibleModelGroups(allowCreditOnly: boolean, selectedValue?: string): ModelGroup[] {
+  if (allowCreditOnly) return MODEL_GROUPS;
+  const selectedBase = selectedValue ? stripNative1MSuffix(selectedValue) : '';
+  return MODEL_GROUPS
+    .map((group) => ({
+      ...group,
+      models: group.models.filter((m) => !isCreditOnlyModel(m.value) || m.value === selectedBase),
+    }))
+    .filter((group) => group.models.length > 0);
+}
 
 /** Find display label for any model value (ignoring a trailing `[1m]` opt-in suffix) */
 function getModelDisplayLabel(value: string): string {
@@ -129,22 +153,22 @@ function effectiveModelId(model: string | null | undefined, activeModel: string 
   return stripNative1MSuffix(raw);
 }
 
-/** Check if model supports 'max' effort (Opus 4.6+, Sonnet 4.6, aliases) */
+/** Check if model supports 'max' effort (Opus 4.6+, Sonnet 4.6, Sonnet 5, aliases) */
 function supportsMaxEffort(model: string | null | undefined, activeModel: string | null | undefined): boolean {
   const m = effectiveModelId(model, activeModel);
   if (!m) return false;
   return (
     m === 'opus' || m === 'sonnet' ||
     m.includes('opus-4-6') || m.includes('opus-4-7') || m.includes('opus-4-8') || m.includes('sonnet-4-6') ||
-    m.includes('fable')
+    m.includes('sonnet-5') || m.includes('fable')
   );
 }
 
-/** Check if model supports 'xhigh' effort (Opus 4.7+) */
+/** Check if model supports 'xhigh' effort (Opus 4.7+, Sonnet 5, Fable) */
 function supportsXHighEffort(model: string | null | undefined, activeModel: string | null | undefined): boolean {
   const m = effectiveModelId(model, activeModel);
   if (!m) return false;
-  return m === 'opus' || m.includes('opus-4-7') || m.includes('opus-4-8') || m.includes('fable');
+  return m === 'opus' || m.includes('opus-4-7') || m.includes('opus-4-8') || m.includes('sonnet-5') || m.includes('fable');
 }
 
 /** Bar config: level + active/default gradient colors */
@@ -185,6 +209,8 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel, eff
   const { t } = useTranslation('chat');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const allowCreditOnly = usePreferencesStore((s) => s.preferences.allowCreditOnlyModels ?? false);
+  const visibleGroups = getVisibleModelGroups(allowCreditOnly, model);
 
   const maxAvailable = supportsMaxEffort(model, activeModel);
   const xhighAvailable = supportsXHighEffort(model, activeModel);
@@ -279,8 +305,10 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel, eff
   // 1M context toggle state. Only meaningful for 1M-capable models. Opus auto-1M
   // is shown locked-ON (free on Max); Sonnet defaults OFF (its 1M needs credits)
   // and the user opts in by appending the `[1m]` suffix to the model value.
+  // Credit-only (Mythos-class) models get no toggle at all: the engine always
+  // runs them at 1M and their credit billing is model-level, not window-level.
   const oneMBase = stripNative1MSuffix(model);
-  const show1MToggle = !!model && isNative1MModel(oneMBase);
+  const show1MToggle = !!model && isNative1MModel(oneMBase) && !isCreditOnlyModel(oneMBase);
   const oneMLocked = isAutoNative1MModel(oneMBase);
   const oneMOn = hasNative1MSuffix(model) || oneMLocked;
   // Always show the caveat for capable models so the cost is visible *before*
@@ -416,7 +444,7 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel, eff
             </div>
           )}
 
-          {MODEL_GROUPS.map((group, gi) => {
+          {visibleGroups.map((group, gi) => {
             const groupLabel = group.labelKey ? t(group.labelKey) : group.label;
             return (
             <div key={group.label}>
@@ -431,6 +459,10 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel, eff
               {/* Model items */}
               {group.models.map((opt) => {
                 const isSelected = opt.value === stripNative1MSuffix(model);
+                const creditOnly = isCreditOnlyModel(opt.value);
+                const labelColor = creditOnly
+                  ? (isSelected ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-amber-700 dark:text-amber-400')
+                  : (isSelected ? 'font-semibold text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-gray-100');
                 return (
                   <button
                     key={opt.value}
@@ -450,9 +482,14 @@ export function ModelSelector({ model, onModelChange, disabled, activeModel, eff
 
                     {/* Label + description */}
                     <span className="flex-1 min-w-0">
-                      <span className={`text-sm ${isSelected ? 'font-semibold text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-gray-100'}`}>
+                      <span className={`text-sm ${labelColor}`}>
                         {opt.label}
                       </span>
+                      {creditOnly && (
+                        <span className="ml-1.5 inline-flex items-center rounded border border-amber-400/60 dark:border-amber-500/40 bg-amber-100 dark:bg-amber-500/15 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400 align-[1px]">
+                          {t('model.creditBadge')}
+                        </span>
+                      )}
                       <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
                         {opt.value === '' && activeModel
                           ? formatModelId(activeModel)

@@ -33,14 +33,15 @@ describe('QueueStatusBadge', () => {
   });
 
   it('contains correct status text label', () => {
+    // Locale copy carries the "큐" prefix so the badge is self-describing outside queue views.
     const { rerender } = render(<QueueStatusBadge status="running" />);
-    expect(screen.getByText('실행 중')).toBeInTheDocument();
+    expect(screen.getByText('큐 실행 중')).toBeInTheDocument();
 
     rerender(<QueueStatusBadge status="paused" />);
-    expect(screen.getByText('일시 중지')).toBeInTheDocument();
+    expect(screen.getByText('큐 일시 중지')).toBeInTheDocument();
 
     rerender(<QueueStatusBadge status="error" />);
-    expect(screen.getByText('오류')).toBeInTheDocument();
+    expect(screen.getByText('큐 오류')).toBeInTheDocument();
   });
 
   it('renders role="status" attribute on badge element', () => {
@@ -50,12 +51,12 @@ describe('QueueStatusBadge', () => {
 
   it('renders correct aria-label for each status', () => {
     const { rerender } = render(<QueueStatusBadge status="running" />);
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '큐 상태: 실행 중');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '큐 상태: 큐 실행 중');
 
     rerender(<QueueStatusBadge status="paused" />);
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '큐 상태: 일시 중지');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '큐 상태: 큐 일시 중지');
 
     rerender(<QueueStatusBadge status="error" />);
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '큐 상태: 오류');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '큐 상태: 큐 오류');
   });
 });

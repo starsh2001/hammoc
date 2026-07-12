@@ -225,12 +225,21 @@ function parseAgentFrontmatter(raw: string | null, fileStem: string): Frontmatte
   if (typeof obj.color !== 'string' || !ALLOWED_COLORS.has(obj.color)) {
     return { malformed: true, reason: 'invalid-color', detail: String(obj.color) };
   }
-  // tools (3-state)
+  // tools (3-state). Claude Code accepts "Comma-separated string or YAML
+  // list" for the tools field — normalize the string form to the array
+  // representation used everywhere downstream (cards, lint, editor).
   let tools: string[] | undefined;
   let toolsState: HarnessAgentToolsState;
   if (!('tools' in obj)) {
     tools = undefined;
     toolsState = 'omitted';
+  } else if (typeof obj.tools === 'string') {
+    const entries = obj.tools
+      .split(',')
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0);
+    tools = entries;
+    toolsState = entries.length === 0 ? 'empty' : 'populated';
   } else if (Array.isArray(obj.tools)) {
     if (obj.tools.length === 0) {
       tools = [];
@@ -251,7 +260,7 @@ function parseAgentFrontmatter(raw: string | null, fileStem: string): Frontmatte
     return {
       malformed: true,
       reason: 'invalid-frontmatter',
-      detail: 'tools must be an array if present',
+      detail: 'tools must be a comma-separated string or array if present',
     };
   }
   const frontmatter: HarnessAgentFrontmatter = {

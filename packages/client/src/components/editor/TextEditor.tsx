@@ -21,7 +21,8 @@ import { useTheme } from '../../hooks/useTheme';
 import { useFileWatcher } from '../../hooks/useFileWatcher';
 import { ConfirmModal } from '../ConfirmModal';
 import { MarkdownPreview } from './MarkdownPreview';
-import { getLanguageExtension, isMarkdownPath } from '../../utils/languageDetect';
+import { HtmlPreview } from './HtmlPreview';
+import { getLanguageExtension, isMarkdownPath, isHtmlPath } from '../../utils/languageDetect';
 
 const LazyCodeMirror = lazy(() => import('@uiw/react-codemirror'));
 
@@ -91,6 +92,8 @@ export function TextEditor() {
   const editorInset = !panelOverlay && activePanel ? panelWidth : 0;
 
   const isMarkdownFile = openFile ? isMarkdownPath(openFile.path) : false;
+  const isHtmlFile = openFile ? isHtmlPath(openFile.path) : false;
+  const isPreviewable = isMarkdownFile || isHtmlFile;
 
   const extensions = useMemo(() => {
     const exts: Extension[] = [
@@ -190,10 +193,10 @@ export function TextEditor() {
 
   // Restore editor focus when switching from preview to edit mode
   useEffect(() => {
-    if (!isMarkdownPreview && isMarkdownFile) {
+    if (!isMarkdownPreview && isPreviewable) {
       editorRef.current?.focus();
     }
-  }, [isMarkdownPreview, isMarkdownFile]);
+  }, [isMarkdownPreview, isPreviewable]);
 
   // Scroll to target line when editor is created
   const handleEditorCreated = useCallback((view: EditorView) => {
@@ -249,7 +252,7 @@ export function TextEditor() {
             )}
           </div>
           <div className="flex items-center gap-2 ml-3 shrink-0">
-            {isMarkdownFile && (
+            {isPreviewable && (
               <button
                 onClick={toggleMarkdownPreview}
                 className="flex items-center gap-1 px-3 py-1 text-sm font-medium whitespace-nowrap text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-[#253040] hover:bg-gray-200 dark:hover:bg-[#2d3a4a] rounded transition-colors"
@@ -390,6 +393,8 @@ export function TextEditor() {
             )}
             {isMarkdownPreview && isMarkdownFile ? (
               <MarkdownPreview content={content} />
+            ) : isMarkdownPreview && isHtmlFile ? (
+              <HtmlPreview content={content} />
             ) : (
               <div
                 className="flex-1 min-h-0 [&_.cm-editor]:h-full [&_.cm-scroller]:!overflow-auto"

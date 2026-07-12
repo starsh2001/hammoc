@@ -51,7 +51,24 @@ export interface ParsedQuestion {
    *  directly below its label (실측 2026-06-17). The description is optional — a confirm-style menu
    *  or a bare option carries none. The web card already renders `description` when present. */
   options: Array<{ label: string; description?: string }>;
+  /**
+   * Whether THIS modal's screen actually renders the "Type something" free-text row. Not every
+   * selection modal has one — some AskUserQuestion variants and every confirm-style menu (e.g. the
+   * resume "summary vs full" prompt) list fixed options only. The flag gates BOTH ends of the
+   * custom-answer path: the web card only offers "Other/직접 입력" when true, and the key driver
+   * (`buildQuestionKeys`) only navigates-and-types when true — driving custom text into a modal
+   * WITHOUT the row would type into a menu (digit keys select numbered options; leftovers spill
+   * into the input box). Detected from the modal rows, so it is per-modal (and per-tab), never
+   * assumed from the modal's kind. Optional for backward shape-compat; undefined = unknown → the
+   * driver treats it as NOT drivable (conservative), while SDK-mode questions (which never carry
+   * this flag and always support custom answers) keep the card's Other button via `!== false`.
+   */
+  hasCustomOption?: boolean;
 }
+
+/** The TUI's free-text row label ("N. Type something." / bare "Type something"), the marker whose
+ *  PRESENCE makes a custom answer drivable. Matched per-row over the modal region. */
+const CLI_TYPE_SOMETHING_RE = /Type something/i;
 
 /** "Chat about this" is auto-appended to every AskUserQuestion modal — a marker unique to
  *  it (absent from the permission dialog and other selection menus), used to disambiguate. */
@@ -205,8 +222,12 @@ function questionModalRegion(rows: string[]): { region: string[]; headerIdx: num
 function scrapeQuestionBody(
   modalRows: string[],
   header: string | undefined,
-): { question: string; multiSelect: boolean; options: Array<{ label: string; description?: string }> } | null {
+): { question: string; multiSelect: boolean; options: Array<{ label: string; description?: string }>; hasCustomOption: boolean } | null {
   const multiSelect = modalRows.some((r) => /\[\s*[✔x ]?\s*\]/.test(r)); // [ ] / [✔] ⇒ multiSelect
+  // Free-text row presence — the options filter below DROPS the "Type something" row from the
+  // option list (it is an affordance, not an answer), but its EXISTENCE must survive: it is what
+  // decides whether a custom answer is drivable on this modal at all (see ParsedQuestion doc).
+  const hasCustomOption = modalRows.some((r) => CLI_TYPE_SOMETHING_RE.test(r));
   // A numbered row opens an option; the indented prose row(s) claude paints directly BELOW the label,
   // up to the next numbered row, are that option's DESCRIPTION (실측 2026-06-17: the TUI renders
   // "1. 빨강 / <indent>빨간색을 선호합니다." for EVERY option, not just the highlighted one). The earlier
@@ -249,7 +270,7 @@ function scrapeQuestionBody(
     header ??
     'Claude is asking a question'
   ).trim();
-  return { question, multiSelect, options };
+  return { question, multiSelect, options, hasCustomOption };
 }
 
 /**
@@ -275,7 +296,7 @@ export function parseQuestionModal(rows: string[]): ParsedQuestion | null {
   const header = headerMatch ? headerMatch[1].trim() : undefined;
   const body = scrapeQuestionBody(modalRows, header);
   if (!body) return null;
-  return { question: body.question, header, multiSelect: body.multiSelect, options: body.options };
+  return { question: body.question, header, multiSelect: body.multiSelect, options: body.options, hasCustomOption: body.hasCustomOption };
 }
 
 /**
@@ -319,7 +340,7 @@ export function parseQuestionTabHeaders(rows: string[]): string[] {
  * positionally by `parseQuestionTabHeaders`), so a multi-box tab bar row is harmless — it is not a
  * numbered option and is never the last pre-option row (the question text is). Returns null when the
  * tab has no real options (e.g. a half-painted frame). Pure. */
-export function parseQuestionTabBody(rows: string[]): { question: string; multiSelect: boolean; options: Array<{ label: string }> } | null {
+export function parseQuestionTabBody(rows: string[]): { question: string; multiSelect: boolean; options: Array<{ label: string }>; hasCustomOption: boolean } | null {
   const r = questionModalRegion(rows);
   if (!r) return null;
   return scrapeQuestionBody(r.modalRows, undefined);
@@ -372,7 +393,9 @@ export function parseConfirmChoiceMenu(rows: string[]): ParsedQuestion | null {
   const question = (
     preOption.map((l) => stripBoxChrome(l)).filter((l) => l).pop() ?? 'Claude is asking a question'
   ).trim();
-  return { question, header: undefined, multiSelect: false, options };
+  // A confirm-style menu never renders a "Type something" free-text row — fixed options only, so
+  // a custom answer is not drivable here (the card hides Other; the driver refuses custom).
+  return { question, header: undefined, multiSelect: false, options, hasCustomOption: false };
 }
 
 /**

@@ -3,9 +3,10 @@
  * Centralizes path normalization and image-vs-editor routing.
  */
 
-import { isImagePath } from './languageDetect';
+import { isImagePath, isPdfPath } from './languageDetect';
 import { useFileStore } from '../stores/fileStore';
 import { useImageViewerStore } from '../stores/imageViewerStore';
+import { usePdfViewerStore } from '../stores/pdfViewerStore';
 import { fileSystemApi } from '../services/api/fileSystem';
 
 /**
@@ -33,6 +34,8 @@ export function openProjectFile(projectSlug: string, filePath: string, projectRo
   const relativePath = toRelativePath(filePath, projectRoot);
   if (isImagePath(relativePath)) {
     useImageViewerStore.getState().openImageViewer(projectSlug, relativePath);
+  } else if (isPdfPath(relativePath)) {
+    usePdfViewerStore.getState().openPdfViewer(projectSlug, relativePath);
   } else {
     useFileStore.getState().openFileInEditor(projectSlug, relativePath);
   }

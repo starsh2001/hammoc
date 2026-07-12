@@ -15,6 +15,7 @@ import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GripVertical, X } from 'lucide-react';
 import type { SlashCommand, StarCommand, CommandFavoriteEntry } from '@hammoc/shared';
+import { isGlobalCommandSource } from '../utils/commandScope';
 
 interface FavoritesPopupProps {
   /** Favorite command entries with scope */
@@ -298,11 +299,15 @@ export function FavoritesPopup({
         const cmd = findCommand(entry.command);
         const isDragging = dragIndex === index;
         const isDragOver = dragOverIndex === index && dragIndex !== index;
-        const isGlobal = entry.scope === 'global';
+        // Scope is derived from the command's live source, not a stored flag.
+        // A favorite whose command isn't loaded in this project is "unavailable"
+        // here — still listed so it can be removed, but visibly dimmed.
+        const isAvailable = !!cmd;
+        const isGlobal = cmd ? isGlobalCommandSource(cmd) : entry.scope === 'global';
 
         return (
           <div
-            key={`${entry.scope}-${entry.command}`}
+            key={`fav-${entry.command}`}
             role="option"
             aria-selected={false}
             tabIndex={0}
@@ -322,6 +327,7 @@ export function FavoritesPopup({
                        hover:bg-gray-100 dark:hover:bg-[#253040]
                        transition-colors
                        ${isGlobal ? 'border-l-2 border-purple-400' : ''}
+                       ${!isAvailable ? 'opacity-60' : ''}
                        ${isDragging ? 'opacity-50' : ''}
                        ${isDragOver ? 'border-t-2 border-blue-500' : ''}`}
             data-testid={`favorite-item-${index}`}
@@ -344,17 +350,42 @@ export function FavoritesPopup({
               <span className="text-sm text-gray-900 dark:text-gray-100">
                 {cmd?.name || entry.command}
               </span>
-              {isGlobal && (
-                <span className="text-xs text-purple-500 ml-1" data-testid={`favorite-global-badge-${index}`}>
-                  {t('favorites.globalBadge')}
-                </span>
-              )}
               {cmd?.description && (
                 <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
                   {cmd.description}
                 </span>
               )}
             </span>
+
+            {/* Scope badge (read-only) — reflects where the command loads from.
+                Not a toggle: scope follows the file's actual location. */}
+            {!isAvailable ? (
+              <span
+                title={t('favorites.unavailableInProject', { defaultValue: 'Not available in this project' })}
+                className="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium
+                           bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-200"
+                data-testid={`favorite-scope-badge-${index}`}
+              >
+                {t('favorites.unavailableBadge', { defaultValue: 'Unavailable' })}
+              </span>
+            ) : (
+              <span
+                title={isGlobal
+                  ? t('favorites.globalScopeHint', { defaultValue: 'Global — available in every project' })
+                  : t('favorites.projectScopeHint', { defaultValue: 'Project — only in this project' })}
+                className={
+                  'flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium ' +
+                  (isGlobal
+                    ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-200'
+                    : 'bg-gray-100 dark:bg-[#253040] text-gray-600 dark:text-gray-300')
+                }
+                data-testid={`favorite-scope-badge-${index}`}
+              >
+                {isGlobal
+                  ? t('favorites.globalBadge', { defaultValue: '(Global)' })
+                  : t('favorites.projectBadge', { defaultValue: '(Project)' })}
+              </span>
+            )}
 
             {/* Remove button */}
             <button

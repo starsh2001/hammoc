@@ -5,12 +5,20 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useDashboardStore } from '../dashboardStore';
+import { useProjectStore } from '../projectStore';
 import type { DashboardProjectStatus, DashboardStatusChangeEvent } from '@hammoc/shared';
 
 // Mock the dashboard API
 vi.mock('../../services/api/dashboard', () => ({
   dashboardApi: {
     getStatus: vi.fn(),
+  },
+}));
+
+// Mock the projects API (loaded via projectStore — updateProjectStatus notifies it)
+vi.mock('../../services/api/projects', () => ({
+  projectsApi: {
+    list: vi.fn(),
   },
 }));
 
@@ -51,6 +59,7 @@ describe('useDashboardStore', () => {
       projectStatuses: new Map(),
       isLoading: false,
     });
+    useProjectStore.setState({ projects: [] });
     vi.clearAllMocks();
   });
 
@@ -155,6 +164,63 @@ describe('useDashboardStore', () => {
 
       expect(useDashboardStore.getState().projectStatuses.get('project-new')).toEqual(mockStatus2);
       expect(useDashboardStore.getState().projectStatuses.size).toBe(1);
+    });
+
+    // Conversation-turn boundaries propagate to the project list (card timestamp + order)
+    describe('project list activity notification', () => {
+      const projectA = { originalPath: '/u/a', projectSlug: 'project-a', sessionCount: 1, lastModified: '2026-01-02T00:00:00Z', isBmadProject: false };
+      const projectB = { originalPath: '/u/b', projectSlug: 'project-b', sessionCount: 1, lastModified: '2026-01-01T00:00:00Z', isBmadProject: false };
+
+      beforeEach(() => {
+        useProjectStore.setState({ projects: [{ ...projectA }, { ...projectB }] });
+      });
+
+      it('moves the project to the top when its stream count rises from 0', () => {
+        useDashboardStore.setState({
+          projectStatuses: new Map([['project-b', { ...mockStatus2, activeSessionCount: 0 }]]),
+        });
+        const before = Date.now();
+
+        useDashboardStore.getState().updateProjectStatus({
+          projectSlug: 'project-b',
+          status: { ...mockStatus2, activeSessionCount: 1 },
+        });
+
+        const projects = useProjectStore.getState().projects;
+        expect(projects.map(p => p.projectSlug)).toEqual(['project-b', 'project-a']);
+        expect(new Date(projects[0].lastModified).getTime()).toBeGreaterThanOrEqual(before);
+      });
+
+      it('refreshes the timestamp in place when the stream count drops to 0', () => {
+        useDashboardStore.setState({
+          projectStatuses: new Map([['project-b', { ...mockStatus2, activeSessionCount: 1 }]]),
+        });
+        const before = Date.now();
+
+        useDashboardStore.getState().updateProjectStatus({
+          projectSlug: 'project-b',
+          status: { ...mockStatus2, activeSessionCount: 0 },
+        });
+
+        const projects = useProjectStore.getState().projects;
+        expect(projects.map(p => p.projectSlug)).toEqual(['project-a', 'project-b']);
+        expect(new Date(projects[1].lastModified).getTime()).toBeGreaterThanOrEqual(before);
+      });
+
+      it('does not touch the project list when the stream count is unchanged', () => {
+        useDashboardStore.setState({
+          projectStatuses: new Map([['project-b', { ...mockStatus2, activeSessionCount: 1 }]]),
+        });
+
+        useDashboardStore.getState().updateProjectStatus({
+          projectSlug: 'project-b',
+          status: { ...mockStatus2, activeSessionCount: 1, terminalCount: 9 },
+        });
+
+        const projects = useProjectStore.getState().projects;
+        expect(projects.map(p => p.projectSlug)).toEqual(['project-a', 'project-b']);
+        expect(projects[1].lastModified).toBe('2026-01-01T00:00:00Z');
+      });
     });
   });
 

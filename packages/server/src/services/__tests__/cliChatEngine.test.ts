@@ -76,7 +76,12 @@ const h = vi.hoisted(() => {
   // tests override readPreferences per-case.
   const preferencesService = { readPreferences: vi.fn(async () => ({} as Record<string, unknown>)) };
 
-  return { fakePty, disposers, cliSessionPool, state, sessionService, rewindSessionFiles, logger, preferencesService };
+  // Controls a ONE-SHOT parse failure (the drain-retry regression test): when `failOnce` is set,
+  // the next `parseJSONLFile` call rejects (simulating a transient Windows EBUSY / AV lock) and the
+  // flag clears. Default off so every other test uses the real parser unchanged.
+  const parseControl = { failOnce: false };
+
+  return { fakePty, disposers, cliSessionPool, state, sessionService, rewindSessionFiles, logger, preferencesService, parseControl };
 });
 
 vi.mock('../cliSessionPool.js', () => ({ cliSessionPool: h.cliSessionPool }));
@@ -86,6 +91,22 @@ vi.mock('../preferencesService.js', () => ({ preferencesService: h.preferencesSe
 vi.mock('../../utils/logger.js', () => ({
   createLogger: () => h.logger,
 }));
+// Pass-through historyParser: real parsing everywhere, except `parseControl.failOnce` injects a
+// single transient read failure for the drain-retry regression test. `parseTaskNotification` (also
+// imported by the engine) is preserved via the actual module spread.
+vi.mock('../historyParser.js', async (importActual) => {
+  const actual = await importActual<typeof import('../historyParser.js')>();
+  return {
+    ...actual,
+    parseJSONLFile: (...args: Parameters<typeof actual.parseJSONLFile>) => {
+      if (h.parseControl.failOnce) {
+        h.parseControl.failOnce = false;
+        return Promise.reject(new Error('EBUSY: transient read failure (test)'));
+      }
+      return actual.parseJSONLFile(...args);
+    },
+  };
+});
 
 // Import after mocks. historyParser (real) is pulled in transitively for parseJSONLFile.
 import { CliChatEngine, buildMultiQuestionKeys, buildQuestionKeys } from '../cliChatEngine.js';
@@ -182,8 +203,9 @@ describe('buildMultiQuestionKeys (ISSUE-99 — multi-question answer → per-tab
   const DOWN = '\x1b[B';
   const ENTER = '\r';
   const SPACE = ' ';
-  const Q_COLOR = { question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }] };
-  const Q_SIZE = { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'Small' }, { label: 'Large' }, { label: 'XL' }] };
+  // hasCustomOption: the scraped "Type something" row presence — required for the custom-text drive.
+  const Q_COLOR = { question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }], hasCustomOption: true };
+  const Q_SIZE = { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'Small' }, { label: 'Large' }, { label: 'XL' }], hasCustomOption: true };
 
   it('single-select per question: ↓×index + Enter to confirm, Enter alone for index 0', () => {
     const keys = buildMultiQuestionKeys(
@@ -209,6 +231,16 @@ describe('buildMultiQuestionKeys (ISSUE-99 — multi-question answer → per-tab
     expect(buildMultiQuestionKeys([Q_COLOR], { 'Which color?': 'Purple' })).toEqual([[DOWN, DOWN, DOWN, 'Purple', ENTER]]);
   });
 
+  it('returns null for a custom answer on a tab WITHOUT the "Type something" row (whole modal cancels)', () => {
+    // The tab's screen has no free-text row — typing would land on a bare menu, so the modal is
+    // not drivable with this answer set even though the OTHER tab's answer maps fine.
+    const qNoCustom = { ...Q_COLOR, hasCustomOption: false };
+    expect(buildMultiQuestionKeys([qNoCustom], { 'Which color?': 'Purple' })).toBeNull();
+    expect(buildMultiQuestionKeys([qNoCustom, Q_SIZE], { 'Which color?': 'Purple', 'Which sizes?': ['Small'] })).toBeNull();
+    // A LISTED option on the same no-custom tab still drives normally.
+    expect(buildMultiQuestionKeys([qNoCustom], { 'Which color?': 'Green' })).toEqual([[DOWN, ENTER]]);
+  });
+
   it('falls back to the POSITIONAL answer when the question-text key is absent (insertion order = tab order)', () => {
     const keys = buildMultiQuestionKeys([Q_COLOR, { ...Q_COLOR, question: 'Second?' }], { a: 'Green', b: 'Blue' });
     expect(keys).toEqual([[DOWN, ENTER], [DOWN, DOWN, ENTER]]); // Green idx1 + Enter, Blue idx2 + Enter
@@ -222,7 +254,7 @@ describe('buildMultiQuestionKeys (ISSUE-99 — multi-question answer → per-tab
 describe('buildQuestionKeys (single-question — Story 37.15 custom/Other free-text)', () => {
   const DOWN = '\x1b[B';
   const ENTER = '\r';
-  const Q = { question: 'Color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
+  const Q = { question: 'Color?', header: 'Color', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }], hasCustomOption: true };
 
   it('drives a custom/free-text answer via the "Type something" item: ↓×optionCount → type → Enter', () => {
     // ↓×2 lands on "Type something" (after the 2 real options), type directly (no Enter to activate),
@@ -237,6 +269,17 @@ describe('buildQuestionKeys (single-question — Story 37.15 custom/Other free-t
 
   it('returns null for a custom answer in a multiSelect question (still unsupported → caller cancels)', () => {
     expect(buildQuestionKeys({ ...Q, multiSelect: true }, 'Nope')).toBeNull();
+  });
+
+  it('returns null for a custom answer when the modal has NO "Type something" row', () => {
+    // hasCustomOption:false (scraped absent — e.g. the resume confirm menu, or a question modal
+    // variant without the row): typing would land on a bare menu (digit keys select numbered
+    // options; leftovers spill into the input box) — so custom is unmappable → caller cancels.
+    expect(buildQuestionKeys({ ...Q, hasCustomOption: false }, 'Purple')).toBeNull();
+    // Conservative default: an UNKNOWN row state (flag absent) must not drive text either.
+    expect(buildQuestionKeys({ ...Q, hasCustomOption: undefined }, 'Purple')).toBeNull();
+    // A LISTED option on the same modal still drives normally.
+    expect(buildQuestionKeys({ ...Q, hasCustomOption: false }, 'Blue')).toEqual([DOWN, ENTER]);
   });
 
   it('returns null when there is no answer', () => {
@@ -264,6 +307,7 @@ describe('CliChatEngine', () => {
     });
     // Reset BS-6 debug preferences to "none set" before each test (per-case overrides set their own).
     h.preferencesService.readPreferences.mockImplementation(async () => ({}));
+    h.parseControl.failOnce = false; // clear any leaked one-shot parse failure
     h.state.sessionsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cli-engine-'));
   });
 
@@ -1968,7 +2012,7 @@ describe('CliChatEngine', () => {
             { label: 'Red', description: 'The color red.' },
             { label: 'Green', description: 'The color green.' },
             { label: 'Blue', description: 'The color blue.' },
-          ] },
+          ], hasCustomOption: true }, // the fixture renders "4. Type something."
         ],
       });
       expect(opts.toolUseID).toMatch(/^cli-q-/); // synthesized — no real id in JSONL pre-answer
@@ -2139,6 +2183,7 @@ describe('CliChatEngine', () => {
             // Box chrome stripped from the description row too (│ borders → spaces); the option with
             // no prose row below it ("Bounce dot one glyph") stays a bare label.
             options: [{ label: 'Rotating dot', description: 'A rotating dot.' }, { label: 'Bounce dot one glyph' }],
+            hasCustomOption: true, // "3. Type something." row present in the fixture
           },
         ],
       });
@@ -2198,6 +2243,7 @@ describe('CliChatEngine', () => {
               { label: 'Dog', description: 'A dog.' },
               { label: 'Fish', description: 'A fish.' },
             ],
+            hasCustomOption: true, // "4. [ ] Type something" row present in the fixture
           },
         ],
       });
@@ -3354,6 +3400,141 @@ describe('CliChatEngine', () => {
       const completion = onComplete.mock.calls[0][0] as { content: string };
       expect(completion.content).toContain('complete in the file'); // file is the completeness backstop
     });
+  });
+
+  describe('background-task follow-up deadline (notification → evidence check, not a blind timer)', () => {
+    function taskNotificationLine(uuid: string, toolUseId: string): string {
+      return JSON.stringify({
+        type: 'user',
+        uuid,
+        timestamp: '2026-06-04T00:00:04.000Z',
+        cwd: '/proj',
+        message: {
+          role: 'user',
+          content: `<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>completed</status>\n<summary>background done</summary>\n</task-notification>`,
+        },
+      });
+    }
+
+    /** Start a turn wired like production: a real tracker holding one pending background task,
+     *  whose notification callback resolves the id (streamCallbacks.onTaskNotification does this
+     *  on the browser path). The main response ends WITH the task pending → the turn holds open. */
+    async function startBgTurn() {
+      const { BackgroundTaskTracker } = await import('../../utils/backgroundTaskTracker.js');
+      const tracker = new BackgroundTaskTracker();
+      tracker.trackToolUse('t1', { run_in_background: true }, 'Bash');
+      const engine = new CliChatEngine({ workingDirectory: '/proj' });
+      const onComplete = vi.fn();
+      const onTaskNotification = vi.fn((d: { toolUseId?: string }) => tracker.trackTaskDone(d.toolUseId));
+      const turn = engine.sendMessageWithCallbacks(
+        'do the thing',
+        { onComplete, onError: vi.fn(), onTaskNotification },
+        { sessionId: SID },
+        undefined,
+        vi.fn(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        tracker,
+      );
+      await vi.waitFor(() => expect(typeof h.fakePty._onData).toBe('function'));
+      h.fakePty._onData?.('Claude Code v2.1.162\n❯ ready');
+      const base = [userLine('u1'), assistantLine('a1', { text: 'kicked off' })];
+      await writeSession(SID, base);
+      await vi.waitFor(() => expect(tracker.mainResponseEnded).toBe(true), { timeout: 3000 });
+      return { turn, onTaskNotification, base };
+    }
+
+    it('finishes one deadline after a notification with NO follow-up (agent stayed silent)', async () => {
+      const { turn, onTaskNotification, base } = await startBgTurn();
+      await writeSession(SID, [...base, taskNotificationLine('n1', 't1')]);
+      await vi.waitFor(() => expect(onTaskNotification).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      const res = (await turn) as { done: boolean };
+      expect(res.done).toBe(true);
+    }, 15000);
+
+    it('does NOT kill a follow-up whose first block landed in the JSONL — its own end_turn finishes', async () => {
+      const { turn, onTaskNotification, base } = await startBgTurn();
+      const withNotif = [...base, taskNotificationLine('n1', 't1')];
+      await writeSession(SID, withNotif);
+      await vi.waitFor(() => expect(onTaskNotification).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      // Follow-up FIRST block lands quickly, but its end_turn takes LONGER than the old fixed 3s.
+      const withFollowUpStart = [...withNotif, assistantLine('f1', { parentUuid: 'n1', text: 'looking at the result', stopReason: 'tool_use' })];
+      await writeSession(SID, withFollowUpStart);
+      // Past the old 3s kill point: the turn must still be open (the blind timer would have killed it).
+      const state = await Promise.race([
+        turn.then(() => 'settled'),
+        new Promise<string>((r) => setTimeout(() => r('pending'), 4200)),
+      ]);
+      expect(state).toBe('pending');
+      // The follow-up completes → the normal end_turn path finishes the turn with its content.
+      await writeSession(SID, [...withFollowUpStart, assistantLine('f2', { parentUuid: 'f1', text: 'all done' })]);
+      const res = (await turn) as { done: boolean; content: string };
+      expect(res.done).toBe(true);
+      expect(res.content).toContain('all done');
+    }, 20000);
+
+    it('re-arms while the SCREEN shows generation (no completed block yet) instead of killing it', async () => {
+      const { turn, onTaskNotification, base } = await startBgTurn();
+      const withNotif = [...base, taskNotificationLine('n1', 't1')];
+      await writeSession(SID, withNotif);
+      await vi.waitFor(() => expect(onTaskNotification).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      // The generating-state tracker only consumes frames POST-injection (pre-injection frames go
+      // to the boot classifier) — wait for the prompt to have been typed before feeding the spinner.
+      await vi.waitFor(() => expect(h.fakePty.write).toHaveBeenCalledWith('do the thing'), { timeout: 3000 });
+      // Spinner up: the follow-up is composing but no JSONL block has completed yet.
+      h.fakePty._onData?.('· Cogitating… (esc to interrupt)');
+      const state = await Promise.race([
+        turn.then(() => 'settled'),
+        new Promise<string>((r) => setTimeout(() => r('pending'), 4200)),
+      ]);
+      expect(state).toBe('pending');
+      // The follow-up's end_turn arrives → normal completion.
+      await writeSession(SID, [...withNotif, assistantLine('f1', { parentUuid: 'n1', text: 'follow-up answer' })]);
+      const res = (await turn) as { done: boolean };
+      expect(res.done).toBe(true);
+    }, 20000);
+  });
+
+  describe('drain retry on a transient parse failure (lastSize committed only after a good parse)', () => {
+    it('re-parses the turn-ending line after a one-shot read failure instead of hanging', async () => {
+      const engine = new CliChatEngine({ workingDirectory: '/proj' });
+      const onTextChunk = vi.fn();
+      const onComplete = vi.fn();
+      const turn = engine.sendMessageWithCallbacks(
+        'do the thing',
+        { onComplete, onError: vi.fn(), onTextChunk },
+        { sessionId: SID },
+        undefined,
+        vi.fn(),
+      );
+      await vi.waitFor(() => expect(typeof h.fakePty._onData).toBe('function'));
+      h.fakePty._onData?.('Claude Code v2.1.162\n❯ ready');
+      await vi.waitFor(() => expect(h.fakePty.write).toHaveBeenCalledWith('do the thing'), { timeout: 2000 });
+
+      // (1) A first NON-ending assistant line drains normally → lastSize advances past it.
+      //     Wait for its text to be emitted (proof it was parsed) before arming the failure.
+      await writeSession(SID, [userLine('u1'), assistantLine('a1', { text: 'working on it', stopReason: 'tool_use' })]);
+      await vi.waitFor(() => expect(onTextChunk).toHaveBeenCalledTimes(1), { timeout: 3000 });
+
+      // (2) Arm the one-shot parse failure, THEN append the turn-ending line. The next tick sees the
+      //     file grew and calls parseJSONLFile → it rejects once (the flag clears). The OLD code had
+      //     already bumped lastSize before parsing, so this end_turn line would never be re-read and
+      //     the turn would hang (test timeout). The fix commits lastSize only after a good parse.
+      h.parseControl.failOnce = true;
+      await writeSession(SID, [
+        userLine('u1'),
+        assistantLine('a1', { text: 'working on it', stopReason: 'tool_use' }),
+        assistantLine('a2', { parentUuid: 'a1', text: 'all done' }),
+      ]);
+
+      // (3) The subsequent tick re-parses successfully and completes the turn.
+      const res = (await turn) as { done: boolean; content: string };
+      expect(res.done).toBe(true);
+      expect(res.content).toContain('all done');
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    }, 15000);
   });
 
   describe('guards', () => {

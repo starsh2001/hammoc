@@ -146,11 +146,12 @@ class PtyService {
         cols: 80,
         rows: 24,
         cwd: projectPath,
-        env: this.normalizePathForWindows(
-          Object.fromEntries(
+        env: this.normalizePathForWindows({
+          ...Object.fromEntries(
             Object.entries(process.env).filter((e): e is [string, string] => e[1] != null),
           ),
-        ),
+          HAMMOC_SERVER_PID: String(process.pid),
+        }),
       });
     } catch (spawnErr) {
       log.error('pty.spawn failed — shell=%s cwd=%s error=%s', shell, projectPath, (spawnErr as Error).message);

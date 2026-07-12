@@ -126,7 +126,8 @@ vi.mock('../../utils/errors.js', () => ({
 vi.mock('../../services/rateLimitProbeService.js', () => ({
   rateLimitProbeService: {
     startPolling: vi.fn(), stopPolling: vi.fn(), getCachedResult: vi.fn().mockReturnValue(null),
-    getApiHealth: vi.fn().mockReturnValue(null), hasOAuthCredentials: vi.fn().mockReturnValue(false),
+    getApiHealth: vi.fn().mockReturnValue(null), getThrottledUntil: vi.fn().mockReturnValue(null),
+    hasOAuthCredentials: vi.fn().mockReturnValue(false),
   },
 }));
 

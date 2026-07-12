@@ -4,16 +4,15 @@
  * Covers:
  *  - mount triggers store.load with the project slug
  *  - the Snippets section renders the SystemBadge variant="hammoc"
- *  - the Favorites section renders the SystemBadge variant="claudeCode"
  *  - the empty-state CTA fires when there are no cards
  *  - card grid renders one article per snippet with the scope pill
  *  - scope filter narrows the visible card grid
- *  - favorite reorder via Arrow keys keeps focus and calls reorderFavorites
- *  - the MAX_FAVORITES guard disables the "Add favorite" CTA
+ *
+ * Favorites tests moved to FavoritesPanel.test.tsx.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SnippetCard } from '@hammoc/shared';
 
@@ -62,33 +61,6 @@ vi.mock('../../../../stores/projectStore', () => ({
     selector({ projects: [{ projectSlug: 'slug', originalPath: '/tmp/proj' }] }),
 }));
 
-// Stub favorite + slash command hooks. The panel passes the favoriteCommands
-// array directly to the rendering layer, so a controllable mock keeps the test
-// surface minimal and deterministic.
-const reorderSpy = vi.fn();
-const removeSpy = vi.fn();
-const addSpy = vi.fn();
-let favoriteCommandsMock: Array<{ command: string; scope?: 'project' | 'global' }> = [];
-
-vi.mock('../../../../hooks/useFavoriteCommands', () => ({
-  useFavoriteCommands: () => ({
-    favoriteCommands: favoriteCommandsMock,
-    addFavorite: addSpy,
-    removeFavorite: removeSpy,
-    reorderFavorites: reorderSpy,
-    isFavorite: (cmd: string) =>
-      favoriteCommandsMock.some((entry) => entry.command === cmd),
-  }),
-}));
-
-vi.mock('../../../../hooks/useSlashCommands', () => ({
-  useSlashCommands: () => ({
-    commands: [
-      { command: '/foo', name: '/foo', description: 'foo desc' },
-      { command: '/bar', name: '/bar', description: 'bar desc' },
-    ],
-  }),
-}));
 
 import { listSnippets } from '../../../../services/api/snippetsApi';
 import { SnippetPanel } from '../SnippetPanel';
@@ -120,7 +92,6 @@ describe('SnippetPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useSnippetStore.getState().reset();
-    favoriteCommandsMock = [];
   });
   afterEach(() => {
     useSnippetStore.getState().reset();
@@ -137,14 +108,6 @@ describe('SnippetPanel', () => {
     await renderPanel();
     await waitFor(() => {
       expect(screen.getByTestId('system-badge-hammoc')).toBeTruthy();
-    });
-  });
-
-  it('renders the Favorites section with the Claude Code system badge', async () => {
-    mockedList.mockResolvedValue({ snippets: [] });
-    await renderPanel();
-    await waitFor(() => {
-      expect(screen.getByTestId('system-badge-claudeCode')).toBeTruthy();
     });
   });
 
@@ -192,39 +155,4 @@ describe('SnippetPanel', () => {
     expect(screen.getByTestId('snippet-card-user-g')).toBeTruthy();
   });
 
-  it('reorders favorites with ArrowDown and reports the new order via reorderFavorites', async () => {
-    mockedList.mockResolvedValue({ snippets: [] });
-    favoriteCommandsMock = [
-      { command: '/foo', scope: 'project' },
-      { command: '/bar', scope: 'project' },
-    ];
-    await renderPanel();
-    const row0 = await screen.findByTestId('favorite-row-0');
-    fireEvent.keyDown(row0, { key: 'ArrowDown' });
-    expect(reorderSpy).toHaveBeenCalledTimes(1);
-    expect(reorderSpy.mock.calls[0][0].map((e: { command: string }) => e.command)).toEqual([
-      '/bar',
-      '/foo',
-    ]);
-  });
-
-  it('disables the Add favorite CTA when MAX_FAVORITES is reached', async () => {
-    mockedList.mockResolvedValue({ snippets: [] });
-    favoriteCommandsMock = Array.from({ length: 20 }, (_, i) => ({
-      command: `/cmd-${i}`,
-      scope: 'project' as const,
-    }));
-    await renderPanel();
-    const cta = await screen.findByTestId('favorites-add-cta');
-    expect((cta as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('marks deleted favorites as "Not found"', async () => {
-    mockedList.mockResolvedValue({ snippets: [] });
-    favoriteCommandsMock = [{ command: '/missing', scope: 'project' }];
-    await renderPanel();
-    await waitFor(() => {
-      expect(screen.getByText(/not found/i)).toBeTruthy();
-    });
-  });
 });

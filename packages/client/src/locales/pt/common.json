@@ -150,7 +150,11 @@
   "usage": {
     "ariaLabel": "Uso do Rate Limit",
     "resetTooltip": "{{label}}: {{pct}}% (Redefinir: {{reset}})",
-    "tooltip": "{{label}}: {{pct}}%"
+    "tooltip": "{{label}}: {{pct}}%",
+    "creditLabel": "Crédito",
+    "creditBalanceTooltip": "Saldo de crédito: {{balance}} (gasto este mês: {{used}})",
+    "creditTooltip": "Créditos de uso extra: {{used}} / {{limit}} ({{pct}}%)",
+    "creditTooltipNoLimit": "Gasto de uso extra: {{used}}"
   },
   "time": {
     "daysAgo": "{{count}}d atrás",
@@ -355,7 +359,8 @@
     "refreshing": "Atualizando...",
     "refresh": "Atualizar",
     "branchViewer": "Ver histórico de ramificações",
-    "exitBranchViewer": "Sair do visualizador de ramificações"
+    "exitBranchViewer": "Sair do visualizador de ramificações",
+    "export": "Exportar"
   },
   "pullToRefresh": "Atualizando...",
   "editor": {
@@ -424,7 +429,6 @@
     "stageAllCommit": "Preparar tudo e fazer commit",
     "commitSuccess": "Commit realizado com sucesso",
     "recentCommits": "Commits recentes",
-    "viewInGitTab": "Ver detalhes na aba Git",
     "unstageAll": "Remover todos da área de stage",
     "stageAll": "Preparar todos",
     "all": "Todos",
@@ -578,7 +582,8 @@
     "toolbar": "Painel rápido",
     "gitPanel": "Painel Git",
     "terminalSecurityTooltip": "O terminal não está disponível fora da rede local por motivos de segurança",
-    "moveToOtherSide": "Mover painel para o outro lado"
+    "moveToOtherSide": "Mover painel para o outro lado",
+    "openInTab": "Abrir em aba completa"
   },
   "cliPtyMirror": {
     "title": "Claude Code CLI Mirror (Read-only)",
@@ -608,7 +613,6 @@
     "newTerminal": "Novo terminal",
     "emptyMessage": "Nenhum terminal ativo",
     "emptyHelpText": "Pressione o botão Novo terminal para iniciar um terminal",
-    "openInTab": "Abrir na aba de terminal",
     "disabledDescriptionShort": "Habilite o terminal nas configurações.",
     "securityDescriptionShort": "Por favor, conecte-se a partir de uma rede local.",
     "inputPlaceholder": "Digite o comando...",
@@ -665,6 +669,24 @@
     "preparingPage": "Preparando página de chat",
     "futureStory": "Esta funcionalidade será implementada em uma story futura."
   },
+  "mermaidViewer": {
+    "title": "Diagrama",
+    "close": "Fechar visualizador",
+    "zoomIn": "Ampliar",
+    "zoomOut": "Reduzir",
+    "resetZoom": "Redefinir zoom",
+    "loading": "Renderizando diagrama...",
+    "renderFailed": "Falha ao renderizar o diagrama."
+  },
+  "pdfViewer": {
+    "prevPage": "Página anterior",
+    "nextPage": "Próxima página",
+    "zoomIn": "Ampliar",
+    "zoomOut": "Reduzir",
+    "close": "Fechar visualizador",
+    "loading": "Carregando PDF...",
+    "loadFailed": "Falha ao carregar o PDF."
+  },
   "imageViewer": {
     "close": "Fechar visualizador",
     "zoomIn": "Ampliar",
@@ -696,7 +718,8 @@
     "copied": "Copiado",
     "copyFailed": "Falha ao copiar",
     "copyCode": "Copiar código",
-    "blockAria": "Bloco de código {{lang}}"
+    "blockAria": "Bloco de código {{lang}}",
+    "viewDiagram": "Ver diagrama"
   },
   "onboarding": {
     "statusComplete": "Concluído",

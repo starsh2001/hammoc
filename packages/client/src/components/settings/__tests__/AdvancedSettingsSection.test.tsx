@@ -22,9 +22,15 @@ vi.mock('../../../hooks/useTheme', () => ({
 }));
 
 // Mock ModelSelector export
-vi.mock('../../ModelSelector', () => ({
-  MODEL_GROUPS: [{ label: 'Default', models: [{ value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' }] }],
-}));
+vi.mock('../../ModelSelector', () => {
+  const MODEL_GROUPS = [{ label: 'Default', models: [{ value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' }] }];
+  return {
+    MODEL_GROUPS,
+    // The default-model dropdown renders through the credit-only visibility gate; the mocked
+    // group has no credit-only models, so the real function would pass it through unchanged.
+    getVisibleModelGroups: () => MODEL_GROUPS,
+  };
+});
 
 describe('GlobalSettingsSection — Default Effort Dropdown', () => {
   beforeEach(() => {

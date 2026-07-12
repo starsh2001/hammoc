@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { StreamHandler } from '../streamHandler.js';
+import { StreamHandler, type StopSnapshotSource } from '../streamHandler.js';
+import { BackgroundTaskTracker } from '../../utils/backgroundTaskTracker.js';
 import {
   SDKMessageType,
   ContentBlockType,
@@ -501,9 +502,10 @@ describe('StreamHandler', () => {
 
         await handler.processStream(createMockGenerator(messages), callbacks);
 
-        // onThinking should be called only once (from the stream event), not from the assistant message
+        // onThinking should be called only once (from the stream event), not from the assistant message.
+        // Delta-path calls carry the block-stable messageId as the 3rd arg (provisional stays unset).
         expect(callbacks.onThinking).toHaveBeenCalledTimes(1);
-        expect(callbacks.onThinking).toHaveBeenCalledWith('Streamed thinking');
+        expect(callbacks.onThinking).toHaveBeenCalledWith('Streamed thinking', undefined, expect.any(String));
       });
     });
 
@@ -543,8 +545,183 @@ describe('StreamHandler', () => {
 
         await handler.processStream(createMockGenerator(messages), callbacks);
 
-        expect(callbacks.onThinking).toHaveBeenCalledWith('delta chunk');
+        expect(callbacks.onThinking).toHaveBeenCalledWith('delta chunk', undefined, expect.any(String));
       });
+    });
+  });
+
+  // Block-stable chunk ids: every delta of ONE text block must carry the SAME messageId so the
+  // client can re-attach a delta to its block's segment when a tool/thinking card (e.g. a
+  // background subagent's tool activity) interleaves mid-block. A fresh id per delta made that
+  // split unrecoverable (assistant cards broke apart mid-sentence during background-agent turns).
+  describe('handleStreamEvent - block-stable text messageId', () => {
+    const textDelta = (text: string, index: number, parentToolUseId?: string) =>
+      ({
+        type: 'stream_event',
+        ...(parentToolUseId ? { parent_tool_use_id: parentToolUseId } : {}),
+        event: { type: 'content_block_delta', index, delta: { type: 'text_delta', text } },
+      }) as unknown as SDKMessage;
+
+    const messageStart = (parentToolUseId?: string) =>
+      ({
+        type: 'stream_event',
+        ...(parentToolUseId ? { parent_tool_use_id: parentToolUseId } : {}),
+        event: { type: 'message_start' },
+      }) as unknown as SDKMessage;
+
+    const collectChunkIds = async (messages: SDKMessage[]): Promise<string[]> => {
+      const onTextChunk = vi.fn();
+      await handler.processStream(
+        createMockGenerator([mockInitMessage, ...messages, mockResultSuccessMessage]),
+        { onTextChunk, onComplete: vi.fn() },
+      );
+      return onTextChunk.mock.calls.map((c) => (c[0] as { messageId: string }).messageId);
+    };
+
+    it('keeps ONE messageId across all deltas of the same text block', async () => {
+      const ids = await collectChunkIds([
+        messageStart(),
+        textDelta('63', 1),
+        textDelta('개 진실 파일', 1),
+        textDelta(' + tree.md', 1),
+      ]);
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids).size).toBe(1);
+    });
+
+    it('keeps the block messageId when a subagent tool event interleaves between deltas', async () => {
+      const bgToolStart = {
+        type: 'stream_event',
+        parent_tool_use_id: 'toolu_parent_task',
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'tool_use', id: 'toolu_bg_read', name: 'Read' },
+        },
+      } as unknown as SDKMessage;
+      const ids = await collectChunkIds([
+        messageStart(),
+        textDelta('first half', 1),
+        bgToolStart,
+        textDelta(' second half', 1),
+      ]);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).toBe(ids[1]);
+    });
+
+    it('mints a NEW messageId for a different block index within the same message', async () => {
+      const ids = await collectChunkIds([
+        messageStart(),
+        textDelta('block one', 1),
+        textDelta('block two', 3),
+      ]);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).not.toBe(ids[1]);
+    });
+
+    it('mints a NEW messageId after message_start even when the block index repeats', async () => {
+      const ids = await collectChunkIds([
+        messageStart(),
+        textDelta('turn one', 1),
+        messageStart(), // auto-resume follow-up / next API message in the same turn
+        textDelta('turn two', 1),
+      ]);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).not.toBe(ids[1]);
+    });
+
+    it('does not let a sidechain message_start disturb the main-chain block id', async () => {
+      const ids = await collectChunkIds([
+        messageStart(),
+        textDelta('main first', 1),
+        messageStart('toolu_subagent'), // subagent stream event — must not advance the generation
+        textDelta(' main second', 1),
+      ]);
+      expect(ids).toHaveLength(2);
+      expect(ids[0]).toBe(ids[1]);
+    });
+
+    // Thinking deltas share the same block-stable id contract (own key state — thinking and
+    // text blocks never share an index, but an interleaved card must not split either kind).
+    it('keeps ONE thinking messageId across deltas of the same block, and mints a new one per block/message', async () => {
+      const thinkingDelta = (thinking: string, index: number) =>
+        ({
+          type: 'stream_event',
+          event: { type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking } },
+        }) as unknown as SDKMessage;
+
+      const onThinking = vi.fn();
+      await handler.processStream(
+        createMockGenerator([
+          mockInitMessage,
+          messageStart(),
+          thinkingDelta('pondering', 0),
+          thinkingDelta(' deeply', 0),
+          messageStart(), // next API message — same index must get a NEW id
+          thinkingDelta('fresh thought', 0),
+          mockResultSuccessMessage,
+        ]),
+        { onThinking, onComplete: vi.fn() },
+      );
+      const ids = onThinking.mock.calls.map((c) => c[2] as string);
+      expect(ids).toHaveLength(3);
+      expect(ids[0]).toBe(ids[1]);
+      expect(ids[2]).not.toBe(ids[0]);
+    });
+  });
+
+  // Sidechain (subagent) assistant messages arrive on the parent stream as COMPLETED records
+  // (probe-verified). Their text/thinking must NOT masquerade as main-chain output — outside
+  // the delta-dedup window (background agent finishing before the turn's first main delta)
+  // it rendered as a main assistant card and polluted accumulatedText. tool_use blocks stay
+  // visible as live activity cards.
+  describe('handleAssistant - sidechain (subagent) content filtering', () => {
+    const sidechain = (content: unknown[]) =>
+      ({
+        type: 'assistant',
+        parent_tool_use_id: 'toolu_parent_task',
+        message: { content },
+      }) as unknown as SDKMessage;
+
+    it('does NOT emit sidechain assistant text as a main text chunk (tool_use card stays)', async () => {
+      const onTextChunk = vi.fn();
+      const onToolUse = vi.fn();
+      await handler.processStream(
+        createMockGenerator([
+          mockInitMessage,
+          sidechain([{ type: 'text', text: 'subagent internal prose' }]),
+          sidechain([{ type: 'tool_use', id: 'toolu_bg', name: 'Read', input: { file_path: 't038.md' } }]),
+          mockResultSuccessMessage,
+        ]),
+        { onTextChunk, onToolUse, onComplete: vi.fn() },
+      );
+      expect(onTextChunk).not.toHaveBeenCalled();
+      expect(handler.getState().accumulatedText).toBe(''); // no main-content pollution
+      expect(onToolUse).toHaveBeenCalledTimes(1); // activity card preserved
+      expect(onToolUse).toHaveBeenCalledWith(expect.objectContaining({ name: 'Read' }));
+    });
+
+    it('does NOT emit sidechain thinking', async () => {
+      const onThinking = vi.fn();
+      await handler.processStream(
+        createMockGenerator([
+          mockInitMessage,
+          sidechain([{ type: 'thinking', thinking: 'subagent reasoning', signature: 'sig' }]),
+          mockResultSuccessMessage,
+        ]),
+        { onThinking, onComplete: vi.fn() },
+      );
+      expect(onThinking).not.toHaveBeenCalled();
+    });
+
+    it('still emits MAIN-chain assistant text when no deltas were received (fallback path intact)', async () => {
+      const onTextChunk = vi.fn();
+      await handler.processStream(
+        createMockGenerator([mockInitMessage, mockAssistantTextMessage, mockResultSuccessMessage]),
+        { onTextChunk, onComplete: vi.fn() },
+      );
+      expect(onTextChunk).toHaveBeenCalledTimes(1);
+      expect(onTextChunk).toHaveBeenCalledWith(expect.objectContaining({ content: 'Hello, world!' }));
     });
   });
 
@@ -906,5 +1083,424 @@ describe('StreamHandler', () => {
         expect(contextWindow).toBe(0);
       });
     });
+  });
+});
+
+describe('StreamHandler background hold (turn boundary = Stop hook background_tasks[])', () => {
+  const followUpTextMessage = {
+    type: 'assistant',
+    message: { content: [{ type: 'text', text: ' follow-up summary' }] },
+  } as unknown as SDKMessage;
+
+  const finalResultMessage = {
+    ...(mockResultSuccessMessage as unknown as Record<string, unknown>),
+    uuid: 'msg-final',
+  } as unknown as SDKMessage;
+
+  /**
+   * Mock the engine's Stop-hook source (Story 38.2). Each `consumeMainStopSnapshot`
+   * call dequeues the next queued snapshot — modeling "each turn-ending result has
+   * its own main Stop already in the ledger". `undefined` entries model the Stop
+   * not having landed yet (drives the bounded micro-grace).
+   */
+  function mockStopSource(
+    queue: Array<{ hadInFlight: boolean; count: number } | undefined>,
+  ): StopSnapshotSource & { calls: number } {
+    let i = 0;
+    return {
+      calls: 0,
+      consumeMainStopSnapshot() {
+        this.calls++;
+        const s = queue[i++];
+        if (!s) return undefined;
+        return { hadInFlight: s.hadInFlight, backgroundTasks: new Array(s.count).fill(0) };
+      },
+    };
+  }
+
+  it('holds across an intermediate result and completes at the follow-up result', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    const onBackgroundState = vi.fn();
+    // 1st result → in flight (hold); 2nd (follow-up) result → empty (final).
+    const stopSource = mockStopSource([
+      { hadInFlight: true, count: 1 },
+      { hadInFlight: false, count: 0 },
+    ]);
+    const gen = createMockGenerator([
+      mockAssistantTextMessage,
+      mockResultSuccessMessage, // in flight → intermediate, must NOT complete here
+      followUpTextMessage,      // auto-resume follow-up
+      finalResultMessage,       // empty → final
+    ]);
+
+    const response = await handler.processStream(gen, { onComplete, onBackgroundState }, { stopSource });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-final');
+    expect(response.content).toContain('Hello, world!');
+    expect(response.content).toContain('follow-up summary');
+    // Amber card: on at the intermediate result, off at the final.
+    expect(onBackgroundState).toHaveBeenNthCalledWith(1, { waiting: true, pendingCount: 1 });
+    expect(onBackgroundState).toHaveBeenNthCalledWith(2, { waiting: false, pendingCount: 0 });
+  });
+
+  it('ends at the first result when nothing is in flight (fast path)', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    const stopSource = mockStopSource([{ hadInFlight: false, count: 0 }]);
+    const gen = createMockGenerator([
+      mockAssistantTextMessage,
+      mockResultSuccessMessage,
+      followUpTextMessage, // must never be consumed
+    ]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+    expect(response.content).not.toContain('follow-up');
+  });
+
+  it('ends at the first result when there is no Stop source (unit/no-bridge path)', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    const gen = createMockGenerator([
+      mockAssistantTextMessage,
+      mockResultSuccessMessage,
+      followUpTextMessage, // must never be consumed
+    ]);
+
+    const response = await handler.processStream(gen, { onComplete });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+  });
+
+  it('treats an error result as final without consulting the Stop source', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    const stopSource = mockStopSource([{ hadInFlight: true, count: 1 }]);
+    const gen = createMockGenerator([mockResultErrorMessage]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.isError).toBe(true);
+    expect(stopSource.calls).toBe(0); // error short-circuits before the source
+  });
+
+  it('waits a bounded micro-grace for a main Stop that lands just after the result (no 45s grace)', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    // The Stop has not landed on the first consume; it appears on a later poll.
+    const stopSource = mockStopSource([undefined, undefined, { hadInFlight: false, count: 0 }]);
+    const gen = createMockGenerator([mockAssistantTextMessage, mockResultSuccessMessage]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource, stopSnapshotGraceMs: 200 });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+    expect(stopSource.calls).toBeGreaterThan(1); // polled past the first undefined
+  });
+
+  it('ends the turn if no main Stop ever arrives within the micro-grace (crash → poller net)', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    const stopSource = mockStopSource([undefined]); // Stop never lands
+    const gen = createMockGenerator([mockAssistantTextMessage, mockResultSuccessMessage]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource, stopSnapshotGraceMs: 60 });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.done).toBe(true);
+    expect(response.id).toBe('msg-456');
+  });
+
+  it('completes with the last result when the generator ends mid-hold (engine death)', async () => {
+    const handler = new StreamHandler();
+    const onComplete = vi.fn();
+    // Intermediate result holds; generator then ends with no follow-up (crash).
+    const stopSource = mockStopSource([{ hadInFlight: true, count: 1 }]);
+    const gen = createMockGenerator([mockAssistantTextMessage, mockResultSuccessMessage]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource });
+
+    expect(onComplete).toHaveBeenCalledTimes(1); // post-loop fallback, exactly once
+    expect(response.done).toBe(true);
+    expect(response.id).toBe('msg-456');
+  });
+});
+
+describe('StreamHandler dual gate (queued-notification window, 2026-07-12 fix)', () => {
+  // The production shape: the LAST background task completed while a generation
+  // was still running, so at that generation's result the Stop ledger is ALREADY
+  // empty — but the tracker still holds the task (its notification is queued,
+  // not yet injected) and an auto-resume follow-up is guaranteed.
+
+  const emptyStop = { hadInFlight: false, count: 0 };
+
+  function mockStopSource(
+    queue: Array<{ hadInFlight: boolean; count: number } | undefined>,
+  ): StopSnapshotSource {
+    let i = 0;
+    return {
+      consumeMainStopSnapshot() {
+        const s = queue[i++];
+        if (!s) return undefined;
+        return { hadInFlight: s.hadInFlight, backgroundTasks: new Array(s.count).fill(0) };
+      },
+    };
+  }
+
+  /** Production wiring in miniature: onTaskNotification resolves the tracker
+   *  (streamCallbacks does exactly this), and the tracker is the pendingSource. */
+  function trackerFixture(pendingToolUseIds: string[]) {
+    const tracker = new BackgroundTaskTracker();
+    for (const id of pendingToolUseIds) tracker.trackTaskStarted(id);
+    return tracker;
+  }
+
+  const injectedNotification = (toolUseId: string) => ({
+    type: 'user',
+    message: {
+      content: [{
+        type: 'text',
+        text: `<task-notification>\n<task-id>task-${toolUseId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>completed</status>\n<summary>recon done</summary>\n</task-notification>`,
+      }],
+    },
+  }) as unknown as SDKMessage;
+
+  const systemNotification = (toolUseId: string) => ({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: `task-${toolUseId}`,
+    tool_use_id: toolUseId,
+    status: 'completed',
+    summary: 'recon done',
+  }) as unknown as SDKMessage;
+
+  const followUpText = {
+    type: 'assistant',
+    message: { content: [{ type: 'text', text: ' synthesis' }] },
+  } as unknown as SDKMessage;
+
+  const finalResult = {
+    ...(mockResultSuccessMessage as unknown as Record<string, unknown>),
+    uuid: 'msg-final',
+  } as unknown as SDKMessage;
+
+  async function* timedGenerator(
+    steps: Array<{ delayMs?: number; msg: SDKMessage }>,
+  ): AsyncGenerator<SDKMessage, void, unknown> {
+    for (const s of steps) {
+      if (s.delayMs) await new Promise((r) => setTimeout(r, s.delayMs));
+      yield s.msg;
+    }
+  }
+
+  /** Yields the given messages, then hangs forever (engine gone silent). */
+  async function* hangingGenerator(
+    messages: SDKMessage[],
+  ): AsyncGenerator<SDKMessage, void, unknown> {
+    for (const m of messages) yield m;
+    await new Promise<never>(() => {});
+  }
+
+  it('holds at a ledger-empty result while the tracker has pending, then completes after injection + follow-up', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_bg3']);
+    const onComplete = vi.fn();
+    const onBackgroundState = vi.fn();
+    const onTaskNotification = vi.fn((data: { toolUseId?: string }) => tracker.trackTaskDone(data.toolUseId));
+    // BOTH results see an empty Stop ledger — exactly the production incident.
+    const stopSource = mockStopSource([emptyStop, emptyStop]);
+    const gen = createMockGenerator([
+      mockAssistantTextMessage,
+      mockResultSuccessMessage,          // ledger empty BUT tracker pending → must hold
+      injectedNotification('toolu_bg3'), // queued notification injected → resolves tracker
+      followUpText,                      // auto-resume follow-up
+      finalResult,                       // ledger empty AND tracker 0 → final
+    ]);
+
+    const response = await handler.processStream(
+      gen,
+      { onComplete, onBackgroundState, onTaskNotification },
+      { stopSource, pendingSource: tracker },
+    );
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-final');
+    expect(response.content).toContain('Hello, world!');
+    expect(response.content).toContain('synthesis');
+    expect(onTaskNotification).toHaveBeenCalledTimes(1);
+    expect(onTaskNotification).toHaveBeenCalledWith(expect.objectContaining({ toolUseId: 'toolu_bg3', status: 'completed' }));
+    // Amber card: on at the tracker-held result, off at the final.
+    expect(onBackgroundState).toHaveBeenNthCalledWith(1, { waiting: true, pendingCount: 1 });
+    expect(onBackgroundState).toHaveBeenNthCalledWith(2, { waiting: false, pendingCount: 0 });
+    // Clean live resolution — no expiry, so the engine may stay resident.
+    expect(handler.trackerHoldExpired).toBe(false);
+  });
+
+  it('ends the turn after the grace when a tracker-only hold never produces a follow-up', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_ghost']);
+    const onComplete = vi.fn();
+    const onBackgroundState = vi.fn();
+    const stopSource = mockStopSource([emptyStop]);
+    // After the held result the engine goes silent forever.
+    const gen = hangingGenerator([mockAssistantTextMessage, mockResultSuccessMessage]);
+
+    const response = await handler.processStream(
+      gen,
+      { onComplete, onBackgroundState },
+      { stopSource, pendingSource: tracker, trackerHoldGraceMs: 80 },
+    );
+
+    expect(onComplete).toHaveBeenCalledTimes(1); // post-loop fallback, exactly once
+    expect(response.done).toBe(true);
+    expect(response.id).toBe('msg-456'); // the held result finalizes the turn
+    // The expiry clears the amber card before completing.
+    expect(onBackgroundState).toHaveBeenLastCalledWith({ waiting: false, pendingCount: 0 });
+    // Expiry abandoned a parked read on the shared iterator — the caller must
+    // evict a resident engine (ChatEngine.lastTurnTrackerHoldExpired plumbing).
+    expect(handler.trackerHoldExpired).toBe(true);
+  });
+
+  it('a notification sighting re-arms the grace and generation activity cancels it', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_bg3']);
+    const onComplete = vi.fn();
+    const onTaskNotification = vi.fn((data: { toolUseId?: string }) => tracker.trackTaskDone(data.toolUseId));
+    const stopSource = mockStopSource([emptyStop, emptyStop]);
+    // Each gap is well under the 500ms grace, but their SUM is past it — only
+    // re-arming (at the notification) and cancelling (at the follow-up text)
+    // let the stream reach the final result. The last gap exceeds the grace
+    // outright: it only survives because generation activity CANCELLED it.
+    const gen = timedGenerator([
+      { msg: mockAssistantTextMessage },
+      { msg: mockResultSuccessMessage },                        // hold, grace armed (500ms)
+      { delayMs: 150, msg: injectedNotification('toolu_bg3') }, // re-arms grace
+      { delayMs: 150, msg: followUpText },                      // cancels grace
+      { delayMs: 700, msg: finalResult },                       // past any grace — must still arrive
+    ]);
+
+    const response = await handler.processStream(
+      gen,
+      { onComplete, onTaskNotification },
+      { stopSource, pendingSource: tracker, trackerHoldGraceMs: 500 },
+    );
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-final');
+    expect(handler.trackerHoldExpired).toBe(false);
+  });
+
+  it('does not resolve gate 2 from an ID-LESS injected notification (arbitrary-removal guard)', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_real']);
+    const onComplete = vi.fn();
+    const onTaskNotification = vi.fn((data: { toolUseId?: string }) => tracker.trackTaskDone(data.toolUseId));
+    const stopSource = mockStopSource([emptyStop]);
+    const idlessNotification = {
+      type: 'user',
+      message: {
+        content: [{
+          type: 'text',
+          text: '<task-notification>\n<task-id>task-anon</task-id>\n<status>completed</status>\n<summary>no tool-use-id</summary>\n</task-notification>',
+        }],
+      },
+    } as unknown as SDKMessage;
+    // Hanging tail: the hold must end via grace EXPIRY, not the generator-death fallback.
+    const gen = hangingGenerator([
+      idlessNotification,        // must NOT emit (would remove an arbitrary pending)
+      mockAssistantTextMessage,
+      mockResultSuccessMessage,  // ledger empty + toolu_real still pending → hold → expiry
+    ]);
+
+    const response = await handler.processStream(
+      gen,
+      { onComplete, onTaskNotification },
+      { stopSource, pendingSource: tracker, trackerHoldGraceMs: 80 },
+    );
+
+    expect(onTaskNotification).not.toHaveBeenCalled();
+    expect(tracker.hasPending('toolu_real')).toBe(true); // untouched
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+    expect(handler.trackerHoldExpired).toBe(true);
+  });
+
+  it('does NOT hold on the tracker when the Stop snapshot never arrives (crash → poller net, no 30s delay)', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_bg3']);
+    const onComplete = vi.fn();
+    // Gate 1 never answers: a missing snapshot means the control channel is
+    // suspect — holding on the tracker would wait on a dead engine. The turn
+    // must end at the micro-grace (pre-fix crash fallback), NOT after a
+    // 30s tracker hold; the still-pending tracker then engages the poller net.
+    const stopSource = mockStopSource([undefined]);
+    const gen = createMockGenerator([mockAssistantTextMessage, mockResultSuccessMessage]);
+
+    const started = Date.now();
+    const response = await handler.processStream(
+      gen,
+      { onComplete },
+      { stopSource, pendingSource: tracker, stopSnapshotGraceMs: 60, trackerHoldGraceMs: 60_000 },
+    );
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+    expect(Date.now() - started).toBeLessThan(5_000); // ended at micro-grace, not the tracker hold
+    expect(tracker.pending).toBe(1); // left for the poller net
+    expect(handler.trackerHoldExpired).toBe(false);
+  });
+
+  it('emits onTaskNotification once when the same task surfaces as a system event AND an injected message', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_dup']);
+    const onTaskNotification = vi.fn((data: { toolUseId?: string }) => tracker.trackTaskDone(data.toolUseId));
+    const stopSource = mockStopSource([emptyStop]);
+    const gen = createMockGenerator([
+      systemNotification('toolu_dup'),   // stream event form
+      injectedNotification('toolu_dup'), // injected user-message form (same task)
+      mockResultSuccessMessage,          // tracker resolved by the first → final
+    ]);
+
+    const response = await handler.processStream(
+      gen,
+      { onTaskNotification },
+      { stopSource, pendingSource: tracker },
+    );
+
+    expect(onTaskNotification).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+  });
+
+  it('keeps the fast path when the tracker is present but empty', async () => {
+    const handler = new StreamHandler();
+    const tracker = new BackgroundTaskTracker();
+    const onComplete = vi.fn();
+    const stopSource = mockStopSource([emptyStop]);
+    const gen = createMockGenerator([mockAssistantTextMessage, mockResultSuccessMessage, followUpText]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource, pendingSource: tracker });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.id).toBe('msg-456');
+    expect(response.content).not.toContain('synthesis'); // never consumed past the result
+  });
+
+  it('an error result ends the turn even with tracker pending', async () => {
+    const handler = new StreamHandler();
+    const tracker = trackerFixture(['toolu_bg3']);
+    const onComplete = vi.fn();
+    const stopSource = mockStopSource([{ hadInFlight: true, count: 1 }]);
+    const gen = createMockGenerator([mockResultErrorMessage]);
+
+    const response = await handler.processStream(gen, { onComplete }, { stopSource, pendingSource: tracker });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(response.isError).toBe(true);
   });
 });

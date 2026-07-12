@@ -12,8 +12,9 @@ import { ChevronRight, Search, X, Eye, EyeOff, File, Folder, FolderRoot, Loader2
 
 import type { FileSearchResult } from '@hammoc/shared';
 import { useFileStore } from '../../stores/fileStore.js';
+import { usePdfViewerStore } from '../../stores/pdfViewerStore.js';
 import { usePreferencesStore } from '../../stores/preferencesStore.js';
-import { isImagePath } from '../../utils/languageDetect.js';
+import { isImagePath, isPdfPath } from '../../utils/languageDetect.js';
 import { openImageWithSiblings } from '../../utils/fileOpenUtils.js';
 
 const HIDDEN_PATTERNS = ['.env', '.git', 'node_modules', '.next', '.cache', '__pycache__', '.DS_Store', 'dist', '.turbo'];
@@ -104,6 +105,8 @@ export function FileExplorerTab() {
     (path: string) => {
       if (isImagePath(path)) {
         void openImageWithSiblings(projectSlug!, path);
+      } else if (isPdfPath(path)) {
+        usePdfViewerStore.getState().openPdfViewer(projectSlug!, path);
       } else {
         useFileStore.getState().requestFileNavigation(projectSlug!, path);
       }
@@ -116,6 +119,8 @@ export function FileExplorerTab() {
       if (result.type === 'file') {
         if (isImagePath(result.path)) {
           void openImageWithSiblings(projectSlug!, result.path);
+        } else if (isPdfPath(result.path)) {
+          usePdfViewerStore.getState().openPdfViewer(projectSlug!, result.path);
         } else {
           useFileStore.getState().requestFileNavigation(projectSlug!, result.path);
         }

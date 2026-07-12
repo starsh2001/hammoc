@@ -1,0 +1,14 @@
+Read the hook configuration file at `{arg1}`.
+
+The problem: a hook matcher regex is invalid — {arg2}
+
+The matcher field is parsed as a JavaScript RegExp. An invalid expression means the hook will never fire.
+
+Diagnose the regex syntax error and fix it so the pattern compiles correctly. Common issues:
+- Unescaped special characters (brackets, parentheses, dots)
+- Missing closing delimiters
+- Invalid character classes
+
+If the current value is: {arg3}
+
+Explain what you will change before applying the fix.

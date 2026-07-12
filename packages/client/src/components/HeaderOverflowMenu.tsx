@@ -8,7 +8,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MoreVertical, History, Plus, FolderOpen, GitBranch, Terminal, RefreshCw, Settings } from 'lucide-react';
+import { MoreVertical, History, Plus, FolderOpen, GitBranch, Terminal, RefreshCw, Settings, Download } from 'lucide-react';
 
 interface HeaderOverflowMenuProps {
   onShowSessions?: () => void;
@@ -19,6 +19,7 @@ interface HeaderOverflowMenuProps {
   onNewSession?: () => void;
   onRefresh?: () => void;
   isRefreshing?: boolean;
+  onExport?: () => void;
   onNavigateSettings?: () => void;
   onToggleBranchViewer?: () => void;
   isBranchViewerMode?: boolean;
@@ -34,6 +35,7 @@ export function HeaderOverflowMenu({
   onNewSession,
   onRefresh,
   isRefreshing = false,
+  onExport,
   onNavigateSettings,
   onToggleBranchViewer,
   isBranchViewerMode,
@@ -108,6 +110,11 @@ export function HeaderOverflowMenu({
     onNavigateSettings?.();
     setIsOpen(false);
   }, [onNavigateSettings]);
+
+  const handleExport = useCallback(() => {
+    onExport?.();
+    setIsOpen(false);
+  }, [onExport]);
 
   const handleToggleBranchViewer = useCallback(() => {
     onToggleBranchViewer?.();
@@ -235,6 +242,19 @@ export function HeaderOverflowMenu({
                 aria-hidden="true"
               />
               {isRefreshing ? t('headerMenu.refreshing') : t('headerMenu.refresh')}
+            </button>
+          )}
+
+          {/* Export session */}
+          {onExport && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleExport}
+              className={itemClass}
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              {t('headerMenu.export')}
             </button>
           )}
 

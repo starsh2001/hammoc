@@ -84,7 +84,7 @@ export function InstallGuideModal({ mode, entryKey, onClose }: Props) {
             data-testid="marketplace-modal-close"
             aria-label={t('harness.marketplace.modal.close')}
             onClick={onClose}
-            className="text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            className="text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
           >
             ×
           </button>

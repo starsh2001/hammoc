@@ -104,6 +104,7 @@
       "invalidPath": "Caminho inválido detectado.",
       "parseError": "Erro ao analisar dados da sessão.",
       "deleteError": "Erro ao excluir sessão.",
+      "streamingDelete": "Não é possível excluir uma sessão em streaming.",
       "nameError": "Erro ao atualizar nome da sessão."
     }
   },
@@ -255,9 +256,12 @@
     "error": {
       "queueSessionLocked": "Não é possível enviar mensagens para uma sessão onde uma fila está em execução.",
       "queueAlreadyRunning": "A fila já está em execução para este projeto",
-      "maxImages": "Você pode anexar até {{value}} imagens.",
-      "unsupportedImageFormat": "Formato de imagem não suportado: {{value}}",
+      "maxImages": "Você pode anexar até {{value}} arquivos.",
+      "unsupportedImageFormat": "Formato de anexo não suportado: {{value}} (suportados: PNG, JPEG, GIF, WebP, PDF)",
       "imageSizeExceeded": "O tamanho da imagem excede 10MB: {{value}}",
+      "pdfSizeExceeded": "O tamanho do PDF excede 20MB: {{value}}",
+      "attachmentsSizeExceeded": "O tamanho total dos anexos excede 20MB.",
+      "pdfRequiresSdkEngine": "Anexos PDF são suportados apenas no mecanismo SDK. Esta sessão está sendo executada no mecanismo CLI.",
       "projectPathNotFound": "O caminho do projeto especificado não existe.",
       "sessionNotFound": "Sessão não encontrada. Inicie uma nova sessão.",
       "timeout": "Tempo de resposta esgotado. Tente novamente.",
@@ -273,7 +277,9 @@
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "Arquivo de snippet não encontrado: {{name}}",
       "snippetParseError": "Erro ao analisar snippet: {{message}}",
-      "snippetSizeExceeded": "O arquivo de snippet excede o limite de 100KB: {{name}}"
+      "snippetSizeExceeded": "O arquivo de snippet excede o limite de 100KB: {{name}}",
+      "engineTerminated": "O processo do mecanismo terminou inesperadamente antes de concluir a resposta. A sessão foi preservada - envie outra mensagem para retomá-la.",
+      "rewindWhileStreaming": "Não é possível reverter arquivos enquanto uma resposta está sendo transmitida. Pare a resposta atual primeiro."
     }
   },
   "pathGuard": {

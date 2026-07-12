@@ -26,10 +26,12 @@ import type {
   HarnessMcpSourceScope,
 } from '@hammoc/shared';
 import { useHarnessMcpStore } from '../../../stores/harnessMcpStore';
+import { useFileStore } from '../../../stores/fileStore';
 import { getSocket } from '../../../services/socket';
 import { ApiError } from '../../../services/api/client';
 import { updateMcp } from '../../../services/api/harnessMcpsApi';
 import { generateUUID } from '../../../utils/uuid';
+import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { McpEditor } from './McpEditor';
 import { McpCopyConflictDialog } from './McpCopyConflictDialog';
 import { McpSecretConfirmDialog } from './McpSecretConfirmDialog';
@@ -172,9 +174,35 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const [copyError, setCopyError] = useState<string | null>(null);
   const [pluginRootWarning, setPluginRootWarning] = useState<string | null>(null);
 
+  // Malformed servers never produce a card — their lint cardName is the raw
+  // serverName from the config file.
+  const findMalformedFile = (cardName: string): string | undefined =>
+    malformed.find((m) => m.serverName === cardName)?.absoluteFile;
+
   const handleActivateLintIssue = (issue: LintIssue) => {
     const target = cards.find((c) => c.name === issue.cardName);
-    if (target) setOpenCard(target);
+    if (target) {
+      setOpenCard(target);
+      return;
+    }
+    // No card to open — show the raw config file in the global editor overlay.
+    const malformedFile = findMalformedFile(issue.cardName);
+    if (malformedFile) {
+      useFileStore.getState().openFileInEditor(projectSlug, malformedFile);
+    }
+  };
+
+  const handleFixLintIssue = (issue: LintIssue) => {
+    if (issue.cardScope === 'plugin') return;
+    const card = cards.find((c) => c.name === issue.cardName);
+    const source = card?.sources.find((s) => s.scope === issue.cardScope);
+    const absFile = source?.absoluteFile ?? findMalformedFile(issue.cardName);
+    if (!absFile) return;
+    const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+    const errorDetail = issue.messageI18nVars
+      ? Object.values(issue.messageI18nVars).join(' ')
+      : issue.ruleId;
+    navigateToFixSession(navigate, projectSlug, snippetName, [absFile, errorDetail]);
   };
 
   useEffect(() => {
@@ -406,6 +434,7 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
         <LintIssueList
           issues={lintIssues}
           onActivate={handleActivateLintIssue}
+          onFix={handleFixLintIssue}
           onOpenRulePreferences={onOpenLintPreferences}
         />
       )}
@@ -468,7 +497,7 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
                               <button
                                 type="button"
                                 onClick={() => handleOpenCopyMenu(action)}
-                                className="block w-full text-left px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                className="block w-full text-left px-3 py-2 text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800"
                               >
                                 {t(`harness.mcp.copy.${action.key}.label`)}
                               </button>

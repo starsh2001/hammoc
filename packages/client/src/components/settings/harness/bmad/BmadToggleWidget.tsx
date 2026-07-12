@@ -19,7 +19,7 @@ export function BmadToggleWidget({ keyDef }: { keyDef: BmadKeyDef }) {
         <label className="block text-sm font-medium text-gray-200">
           {t(`harness.bmad.keys.${keyDef.id}.label`)}
         </label>
-        <p className="mt-0.5 text-xs text-gray-500">
+        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
           {t(`harness.bmad.keys.${keyDef.id}.description`)}
         </p>
       </div>

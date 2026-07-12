@@ -1,27 +1,17 @@
 /**
- * Story 29.2: Snippet & favorites management panel inside the Harness Workbench.
+ * Story 29.2: Snippet management panel inside the Harness Workbench.
  *
- * One sub-panel hosts two distinct sections — `%snippet%` (Hammoc-native) on
- * top and `/slash` favorites (Claude Code) below. Each section gets a
- * `SystemBadge` so the data-path / lifecycle distinction is visible at a
- * glance:
+ * Hosts the `%snippet%` (Hammoc-native) card grid with scope filters
+ * (all / project / user / bundled). Editing opens `SnippetEditor` (modal).
+ * Copy actions live on the per-card kebab menu and show
+ * `SnippetCopyConflictDialog` on collision.
  *
- *   ┌─ Snippets (Hammoc) ─────────────────┐
- *   │  + new snippet · scope filter       │
- *   │  [card grid: project / user / bundled] │
- *   └────────────────────────────────────┘
- *   ┌─ Command Favorites (Claude Code) ──┐
- *   │  drag-reorder list of favorites    │
- *   │  + add modal                       │
- *   └────────────────────────────────────┘
- *
- * Editing of snippet bodies opens `SnippetEditor` (modal). Copy actions live
- * on the per-card kebab menu and show `SnippetCopyConflictDialog` on collision.
+ * Command favorites have been extracted to `FavoritesPanel`.
  */
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, GripVertical, HelpCircle, Plus, Star } from 'lucide-react';
+import { HelpCircle, Plus } from 'lucide-react';
 import type {
   SnippetCard,
   SnippetCopyRequest,
@@ -29,8 +19,6 @@ import type {
 import { ApiError } from '../../../services/api/client';
 import { useSnippetStore } from '../../../stores/snippetStore';
 import { useProjectStore } from '../../../stores/projectStore';
-import { useFavoriteCommands } from '../../../hooks/useFavoriteCommands';
-import { useSlashCommands } from '../../../hooks/useSlashCommands';
 import { SystemBadge } from './SystemBadge';
 import { SnippetEditor } from './SnippetEditor';
 import { SnippetCopyConflictDialog } from './SnippetCopyConflictDialog';
@@ -43,8 +31,6 @@ interface Props {
 
 const SCOPE_FILTERS = ['all', 'project', 'user', 'bundled'] as const;
 type ScopeFilter = (typeof SCOPE_FILTERS)[number];
-
-const MAX_FAVORITES = 20;
 
 interface PendingCopy {
   source: SnippetCard;
@@ -291,7 +277,7 @@ export function SnippetPanel({ projectSlug }: Props) {
                           e.stopPropagation();
                           setOpenMenu(openMenu === cardKey ? null : cardKey);
                         }}
-                        className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+                        className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
                       >
                         ⋯
                       </button>
@@ -306,7 +292,7 @@ export function SnippetPanel({ projectSlug }: Props) {
                                 type="button"
                                 data-testid={`snippet-copy-action-${card.scope}-${card.name}-${target}`}
                                 onClick={() => handleStartCopy(card, target)}
-                                className="block w-full text-left px-3 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
+                                className="block w-full text-left px-3 py-1.5 text-xs text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800"
                               >
                                 {target === 'user'
                                   ? t('harness.snippets.copy.toUser', {
@@ -355,9 +341,6 @@ export function SnippetPanel({ projectSlug }: Props) {
         )}
       </section>
 
-      {/* ─────────── Favorites section (Claude Code) ─────────── */}
-      <FavoritesSection projectSlug={projectSlug} />
-
       {openCard && (
         <SnippetEditor
           card={openCard}
@@ -395,191 +378,6 @@ export function SnippetPanel({ projectSlug }: Props) {
         />
       )}
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Favorites section
-// ---------------------------------------------------------------------------
-
-function FavoritesSection({ projectSlug }: { projectSlug: string }) {
-  const { t } = useTranslation('settings');
-  const { favoriteCommands, addFavorite, removeFavorite, reorderFavorites, isFavorite } =
-    useFavoriteCommands();
-  const { commands } = useSlashCommands(projectSlug);
-  const [showAdd, setShowAdd] = useState(false);
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
-
-  const handleDrop = (targetIdx: number) => {
-    if (dragIdx === null || dragIdx === targetIdx) return;
-    const next = [...favoriteCommands];
-    const [moved] = next.splice(dragIdx, 1);
-    next.splice(targetIdx, 0, moved);
-    reorderFavorites(next);
-    setDragIdx(null);
-  };
-
-  const handleMove = (idx: number, direction: -1 | 1) => {
-    const targetIdx = idx + direction;
-    if (targetIdx < 0 || targetIdx >= favoriteCommands.length) return;
-    const next = [...favoriteCommands];
-    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
-    reorderFavorites(next);
-  };
-
-  return (
-    <section className="flex flex-col gap-3" data-testid="favorites-section">
-      <header className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          <SystemBadge variant="claudeCode" />
-          <span
-            title={t('harness.snippets.systemBadge.claudeCode.help', {
-              defaultValue:
-                'Stores starring + ordering metadata for Claude Code /slash commands at ~/.hammoc/preferences.json. Edit the underlying command bodies under Slash commands (Story 28.5).',
-            })}
-            className="inline-flex items-center text-gray-500 dark:text-gray-400 cursor-help"
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-          </span>
-          <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-            {t('harness.snippets.sections.favorites', { defaultValue: 'Command favorites' })}
-          </h3>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          disabled={favoriteCommands.length >= MAX_FAVORITES}
-          data-testid="favorites-add-cta"
-          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-        >
-          <Star className="w-3.5 h-3.5" />
-          {t('harness.snippets.favorites.addCta', { defaultValue: 'Add favorite' })}
-        </button>
-      </header>
-
-      {favoriteCommands.length === 0 ? (
-        <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-4 text-sm text-gray-600 dark:text-gray-400">
-          {t('harness.snippets.favorites.empty', {
-            defaultValue:
-              'No favorites yet — pick frequently used /slash commands to surface them in the chip bar above the chat input.',
-          })}
-        </div>
-      ) : (
-        <ul role="list" className="flex flex-col gap-1.5">
-          {favoriteCommands.map((entry, idx) => {
-            const cmd = commands.find((c) => c.command === entry.command);
-            const valid = Boolean(cmd);
-            return (
-              <li
-                key={`${entry.command}#${entry.scope ?? 'project'}`}
-                data-testid={`favorite-row-${idx}`}
-                draggable
-                role="button"
-                tabIndex={0}
-                aria-keyshortcuts="ArrowUp ArrowDown"
-                aria-label={t('harness.snippets.favorites.rowAria', {
-                  command: cmd?.name ?? entry.command,
-                  index: idx + 1,
-                  total: favoriteCommands.length,
-                  defaultValue: `Favorite ${cmd?.name ?? entry.command}, position ${idx + 1} of ${favoriteCommands.length}. Use Arrow Up or Arrow Down to reorder.`,
-                })}
-                onDragStart={() => setDragIdx(idx)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => handleDrop(idx)}
-                onDragEnd={() => setDragIdx(null)}
-                onKeyDown={(e) => {
-                  // Plain ArrowUp/ArrowDown reorders the row; modifiers reserved
-                  // so the keyboard shortcut never collides with focus traversal.
-                  if (e.key === 'ArrowUp' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    handleMove(idx, -1);
-                  } else if (e.key === 'ArrowDown' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    handleMove(idx, 1);
-                  }
-                }}
-                className={
-                  'flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 ' +
-                  (dragIdx === idx ? 'opacity-50' : '')
-                }
-              >
-                <span
-                  aria-label={t('harness.snippets.favorites.dragHandle', { defaultValue: 'Drag to reorder' })}
-                  className="cursor-grab text-gray-400"
-                >
-                  <GripVertical className="w-4 h-4" />
-                </span>
-                <span className="font-mono text-xs truncate flex-1 min-w-0">
-                  {cmd?.name ?? entry.command}
-                </span>
-                <span
-                  className={
-                    'px-1.5 py-0.5 rounded text-xs font-medium ' +
-                    (entry.scope === 'global'
-                      ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-200'
-                      : 'bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-200')
-                  }
-                >
-                  {entry.scope === 'global'
-                    ? t('harness.snippets.scope.user', { defaultValue: 'Global' })
-                    : t('harness.snippets.scope.project', { defaultValue: 'Project' })}
-                </span>
-                {!valid && (
-                  <span className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
-                    <AlertTriangle className="w-3 h-3" />
-                    {t('harness.snippets.favorites.notFound', { defaultValue: 'Not found' })}
-                  </span>
-                )}
-                <span className="flex sm:hidden gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleMove(idx, -1)}
-                    disabled={idx === 0}
-                    aria-label={t('harness.snippets.favorites.moveUp', { defaultValue: 'Move up' })}
-                    className="p-1 text-gray-500 disabled:opacity-50"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleMove(idx, 1)}
-                    disabled={idx === favoriteCommands.length - 1}
-                    aria-label={t('harness.snippets.favorites.moveDown', { defaultValue: 'Move down' })}
-                    className="p-1 text-gray-500 disabled:opacity-50"
-                  >
-                    ↓
-                  </button>
-                </span>
-                <button
-                  type="button"
-                  data-testid={`favorite-remove-${idx}`}
-                  onClick={() => removeFavorite(entry)}
-                  aria-label={t('harness.snippets.favorites.remove', {
-                    defaultValue: 'Remove favorite',
-                  })}
-                  className="px-1.5 py-0.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded"
-                >
-                  ✕
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {showAdd && (
-        <AddFavoriteDialog
-          candidates={commands.filter((c) => !isFavorite(c.command))}
-          onSubmit={(commandStr) => {
-            if (favoriteCommands.length >= MAX_FAVORITES) return;
-            addFavorite(commandStr, 'project');
-            setShowAdd(false);
-          }}
-          onClose={() => setShowAdd(false)}
-          maxReached={favoriteCommands.length >= MAX_FAVORITES}
-        />
-      )}
-    </section>
   );
 }
 
@@ -737,79 +535,3 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
   );
 }
 
-interface AddFavoriteDialogProps {
-  candidates: import('@hammoc/shared').SlashCommand[];
-  maxReached: boolean;
-  onSubmit(commandStr: string): void;
-  onClose(): void;
-}
-
-function AddFavoriteDialog({ candidates, maxReached, onSubmit, onClose }: AddFavoriteDialogProps) {
-  const { t } = useTranslation('settings');
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('harness.snippets.favorites.addTitle', {
-        defaultValue: 'Add favorite slash command',
-      })}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onClose}
-      data-testid="favorites-add-dialog"
-    >
-      <div
-        className="w-full max-w-md max-h-[70vh] overflow-y-auto rounded-lg bg-white dark:bg-gray-900 p-5 shadow-lg flex flex-col gap-3"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
-          {t('harness.snippets.favorites.addTitle', { defaultValue: 'Add favorite' })}
-        </h2>
-        {maxReached && (
-          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
-            {t('harness.snippets.favorites.maxReached', {
-              max: MAX_FAVORITES,
-              defaultValue: `You can star at most ${MAX_FAVORITES} commands. Remove one to add another.`,
-            })}
-          </p>
-        )}
-        {candidates.length === 0 ? (
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            {t('harness.snippets.favorites.noCandidates', {
-              defaultValue: 'No more commands available — every visible /slash command is already starred.',
-            })}
-          </p>
-        ) : (
-          <ul role="list" className="flex flex-col gap-1">
-            {candidates.map((cmd) => (
-              <li key={cmd.command}>
-                <button
-                  type="button"
-                  data-testid={`favorite-add-${cmd.command}`}
-                  onClick={() => onSubmit(cmd.command)}
-                  disabled={maxReached}
-                  className="w-full text-left px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
-                >
-                  <span className="font-mono text-xs">{cmd.name}</span>
-                  {cmd.description && (
-                    <span className="block text-xs text-gray-600 dark:text-gray-400">
-                      {cmd.description}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex justify-end pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 text-sm rounded-md text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
-          >
-            {t('common.close', { defaultValue: 'Close' })}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}

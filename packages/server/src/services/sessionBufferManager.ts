@@ -5,13 +5,14 @@
  */
 
 import type { HistoryMessage } from '@hammoc/shared';
-import { ROOT_BRANCH_KEY } from '@hammoc/shared';
+import { ROOT_BRANCH_KEY, COMPACT_MESSAGE_PREFIX, COMPACT_COMMAND_ECHO } from '@hammoc/shared';
 import { parseJSONLFile, transformToHistoryMessages } from './historyParser.js';
 import { sessionService } from './sessionService.js';
 import {
   buildRawMessageTree,
   getActiveRawBranch,
   getDefaultRawBranchSelections,
+  repairPostCompactParenting,
 } from '../utils/messageTree.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -40,6 +41,25 @@ export interface SessionBuffer {
   sessionId: string;
   messages: HistoryMessage[];
   streaming: boolean;
+}
+
+/**
+ * Pick the message that carries root-level (epoch) branch info.
+ * The client renders branch pagination only on compact_boundary dividers and
+ * visible user bubbles. The chronologically-first message of a compact epoch
+ * is one the chat view hides — the SDK stamps the summary echo 1-2ms BEFORE
+ * the boundary, and a manual /compact leaves its command echo even earlier —
+ * so attaching to messages[0] would pin the pagination onto an invisible
+ * message (arrows never render, even in branch viewer mode).
+ */
+function findRootBranchCarrier(messages: HistoryMessage[]): HistoryMessage | undefined {
+  return messages.find((m) => m.type === 'system' && m.subtype === 'compact_boundary')
+    ?? messages.find(
+      (m) => m.type === 'user'
+        && !m.content.startsWith(COMPACT_MESSAGE_PREFIX)
+        && m.content !== COMPACT_COMMAND_ECHO,
+    )
+    ?? messages[0];
 }
 
 export class SessionBufferManager {
@@ -102,6 +122,7 @@ export class SessionBufferManager {
       return [];
     }
     const tree = buildRawMessageTree(rawMessages);
+    repairPostCompactParenting(tree);
     const defaults = getDefaultRawBranchSelections(tree.roots);
     const selections = branchSelections
       ? { ...defaults, ...branchSelections }
@@ -122,8 +143,9 @@ export class SessionBufferManager {
       for (const [msgId, info] of Object.entries(branchPoints)) {
         const msg = idIndex.get(msgId)
           // ROOT_BRANCH_KEY ('__root__') won't match any message ID —
-          // attach to the first message so root-level branches are navigable.
-          ?? (msgId === ROOT_BRANCH_KEY ? historyMessages[0] : undefined);
+          // attach to a message the client actually renders as a pagination
+          // carrier so root-level branches are navigable.
+          ?? (msgId === ROOT_BRANCH_KEY ? findRootBranchCarrier(historyMessages) : undefined);
         if (msg) {
           msg.branchInfo = info;
         }

@@ -11,10 +11,11 @@ import type { FileSearchResult } from '@hammoc/shared';
 
 import { FileTree } from './FileTree.js';
 import { useFileStore } from '../../stores/fileStore.js';
+import { usePdfViewerStore } from '../../stores/pdfViewerStore.js';
 import { openImageWithSiblings } from '../../utils/fileOpenUtils.js';
 import { fileSystemApi } from '../../services/api/fileSystem.js';
 import { projectsApi } from '../../services/api/projects.js';
-import { isImagePath } from '../../utils/languageDetect.js';
+import { isImagePath, isPdfPath } from '../../utils/languageDetect.js';
 
 const EMPTY_RECENT_FILES: string[] = [];
 
@@ -72,6 +73,8 @@ export function QuickFileExplorer({
     (path: string) => {
       if (isImagePath(path)) {
         void openImageWithSiblings(projectSlug, path);
+      } else if (isPdfPath(path)) {
+        usePdfViewerStore.getState().openPdfViewer(projectSlug, path);
       } else {
         useFileStore.getState().requestFileNavigation(projectSlug, path);
       }
@@ -87,6 +90,8 @@ export function QuickFileExplorer({
       if (result.type === 'file') {
         if (isImagePath(result.path)) {
           void openImageWithSiblings(projectSlug, result.path);
+        } else if (isPdfPath(result.path)) {
+          usePdfViewerStore.getState().openPdfViewer(projectSlug, result.path);
         } else {
           useFileStore.getState().requestFileNavigation(projectSlug, result.path);
         }

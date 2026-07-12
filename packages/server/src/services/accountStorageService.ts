@@ -5,7 +5,10 @@
  * accumulates its `claudeAiOauth` credential block here keyed by account email (or an
  * `account:<hash>` fallback when the email is unavailable — AC1a). Switching writes the
  * chosen account's credential back to the single-account `~/.claude/.credentials.json`
- * the CLI binary reads (it has no `--profile` flag — see Dev Notes › CLI Credential Path).
+ * the CLI binary reads (it has no `--profile` flag — see Dev Notes › CLI Credential Path),
+ * AND swaps the CLI's on-disk identity cache (`oauthAccount` in `~/.claude.json`) — the CLI
+ * reports the logged-in identity from that cache, not from the credential file, so a
+ * credential-only swap leaves every identity readout on the previous login.
  *
  * Follows the `preferencesService` JSON-file pattern (`~/.hammoc/*.json`) and the
  * `rateLimitProbeService` credential-read path. Token material never leaves this layer:
@@ -31,6 +34,11 @@ import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('accountStorageService');
 
+// Claude Code OAuth constants (extracted from the bundled SDK binary).
+const OAUTH_TOKEN_URL = 'https://platform.claude.com/v1/oauth/token';
+const OAUTH_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
+const OAUTH_REFRESH_TIMEOUT_MS = 10_000;
+
 /** Metadata supplied alongside a credential on upsert. */
 export interface UpsertAccountMeta {
   /** Account email, or null when unavailable (AC1a → fallback key). */
@@ -52,6 +60,10 @@ class AccountStorageService {
 
   private getCredentialsPath(): string {
     return path.join(os.homedir(), '.claude', '.credentials.json');
+  }
+
+  private getClaudeConfigPath(): string {
+    return path.join(os.homedir(), '.claude.json');
   }
 
   /** Read the store, returning an empty store when the file is absent/unreadable. */
@@ -106,7 +118,11 @@ class AccountStorageService {
         return;
       }
       try {
-        const child = spawn('icacls', [filePath, '/inheritance:r', '/grant:r', `${user}:F`], {
+        // Use the absolute path: the server's PATH may not include System32, so a bare `icacls`
+        // spawn fails with ENOENT and silently skips the hardening (observed on this host).
+        const systemRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+        const icaclsPath = path.join(systemRoot, 'System32', 'icacls.exe');
+        const child = spawn(icaclsPath, [filePath, '/inheritance:r', '/grant:r', `${user}:F`], {
           windowsHide: true,
         });
         child.on('error', (err) => {
@@ -222,19 +238,33 @@ class AccountStorageService {
     const tier = credential.claudeAiOauth?.subscriptionType ?? null;
     const result = await this.upsertAccount(credential, { email, tier });
     await this.setActiveKey(result.key);
+    // The login PTY also rewrote the CLI's identity cache (`oauthAccount` in `~/.claude.json`).
+    // Capture it alongside the credential — a later switch back to this account must restore it,
+    // or the CLI keeps reporting the identity of whoever logged in last. Only attach when the
+    // cached identity provably belongs to this login (emailAddress match): the config write and
+    // the credential write are separate steps in the CLI, so an unmatched value could still be
+    // the previous account's.
+    if (email) {
+      const identity = await this.readCliIdentity();
+      if (identity && identity.emailAddress === email) {
+        const store = await this.readStore();
+        const entry = store.accounts[result.key];
+        if (entry) {
+          entry.identity = identity;
+          await this.writeStore(store);
+          result.account.identity = identity;
+        }
+      }
+    }
     log.info(`captured credential for account key=${result.key} (tier=${tier ?? 'unknown'})`);
     return result;
   }
 
   /**
-   * Switch the active account (AC9, AC10, AC11, AC12). Writes the stored credential to
-   * `~/.claude/.credentials.json` atomically (temp + rename) so concurrent CLI readers never
-   * see a partial file, then updates the active marker and `lastUsedAt`. Running CLI sessions
-   * are untouched — only NEW sessions pick up the switched credential (AC11).
-   *
-   * Expiry (AC12) is detected by `expiresAt < Date.now()` — NO custom OAuth refresh call in
-   * Phase 1 (Dev Notes › Token Refresh). When expired, the switch still completes and
-   * `reauthRequired` is true so the client can offer the BS-7 re-login flow.
+   * Switch the active account (AC9, AC10, AC11, AC12). If the stored access token is expired
+   * but a refresh token is available, automatically obtains a fresh access token via the OAuth
+   * token endpoint before writing the credential file. Falls back to reauthRequired when the
+   * refresh itself fails (e.g., refresh token revoked).
    */
   async switchAccount(key: string): Promise<
     | { switched: true; reauthRequired: boolean; account: StoredAccount }
@@ -244,14 +274,45 @@ class AccountStorageService {
     const account = store.accounts[key];
     if (!account) return { switched: false, reason: 'not-found' };
 
+    // Before overwriting the credential file, snapshot the CURRENT active credential back into
+    // the store. The CLI binary continuously refreshes the active token (new accessToken +
+    // potentially rotated refreshToken), but accounts.json still holds the copy from the
+    // original login. Without this, switching away from A and then back writes the stale original
+    // token — whose refreshToken may have been rotated and revoked.
+    await this.resnapshotActiveCredentialInStore(store);
+
+    const expiresAt = account.credential.claudeAiOauth?.expiresAt;
+    const expired = typeof expiresAt === 'number' && expiresAt < Date.now();
+    let reauthRequired = false;
+
+    if (expired) {
+      const refreshed = await this.refreshCredential(account.credential);
+      if (refreshed) {
+        account.credential = refreshed;
+        account.tier = refreshed.claudeAiOauth?.subscriptionType ?? account.tier;
+        log.info(`refreshed expired token for account key=${key}`);
+      } else {
+        reauthRequired = true;
+      }
+    }
+
     await this.writeCredentialFileAtomic(account.credential);
+
+    // Swap the CLI's identity cache together with the credential. The CLI reports "who is
+    // logged in" from `oauthAccount` in `~/.claude.json` (verified: a fresh bootstrap after a
+    // credential-only swap still returns the previous login), so leaving it behind makes every
+    // subsequent identity readout — settings card refresh, session-context email — show the old
+    // account. With no captured identity, drop the field: the CLI re-fetches the profile from
+    // the API on its next launch and rewrites the cache for the live token (verified).
+    if (account.identity) {
+      await this.writeCliIdentity(account.identity);
+    } else {
+      await this.writeCliIdentity(null);
+    }
 
     account.lastUsedAt = Date.now();
     store.activeKey = key;
     await this.writeStore(store);
-
-    const expiresAt = account.credential.claudeAiOauth?.expiresAt;
-    const reauthRequired = typeof expiresAt === 'number' && expiresAt < Date.now();
 
     return { switched: true, reauthRequired, account };
   }
@@ -281,6 +342,192 @@ class AccountStorageService {
     await this.writeStore(store);
     log.info(`back-filled email for account: ${oldKey} → ${email}`);
     return store.activeKey;
+  }
+
+  /**
+   * Re-read the credential file and update the CURRENT active account's stored entry.
+   * The CLI binary refreshes the active token continuously (accessToken + possibly rotated
+   * refreshToken), but accounts.json still holds the snapshot from original login. This
+   * method syncs the store with the live file so the stored copy is always up-to-date
+   * before the credential file is overwritten by a switch or a new login.
+   */
+  private async resnapshotActiveCredentialInStore(store: AccountsStore): Promise<void> {
+    const currentKey = store.activeKey;
+    if (!currentKey) return;
+    const currentAccount = store.accounts[currentKey];
+    if (!currentAccount) return;
+
+    const live = await this.readActiveCredential();
+    if (!live) return;
+
+    currentAccount.credential = live;
+    const tier = live.claudeAiOauth?.subscriptionType;
+    if (tier) currentAccount.tier = tier;
+
+    // Also re-snapshot the CLI identity cache when it belongs to this account. This is how
+    // legacy entries (captured before the identity field existed) converge: once the CLI has
+    // regenerated `oauthAccount` for this account, switching away stores it, and every later
+    // switch back can restore it directly instead of relying on regeneration.
+    const identity = await this.readCliIdentity();
+    if (identity && currentAccount.email && identity.emailAddress === currentAccount.email) {
+      currentAccount.identity = identity;
+    }
+    // No writeStore here — the caller (switchAccount) writes after updating the target too.
+  }
+
+  /**
+   * Public convenience: re-snapshot the active credential AND persist immediately.
+   * Called before a login PTY overwrites the credential file with a new account.
+   */
+  async resnapshotAndSave(): Promise<void> {
+    const store = await this.readStore();
+    await this.resnapshotActiveCredentialInStore(store);
+    await this.writeStore(store);
+  }
+
+  // ── OAuth token refresh ──
+
+  /**
+   * Exchange a refresh token for a fresh access token via the Claude OAuth endpoint.
+   * Returns the updated credential on success, or null on failure (caller falls back to
+   * reauthRequired). The returned credential preserves all original fields and only updates
+   * accessToken, expiresAt, and (if rotated) refreshToken — matching the CLI's own refresh logic.
+   */
+  private async refreshCredential(credential: ClaudeOAuthCredential): Promise<ClaudeOAuthCredential | null> {
+    const oauth = credential.claudeAiOauth;
+    const refreshToken = oauth?.refreshToken;
+    if (!refreshToken) {
+      log.warn('refreshCredential: no refresh_token available');
+      return null;
+    }
+
+    try {
+      const res = await fetch(OAUTH_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'anthropic-beta': 'oauth-2025-04-20',
+        },
+        body: JSON.stringify({
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+          client_id: OAUTH_CLIENT_ID,
+        }),
+        signal: AbortSignal.timeout(OAUTH_REFRESH_TIMEOUT_MS),
+      });
+
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        log.warn(`refreshCredential: token endpoint returned ${res.status}: ${body.slice(0, 200)}`);
+        return null;
+      }
+
+      const data = await res.json() as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      if (!data.access_token) {
+        log.warn('refreshCredential: response missing access_token');
+        return null;
+      }
+
+      const expiresAt = typeof data.expires_in === 'number'
+        ? Date.now() + data.expires_in * 1000
+        : undefined;
+
+      return {
+        claudeAiOauth: {
+          ...oauth,
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token || refreshToken,
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+        },
+      };
+    } catch (err) {
+      log.warn(`refreshCredential: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  // ── CLI identity cache I/O (`oauthAccount` in `~/.claude.json`) ──
+
+  /**
+   * Read the CLI's cached identity block, or null when absent/unreadable. This is the value the
+   * CLI reports as the logged-in account (email/organization) on every launch — it is written at
+   * login (and on profile re-fetch), NOT derived from the credential file per launch.
+   */
+  async readCliIdentity(): Promise<Record<string, unknown> | null> {
+    try {
+      const raw = await fs.readFile(this.getClaudeConfigPath(), 'utf-8');
+      const config = JSON.parse(raw) as Record<string, unknown>;
+      const identity = config.oauthAccount;
+      if (identity && typeof identity === 'object' && !Array.isArray(identity)) {
+        return identity as Record<string, unknown>;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Patch ONLY the `oauthAccount` field of `~/.claude.json` (set when `identity` is given,
+   * delete when null), preserving every other field byte-for-value. Atomic write (temp +
+   * rename) so a concurrently launching CLI never reads a partial config. Best-effort:
+   * failures are logged and never block the credential switch itself. The config file is
+   * never CREATED here — a missing/corrupt file carries per-project state (trust prompts
+   * etc.) we must not fabricate, and the CLI regenerates identity on its own anyway.
+   */
+  async writeCliIdentity(identity: Record<string, unknown> | null): Promise<boolean> {
+    const configPath = this.getClaudeConfigPath();
+    try {
+      const raw = await fs.readFile(configPath, 'utf-8');
+      const config = JSON.parse(raw) as Record<string, unknown>;
+      if (identity) {
+        config.oauthAccount = identity;
+      } else {
+        delete config.oauthAccount;
+      }
+      const tmp = `${configPath}.tmp-${process.pid}`;
+      await fs.writeFile(tmp, JSON.stringify(config, null, 2), 'utf-8');
+      try {
+        await fs.rename(tmp, configPath);
+      } catch (err) {
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        throw err;
+      }
+      log.info(identity
+        ? `CLI identity cache set to ${String(identity.emailAddress ?? '(no email)')}`
+        : 'CLI identity cache dropped (CLI will re-derive from the live token)');
+      return true;
+    } catch (err) {
+      log.warn(`writeCliIdentity failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  /** Drop the CLI identity cache (logout: no login should be reported afterwards). */
+  async clearCliIdentity(): Promise<void> {
+    await this.writeCliIdentity(null);
+  }
+
+  /**
+   * Re-assert the ACTIVE account's identity into the CLI cache. Used as self-healing when a
+   * stale identity readout is detected (e.g. a CLI child that outlived a switch flushed its
+   * in-memory config back over our patch). Falls back to dropping the cache when the active
+   * account has no captured identity, so the CLI regenerates it from the live token.
+   */
+  async reassertActiveCliIdentity(): Promise<void> {
+    const store = await this.readStore();
+    const active = store.activeKey ? store.accounts[store.activeKey] : null;
+    if (!active) return;
+    await this.writeCliIdentity(active.identity ?? null);
+  }
+
+  /** Whether an active credential file with a usable token exists on disk. */
+  async hasActiveCredential(): Promise<boolean> {
+    return (await this.readActiveCredential()) !== null;
   }
 
   // ── Credential file I/O ──

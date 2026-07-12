@@ -1,35 +1,24 @@
-/**
- * Story 28.2: Skill list panel inside "Harness Workbench → Skills".
- *
- * Renders one card per merged skill name; cards know about every source the
- * skill exists in (project / user / plugin). Clicking a card opens the
- * SkillEditor as a modal. The card row also exposes a copy-action menu —
- * the available actions depend on the active source (e.g. a plugin source
- * only allows "override-clone" copies into project / user).
- *
- * External-change events flow through `harness:external-change`; the panel
- * subscribes to both user and project scopes since either tree may host
- * skills.
- */
-
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type {
   HarnessSkillCard,
   HarnessSkillCopyRequest,
   HarnessSkillSource,
   HarnessSkillSourceScope,
+  LintIssue,
 } from '@hammoc/shared';
 import { useHarnessSkillStore } from '../../../stores/harnessSkillStore';
 import { getSocket } from '../../../services/socket';
 import { ApiError } from '../../../services/api/client';
+import { useFileStore } from '../../../stores/fileStore';
+import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { SkillEditor } from './SkillEditor';
 import { SkillCopyConflictDialog } from './SkillCopyConflictDialog';
 import { CardShareBadge } from './CardShareBadge';
 import { LintMarker } from './LintMarker';
 import { LintIssueList } from './LintIssueList';
 import { useCardLintIssues, useDomainLintIssues } from '../../../hooks/useCardLintIssues';
-import type { LintIssue } from '@hammoc/shared';
 
 function SkillLintMarker({
   name,
@@ -48,9 +37,7 @@ interface Props {
 }
 
 interface CopyMenuAction {
-  /** i18n key under harness.skill.copy.<key>.label */
   key: 'toUser' | 'toProject' | 'overrideToProject' | 'overrideToUser';
-  /** Pre-populated request to feed the copy modal (without onConflict). */
   request: Omit<HarnessSkillCopyRequest, 'onConflict' | 'targetName'>;
 }
 
@@ -79,7 +66,6 @@ function buildCopyActions(card: HarnessSkillCard, projectSlug: string): CopyMenu
       },
     });
   } else {
-    // plugin → override-clone in either direction
     actions.push({
       key: 'overrideToProject',
       request: {
@@ -105,6 +91,7 @@ function buildCopyActions(card: HarnessSkillCard, projectSlug: string): CopyMenu
 
 export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const { t } = useTranslation('settings');
+  const navigate = useNavigate();
 
   const cards = useHarnessSkillStore((s) => s.cards);
   const malformed = useHarnessSkillStore((s) => s.malformed);
@@ -120,16 +107,106 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [conflictAction, setConflictAction] = useState<CopyMenuAction | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [pendingFixIssue, setPendingFixIssue] = useState<LintIssue | null>(null);
+
+  // Malformed skills never produce a card — their lint cardName is the skill
+  // directory leaf (server-side `malformedCardName`).
+  const findMalformedRoot = (cardName: string): string | undefined =>
+    malformed.find((m) => {
+      const segs = m.absoluteRoot.split(/[\\/]/);
+      return (segs[segs.length - 1] || m.absoluteRoot) === cardName;
+    })?.absoluteRoot;
 
   const handleActivateLintIssue = (issue: LintIssue) => {
     const target = cards.find((c) => c.name === issue.cardName);
-    if (target) setOpenCard(target);
+    if (target) {
+      setOpenCard(target);
+      return;
+    }
+    // No card to open — show the raw SKILL.md in the global editor overlay
+    // (same behavior as the malformed banner's go-to action).
+    const root = findMalformedRoot(issue.cardName);
+    if (root) {
+      useFileStore.getState().openFileInEditor(projectSlug, `${root}/SKILL.md`);
+    }
   };
 
+  const resolveSkillFilePath = useCallback(
+    (cardName: string, scope: 'project' | 'user' | 'plugin') => {
+      const card = cards.find((c) => c.name === cardName);
+      const source = card?.sources.find((s) => s.scope === scope);
+      return source ? `${source.absoluteRoot}/SKILL.md` : undefined;
+    },
+    [cards],
+  );
+
+  const launchFixSession = useCallback(
+    (snippetName: string, filePath: string, errorDetail: string, currentValue?: string) => {
+      const args = [filePath, errorDetail];
+      if (currentValue) args.push(currentValue);
+      navigateToFixSession(navigate, projectSlug, snippetName, args);
+    },
+    [navigate, projectSlug],
+  );
+
+  const handleFixLintIssue = useCallback(
+    (issue: LintIssue) => {
+      if (issue.cardScope === 'plugin') {
+        setPendingFixIssue(issue);
+        const card = cards.find((c) => c.name === issue.cardName);
+        const pluginSource = card?.sources.find((s) => s.scope === 'plugin');
+        if (pluginSource) {
+          setConflictAction({
+            key: 'overrideToProject',
+            request: {
+              sourceScope: 'plugin',
+              sourcePluginKey: pluginSource.pluginKey,
+              sourceName: card!.name,
+              targetScope: 'project',
+              targetProjectSlug: projectSlug,
+            },
+          });
+          setCopyError(null);
+        }
+        return;
+      }
+      const filePath = resolveSkillFilePath(issue.cardName, issue.cardScope);
+      if (!filePath) {
+        // Malformed skill — no card source to resolve; fall back to the
+        // malformed entry (same fix path as the malformed banner's action).
+        const root = findMalformedRoot(issue.cardName);
+        if (root) {
+          const errorDetail = issue.messageI18nVars
+            ? Object.values(issue.messageI18nVars).join(' ')
+            : issue.ruleId;
+          launchFixSession('fix-malformed-skill', `${root}/SKILL.md`, errorDetail);
+        }
+        return;
+      }
+      const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+      const errorDetail = issue.messageI18nVars
+        ? Object.values(issue.messageI18nVars).join(' ')
+        : issue.ruleId;
+      launchFixSession(snippetName, filePath, errorDetail);
+    },
+    [cards, malformed, projectSlug, resolveSkillFilePath, launchFixSession],
+  );
+
+  const handleFixMalformed = useCallback(
+    (absoluteRoot: string, reason: string) => {
+      launchFixSession('fix-malformed-skill', `${absoluteRoot}/SKILL.md`, reason);
+    },
+    [launchFixSession],
+  );
+
+  const handleGoToMalformed = useCallback(
+    (absoluteRoot: string) => {
+      useFileStore.getState().openFileInEditor(projectSlug, `${absoluteRoot}/SKILL.md`);
+    },
+    [projectSlug],
+  );
+
   useEffect(() => {
-    // Keep cached cards alive after this panel unmounts so re-entering the
-    // workbench renders instantly while the store revalidates in the
-    // background. `load()` is stale-while-revalidate.
     void load(projectSlug);
   }, [load, projectSlug]);
 
@@ -152,9 +229,6 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
 
   const isForbidden = error?.code === 'HARNESS_FORBIDDEN';
 
-  // The conflict dialog handles every copy resolution path (overwrite / skip /
-  // rename), so a click on a copy menu item just opens the dialog rather than
-  // attempting a direct copy first.
   const handleOpenCopyMenu = (action: CopyMenuAction) => {
     setOpenMenu(null);
     setConflictAction(action);
@@ -168,14 +242,28 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
     if (!conflictAction) return;
     setCopyError(null);
     try {
-      const result = await copy({
+      await copy({
         ...conflictAction.request,
         targetName: resolution.targetName,
         onConflict: resolution.onConflict,
       } as HarnessSkillCopyRequest);
-      // success — close dialog. Card list refresh is triggered by the store.
       setConflictAction(null);
-      void result;
+
+      if (pendingFixIssue) {
+        const issue = pendingFixIssue;
+        setPendingFixIssue(null);
+        await load(projectSlug);
+        const refreshedCards = useHarnessSkillStore.getState().cards;
+        const newCard = refreshedCards.find((c) => c.name === (resolution.targetName || issue.cardName));
+        const newSource = newCard?.sources.find((s) => s.scope === 'project');
+        if (newSource) {
+          const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+          const errorDetail = issue.messageI18nVars
+            ? Object.values(issue.messageI18nVars).join(' ')
+            : issue.ruleId;
+          launchFixSession(snippetName, `${newSource.absoluteRoot}/SKILL.md`, errorDetail);
+        }
+      }
     } catch (err) {
       if (err instanceof ApiError && err.code === 'HARNESS_WRITE_ERROR'
         && (err.details as { cause?: string } | undefined)?.cause === 'cross-device') {
@@ -221,10 +309,30 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
       {malformed.length > 0 && (
         <div className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
           <p className="font-medium">{t('harness.skill.malformed.title')}</p>
-          <ul className="mt-1 list-disc ml-5">
+          <ul className="mt-1 space-y-1 ml-5 list-disc">
             {malformed.map((m, idx) => (
               <li key={`${m.absoluteRoot}#${idx}`} className="text-xs">
-                <code className="font-mono">{m.absoluteRoot}</code> — {m.reason}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    <code className="font-mono">{m.absoluteRoot}</code> — {m.reason}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="malformed-fix-btn"
+                    onClick={() => handleFixMalformed(m.absoluteRoot, m.reason)}
+                    className="px-2 py-0.5 text-xs rounded text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 font-medium"
+                  >
+                    {t('harness.skill.malformed.action.fix')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="malformed-goto-btn"
+                    onClick={() => handleGoToMalformed(m.absoluteRoot)}
+                    className="px-2 py-0.5 text-xs rounded text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700"
+                  >
+                    {t('harness.skill.malformed.action.goToFile')}
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -235,6 +343,7 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
         <LintIssueList
           issues={lintIssues}
           onActivate={handleActivateLintIssue}
+          onFix={handleFixLintIssue}
           onOpenRulePreferences={onOpenLintPreferences}
         />
       )}
@@ -279,7 +388,7 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
                             <button
                               type="button"
                               onClick={() => handleOpenCopyMenu(action)}
-                              className="block w-full text-left px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                              className="block w-full text-left px-3 py-2 text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800"
                             >
                               {t(`harness.skill.copy.${action.key}.label`)}
                             </button>
@@ -335,6 +444,7 @@ export function SkillPanel({ projectSlug, onOpenLintPreferences }: Props) {
           onClose={() => {
             setConflictAction(null);
             setCopyError(null);
+            setPendingFixIssue(null);
           }}
         />
       )}
@@ -384,4 +494,3 @@ function ScopeBadge({
     </span>
   );
 }
-

@@ -85,7 +85,7 @@ export function CustomCommandBlock({
                 )}
                 <button
                   type="button"
-                  className="shrink-0 rounded p-0.5 text-gray-500 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50"
+                  className="shrink-0 rounded p-0.5 text-gray-500 dark:text-gray-400 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50"
                   onClick={() => onRemove(idx)}
                   disabled={disabled}
                   aria-label={t('harness.contextBuilder.commands.remove')}

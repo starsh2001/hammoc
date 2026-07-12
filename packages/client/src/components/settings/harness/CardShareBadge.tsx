@@ -42,6 +42,7 @@ export function CardShareBadge({
 
   const verdict = forcedScope ?? lookedUp;
   if (!verdict) return null;
+  if (verdict === 'shared') return null;
 
   return <ShareBadge scope={verdict} className={className} />;
 }

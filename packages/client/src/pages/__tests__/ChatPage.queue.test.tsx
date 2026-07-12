@@ -41,6 +41,8 @@ vi.mock('../../hooks/usePromptHistory', () => ({
     navigateUp: vi.fn().mockReturnValue(null),
     navigateDown: vi.fn().mockReturnValue(null),
     resetNavigation: vi.fn(),
+    getHistory: vi.fn().mockReturnValue([]),
+    hasHistory: false,
     isNavigating: false,
   }),
 }));

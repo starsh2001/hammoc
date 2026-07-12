@@ -4,6 +4,7 @@
  */
 
 import { api } from './client';
+import { triggerBlobDownload } from '../../utils/downloadFile';
 import type { SessionListResponse, SessionListParams, DeleteSessionResponse, DeleteSessionsBatchResponse, UpdateSessionNameResponse, PromptHistoryData } from '@hammoc/shared';
 
 export const sessionsApi = {
@@ -40,4 +41,16 @@ export const sessionsApi = {
   /** Save prompt history for a session */
   savePromptHistory: (projectSlug: string, sessionId: string, data: PromptHistoryData) =>
     api.put<void>(`/projects/${projectSlug}/sessions/${sessionId}/prompt-history`, data),
+
+  /**
+   * Export a full session (all branches) as a Markdown file download.
+   * The server sets the filename via Content-Disposition; fallbackName/sessionId
+   * are only used if that header is missing.
+   */
+  exportSession: async (projectSlug: string, sessionId: string, fallbackName?: string) => {
+    const { blob, filename } = await api.download(
+      `/projects/${projectSlug}/sessions/${sessionId}/export`,
+    );
+    triggerBlobDownload(blob, filename || `${fallbackName || sessionId}.md`);
+  },
 };

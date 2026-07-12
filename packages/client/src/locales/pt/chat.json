@@ -10,7 +10,8 @@
     "logout": "Sair",
     "panelToggle": "Alternar painel",
     "branchViewer": "Ver histórico de ramificações",
-    "exitBranchViewer": "Sair do visualizador de ramificações"
+    "exitBranchViewer": "Sair do visualizador de ramificações",
+    "export": "Exportar"
   },
   "sessionTitle": {
     "placeholder": "Insira o nome da sessão...",
@@ -32,25 +33,34 @@
     "chainFull": "Cadeia máx. 10",
     "chainAdd": "Adicionar à cadeia...",
     "ariaLabel": "Entrada de mensagem",
-    "promptChainTitle": "Cadeia de prompts"
+    "promptChainTitle": "Cadeia de prompts",
+    "historyHint": "Mensagem · ⬆ gesto para histórico"
+  },
+  "history": {
+    "title": "Prompts recentes",
+    "listAria": "Histórico de prompts",
+    "empty": "Ainda não há prompts anteriores",
+    "closeAria": "Fechar histórico"
   },
   "chainMode": {
     "off": "Desativar modo de cadeia",
     "on": "Ativar modo de cadeia"
   },
   "validation": {
-    "onlyImages": "Apenas arquivos de imagem podem ser anexados (PNG, JPEG, GIF, WebP)",
+    "onlyImages": "Apenas arquivos de imagem ou PDF podem ser anexados (PNG, JPEG, GIF, WebP, PDF)",
     "unsupportedFormat": "Formato de imagem não suportado",
-    "fileTooLarge": "Arquivos acima de 10MB não podem ser anexados",
-    "maxImagesExceeded": "É possível anexar até 5 imagens",
-    "failedToReadImage": "Falha ao ler imagem: {{name}}"
+    "fileTooLarge": "Imagens acima de 10MB não podem ser anexadas",
+    "pdfTooLarge": "Arquivos PDF acima de 20MB não podem ser anexados",
+    "attachmentsTooLarge": "O tamanho total dos anexos não pode exceder 20MB",
+    "maxImagesExceeded": "É possível anexar até 5 arquivos",
+    "failedToReadImage": "Falha ao ler arquivo: {{name}}"
   },
   "errors": {
     "apiUnhealthy": "A API do Claude não está respondendo. Sua mensagem pode não ser entregue.",
     "disconnected": "Desconectado do servidor. Por favor, tente novamente após a reconexão."
   },
   "attachment": {
-    "remove": "Remover imagem: {{name}}"
+    "remove": "Remover anexo: {{name}}"
   },
   "interactive": {
     "defaultHeader": "Pergunta",
@@ -89,7 +99,9 @@
     "menu": "Menu da sessão",
     "rename": "Renomear",
     "removeName": "Remover nome",
-    "delete": "Excluir sessão"
+    "delete": "Excluir sessão",
+    "deleteDisabledStreaming": "Não é possível excluir durante o streaming",
+    "export": "Exportar"
   },
   "messageArea": {
     "ariaLabel": "Lista de mensagens",
@@ -153,7 +165,9 @@
     "searchContentCap": "Mostrando resultados de conteúdo limitados.",
     "clearSearch": "Limpar pesquisa",
     "loadMore": "Carregar mais",
-    "loadingMore": "Carregando..."
+    "loadingMore": "Carregando...",
+    "exportSuccess": "Sessão exportada",
+    "exportError": "Falha ao exportar a sessão"
   },
   "messageBubble": {
     "ariaLabel": "Mensagem de {{role}}, {{time}}",
@@ -161,7 +175,8 @@
     "assistantRole": "Claude",
     "assistantName": "Claude",
     "image": "Imagem anexada {{index}}",
-    "imageAttached": "Imagem anexada"
+    "pdf": "PDF anexado {{index}}",
+    "imageAttached": "Arquivo anexado"
   },
   "streamingMessage": {
     "ariaLabel": "Claude está respondendo",
@@ -228,7 +243,6 @@
       "description": "Inicie uma nova conversa com Claude."
     },
     "streaming": "Respondendo...",
-    "default": "Digite uma mensagem...",
     "oldBranch": "Visualizando um ramo anterior (somente leitura)",
     "branchViewer": "Modo visualizador de ramificações (somente leitura)",
     "loadingMore": "Carregando...",
@@ -343,7 +357,8 @@
     "oneMContext": "Contexto de 1M",
     "oneMIncludedMax": "Incluído no Max",
     "oneMCreditsWarning": "Requer créditos de uso",
-    "oneMAria": "Alternar janela de contexto de 1M"
+    "oneMAria": "Alternar janela de contexto de 1M",
+    "creditBadge": "Credit"
   },
   "branch": {
     "prev": "Ramo anterior",

@@ -13,6 +13,7 @@ import type {
   ToolResult,
   CompactMetadata,
   TaskNotificationData,
+  TaskStartedData,
   SessionMetadata,
   ChatResponse,
 } from '@hammoc/shared';
@@ -135,15 +136,25 @@ export function buildStreamCallbacks(
       });
     },
 
-    onThinking: (content: string, provisional?: boolean) => {
+    onThinking: (content: string, provisional?: boolean, messageId?: string) => {
       activity?.('onThinking');
-      emit('thinking:chunk', { content, ...(provisional !== undefined ? { provisional } : {}) });
+      // messageId = block-stable chunk id (same contract as message:chunk) — the client uses it
+      // to re-attach a thinking delta to its block's card when another card interleaves mid-block.
+      emit('thinking:chunk', {
+        content,
+        ...(provisional !== undefined ? { provisional } : {}),
+        ...(messageId !== undefined ? { messageId } : {}),
+      });
     },
 
     onToolUse: (toolCall: TrackedToolCall) => {
       activity?.('onToolUse');
       log.debug(`onToolUse: tool=${toolCall.name}, id=${toolCall.id}`);
-      deps.backgroundTracker?.trackToolUse(toolCall.input);
+      // Story 38.2: ack-marker / run_in_background feeding is the CLI engine's ONLY
+      // background signal (no Stop hooks in PTY mode). The SDK path judges the turn
+      // on the engine's Stop hook, so it no longer parses markers here — the tracker
+      // on the SDK path is seeded by first-class task events (onTaskStarted below).
+      if (engineMode === 'cli') deps.backgroundTracker?.trackToolUse(toolCall.id, toolCall.input, toolCall.name);
       emit('tool:call', {
         id: toolCall.id,
         name: toolCall.name,
@@ -166,6 +177,15 @@ export function buildStreamCallbacks(
     onToolResult: (toolCallId: string, result: ToolResult, provisional?: boolean) => {
       activity?.('onToolResult');
       log.debug(`onToolResult: id=${toolCallId}, success=${result.success}`);
+      // Background bookkeeping (CLI engine only — Story 38.2): response-side ack
+      // markers are the PTY engine's turn-boundary signal. A launch ack registers
+      // the call as pending; any other result for a tracked id resolves it.
+      // Provisional (screen-scraped) results are skipped: truncated text / synthetic
+      // ids; the canonical file-drain result decides. The SDK path no longer parses
+      // markers — it judges the turn on the Stop hook (background_tasks[]).
+      if (!provisional && deps.backgroundTracker && engineMode === 'cli') {
+        deps.backgroundTracker.trackToolResult(toolCallId, result.output ?? result.error ?? '');
+      }
       // Story 37.11 (AC4): a provisional result keeps the tool card live-badged (it must not
       // finalize the card early); the authoritative reload clears the distinction.
       emit('tool:result', { toolCallId, result, ...(provisional ? { provisional: true } : {}) });
@@ -185,8 +205,14 @@ export function buildStreamCallbacks(
 
     onTaskNotification: (data: TaskNotificationData) => {
       activity?.('onTaskNotification');
-      deps.backgroundTracker?.trackTaskDone();
+      deps.backgroundTracker?.trackTaskDone(data.toolUseId);
       emit('system:task-notification', data);
+    },
+
+    onTaskStarted: (data: TaskStartedData) => {
+      activity?.('onTaskStarted');
+      log.debug(`onTaskStarted: taskId=${data.taskId}, toolUseId=${data.toolUseId}, type=${data.taskType}`);
+      deps.backgroundTracker?.trackTaskStarted(data.toolUseId);
     },
 
     onToolUseSummary: (summary: string, precedingToolUseIds: string[]) => {
@@ -209,6 +235,7 @@ export function buildStreamCallbacks(
     },
 
     onComplete: (response: ChatResponse) => {
+      deps.backgroundTracker?.markMainEnded();
       emit('message:complete', {
         id: response.id,
         sessionId: sessionIdRef.current || response.sessionId,

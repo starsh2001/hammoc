@@ -56,7 +56,7 @@ Lightweight terminal access from the quick panel side bar:
 
 - **Multi-terminal support** — Same tab management as the full Terminal tab (create, switch, close, max 5)
 - **Font size controls** — Minus, size display (click to reset), Plus buttons in the header
-- **"Open in Tab"** link — Navigate to the full Terminal tab
+- **Open in full tab** — The maximize button in the panel header navigates to the full Terminal tab (replaces the old "Open in Tab" link)
 - **Tab keyboard navigation** — ArrowLeft/Right to switch, Delete to close
 - **Security warning** — Same access denied warning when terminal access is restricted
 

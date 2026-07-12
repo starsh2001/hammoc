@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import type { DashboardProjectStatus, DashboardStatusChangeEvent } from '@hammoc/shared';
 import { getSocket } from '../services/socket';
 import { dashboardApi } from '../services/api/dashboard';
+import { useProjectStore } from './projectStore';
 
 interface DashboardState {
   projectStatuses: Map<string, DashboardProjectStatus>;
@@ -46,11 +47,20 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
   },
 
   updateProjectStatus: (event: DashboardStatusChangeEvent) => {
+    const prevCount = get().projectStatuses.get(event.projectSlug)?.activeSessionCount ?? 0;
     set((state) => {
       const updated = new Map(state.projectStatuses);
       updated.set(event.projectSlug, event.status);
       return { projectStatuses: updated };
     });
+    // A change in the running-stream count is a conversation-turn boundary for the
+    // project — refresh its card timestamp; a newly started stream also moves it to
+    // the top of the project list. Other status changes (terminals, queue) are not
+    // conversation activity and don't touch the card.
+    const nextCount = event.status.activeSessionCount;
+    if (nextCount !== prevCount) {
+      useProjectStore.getState().noteProjectActivity(event.projectSlug, nextCount > prevCount);
+    }
   },
 
   subscribe: () => {

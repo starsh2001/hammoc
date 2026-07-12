@@ -175,7 +175,7 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
 
       {column.isLoading && (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="w-5 h-5 animate-spin text-gray-500" />
+          <Loader2 className="w-5 h-5 animate-spin text-gray-500 dark:text-gray-400" />
         </div>
       )}
 
@@ -231,7 +231,7 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
             data-testid={`${dataTestidPrefix}-editor`}
             className="rounded border border-gray-300 dark:border-gray-700 overflow-hidden [&_.cm-scroller]:!overflow-auto"
           >
-            <Suspense fallback={<div className="p-3 text-xs text-gray-500">Loading editor…</div>}>
+            <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">Loading editor…</div>}>
               <LazyCodeMirror
                 value={column.content}
                 onChange={handleChange}
@@ -272,7 +272,7 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
                 data-testid={`${dataTestidPrefix}-create-confirm-path`}
                 className="rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 px-2 py-1.5 text-[11px] font-mono text-gray-700 dark:text-gray-200 break-all"
               >
-                <span className="text-[10px] uppercase tracking-wider text-gray-500 mr-1">
+                <span className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 mr-1">
                   {t('harness.claudeMd.create.pathLabel', { defaultValue: 'Location' })}
                 </span>
                 {column.absolutePath}

@@ -1,0 +1,12 @@
+Read the harness configuration file at `{arg1}`.
+
+The problem: a naming conflict was detected — {arg2}
+
+The same name exists in more than one scope (project / user / plugin) or appears twice within the same scope. This causes one entry to shadow the other silently.
+
+Diagnose which entries conflict and resolve by either:
+- Renaming one of the duplicates to a unique name
+- Removing the redundant entry if it is truly a duplicate
+- Adjusting the scope placement if the intent was to override
+
+Explain what you will change before applying the fix.

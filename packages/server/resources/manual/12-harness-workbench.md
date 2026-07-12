@@ -6,7 +6,7 @@ The same Settings tab also hosts four sibling harness-engineering panels next to
 
 ### 12.1 Layout
 
-The workbench has two stacked headers above an eight-section navigator:
+The workbench has two stacked headers above a nine-section navigator:
 
 - **Mode banner** — Workbench-wide; explains whether the project's `.claude/` is git-tracked or ignored (see §12.2)
 - **Lint preferences button** — Top-right; opens a dialog to toggle the seven static-lint rules (see §12.12)
@@ -20,7 +20,8 @@ The section navigator is a vertical sidebar on desktop and a horizontally-scroll
 5. **Commands** — Slash command files (see §12.8)
 6. **Agents** — Sub-agent definitions (see §12.9)
 7. **CLAUDE.md** — Project and global instruction documents (see §12.10)
-8. **Snippets** — Hammoc `%snippet` library + Claude Code slash-command favorites (see §12.11)
+8. **Snippets** — Hammoc `%snippet` library (see §12.11)
+9. **Favorites** — Slash-command favorites with scope management (see §12.20)
 
 When the workbench loads, every section's data is fetched in parallel and cached, so switching between sections feels instant. Each section's data also stays in sync with disk: any external change (made outside Hammoc) updates the corresponding card without a reload.
 
@@ -39,9 +40,9 @@ The banner is derived from the project root's `.gitignore`. Edit the rules and t
 
 Every editable card (skill, MCP, hook, command, agent, `CLAUDE.md`, snippet) shows a small **share badge** indicating that specific file's git scope:
 
-- **Shared** (blue) — File tracked by git; team will see your edits after a commit
 - **Local** (gray) — File exists but is not tracked
 - **Ignored** (amber) — `.claude/` is fully git-excluded; this file will not be committed
+- Git-tracked files show **no badge** — shared-in-repo is the normal state, so only the exceptions are flagged. (Earlier versions put a blue "Shared" badge on every tracked file; that badge has been retired as noise)
 
 The badge is computed per-file so a single project can mix shared and local items.
 
@@ -119,11 +120,9 @@ Each column is a CodeMirror Markdown editor with edit/preview toggle and the sam
 
 Both files load into every Claude Code session in this project; the project version takes precedence when an instruction is defined in both.
 
-### 12.11 Snippets & Favorites Panel
+### 12.11 Snippets Panel
 
-A single panel manages both Hammoc-native snippets and Claude Code slash-command favorites.
-
-**Snippets section** (top):
+Manages Hammoc-native `%name` snippets. (Slash-command favorites moved to their own panel — see §12.20.)
 
 - Manages `%name` snippets from `<project-root>/.hammoc/snippets/`, `~/.hammoc/snippets/`, and the bundled set shipped with Hammoc (see §4.6)
 - **Scope filter** — All / Project / Global / Bundled
@@ -132,20 +131,15 @@ A single panel manages both Hammoc-native snippets and Claude Code slash-command
 - **Kebab menu** — Copy to the other scope, delete (with confirmation)
 - **Bundled snippets** are read-only — copy to Project or Global scope first to customize
 
-**Command Favorites section** (bottom):
-
-- Drag-reorder list of slash command favorites (the same favorites shown in the chat input's favorites bar, see §4.3)
-- Each entry shows the command name, scope, and a star toggle that moves it between regular and star favorites
-- **Invalid chip** marker on favorites whose underlying command no longer exists on disk
-- Up to 20 regular + 10 star favorites per scope
-
 ### 12.12 Static Lint
 
 Every harness panel (skills, MCP, hooks, commands, agents) runs a background static-lint pass against its files. Lint output surfaces in three places:
 
 - **Count badges on section nav** — A red dot with the error count and an amber dot with the warning count appear on the section tab when issues exist
 - **Inline marker on cards** — The card header shows a small red or amber pill with the issue count; clicking jumps to the card detail or opens the editor
-- **Issues list at the top of each panel** — Expandable list of every issue with file path, severity, message, and a "Open" link
+- **Issues list at the top of each panel** — Expandable list of every issue with file path, severity, and message. Each row carries two actions: **Go to file** and **Fix** (see below)
+
+**Inline Fix with Claude:** Every lint issue row has a **Fix** button (labeled **Override & Fix** for plugin-provided files, since the fix is applied to an editable copy). Clicking it opens a new chat session pre-loaded with a bundled fix snippet matched to that rule (see §4.6), so Claude repairs the file for you. **Go to file** jumps to the card, or opens the raw file in the editor when no card exists. This also covers **malformed files**: a skill/command/agent whose frontmatter cannot be parsed may not render a card at all, but its lint row still offers both actions — Go to file opens the broken `.md` directly, and Fix launches the repair session with the file's path. Available in all five domains (skills, MCP, hooks, commands, agents).
 
 **Rule preferences:** The **Lint preferences** button at the top-right of the workbench opens a dialog listing all seven rules. Each rule has an on/off toggle plus a description, and a **Restore defaults** button reverts the preferences. Preferences are stored globally (not per-project).
 
@@ -153,7 +147,7 @@ Every harness panel (skills, MCP, hooks, commands, agents) runs a background sta
 
 | Rule | Default | Catches |
 |------|---------|---------|
-| `naming/duplicate-across-sources` | on | The same name exists in two scopes (project + global, etc.) — surfaces which copy will actually load |
+| `naming/duplicate-across-sources` | on | The same name is declared twice within one scope (e.g. an MCP server in both `.mcp.json` and `.claude/.mcp.json`), so one copy silently wins. Same names across different scopes are normal precedence and are not flagged — the active scope is shown on the card badges |
 | `hook/matcher-regex-invalid` | on | Hook `matcher` regex won't compile |
 | `parse/yaml-json-error` | on | Frontmatter or JSON config can't be parsed |
 | `mcp/command-not-on-path` | off | MCP `stdio` command is not on the server's `PATH` |
@@ -253,4 +247,15 @@ The **Marketplace** panel lets you discover Claude Code plugins from the marketp
 - **Add marketplace** — A form takes a marketplace URL and produces the matching `/plugin marketplace add <url>` command to copy.
 - **Auto-refresh** — After you install or remove a plugin in your CLI session, Hammoc detects the on-disk change and updates both this catalog's **Installed** badges and the Plugins panel cards automatically.
 - **Resilience** — If one marketplace's catalog file can't be read, only that marketplace shows an error badge and the rest still load. If the installed-plugins file is in an unrecognized format, a warning banner notes that installed state may be incomplete.
+
+### 12.20 Command Favorites Panel
+
+A dedicated workbench section for the slash-command favorites shown in the chat input's favorites bar (see §4.3):
+
+- **Scope filter** — All / Project / Global tabs
+- **Scope badges** — Each favorite shows where its command actually lives: **Project** (only in this project) or **Global** (available in every project — user-global, plugin-provided, and built-in commands all count as Global). The scope is derived from the command's real source at render time and cannot be set manually; the old manual scope picker is gone
+- **Add favorite** — A star button opens a dialog listing every available `/slash` command not yet favorited; pick one to add it
+- **Drag-reorder** — Drag the grip handle (arrow buttons on mobile) to rearrange
+- **"Not found" marker** — Favorites whose underlying command no longer exists in the current project are flagged; they can be removed but not used
+- Up to **20 favorites** total
 

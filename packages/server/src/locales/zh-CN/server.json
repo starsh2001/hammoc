@@ -104,6 +104,7 @@
       "invalidPath": "检测到无效路径。",
       "parseError": "解析会话数据时出错。",
       "deleteError": "删除会话时出错。",
+      "streamingDelete": "无法删除正在流式传输的会话。",
       "nameError": "更新会话名称时出错。"
     }
   },
@@ -255,9 +256,12 @@
     "error": {
       "queueSessionLocked": "无法向正在运行队列的会话发送消息。",
       "queueAlreadyRunning": "该项目的队列已在运行中",
-      "maxImages": "最多可附加{{value}}张图片。",
-      "unsupportedImageFormat": "不支持的图片格式: {{value}}",
+      "maxImages": "最多可附加{{value}}个文件。",
+      "unsupportedImageFormat": "不支持的附件格式: {{value}}（支持: PNG、JPEG、GIF、WebP、PDF）",
       "imageSizeExceeded": "图片大小超过10MB: {{value}}",
+      "pdfSizeExceeded": "PDF 大小超过 20MB: {{value}}",
+      "attachmentsSizeExceeded": "附件总大小超过 20MB。",
+      "pdfRequiresSdkEngine": "PDF 附件仅在 SDK 引擎上受支持。此会话正在 CLI 引擎上运行。",
       "projectPathNotFound": "指定的项目路径不存在。",
       "sessionNotFound": "未找到会话。请启动新会话。",
       "timeout": "响应超时。请重试。",
@@ -273,7 +277,9 @@
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "代码片段文件未找到: {{name}}",
       "snippetParseError": "代码片段解析错误: {{message}}",
-      "snippetSizeExceeded": "代码片段文件超过100KB限制: {{name}}"
+      "snippetSizeExceeded": "代码片段文件超过100KB限制: {{name}}",
+      "engineTerminated": "引擎进程在完成响应前意外终止。会话已保留，再次发送消息即可继续。",
+      "rewindWhileStreaming": "响应流式传输期间无法回退文件。请先停止当前响应。"
     }
   },
   "pathGuard": {

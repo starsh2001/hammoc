@@ -63,7 +63,7 @@ Lightweight Git access from the quick panel side bar:
 - **"Stage All & Commit"** — Single green button that automatically stages all unstaged/untracked files and commits in one action
 - **Success message** — Displayed briefly after a successful commit
 - **Recent commits** — Shows only the 3 most recent commits (hash, timestamp, message)
-- **"View in Git Tab"** link — Navigates to the full Git tab for advanced operations
+- **Open in full tab** — The maximize button in the panel header navigates to the full Git tab for advanced operations (replaces the old "View in Git Tab" footer link)
 - **Git init support** — If the project is not a Git repository, shows an init button
 
 ### 7.8 Diff Viewer

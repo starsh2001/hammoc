@@ -1,13 +1,14 @@
 import { useMemo, useCallback } from 'react';
 import type { HistoryMessage } from '@hammoc/shared';
-import { getBaseUuid } from '../utils/messageTree';
-import type { BranchPoint } from '../utils/messageTree';
+import { getBaseUuid, computeTurnGroups } from '../utils/messageTree';
+import type { BranchPoint, TurnGroup } from '../utils/messageTree';
 import { useMessageStore } from '../stores/messageStore';
 import { useChatStore, scheduleBranchSwitchEmit } from '../stores/chatStore';
 import { getSocket } from '../services/socket';
 
 interface UseMessageTreeReturn {
   displayMessages: HistoryMessage[];
+  turnGroups: TurnGroup[];
   branchPoints: Map<string, BranchPoint>;
   navigateBranch: (messageId: string, direction: 'prev' | 'next') => void;
   /** True when branch navigation is disabled (streaming or compacting) */
@@ -17,6 +18,8 @@ interface UseMessageTreeReturn {
 export function useMessageTree(messages: HistoryMessage[]): UseMessageTreeReturn {
   // Server-driven: messages are already the active branch — use directly
   const displayMessages = messages;
+
+  const turnGroups = useMemo(() => computeTurnGroups(messages), [messages]);
 
   // Build branchPoints directly from message.branchInfo (set by server).
   // No UUID matching needed — server attaches branchInfo to the correct message.
@@ -96,5 +99,5 @@ export function useMessageTree(messages: HistoryMessage[]): UseMessageTreeReturn
     [],
   );
 
-  return { displayMessages, branchPoints, navigateBranch, isBranchNavigationDisabled };
+  return { displayMessages, turnGroups, branchPoints, navigateBranch, isBranchNavigationDisabled };
 }

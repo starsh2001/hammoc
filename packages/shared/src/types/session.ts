@@ -137,6 +137,12 @@ export const SESSION_ERRORS = {
     message: '세션 삭제 중 오류가 발생했습니다.',
     httpStatus: 500,
   },
+  /** Cannot delete a session that is currently streaming */
+  SESSION_STREAMING: {
+    code: 'SESSION_STREAMING',
+    message: '스트리밍 중인 세션은 삭제할 수 없습니다.',
+    httpStatus: 409,
+  },
 } as const;
 
 /**

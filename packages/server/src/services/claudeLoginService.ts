@@ -206,6 +206,14 @@ export class ClaudeLoginSession {
   private credPollTimer: ReturnType<typeof setInterval> | null = null;
   private credWatcher: FSWatcher | null = null;
   private readonly timeoutMs: number;
+  /**
+   * The credential token already on disk when this login session started (null when logged out).
+   * Completion is detected by the token CHANGING away from this snapshot — NOT by a token merely
+   * existing. Adding a second account leaves the previous account's credential on disk, so an
+   * existence check would complete instantly on the stale token and tear the session down before
+   * the new account's credential is ever written (Story BS-8 multi-account regression).
+   */
+  private priorToken: string | null = null;
 
   constructor(cb: ClaudeLoginCallbacks, timeoutMs: number = DEFAULT_TIMEOUT_MS) {
     this.cb = cb;
@@ -216,6 +224,8 @@ export class ClaudeLoginSession {
   start(binaryPathOverride?: string): void {
     if (this.phase !== 'idle') return;
     this.phase = 'booting';
+    // Snapshot the pre-login token so completion is detected by it CHANGING, not by it existing.
+    this.priorToken = readCredentialsToken();
     try {
       const spawned = cliSessionPool.spawnClaude({
         cwd: os.tmpdir(),
@@ -377,15 +387,19 @@ export class ClaudeLoginSession {
   }
 
   /**
-   * Watch the credentials file for a token (fs.watch as the low-latency trigger + a poll loop as
-   * the deterministic fallback — the file may not exist yet, and fs.watch reliability varies by
-   * platform). On a token appearing, refresh account info and complete.
+   * Watch the credentials file for a NEW token (fs.watch as the low-latency trigger + a poll loop
+   * as the deterministic fallback — the file may not exist yet, and fs.watch reliability varies by
+   * platform). Completion fires only when the token differs from the pre-login snapshot
+   * ({@link priorToken}), so a credential already on disk (the "add account" case) doesn't
+   * complete the session before the new account's credential is written. On a fresh token, refresh
+   * account info and complete.
    */
   private watchCredentials(): void {
     if (this.settled) return;
     const check = () => {
       if (this.settled) return;
-      if (readCredentialsToken()) this.complete();
+      const token = readCredentialsToken();
+      if (token && token !== this.priorToken) this.complete();
     };
     try {
       this.credWatcher = watch(CREDENTIALS_DIR, () => check());

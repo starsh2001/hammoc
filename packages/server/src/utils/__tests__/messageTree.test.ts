@@ -11,6 +11,7 @@ import {
   getDefaultRawBranchSelections,
   getActiveRawBranch,
   groupRawChildrenIntoBranches,
+  repairPostCompactParenting,
 } from '../messageTree.js';
 
 // Mock logger to suppress warnings in tests
@@ -215,6 +216,51 @@ describe('getDefaultRawBranchSelections', () => {
     const selections = getDefaultRawBranchSelections(tree.roots);
     // Should select compact epoch (root index 1), NOT pre-compact (root index 0)
     expect(selections[ROOT_BRANCH_KEY]).toBe(1);
+  });
+
+  it('selects compact epoch even when /compact artifacts in the pre-compact tree are newer', () => {
+    // Real SDK structure: the /compact command echo + stdout are appended to the
+    // OUTGOING (pre-compact) tree, while the summary starts a NEW compact_boundary
+    // root. The stdout artifact carries a LATER timestamp than the summary, which
+    // would otherwise hijack the default view back to the pre-compact conversation.
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      // /compact command artifacts appended to the pre-compact tree (root 0)
+      makeRawMsg('cmd-compact', 'a1', 'user', '2026-07-04T23:20:22Z'),
+      makeRawMsg('cmd-stdout', 'cmd-compact', 'user', '2026-07-04T23:22:58Z'),
+      // Compact epoch as a separate root (root 1) — summary is EARLIER than cmd-stdout
+      makeRawMsg('cb', null, 'system', '2026-07-04T23:22:57Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-04T23:22:57Z'),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    const selections = getDefaultRawBranchSelections(tree.roots);
+    // Must select the compact epoch (root 1), NOT the pre-compact tree
+    expect(selections[ROOT_BRANCH_KEY]).toBe(1);
+  });
+
+  it('selects pre-compact tree when real conversation continued there after compaction', () => {
+    // SDK appends new messages to the pre-compact tree because it resumes from
+    // the JSONL's last entry. If the user actually continued conversation (much
+    // later than the compact_boundary), the default view should follow the newest
+    // real conversation, not force the compact epoch.
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      // /compact artifacts
+      makeRawMsg('cmd-compact', 'a1', 'user', '2026-07-04T23:20:22Z'),
+      makeRawMsg('cmd-stdout', 'cmd-compact', 'user', '2026-07-04T23:22:58Z'),
+      // Continued conversation in the pre-compact tree (much later)
+      makeRawMsg('u2', 'cmd-stdout', 'user', '2026-07-05T00:18:39Z'),
+      makeRawMsg('a2', 'u2', 'assistant', '2026-07-05T00:19:05Z'),
+      // Compact epoch
+      makeRawMsg('cb', null, 'system', '2026-07-04T23:22:57Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-04T23:22:57Z'),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    const selections = getDefaultRawBranchSelections(tree.roots);
+    // Should select pre-compact tree (root 0) where the newest conversation is
+    expect(selections[ROOT_BRANCH_KEY]).toBe(0);
   });
 });
 
@@ -492,5 +538,145 @@ describe('metadata root filtering', () => {
     expect(uuids).not.toContain('u1');
     // Branch points should reflect 2 conversation roots
     expect(Object.keys(branchPoints).length).toBeGreaterThan(0);
+  });
+});
+
+// --- repairPostCompactParenting ---
+
+describe('repairPostCompactParenting', () => {
+  it('moves post-compact dialogue from pre-compact tree to compact epoch', () => {
+    // Real SDK structure: /compact artifacts (user-only chain) in the pre-compact
+    // tree, followed by real dialogue (user → assistant). The repair should move
+    // only the dialogue (not the artifacts) to the compact epoch.
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      // /compact artifacts in pre-compact tree
+      makeRawMsg('cmd-compact', 'a1', 'user', '2026-07-04T23:20:22Z'),
+      makeRawMsg('cmd-stdout', 'cmd-compact', 'user', '2026-07-04T23:22:58Z'),
+      // Attachment chain between artifact and dialogue
+      { uuid: 'att-1', parentUuid: 'cmd-stdout', type: 'attachment' as 'user',
+        timestamp: '2026-07-04T23:22:58Z', message: { role: 'user', content: '' } } as RawJSONLMessage,
+      // Real dialogue starts here — user with a direct assistant child
+      makeRawMsg('new-u', 'att-1', 'user', '2026-07-05T00:18:39Z'),
+      makeRawMsg('new-a', 'new-u', 'assistant', '2026-07-05T00:19:05Z'),
+      // Compact epoch
+      makeRawMsg('cb', null, 'system', '2026-07-04T23:22:57Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-04T23:22:57Z'),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    repairPostCompactParenting(tree);
+
+    // After repair: dialogue should be under the summary
+    const summaryNode = tree.nodeMap.get('summary')!;
+    const summaryChildUuids = summaryNode.children.map(c => c.message.uuid);
+    expect(summaryChildUuids).toContain('new-u');
+
+    // Artifacts should NOT have moved
+    expect(summaryChildUuids).not.toContain('cmd-stdout');
+    expect(summaryChildUuids).not.toContain('cmd-compact');
+
+    // getDefaultRawBranchSelections should now select the compact epoch
+    const selections = getDefaultRawBranchSelections(tree.roots);
+    expect(selections[ROOT_BRANCH_KEY]).toBe(1);
+
+    // Active branch should contain summary + dialogue, NOT old conversation
+    const { messages } = getActiveRawBranch(tree.roots, selections);
+    const uuids = messages.map(m => m.uuid);
+    expect(uuids).toContain('summary');
+    expect(uuids).toContain('new-u');
+    expect(uuids).toContain('new-a');
+    expect(uuids).not.toContain('r1');
+    expect(uuids).not.toContain('a1');
+  });
+
+  it('does nothing when there is no post-compact dialogue', () => {
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      // /compact artifacts only (no assistant response)
+      makeRawMsg('cmd-stdout', 'a1', 'user', '2026-07-04T23:22:58Z'),
+      makeRawMsg('cb', null, 'system', '2026-07-04T23:22:57Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-04T23:22:57Z'),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    const summaryBefore = tree.nodeMap.get('summary')!.children.length;
+    repairPostCompactParenting(tree);
+    const summaryAfter = tree.nodeMap.get('summary')!.children.length;
+    expect(summaryAfter).toBe(summaryBefore);
+  });
+
+  it('chains a fragment onto existing compact-epoch dialogue without a phantom branch', () => {
+    // Two post-compact fragments: one already continued INSIDE the compact epoch,
+    // another misparented in the pre-compact tree. The repair must chain the second
+    // onto the TAIL of the first — not make it a sibling of the summary, which the
+    // branch grouper would misread as an edit branch (the real bug from session
+    // 36c5b1ea: branch viewer mode triggered by a phantom branch).
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      // Compact epoch with dialogue already continued inside it
+      makeRawMsg('cb', null, 'system', '2026-07-05T10:00:00Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-05T10:00:00Z'),
+      { uuid: 'ex-att', parentUuid: 'summary', type: 'attachment' as 'user',
+        timestamp: '2026-07-05T14:42:00Z', message: { role: 'user', content: '' } } as RawJSONLMessage,
+      makeRawMsg('ex-u', 'ex-att', 'user', '2026-07-05T14:42:05Z'),
+      makeRawMsg('ex-a', 'ex-u', 'assistant', '2026-07-05T14:43:00Z'),
+      // Second fragment misparented in the pre-compact tree (later in time)
+      makeRawMsg('new-u', 'a1', 'user', '2026-07-06T02:51:00Z'),
+      makeRawMsg('new-a', 'new-u', 'assistant', '2026-07-06T02:52:00Z'),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    repairPostCompactParenting(tree);
+
+    // Summary keeps its single existing child (no phantom sibling)
+    const summaryNode = tree.nodeMap.get('summary')!;
+    expect(summaryNode.children.map(c => c.message.uuid)).toEqual(['ex-att']);
+
+    // Second fragment chained onto the tail of the first (linear)
+    const exA = tree.nodeMap.get('ex-a')!;
+    expect(exA.children.map(c => c.message.uuid)).toContain('new-u');
+
+    // No phantom INTERNAL branch under the summary. (A root-level branch for
+    // pre-compact↔compact switching is expected and fine — exclude it.)
+    const selections = getDefaultRawBranchSelections(tree.roots);
+    const { messages, branchPoints } = getActiveRawBranch(tree.roots, selections);
+    const internalBranchKeys = Object.keys(branchPoints).filter(k => k !== ROOT_BRANCH_KEY);
+    expect(internalBranchKeys).toHaveLength(0);
+    // and it contains the full linear epoch conversation
+    const uuids = messages.map(m => m.uuid);
+    expect(uuids).toContain('summary');
+    expect(uuids).toContain('ex-u');
+    expect(uuids).toContain('new-u');
+    expect(uuids).toContain('new-a');
+  });
+
+  it('detaches an orphan-root dialogue head from the root list when re-parenting it', () => {
+    // A post-compact dialogue head whose parent line is missing from the JSONL
+    // (e.g. stripped by cleanRewindDirty) is promoted to a ROOT at build time.
+    // The repair must remove it from the root list when attaching it under the
+    // epoch — otherwise the node stays reachable twice (as a root AND inside the
+    // epoch): duplicated content in the all-branch export, and an inflated root
+    // count that resurrects the phantom root-branch selector.
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      // Compact epoch
+      makeRawMsg('cb', null, 'system', '2026-07-05T10:00:00Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-05T10:00:00Z'),
+      // Orphan post-compact dialogue head — its parent uuid is not in the file
+      makeRawMsg('orphan-u', 'gone', 'user', '2026-07-05T12:00:00Z'),
+      makeRawMsg('orphan-a', 'orphan-u', 'assistant', '2026-07-05T12:01:00Z'),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    expect(tree.roots.map(r => r.message.uuid)).toContain('orphan-u'); // promoted at build
+
+    repairPostCompactParenting(tree);
+
+    // Re-parented under the epoch tail...
+    const summaryNode = tree.nodeMap.get('summary')!;
+    expect(summaryNode.children.map(c => c.message.uuid)).toContain('orphan-u');
+    // ...and gone from the root list — the node is reachable exactly once.
+    expect(tree.roots.map(r => r.message.uuid)).not.toContain('orphan-u');
   });
 });

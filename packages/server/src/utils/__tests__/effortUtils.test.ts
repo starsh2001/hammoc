@@ -43,6 +43,8 @@ describe('clampEffortForModel', () => {
       'claude-opus-4-6-20250914',
       'claude-opus-4-8[1m]',
       'claude-sonnet-4-6[1m]',
+      'claude-sonnet-5',
+      'claude-sonnet-5[1m]',
       'claude-fable-5',
       'claude-fable-5[1m]',
     ])('keeps max for supporting model %s', (model) => {
@@ -68,6 +70,8 @@ describe('clampEffortForModel', () => {
       'claude-opus-4-7[1m]',
       'claude-opus-4-8',
       'claude-opus-4-8[1m]',
+      'claude-sonnet-5',
+      'claude-sonnet-5[1m]',
       'claude-fable-5',
       'claude-fable-5[1m]',
     ])('keeps xhigh for supporting model %s', (model) => {

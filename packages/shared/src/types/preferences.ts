@@ -74,9 +74,25 @@ export interface UserPreferences {
   // response ends but background tasks are still pending, a card shows elapsed time; after
   // this delay the Stop button materializes. Default 60000 (1 min). 0 = immediate.
   backgroundStopDelayMs?: number;
+  // Story 38.5 — SDK engine process residency. When the persistent SDK stream stays
+  // alive across turns, these bound the resource footprint (server-side process
+  // lifecycle, NOT traffic shaping). SDK engine only.
+  //  · sdkIdleTimeoutMs — close a resident engine after this long with no turn
+  //    activity; the next send resumes it from JSONL (no state loss). Default
+  //    600000 (10 min). Floored to 10s when >0; 0 disables the idle sweep.
+  sdkIdleTimeoutMs?: number;
+  //  · sdkMaxResidentEngines — max concurrent resident SDK engines; a new session
+  //    over the cap evicts the least-recently-active (LRU). Default 8, clamped to a
+  //    64 ceiling; 0 disables the cap.
+  sdkMaxResidentEngines?: number;
   commandFavorites?: Array<string | CommandFavoriteEntry>;
   starFavorites?: Record<string, string[]>; // agentId → commands
   defaultModel?: string; // model ID (e.g. 'sonnet', 'claude-opus-4-6') or '' for CLI default
+  // Expose credit-only (Mythos-class: Fable/Mythos) models in model pickers.
+  // These bill to Anthropic usage credits at the model level rather than the
+  // subscription pool, so they stay hidden unless explicitly allowed here.
+  // Default OFF. Pickers tag them with a "Credit" badge when shown.
+  allowCreditOnlyModels?: boolean;
   chatTimeoutMs?: number; // chat response timeout, default 300000 (5 min)
   markdownDefaultMode?: 'edit' | 'preview'; // default editor mode for markdown files
   fileExplorerViewMode?: 'list' | 'grid'; // default file explorer view mode
@@ -150,7 +166,7 @@ export interface UserPreferences {
 export type PermissionSyncPolicy = 'streaming' | 'always';
 
 /** Default values for global settings */
-export const DEFAULT_PREFERENCES: Required<Pick<UserPreferences, 'theme' | 'defaultModel' | 'permissionMode' | 'chatTimeoutMs' | 'fileExplorerViewMode' | 'showThinkingBlocks' | 'autoCompactEnabled'>> = {
+export const DEFAULT_PREFERENCES: Required<Pick<UserPreferences, 'theme' | 'defaultModel' | 'permissionMode' | 'chatTimeoutMs' | 'fileExplorerViewMode' | 'showThinkingBlocks' | 'autoCompactEnabled' | 'sdkIdleTimeoutMs' | 'sdkMaxResidentEngines'>> = {
   theme: 'dark',
   defaultModel: '',
   permissionMode: 'default',
@@ -158,6 +174,9 @@ export const DEFAULT_PREFERENCES: Required<Pick<UserPreferences, 'theme' | 'defa
   fileExplorerViewMode: 'grid',
   showThinkingBlocks: true,
   autoCompactEnabled: true,
+  // Story 38.5 — resident SDK engine bounds (see UserPreferences docs above).
+  sdkIdleTimeoutMs: 600000,
+  sdkMaxResidentEngines: 8,
 };
 
 /** API response type — includes server-only metadata */
@@ -247,6 +266,7 @@ export interface WebPushSubscribeRequest {
  */
 export interface PromptHistoryData {
   history: string[];
+  draft?: string;
 }
 
 /** Response from GET /api/preferences/system-prompt */

@@ -205,6 +205,10 @@ export interface ServerToClientEvents {
   'queue:itemsUpdated': (data: QueueItemsUpdatedEvent) => void;
   'queue:editState': (data: { isEditing: boolean }) => void;
   'rateLimit:update': (data: SubscriptionRateLimit) => void;
+  // Usage-API Retry-After stand-down window (epoch ms). Pushed the moment the server learns of
+  // one — the update event above only carries successes, so without this a client parked on the
+  // settings page could not tell "throttled until T" apart from plain "no data yet".
+  'rateLimit:throttled': (data: { throttledUntil: number }) => void;
   'permission:mode-change': (data: { mode: PermissionMode }) => void;
   'apiHealth:update': (data: ApiHealthStatus) => void;
   // Story 17.1: Terminal PTY events
@@ -281,6 +285,8 @@ export interface ServerToClientEvents {
   // (never tokens, AC15) so every connected client refreshes its account list/active marker.
   'account:switched': (data: AccountSwitchedEvent) => void;
   'account:removed': (data: AccountRemovedEvent) => void;
+  // Logout broadcast — payload-free. Every tab clears its active-account display + list.
+  'account:logged-out': () => void;
 }
 
 // ===== Inter-server Events =====

@@ -13,9 +13,14 @@ import type { BackgroundTaskTracker } from '../utils/backgroundTaskTracker.js';
  *
  * This interface intentionally contains only the members the two call sites actually
  * invoke on the engine instance (verified by grep, see Story 32.2 "외부 표면
- * enumeration"). Abort is *not* a member: cancellation flows through
- * `ChatOptions.abortController` (an engine-independent signal), so no `interrupt()`
- * is needed here.
+ * enumeration"). A hard *abort* (kill the whole turn/process) flows through
+ * `ChatOptions.abortController` (an engine-independent signal) — the CLI engine wires
+ * it to a PTY Ctrl+C. Story 38.3 adds an OPTIONAL, engine-specific `interrupt()`
+ * (stop only the current turn's generation, keep the persistent session alive) and
+ * `close()` (explicit session teardown). These are OPTIONAL: only the SDK engine — whose
+ * persistent stream (Epic 38) keeps a control channel open across the result — exposes
+ * them; the CLI engine cancels via the abortController signal instead, so it does not
+ * implement them and callers must feature-detect (`engine.interrupt?.()`).
  *
  * It lives server-side (not in `@hammoc/shared`) because `canUseTool` is typed with
  * the SDK's `CanUseTool`; shared must stay SDK-independent. The server already
@@ -27,6 +32,17 @@ import type { BackgroundTaskTracker } from '../utils/backgroundTaskTracker.js';
 export interface ChatEngine {
   /** Warning message from a non-fatal rewind failure; read by the caller after a send. */
   rewindWarning: string | null;
+
+  /**
+   * Whether the LAST turn ended via tracker-hold grace EXPIRY (SDK engine's
+   * dual-gate turn boundary, 2026-07-12). The expiry path abandons a parked read
+   * on the engine's shared session iterator — a resident engine kept alive past
+   * that would deliver the NEXT turn's first message to the dead read (message
+   * theft) and could run a late follow-up invisibly. The residency
+   * reconciliation reads this after a send and evicts the engine when set.
+   * Optional: the CLI engine never sets it (no shared-iterator turns).
+   */
+  lastTurnTrackerHoldExpired?: boolean;
 
   /**
    * Send a message and stream events back through the provided callbacks.
@@ -67,11 +83,57 @@ export interface ChatEngine {
     onPermissionModeSync?: (mode: PermissionMode) => void
   ): Promise<ChatResponse>;
 
+  /**
+   * Story 38.3 — turn-only interrupt: stop the CURRENT turn's generation but keep
+   * the persistent session/generator alive (a subsequent send resumes on the same
+   * stream). SDK engine only; the CLI engine omits this and cancels via the
+   * abortController signal, so callers MUST feature-detect (`engine.interrupt?.()`).
+   * The interrupted turn ends with an error result rather than a thrown abort.
+   */
+  interrupt?(): Promise<void>;
+
+  /**
+   * Story 38.3 — explicit session teardown (the "abort" verb): end the prompt queue
+   * and close the persistent query. SDK engine only; idempotent. The CLI engine omits
+   * this (its teardown runs off the abortController signal). Higher-level session
+   * lifecycle (idle residency, resume/fork) is Story 38.5.
+   */
+  close?(): Promise<void>;
+
   /** Update the permission mode mid-conversation (propagates to the live query). */
   setPermissionMode(mode: PermissionMode): Promise<void>;
 
+  /**
+   * Story 38.4 — runtime model switch: change the model used for subsequent
+   * responses on the LIVE persistent query, without recreating it (no ~3s
+   * process restart). OPTIONAL, same pattern as `interrupt?()`/`close?()`: only
+   * the SDK engine — whose persistent stream keeps the control channel open —
+   * implements it (probe-confirmed GO: the next turn answers with the new
+   * model). The CLI engine omits it (model changes ride the next spawn payload),
+   * so callers MUST feature-detect (`engine.setModel?.()`). No-op before the
+   * first send (the model is then picked up from the creation options instead).
+   */
+  setModel?(model: string | undefined): Promise<void>;
+
   /** Read the current permission mode (used by permission-gating call-site logic). */
   getPermissionMode(): PermissionMode;
+
+  /**
+   * Story 38.5 (Task 2) — opt this engine into cross-turn process residency. When
+   * set, the engine does NOT tear its persistent stream down at turn end; the
+   * residency registry owns its lifecycle (idle timeout / LRU eviction / crash
+   * cleanup). OPTIONAL, SDK-engine-only (same feature-detect pattern as
+   * `interrupt?()`/`close?()`/`setModel?()`); the CLI engine omits it.
+   */
+  setResident?(resident: boolean): void;
+
+  /**
+   * Story 38.5 (Task 2) — whether a persistent query is currently live. The
+   * residency registry reads this to detect an engine that was torn down out of
+   * band (crash / external close) so it can evict the dead entry and let the next
+   * send resume from JSONL. OPTIONAL, SDK-engine-only.
+   */
+  isLive?(): boolean;
 
   /**
    * Standalone file rewind (no message send): rewind project files to the

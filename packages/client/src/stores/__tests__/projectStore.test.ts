@@ -49,6 +49,82 @@ describe('useProjectStore', () => {
     });
   });
 
+  describe('noteProjectActivity', () => {
+    const baseProjects = [
+      { originalPath: '/u/top', projectSlug: 'top', sessionCount: 1, lastModified: '2026-01-03T00:00:00Z', isBmadProject: false },
+      { originalPath: '/u/mid', projectSlug: 'mid', sessionCount: 2, lastModified: '2026-01-02T00:00:00Z', isBmadProject: false },
+      { originalPath: '/u/bot', projectSlug: 'bot', sessionCount: 3, lastModified: '2026-01-01T00:00:00Z', isBmadProject: false },
+    ];
+
+    beforeEach(() => {
+      useProjectStore.setState({ projects: baseProjects.map(p => ({ ...p })) });
+    });
+
+    it('moves a project to the top and refreshes its timestamp when a stream starts', () => {
+      const before = Date.now();
+      useProjectStore.getState().noteProjectActivity('mid', true);
+
+      const projects = useProjectStore.getState().projects;
+      expect(projects.map(p => p.projectSlug)).toEqual(['mid', 'top', 'bot']);
+      expect(new Date(projects[0].lastModified).getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it('refreshes the timestamp in place when a stream ends', () => {
+      const before = Date.now();
+      useProjectStore.getState().noteProjectActivity('mid', false);
+
+      const projects = useProjectStore.getState().projects;
+      expect(projects.map(p => p.projectSlug)).toEqual(['top', 'mid', 'bot']);
+      expect(new Date(projects[1].lastModified).getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it('ignores projects not present in the list', () => {
+      useProjectStore.getState().noteProjectActivity('unknown', true);
+      expect(useProjectStore.getState().projects).toEqual(baseProjects);
+    });
+  });
+
+  describe('fetchProjects - in-flight reconciliation', () => {
+    const projA = { originalPath: '/u/ra', projectSlug: 'recon-a', sessionCount: 1, lastModified: '2026-01-02T00:00:00Z', isBmadProject: false };
+    const projB = { originalPath: '/u/rb', projectSlug: 'recon-b', sessionCount: 1, lastModified: '2026-01-03T00:00:00Z', isBmadProject: false };
+
+    it('re-applies activity that arrived while the fetch was in flight', async () => {
+      let resolveList!: (value: { projects: (typeof projA)[] }) => void;
+      vi.mocked(projectsApi.list).mockReturnValue(
+        new Promise((resolve) => { resolveList = resolve; })
+      );
+
+      const fetchPromise = useProjectStore.getState().fetchProjects();
+      // A stream starts mid-flight for recon-a (not yet in the empty local list)
+      useProjectStore.getState().noteProjectActivity('recon-a', true);
+      // Server responds with the pre-activity snapshot: recon-b ranked first
+      resolveList({ projects: [projB, projA] });
+      await fetchPromise;
+
+      const projects = useProjectStore.getState().projects;
+      expect(projects.map((p) => p.projectSlug)).toEqual(['recon-a', 'recon-b']);
+      expect(new Date(projects[0].lastModified).getTime()).toBeGreaterThan(
+        new Date(projB.lastModified).getTime()
+      );
+    });
+
+    it('discards a stale response when a newer fetch was issued meanwhile', async () => {
+      let resolveFirst!: (value: { projects: (typeof projA)[] }) => void;
+      vi.mocked(projectsApi.list)
+        .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+        .mockResolvedValueOnce({ projects: [projB] });
+
+      const first = useProjectStore.getState().fetchProjects();
+      const second = useProjectStore.getState().fetchProjects();
+      await second;
+      // The older request resolves last with stale data — must be discarded
+      resolveFirst({ projects: [projA] });
+      await first;
+
+      expect(useProjectStore.getState().projects.map((p) => p.projectSlug)).toEqual(['recon-b']);
+    });
+  });
+
   describe('fetchProjects', () => {
     it('should fetch projects successfully', async () => {
       const mockProjects = [

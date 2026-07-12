@@ -10,6 +10,8 @@
             "system": "システム"
         },
         "defaultModel": "デフォルトモデル",
+        "allowCreditOnlyModels": "クレジット専用モデルを許可",
+        "allowCreditOnlyModelsDesc": "サブスクリプションではなく Anthropic 使用クレジットで課金される Mythos-class モデル（Fable など）をモデル一覧に表示します。",
         "language": "言語",
         "displayName": "呼び名",
         "displayNamePlaceholder": "エージェントにどう呼ばれたいですか？",
@@ -104,6 +106,23 @@
             "10m": "10分",
             "30m": "30分"
         },
+        "residentMax": "常駐エンジン数の上限",
+        "residentMaxDesc": "すぐに続けられるよう同時にウォーム状態で保持するチャットセッション数です。この上限を超えると、最も長く使われていないセッションは次回使用時に再起動（約3秒）します。進行中のターンには影響しません。",
+        "residentMaxOption": {
+            "n4": "4",
+            "n8": "8（デフォルト）",
+            "n16": "16",
+            "n32": "32",
+            "n64": "64"
+        },
+        "residentIdle": "常駐エンジンのアイドルタイムアウト",
+        "residentIdleDesc": "アイドル状態のセッションをウォームのまま保持する時間です。次のメッセージで再起動（約3秒）し、履歴は失われません。",
+        "residentIdleOption": {
+            "5m": "5分",
+            "10mDefault": "10分（デフォルト）",
+            "30m": "30分",
+            "60m": "60分"
+        },
         "cliSettingsTitle": "CLIモード設定",
         "cliSettingsDesc": "CLI会話エンジンが有効なときに適用されます。",
         "cliShowThinkingSummaries": "思考サマリーを表示",
@@ -129,6 +148,8 @@
         "permissionChanged": "権限モードが変更されました",
         "engineModeChanged": "会話エンジンを変更しました",
         "timeoutChanged": "チャットタイムアウトが変更されました",
+        "residentMaxChanged": "常駐エンジン数の上限を変更しました",
+        "residentIdleChanged": "常駐エンジンのアイドルタイムアウトを変更しました",
         "markdownModeChanged": "Markdownの既定モードが変更されました",
         "fileExplorerViewChanged": "ファイルエクスプローラーの既定表示が変更されました",
         "languageChanged": "言語が変更されました",
@@ -375,7 +396,17 @@
             "fiveHour": "5時間枠",
             "sevenDay": "7日間枠",
             "resetAt": "リセット: {{reset}}",
-            "usageEmpty": "使用量情報は利用できません。Claude.ai サブスクライバー向けです。"
+            "usageEmpty": "使用量情報は利用できません。Claude.ai サブスクライバー向けです。",
+            "usageLoading": "使用量を確認中… まもなく自動的に表示されます。",
+            "usageThrottled": "リクエストが頻繁なため、使用量の取得が一時的に制限されています。約{{minutes}}分後に自動的に再開されます。",
+            "usageNoWindows": "このアカウントの応答には使用量ウィンドウ情報が含まれていません。",
+            "scopedWeekly": "7日間枠（{{model}}）",
+            "credit": "追加使用クレジット",
+            "creditSpentLabel": "今月の使用額",
+            "creditMonthlyCapLabel": "月間支出上限",
+            "creditBalanceLabel": "現在の残高",
+            "creditOutOfCredits": "クレジットを使い切ったため無効になっています。claude.ai の請求ページからチャージできます。",
+            "creditDisabled": "追加使用は現在オフになっています。"
         },
         "changePassword": "パスワード変更",
         "currentPassword": "現在のパスワード",
@@ -555,7 +586,8 @@
                 "commands": "コマンド",
                 "agents": "エージェント",
                 "claudeMd": "CLAUDE.md",
-                "snippets": "スニペット"
+                "snippets": "スニペット",
+                "favorites": "お気に入り"
             }
         },
         "skill": {
@@ -652,7 +684,11 @@
                 "staleBanner": "このスキルは外部で変更されたため保存できません。最新の内容を再読み込みしました。"
             },
             "malformed": {
-                "title": "frontmatter が無効なスキルは一覧から除外されました:"
+                "title": "frontmatter が無効なスキルは一覧から除外されました:",
+                "action": {
+                    "fix": "修正",
+                    "goToFile": "ファイルを開く"
+                }
             },
             "cardOpen": "{{name}} を開く"
         },
@@ -1563,7 +1599,7 @@
             "shareBadge": {
                 "shared": "共有",
                 "local": "ローカル",
-                "fullyIgnored": "全体除外",
+                "fullyIgnored": ".gitignore",
                 "gitignorePatternMissing": {
                     "toastTitle": "先に `.gitignore` ルールを追加してください",
                     "toastDetail": "`{{sibling}}` へ保存しても git に追跡され続けます。`{{pattern}}` を `.gitignore` に追加してローカル兄弟ファイルを除外してください。",
@@ -1573,12 +1609,12 @@
             },
             "modeBanner": {
                 "modeA": {
-                    "title": "チーム共有ハーネスプロジェクト",
-                    "detail": "`.claude/settings.json` などは git で追跡されます。"
+                    "title": "リポジトリに含まれる設定",
+                    "detail": "この設定は git コミットに含まれます。"
                 },
                 "modeB": {
-                    "title": "非共有モード",
-                    "detail": "`.claude/` は git から除外されています。チームと共有するにはバンドルエクスポートを使用してください。",
+                    "title": "このPCにのみ保存される設定",
+                    "detail": "この設定は git に含まれません。他の環境へ移すにはバンドルエクスポートを使用してください。",
                     "exportCta": "バンドルをエクスポート"
                 }
             },
@@ -1611,9 +1647,9 @@
                 "listEmpty": "このセクションには lint 問題はありません。",
                 "rule": {
                     "namingDuplicate": {
-                        "title": "複数のソースで名前が重複",
-                        "description": "同じ名前が複数のスコープ（project / user / plugin）にあるか、同一スコープ内で 2 回登場します。",
-                        "message": "「{{name}}」 はスコープ {{scope}} で隠されています（アクティブ：{{activeScope}}）。"
+                        "title": "同一スコープ内で名前が重複",
+                        "description": "同じ名前が 1 つのスコープ内で複数回宣言されており、片方だけが暗黙的に適用されます。スコープが異なる同名（project / user / plugin）は正常な優先順位の動作のため検査しません — アクティブなスコープはカードのスコープバッジに表示されます。",
+                        "message": "「{{name}}」 はスコープ {{scope}} 内で重複宣言されています — 1 つだけが適用されます。"
                     },
                     "hookMatcherRegexInvalid": {
                         "title": "フック matcher 正規表現エラー",
@@ -1654,7 +1690,7 @@
                     "toggleErrorToast": "Lint ルールの変更に失敗しました。再試行してください。",
                     "disableRule": "このルールを無効化",
                     "ruleLabel": {
-                        "namingDuplicate": "複数ソース間の名前重複",
+                        "namingDuplicate": "同一スコープ内の名前重複",
                         "hookMatcherRegexInvalid": "フック matcher 正規表現の妥当性",
                         "parseYamlJsonError": "YAML / JSON パースエラー",
                         "mcpCommandNotOnPath": "MCP コマンドがサーバー PATH 上にあるか（opt-in）",
@@ -1663,7 +1699,7 @@
                         "hookEnvVarUndefined": "フック内の未定義環境変数"
                     },
                     "ruleDescription": {
-                        "namingDuplicate": "同じ名前が複数スコープに存在するか、同一スコープで重複した場合に警告します。",
+                        "namingDuplicate": "同じ名前が同一スコープ内で複数回宣言された場合に警告します。スコープ間の同名は意図的なオーバーライド/フォールバックの可能性があるため検査しません — アクティブなスコープはカードバッジに表示されます。",
                         "hookMatcherRegexInvalid": "フック matcher が JavaScript RegExp としてコンパイルできない場合にエラーとして表示します。",
                         "parseYamlJsonError": "5 ドメインのフロントマター・JSON パースが失敗した場合にエラーとして表示します。",
                         "mcpCommandNotOnPath": "stdio MCP サーバーの command が Hammoc サーバー PATH 上にない場合に警告します。既定 OFF — サーバー PATH と CLI PATH は正当な理由で異なる場合があります。",
@@ -1671,6 +1707,12 @@
                         "agentToolsNonStandard": "サブエージェントの tools に標準外の名前があると警告します。MCP ツール直接参照は常に警告として表示され、エラー扱いにはしません。",
                         "hookEnvVarUndefined": "フック command の ${VAR} 参照が Hammoc サーバーの process.env にない場合に警告します。"
                     }
+                },
+                "action": {
+                    "fix": "修正",
+                    "overrideFix": "オーバーライドして修正",
+                    "goToFile": "ファイルを開く",
+                    "pluginReadOnly": "プラグインファイルは読み取り専用です。先にプロジェクトまたはユーザースコープにコピーしてください。"
                 }
             },
             "bundle": {

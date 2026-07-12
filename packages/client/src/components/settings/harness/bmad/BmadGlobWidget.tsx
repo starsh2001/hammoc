@@ -92,7 +92,7 @@ export function BmadGlobWidget({ keyDef, projectSlug }: { keyDef: BmadKeyDef; pr
       <label className="block text-sm font-medium text-gray-200">
         {t(`harness.bmad.keys.${keyDef.id}.label`)}
       </label>
-      <p className="mt-0.5 mb-1 text-xs text-gray-500">
+      <p className="mt-0.5 mb-1 text-xs text-gray-500 dark:text-gray-400">
         {t(`harness.bmad.keys.${keyDef.id}.description`)}
       </p>
       <input
@@ -115,7 +115,7 @@ export function BmadGlobWidget({ keyDef, projectSlug }: { keyDef: BmadKeyDef; pr
           <>
             <span>{t('harness.bmad.widgets.glob.matchPreview', { count: preview.count })}</span>
             {preview.samples.length > 0 && (
-              <span className="ml-1 text-gray-500">— {preview.samples.join(', ')}</span>
+              <span className="ml-1 text-gray-500 dark:text-gray-400">— {preview.samples.join(', ')}</span>
             )}
           </>
         ) : null}

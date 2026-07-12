@@ -9,12 +9,12 @@ import express from 'express';
 import type { SessionListItem } from '@hammoc/shared';
 
 // Create hoisted mocks for sessionService
-const { mockListSessionsBySlug, mockIsValidPathParam, mockSessionFileExists, mockReadSessionNamesBySlug, mockGetActiveStreamSessionIds, mockGetJoinedSessionIdsByProject, mockGetActiveStreamMetaByProject } = vi.hoisted(() => ({
+const { mockListSessionsBySlug, mockIsValidPathParam, mockSessionFileExists, mockReadSessionNamesBySlug, mockGetActiveStreamStartTimes, mockGetJoinedSessionIdsByProject, mockGetActiveStreamMetaByProject } = vi.hoisted(() => ({
   mockListSessionsBySlug: vi.fn(),
   mockIsValidPathParam: vi.fn(),
   mockSessionFileExists: vi.fn().mockReturnValue(false),
   mockReadSessionNamesBySlug: vi.fn().mockResolvedValue({}),
-  mockGetActiveStreamSessionIds: vi.fn().mockReturnValue([]),
+  mockGetActiveStreamStartTimes: vi.fn().mockReturnValue(new Map()),
   mockGetJoinedSessionIdsByProject: vi.fn().mockReturnValue(new Set<string>()),
   mockGetActiveStreamMetaByProject: vi.fn().mockReturnValue([]),
 }));
@@ -39,9 +39,12 @@ vi.mock('../../services/projectService', () => ({
 
 // Mock websocket handler
 vi.mock('../../handlers/websocket', () => ({
-  getActiveStreamSessionIds: mockGetActiveStreamSessionIds,
+  getActiveStreamStartTimes: mockGetActiveStreamStartTimes,
   getJoinedSessionIdsByProject: mockGetJoinedSessionIdsByProject,
   getActiveStreamMetaByProject: mockGetActiveStreamMetaByProject,
+  // list() consults the pending-question badge per row — a missing export TypeErrors the
+  // happy path into the 500 handler.
+  sessionHasPendingQuestion: vi.fn(() => false),
 }));
 
 import sessionsRoutes from '../sessions';
@@ -60,7 +63,7 @@ describe('Sessions Routes', () => {
     mockIsValidPathParam.mockReturnValue(true);
     mockSessionFileExists.mockReturnValue(false);
     mockReadSessionNamesBySlug.mockResolvedValue({});
-    mockGetActiveStreamSessionIds.mockReturnValue([]);
+    mockGetActiveStreamStartTimes.mockReturnValue(new Map());
     mockGetJoinedSessionIdsByProject.mockReturnValue(new Set<string>());
     mockGetActiveStreamMetaByProject.mockReturnValue([]);
   });

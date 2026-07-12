@@ -233,7 +233,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
             type="button"
             onClick={onClose}
             aria-label={t('common.close', { defaultValue: 'Close' })}
-            className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+            className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
           >
             <X className="w-4 h-4" />
           </button>
@@ -300,7 +300,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
 
         {isOpening && (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="w-5 h-5 animate-spin text-gray-500" />
+            <Loader2 className="w-5 h-5 animate-spin text-gray-500 dark:text-gray-400" />
           </div>
         )}
 
@@ -332,7 +332,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
               data-testid="snippet-body-editor"
               className="rounded border border-gray-300 dark:border-gray-700 overflow-hidden"
             >
-              <Suspense fallback={<div className="p-3 text-xs text-gray-500">Loading editor…</div>}>
+              <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">Loading editor…</div>}>
                 <LazyCodeMirror
                   value={active.draft}
                   onChange={handleBodyChange}

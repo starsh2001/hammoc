@@ -26,6 +26,14 @@ const log = createLogger('accountController');
 
 /** GET /api/accounts — list stored accounts (token-free) + active marker. */
 export async function listAccounts(_req: Request, res: Response): Promise<void> {
+  // Opportunistic email back-fill: if the active account is still stored under an `account:<hash>`
+  // fallback key (the login captured it before an email resolved) but we now have a resolved email
+  // cached, re-key it so the list shows a real identity instead of `account:<hash>`. backfill is a
+  // no-op when the active account already has an email, so calling it on every list is safe.
+  const cachedEmail = accountInfoService.getCached().account?.email;
+  if (cachedEmail) {
+    await accountStorageService.backfillActiveEmail(cachedEmail).catch(() => { /* best-effort */ });
+  }
   const accounts = await accountStorageService.listAccounts();
   const activeKey = await accountStorageService.getActiveKey();
   res.json({ accounts, activeKey } satisfies AccountListResponse);
@@ -45,22 +53,34 @@ export async function switchAccount(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  // The credential file now holds the switched account → re-read everything from it.
+  // The credential file AND the CLI's identity cache (`oauthAccount` in `~/.claude.json`) now
+  // hold the switched account (the storage service swaps both — the CLI reports identity from
+  // that cache, not the credential file). Still set the in-memory display directly from the
+  // stored identity: it is correct immediately, without waiting for a bootstrap query — and for
+  // accounts with no captured identity the CLI needs one launch to regenerate the cache.
   rateLimitProbeService.invalidateTokenCache();
-  let activeKey: string | null = key;
-  try {
-    const account = await accountInfoService.refresh();
-    // AC1a/AC3: if this account was stored without an email, back-fill it now that the
-    // active credential resolves one (re-keys the entry from the fallback to the email).
-    if (account?.email) {
-      activeKey = (await accountStorageService.backfillActiveEmail(account.email)) ?? key;
-    }
-  } catch (err) {
-    log.warn(`switch: accountInfo refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+  // Fire-and-forget: probe the NEW credential's usage and broadcast it to every tab now, so all
+  // clients converge within one round trip instead of waiting for the next poll tick (≤2 min).
+  // The generation stamp inside the probe guarantees a response from before this switch can no
+  // longer overwrite it (last-to-finish-wins race during rapid switching).
+  void rateLimitProbeService.probeAndBroadcast();
+  const activeKey: string | null = key;
+  const switchedEmail = result.account.email;
+
+  if (switchedEmail) {
+    accountInfoService.setActiveAccount({
+      email: switchedEmail,
+      subscriptionType: result.account.tier ?? undefined,
+      apiProvider: 'firstParty',
+    });
+    log.info(`switch: set active account from store → email=${switchedEmail}`);
+  } else {
+    log.warn(`switch: stored account ${key} has no email; display stays stale until the CLI regenerates its identity cache`);
   }
 
   const accounts = await accountStorageService.listAccounts();
   const active = accounts.find((a) => a.key === activeKey) ?? null;
+  const accountInfo = accountInfoService.getCached();
 
   // Broadcast to all tabs (token-free, AC15).
   try {
@@ -78,6 +98,7 @@ export async function switchAccount(req: Request, res: Response): Promise<void> 
     activeKey,
     reauthRequired: result.reauthRequired,
     accounts,
+    accountInfo,
   } satisfies AccountSwitchResponse);
 }
 

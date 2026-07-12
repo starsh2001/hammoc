@@ -164,6 +164,49 @@ describe('imageStorageService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].name).toBe('ok.png');
     });
+
+    // Story BS-11: PDF attachments — URL-less refs, no disk write, no sharp
+    describe('PDF branch (Story BS-11)', () => {
+      it('returns a URL-less ImageRef for a PDF without writing to disk or calling sharp', async () => {
+        mockFs.mkdir.mockResolvedValue(undefined);
+
+        const images = [
+          { mimeType: 'application/pdf', data: 'JVBERi0=', name: 'report.pdf' },
+        ];
+
+        const result = await imageStorageService.storeImages('proj1', 'sess1', images);
+
+        expect(result).toHaveLength(1);
+        expect(result[0]).toEqual({ url: '', mimeType: 'application/pdf', name: 'report.pdf' });
+        expect(result[0].thumbnailUrl).toBeUndefined();
+        // No disk write, no thumbnail generation for the PDF
+        expect(mockFs.writeFile).not.toHaveBeenCalled();
+        expect(mockToFile).not.toHaveBeenCalled();
+      });
+
+      it('preserves array length and per-item behavior for mixed image + PDF input', async () => {
+        mockFs.mkdir.mockResolvedValue(undefined);
+        mockFs.access.mockRejectedValue(new Error('ENOENT'));
+        mockFs.writeFile.mockResolvedValue();
+        mockToFile.mockResolvedValue({});
+
+        const images = [
+          { mimeType: 'image/png', data: 'aGVsbG8=', name: 'pic.png' },
+          { mimeType: 'application/pdf', data: 'JVBERi0=', name: 'doc.pdf' },
+        ];
+
+        const result = await imageStorageService.storeImages('proj1', 'sess1', images);
+
+        expect(result).toHaveLength(2);
+        // Image gets a real URL, PDF stays URL-less
+        expect(result[0].url).toMatch(/^\/api\/projects\/proj1\/sessions\/sess1\/images\//);
+        expect(result[0].name).toBe('pic.png');
+        expect(result[1]).toEqual({ url: '', mimeType: 'application/pdf', name: 'doc.pdf' });
+        // Exactly one disk write + one thumbnail (the image only)
+        expect(mockFs.writeFile).toHaveBeenCalledOnce();
+        expect(mockToFile).toHaveBeenCalledOnce();
+      });
+    });
   });
 
   describe('resolveImagePaths', () => {

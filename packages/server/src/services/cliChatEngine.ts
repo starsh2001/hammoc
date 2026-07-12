@@ -178,6 +178,16 @@ function appendAttachmentInstruction(content: string, paths?: string[]): string 
  */
 const POLL_MS = 60;
 
+/**
+ * Background-task follow-up deadline (and re-check interval). After a task-notification
+ * empties the tracker, the agent may still compose a FOLLOW-UP response to it; the turn
+ * must not end while that generation is underway, but must also not hang when the agent
+ * stays silent. Each check looks for follow-up EVIDENCE (a new assistant JSONL line, or
+ * the screen's generating footer) and only finishes when neither is present — see
+ * `scheduleBgFollowUpDeadline`.
+ */
+const CLI_BG_FOLLOWUP_CHECK_MS = 3000;
+
 
 /**
  * Prompt-injection timing (all empirically tuned against claude v2.1.162 — verified
@@ -380,11 +390,15 @@ export function buildQuestionKeys(parsed: ParsedQuestion, answer: string | strin
   const labels = parsed.options.map((o) => o.label);
   const selected = resolveSelectedIndices(labels, answer, parsed.multiSelect);
   if (selected.length === 0) {
-    // Custom/free-text answer ("Other"). The TUI lists it as a "Type something" item right
-    // AFTER the real options (index = options.length). ↓×optionCount lands on "Type something",
+    // Custom/free-text answer ("Other"). Drivable ONLY when the modal's screen actually renders
+    // the "Type something" row (`hasCustomOption`, scraped per-modal — some selection modals and
+    // every confirm-style menu list fixed options only). When present, the TUI lists it right
+    // AFTER the real options (index = options.length): ↓×optionCount lands on "Type something",
     // then type directly (no Enter — Enter on "Type something" submits the modal immediately;
-    // verified 2026-06-20 log). The final Enter submits the typed text.
-    const customText = !parsed.multiSelect && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
+    // verified 2026-06-20 log). The final Enter submits the typed text. Without the row those
+    // keys would land on a bare menu (digit keys select numbered options; leftover text spills
+    // into the input box) — so a custom answer there is unmappable → null → the caller cancels.
+    const customText = parsed.hasCustomOption && !parsed.multiSelect && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
     if (!customText) return null;
     const custom: string[] = [];
     for (let i = 0; i < labels.length; i++) custom.push(CLI_QUESTION_DOWN_KEY);
@@ -445,8 +459,10 @@ export function buildMultiQuestionKeys(
       // Custom/Other in multi-tab: navigate to "Type something", then type directly (no Enter
       // to enter text mode — Enter would submit the whole modal). The final Enter confirms the
       // text and auto-advances to the next tab. Verified by owner manual testing (2026-06-20).
-      const customText = !q.multiSelect && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
-      if (!customText) return null; // multiSelect custom or empty → not drivable
+      // Gated per-tab on `hasCustomOption` — a tab whose screen has no "Type something" row
+      // cannot take free text (same reasoning as buildQuestionKeys; presence is scraped per tab).
+      const customText = q.hasCustomOption && !q.multiSelect && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
+      if (!customText) return null; // no free-text row / multiSelect custom / empty → not drivable
       const custom: string[] = [];
       for (let i = 0; i < q.options.length; i++) custom.push(CLI_QUESTION_DOWN_KEY);
       custom.push(customText);
@@ -1161,6 +1177,9 @@ export class CliChatEngine implements ChatEngine {
       // (idempotent) and logged once — no buffer to clear.
       let limitFalsePositiveLogged = false; // log a refuted (usage-contradicted) scrape once per turn
       let lastIsGenerating = false; // tracks isGeneratingGrid transitions for debug logging
+      // Background-task follow-up deadline timer (see scheduleBgFollowUpDeadline). Single shared
+      // handle: a newer notification replaces the pending one; teardown clears it.
+      let bgFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
 
       // Generation-progress state (Story 32.7 — post-injection only; token source = screen grid, 37.2).
       let lastProgressTokens = -1; // last emitted token count; -1 = none yet (a real 0 still emits once)
@@ -1219,6 +1238,10 @@ export class CliChatEngine implements ChatEngine {
         if (questionSettleTimer) {
           clearTimeout(questionSettleTimer);
           questionSettleTimer = null;
+        }
+        if (bgFollowUpTimer) {
+          clearTimeout(bgFollowUpTimer);
+          bgFollowUpTimer = null;
         }
         try {
           dirWatcher?.close();
@@ -1535,6 +1558,22 @@ export class CliChatEngine implements ChatEngine {
               /* PTY may already be gone */
             }
           }
+          // Recovery (the dead-driver hole): while `choiceMenuHandled` is set, BOTH injection
+          // drivers stand down (the boot poll returns without re-arming; the onData boot path
+          // skips its settle timer) — driveBootChoiceMenu owns the screen. An Esc-cancel ends
+          // that ownership WITHOUT injecting, so unless we hand the screen back, nothing ever
+          // injects again and the turn waits until the user stops it. Reset the one-shot flag
+          // and re-arm the poll: the next pass re-classifies the screen — input box → inject;
+          // menu still up (or re-painted) → the card is presented again. Bounded by the user's
+          // own abort, never by a blind key.
+          if (!settled && !injected) {
+            choiceMenuHandled = false;
+            if (bootFallbackTimer) {
+              clearTimeout(bootFallbackTimer);
+              bootFallbackTimer = null;
+            }
+            armBootPoll();
+          }
         };
         let answer: string | string[] | undefined;
         if (this.cliResumeChoice === 'ask') {
@@ -1565,7 +1604,7 @@ export class CliChatEngine implements ChatEngine {
               'AskUserQuestion',
               {
                 questions: [
-                  { question: parsed.question, header: parsed.header, multiSelect: parsed.multiSelect, options: parsed.options },
+                  { question: parsed.question, header: parsed.header, multiSelect: parsed.multiSelect, options: parsed.options, hasCustomOption: parsed.hasCustomOption },
                 ],
               } as unknown as Record<string, unknown>,
               { signal, toolUseID: `cli-resume-choice-${resolvedSessionId ?? 'boot'}`, title: parsed.question },
@@ -1991,7 +2030,9 @@ export class CliChatEngine implements ChatEngine {
           let result: PermissionResult;
           const input = {
             questions: [
-              { question: parsed.question, header: parsed.header, multiSelect: parsed.multiSelect, options: parsed.options },
+              // hasCustomOption rides to the web card: it only offers "Other/직접 입력" when the
+              // modal's screen actually renders the "Type something" free-text row (scraped above).
+              { question: parsed.question, header: parsed.header, multiSelect: parsed.multiSelect, options: parsed.options, hasCustomOption: parsed.hasCustomOption },
             ],
           };
           dlog.server('sq-canUseTool-call', { toolUseID, question: parsed.question?.slice(0, 40) });
@@ -2106,7 +2147,9 @@ export class CliChatEngine implements ChatEngine {
               return;
             }
             const headers = parseQuestionTabHeaders(grid);
-            questions.push({ question: body.question, header: headers[i], multiSelect: body.multiSelect, options: body.options });
+            // hasCustomOption is per-tab: some tabs render the "Type something" free-text row and
+            // some don't — each tab's flag gates its own custom-answer drivability (and Other button).
+            questions.push({ question: body.question, header: headers[i], multiSelect: body.multiSelect, options: body.options, hasCustomOption: body.hasCustomOption });
             if (i < tabCount - 1) {
               pty.write(CLI_QUESTION_RIGHT_KEY); // → to the next question tab
               await settle();
@@ -2126,7 +2169,7 @@ export class CliChatEngine implements ChatEngine {
           // ---- PHASE 2: PRESENT — one multi-question card via the reused canUseTool seam. ----
           let result: PermissionResult;
           const input = {
-            questions: questions.map((q) => ({ question: q.question, header: q.header, multiSelect: q.multiSelect, options: q.options })),
+            questions: questions.map((q) => ({ question: q.question, header: q.header, multiSelect: q.multiSelect, options: q.options, hasCustomOption: q.hasCustomOption })),
           };
           try {
             const signal = options.abortController?.signal ?? new AbortController().signal;
@@ -2670,6 +2713,13 @@ export class CliChatEngine implements ChatEngine {
           }
           let textIdx = 0;
           for (const block of blockContent) {
+            // Background bookkeeping runs on the CANONICAL line for every tool_use,
+            // independent of display suppression/synthetic-id mapping below — the
+            // tracker needs the REAL id (task-notifications resolve by it).
+            if (block.type === 'tool_use') {
+              const tub = block as ToolUseContentBlock;
+              backgroundTracker?.trackToolUse(tub.id, tub.input, tub.name);
+            }
             if (block.type === 'thinking') {
               // Thinking display: thinking blocks flow through the SAME onThinking →
               // thinking:chunk path as SDK mode (renders live + on reload). The
@@ -2864,6 +2914,21 @@ export class CliChatEngine implements ChatEngine {
           if (block.type !== 'tool_result') continue;
           const trb = block as ToolResultContentBlock & { is_error?: boolean };
           const id = trb.tool_use_id;
+          // Background bookkeeping on the CANONICAL result, before any display
+          // suppression/synthetic-id branching: a launch ack registers the call
+          // as a pending background task (real id), any other result for a
+          // tracked id resolves it. Array content (Agent acks) is text-joined.
+          if (backgroundTracker) {
+            const bgText = typeof trb.content === 'string'
+              ? trb.content
+              : Array.isArray(trb.content)
+                ? (trb.content as Array<{ type?: string; text?: string }>)
+                    .filter((b) => b.type === 'text')
+                    .map((b) => b.text ?? '')
+                    .join(' ')
+                : '';
+            backgroundTracker.trackToolResult(id, bgText);
+          }
           // Story 37.16 + fix: mirror the real-id file result onto the provisional card's SYNTHETIC id — the
           // scroll-off backstop. It ORIGINALLY skipped a slot the grid had already flipped green
           // (gridResultFlippedSlots), assuming the flip's onToolResult had reached the client. But that flip
@@ -2935,6 +3000,42 @@ export class CliChatEngine implements ChatEngine {
         });
       };
 
+      /**
+       * Background-task follow-up deadline. After a task-notification empties the tracker
+       * (`isFullyDone`), the agent may still compose a FOLLOW-UP response to it — ending the
+       * turn immediately would kill that generation with the PTY, but waiting unconditionally
+       * would hang when the agent consumes the notification silently. So arm a short deadline
+       * and, at each fire, check the EVIDENCE of a follow-up instead of finishing blind:
+       *   - a new assistant line landed in the JSONL since the notification → the follow-up owns
+       *     the turn end (its end_turn / the interrupt-marker net) — stop checking entirely;
+       *   - the screen shows active generation (spinner/"esc to interrupt" footer, tracked by
+       *     `lastIsGenerating`) → the follow-up is being composed but no block has completed
+       *     yet — re-arm and look again (generation has no deadline in CLI mode by design; the
+       *     user's Stop still works);
+       *   - a new background task appeared (`isFullyDone` false again) → that task's own
+       *     notification cycle owns completion — stop checking;
+       *   - none of the above → the agent really isn't responding — finish the turn.
+       * Replaces the previous FIXED 3s timer, whose fire-time check looked at nothing and so
+       * killed any follow-up longer than 3 seconds mid-generation (the PTY dies with the turn).
+       * One shared handle: a newer notification re-arms it; teardown clears it.
+       */
+      const scheduleBgFollowUpDeadline = () => {
+        const baselineUuid = lastAssistantUuid;
+        if (bgFollowUpTimer) clearTimeout(bgFollowUpTimer);
+        const check = () => {
+          bgFollowUpTimer = null;
+          if (settled || !backgroundTracker?.isFullyDone) return;
+          if (lastAssistantUuid !== baselineUuid) return; // follow-up in the file — end_turn path finishes
+          if (lastIsGenerating) {
+            bgFollowUpTimer = setTimeout(check, CLI_BG_FOLLOWUP_CHECK_MS); // composing — look again
+            return;
+          }
+          log.info('[CLI] background tasks fully done and no follow-up generation — finishing turn');
+          finishTurn();
+        };
+        bgFollowUpTimer = setTimeout(check, CLI_BG_FOLLOWUP_CHECK_MS);
+      };
+
       const tick = async () => {
         if (settled || draining) return;
         draining = true;
@@ -2952,9 +3053,16 @@ export class CliChatEngine implements ChatEngine {
           // Phase 2 — drain only when the file grew (avoids redundant re-parses).
           const size = await fileSize(sessionFile);
           if (size <= lastSize) return;
-          lastSize = size;
 
           const messages = await parseJSONLFile(sessionFile);
+          // Commit the high-water mark ONLY after a SUCCESSFUL read+parse. Bumping it before the
+          // parse meant a transient read failure (Windows EBUSY / AV lock mid-write) advanced
+          // lastSize while the outer catch swallowed the throw and dropped that content — the byte
+          // range was then never re-parsed (the next tick sees size <= lastSize). If the lost range
+          // held the turn-ending line, the turn hung forever. Committing after the parse leaves
+          // lastSize untouched on throw, so the next tick retries; an under-count (file grew between
+          // the stat and the read) only triggers a harmless re-parse — emittedUuids dedups it.
+          lastSize = size;
           for (const raw of messages) {
             if (raw.isMeta) continue;
             // Filter (§6.3): assistant lines are the render targets; user lines are mined for
@@ -3000,17 +3108,10 @@ export class CliChatEngine implements ChatEngine {
                       toolUseId: taskNotif.toolUseId,
                     });
                     if (backgroundTracker?.isFullyDone) {
-                      // The agent may still generate a follow-up response after
-                      // consuming the task-notification. Wait briefly for a new
-                      // assistant line before ending the turn — an immediate
-                      // finishTurn() would kill the turn while the agent is still
-                      // composing its next message.
-                      setTimeout(() => {
-                        if (!settled && backgroundTracker?.isFullyDone) {
-                          log.info('[CLI] background tasks fully done and no new generation — finishing turn');
-                          finishTurn();
-                        }
-                      }, 3000);
+                      // The agent may still generate a follow-up response to the notification —
+                      // arm the evidence-checking deadline instead of a blind fixed timer (see
+                      // scheduleBgFollowUpDeadline: finishes only when no follow-up is composing).
+                      scheduleBgFollowUpDeadline();
                       return;
                     }
                   }

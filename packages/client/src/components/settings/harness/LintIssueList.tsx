@@ -1,27 +1,10 @@
-/**
- * Story 30.2 (Task 5.3): detail list panel for a sub-section's lint issues.
- *
- * Renders above the card list when the active sub-section has any lint
- * issues. Each row = `규칙 + 카드 이름 + 위치 + 메시지`. Clicking a row
- * invokes `onActivate(issue)` so the panel can open the matching card editor
- * — the same handler used by `LintMarker`.
- *
- * For environment-sensitive rules (`mcp/command-not-on-path`) each row also
- * surfaces the server-PATH caveat and a "Lint rules" CTA that opens
- * `LintRulePreferencesDialog` for the AC3.c flow.
- */
-
 import { useTranslation } from 'react-i18next';
 import { LINT_RULE_I18N_KEY, type LintIssue, type LintRuleId } from '@hammoc/shared';
 
 interface Props {
   issues: LintIssue[];
   onActivate: (issue: LintIssue) => void;
-  /**
-   * Called when the user clicks the "Lint rules" CTA on a row whose rule is
-   * environment-sensitive. Wired by the workbench container to open the
-   * preferences dialog (AC3.c).
-   */
+  onFix?: (issue: LintIssue) => void;
   onOpenRulePreferences?: (ruleId: LintRuleId) => void;
 }
 
@@ -32,7 +15,7 @@ function describeLocation(issue: LintIssue): string {
   return issue.location.path.join('.');
 }
 
-export function LintIssueList({ issues, onActivate, onOpenRulePreferences }: Props) {
+export function LintIssueList({ issues, onActivate, onFix, onOpenRulePreferences }: Props) {
   const { t } = useTranslation('settings');
 
   if (issues.length === 0) {
@@ -72,23 +55,62 @@ export function LintIssueList({ issues, onActivate, onOpenRulePreferences }: Pro
                 defaultValue: '',
               })
             : '';
+
+          const isPlugin = issue.cardScope === 'plugin';
+          const isSkillDomain = issue.cardDomain === 'skill';
+          const fixDisabled = isPlugin && !isSkillDomain;
+
           return (
             <li key={`${issue.ruleId}-${idx}`} className="flex flex-col">
-              <button
-                type="button"
-                onClick={() => onActivate(issue)}
-                className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
-                data-testid="lint-issue-row"
-              >
-                <span className="flex items-center gap-2 font-medium">
-                  <span aria-hidden="true" className={'inline-block h-1.5 w-1.5 rounded-full ' + dot} />
-                  <span className="text-gray-900 dark:text-gray-100">{ruleTitle}</span>
-                  <span className="text-gray-500 dark:text-gray-400 text-xs font-normal">
-                    {issue.cardName} · {describeLocation(issue)}
+              <div className="flex w-full items-start gap-2 px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60">
+                <button
+                  type="button"
+                  onClick={() => onActivate(issue)}
+                  className="flex flex-1 min-w-0 flex-col items-start gap-0.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
+                  data-testid="lint-issue-row"
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <span aria-hidden="true" className={'inline-block h-1.5 w-1.5 rounded-full ' + dot} />
+                    <span className="text-gray-900 dark:text-gray-100">{ruleTitle}</span>
+                    <span className="text-gray-500 dark:text-gray-400 text-xs font-normal">
+                      {issue.cardName} · {describeLocation(issue)}
+                    </span>
                   </span>
-                </span>
-                <span className="text-gray-700 dark:text-gray-300 text-xs">{message}</span>
-              </button>
+                  <span className="text-gray-700 dark:text-gray-300 text-xs">{message}</span>
+                </button>
+                {onFix && (
+                  <div className="flex items-center gap-1 shrink-0 self-center">
+                    {fixDisabled ? (
+                      <span
+                        data-testid="lint-fix-disabled"
+                        className="px-2 py-0.5 text-xs text-gray-400 dark:text-gray-500 cursor-not-allowed"
+                        title={t('harness.tools.lint.action.pluginReadOnly')}
+                      >
+                        {t('harness.tools.lint.action.fix')}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="lint-fix-btn"
+                        onClick={() => onFix(issue)}
+                        className="px-2 py-0.5 text-xs rounded text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 font-medium"
+                      >
+                        {isPlugin && isSkillDomain
+                          ? t('harness.tools.lint.action.overrideFix')
+                          : t('harness.tools.lint.action.fix')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="lint-goto-btn"
+                      onClick={() => onActivate(issue)}
+                      className="px-2 py-0.5 text-xs rounded text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700"
+                    >
+                      {t('harness.tools.lint.action.goToFile')}
+                    </button>
+                  </div>
+                )}
+              </div>
               {isPathRule && pathNotice && (
                 <div
                   data-testid="lint-issue-row-server-path-notice"

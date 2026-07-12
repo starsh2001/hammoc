@@ -249,7 +249,7 @@ describe('useChatStore', () => {
 
       const segments = useChatStore.getState().streamingSegments;
       expect(segments).toHaveLength(1);
-      expect(segments[0]).toEqual({ type: 'text', content: 'Hello ' });
+      expect(segments[0]).toEqual({ type: 'text', content: 'Hello ', createdAt: expect.any(String) });
     });
 
     it('appends to existing text segment', () => {
@@ -261,7 +261,7 @@ describe('useChatStore', () => {
 
       const segments = useChatStore.getState().streamingSegments;
       expect(segments).toHaveLength(1);
-      expect(segments[0]).toEqual({ type: 'text', content: 'Hello World!' });
+      expect(segments[0]).toEqual({ type: 'text', content: 'Hello World!', createdAt: expect.any(String) });
     });
 
     it('creates new text segment after tool segment', () => {
@@ -275,13 +275,13 @@ describe('useChatStore', () => {
 
       const segments = useChatStore.getState().streamingSegments;
       expect(segments).toHaveLength(3);
-      expect(segments[0]).toEqual({ type: 'text', content: 'Before tool' });
+      expect(segments[0]).toEqual({ type: 'text', content: 'Before tool', createdAt: expect.any(String) });
       expect(segments[1]).toMatchObject({
         type: 'tool',
         toolCall: { id: 'tool-1', name: 'Read' },
         status: 'pending',
       });
-      expect(segments[2]).toEqual({ type: 'text', content: 'After tool' });
+      expect(segments[2]).toEqual({ type: 'text', content: 'After tool', createdAt: expect.any(String) });
     });
 
     it('drops a late tool:call after the stream completed (no orphan card under the last answer)', () => {
@@ -320,7 +320,7 @@ describe('useChatStore', () => {
 
       const segments = useChatStore.getState().streamingSegments;
       expect(segments).toHaveLength(1);
-      expect(segments[0]).toEqual({ type: 'text', content: 'Hello' });
+      expect(segments[0]).toEqual({ type: 'text', content: 'Hello', createdAt: expect.any(String) });
     });
   });
 
@@ -331,12 +331,12 @@ describe('useChatStore', () => {
       const { startStreaming, appendStreamingContent } = useChatStore.getState();
       startStreaming('session-1', 'msg-1');
       appendStreamingContent('live estimate', true);
-      expect(useChatStore.getState().streamingSegments[0]).toEqual({ type: 'text', content: 'live estimate', provisional: true });
+      expect(useChatStore.getState().streamingSegments[0]).toEqual({ type: 'text', content: 'live estimate', provisional: true, createdAt: expect.any(String) });
 
       // Story 37.11 (progressive finalize): provisional === false REPLACES the oldest still-provisional text
       // segment in place with the canonical content and DROPS the badge (a replace, not an append).
       appendStreamingContent('canonical markdown', false);
-      expect(useChatStore.getState().streamingSegments).toEqual([{ type: 'text', content: 'canonical markdown' }]);
+      expect(useChatStore.getState().streamingSegments).toEqual([{ type: 'text', content: 'canonical markdown', createdAt: expect.any(String) }]);
     });
 
     it('appends an authoritative (undefined-provisional) chunk as a NEW unmarked segment (grid-behind backstop)', () => {
@@ -348,7 +348,7 @@ describe('useChatStore', () => {
       // segment, leaving the existing provisional untouched (only `false` finalizes).
       appendStreamingContent('authoritative');
       const segs = useChatStore.getState().streamingSegments;
-      expect(segs[segs.length - 1]).toEqual({ type: 'text', content: 'authoritative' });
+      expect(segs[segs.length - 1]).toEqual({ type: 'text', content: 'authoritative', createdAt: expect.any(String) });
     });
 
     it('marks a thinking segment provisional', () => {
@@ -401,8 +401,63 @@ describe('useChatStore', () => {
 
       const segs = useChatStore.getState().streamingSegments;
       expect(segs).toHaveLength(2); // [text(block-14), tool] — NOT [text, tool, text]
-      expect(segs[0]).toEqual({ type: 'text', content: 'Checking the console and the network', provisional: true, messageId: 'cli-prov-text-14' });
+      expect(segs[0]).toEqual({ type: 'text', content: 'Checking the console and the network', provisional: true, messageId: 'cli-prov-text-14', createdAt: expect.any(String) });
       expect(segs[1].type).toBe('tool');
+    });
+
+    // SDK streaming (no provisional flag): the server tags every delta of one text block with the same
+    // block-stable messageId. When a tool card interleaves mid-block — routine while a background
+    // subagent streams its tool activity during main-chain generation — the next delta must re-attach
+    // to its block's segment instead of starting a new card.
+    it('does NOT split one SDK text block (same messageId, no provisional flag) when a tool card interleaves', () => {
+      const { startStreaming, appendStreamingContent, addStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      appendStreamingContent('63개 진실 파일', undefined, 'msg-5');
+      addStreamingToolCall({ id: 'toolu_bg_read', name: 'Read', input: { file_path: 't038.md' } });
+      appendStreamingContent(' + tree.md가 glob에 매칭', undefined, 'msg-5');
+
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs).toHaveLength(2); // [text(block msg-5), tool] — NOT [text, tool, text]
+      expect(segs[0]).toEqual({ type: 'text', content: '63개 진실 파일 + tree.md가 glob에 매칭', messageId: 'msg-5', createdAt: expect.any(String) });
+      expect(segs[1].type).toBe('tool');
+    });
+
+    it('starts a NEW segment for an SDK chunk whose messageId differs (a genuinely new text block)', () => {
+      const { startStreaming, appendStreamingContent, addStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      appendStreamingContent('first block', undefined, 'msg-5');
+      addStreamingToolCall({ id: 'toolu_x', name: 'Read', input: {} });
+      appendStreamingContent('second block', undefined, 'msg-6');
+
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs).toHaveLength(3); // [text(msg-5), tool, text(msg-6)]
+      expect(segs[2]).toEqual({ type: 'text', content: 'second block', messageId: 'msg-6', createdAt: expect.any(String) });
+    });
+
+    // Thinking blocks share the same block-stable-id contract: a tool card interleaved
+    // mid-block (background subagent activity) must not split the thinking card either.
+    it('does NOT split one SDK thinking block (same messageId) when a tool card interleaves', () => {
+      const { startStreaming, addStreamingThinking, addStreamingToolCall } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      addStreamingThinking('pondering the plan', undefined, 'msg-7');
+      addStreamingToolCall({ id: 'toolu_bg', name: 'Read', input: { file_path: 't038.md' } });
+      addStreamingThinking(' and its edge cases', undefined, 'msg-7');
+
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs).toHaveLength(2); // [thinking(msg-7), tool] — NOT [thinking, tool, thinking]
+      expect(segs[0]).toEqual({ type: 'thinking', content: 'pondering the plan and its edge cases', messageId: 'msg-7' });
+      expect(segs[1].type).toBe('tool');
+    });
+
+    it('starts a NEW thinking segment for a chunk whose messageId differs', () => {
+      const { startStreaming, addStreamingThinking } = useChatStore.getState();
+      startStreaming('session-1', 'msg-1');
+      addStreamingThinking('first thought', undefined, 'msg-7');
+      addStreamingThinking('second thought', undefined, 'msg-8');
+
+      const segs = useChatStore.getState().streamingSegments;
+      expect(segs).toHaveLength(2);
+      expect(segs[1]).toEqual({ type: 'thinking', content: 'second thought', messageId: 'msg-8' });
     });
 
     it('finalizes a tool-interleaved provisional text block with NO orphaned live card left below', () => {
@@ -418,7 +473,7 @@ describe('useChatStore', () => {
       // Exactly one text segment (finalized, badge dropped) + the tool. No second provisional text card.
       expect(segs.filter((s) => s.type === 'text')).toHaveLength(1);
       expect(segs.some((s) => s.type === 'text' && (s as { provisional?: boolean }).provisional === true)).toBe(false);
-      expect(segs[0]).toEqual({ type: 'text', content: 'Checking the console and the network status.' });
+      expect(segs[0]).toEqual({ type: 'text', content: 'Checking the console and the network status.', createdAt: expect.any(String) });
     });
 
     // Defense-in-depth (Fix ①): even if a split slips through, one canonical must absorb ALL same-messageId
@@ -1000,7 +1055,7 @@ describe('useChatStore', () => {
       appendStreamingContent('World');
 
       const segments = useChatStore.getState().streamingSegments;
-      expect(segments).toEqual([{ type: 'text', content: 'Hello World' }]);
+      expect(segments).toEqual([{ type: 'text', content: 'Hello World', createdAt: expect.any(String) }]);
     });
 
     it('handles text → tool → text pattern', () => {
@@ -1015,9 +1070,9 @@ describe('useChatStore', () => {
 
       const segments = useChatStore.getState().streamingSegments;
       expect(segments).toHaveLength(3);
-      expect(segments[0]).toEqual({ type: 'text', content: 'Before' });
+      expect(segments[0]).toEqual({ type: 'text', content: 'Before', createdAt: expect.any(String) });
       expect(segments[1].type).toBe('tool');
-      expect(segments[2]).toEqual({ type: 'text', content: 'After' });
+      expect(segments[2]).toEqual({ type: 'text', content: 'After', createdAt: expect.any(String) });
     });
 
     it('handles consecutive tool calls', () => {
@@ -1200,6 +1255,51 @@ describe('useChatStore', () => {
       useChatStore.getState().setGenerationProgress({ tokens: 500, elapsedSeconds: 12 });
       useChatStore.getState().abortStreaming();
       expect(useChatStore.getState().generationProgress).toBeNull();
+    });
+  });
+
+  // A declared usage-API Retry-After window never lifts early — it expires by clock or extends.
+  // Rapid account switching leaves several usage fetches racing, and a late response carrying no
+  // throttle info must not erase a still-active window (that degraded the honest throttle notice
+  // to an indefinite "checking…" — the regression behind this suite).
+  describe('setUsageThrottledUntil (monotonic while a window is active)', () => {
+    beforeEach(() => {
+      useChatStore.setState({ usageThrottledUntil: null, subscriptionRateLimit: null });
+    });
+
+    it('stores a declared window and lets a LATER window extend it', () => {
+      const until = Date.now() + 300_000;
+      useChatStore.getState().setUsageThrottledUntil(until);
+      expect(useChatStore.getState().usageThrottledUntil).toBe(until);
+
+      useChatStore.getState().setUsageThrottledUntil(until + 60_000);
+      expect(useChatStore.getState().usageThrottledUntil).toBe(until + 60_000);
+    });
+
+    it('ignores a racing null/earlier write while the window is still active', () => {
+      const until = Date.now() + 300_000;
+      useChatStore.getState().setUsageThrottledUntil(until);
+
+      useChatStore.getState().setUsageThrottledUntil(null); // late "no throttle info" response
+      expect(useChatStore.getState().usageThrottledUntil).toBe(until);
+
+      useChatStore.getState().setUsageThrottledUntil(until - 120_000); // stale shorter window
+      expect(useChatStore.getState().usageThrottledUntil).toBe(until);
+    });
+
+    it('clears normally once the window has passed', () => {
+      const past = Date.now() - 1_000;
+      useChatStore.setState({ usageThrottledUntil: past });
+      useChatStore.getState().setUsageThrottledUntil(null);
+      expect(useChatStore.getState().usageThrottledUntil).toBeNull();
+    });
+
+    it('fresh usage data clears the window (probing evidently works again)', () => {
+      useChatStore.getState().setUsageThrottledUntil(Date.now() + 300_000);
+      useChatStore.getState().setSubscriptionRateLimit({
+        fiveHour: { utilization: 0.1, reset: 'r', status: 'normal' },
+      });
+      expect(useChatStore.getState().usageThrottledUntil).toBeNull();
     });
   });
 });

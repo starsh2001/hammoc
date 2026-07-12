@@ -298,6 +298,36 @@ describe('harnessAgentService', () => {
       expect(c.toolsState).toBe('populated');
       expect(c.tools).toEqual(['Read', 'Edit']);
     });
+
+    it('tools as comma-separated string (Claude Code canonical form) → populated, not malformed', async () => {
+      const raw =
+        '---\nname: tools-str\ndescription: d\nmodel: sonnet\ncolor: blue\ntools: Read, Grep, Glob, Bash\n---\n\nbody\n';
+      await writeProjectAgent(projectRoot, 'tools-str.md', raw);
+      const res = await harnessAgentService.listCards('slug');
+      expect(res.malformed).toHaveLength(0);
+      const c = res.cards.find((x) => x.name === 'tools-str')!;
+      expect(c.toolsState).toBe('populated');
+      expect(c.tools).toEqual(['Read', 'Grep', 'Glob', 'Bash']);
+    });
+
+    it('tools as blank string → empty state (no tools)', async () => {
+      const raw =
+        "---\nname: tools-blank\ndescription: d\nmodel: sonnet\ncolor: blue\ntools: ''\n---\n\nbody\n";
+      await writeProjectAgent(projectRoot, 'tools-blank.md', raw);
+      const res = await harnessAgentService.listCards('slug');
+      expect(res.malformed).toHaveLength(0);
+      const c = res.cards.find((x) => x.name === 'tools-blank')!;
+      expect(c.toolsState).toBe('empty');
+    });
+
+    it('tools as non-string non-array (mapping) → malformed', async () => {
+      const raw =
+        '---\nname: tools-map\ndescription: d\nmodel: sonnet\ncolor: blue\ntools:\n  Read: true\n---\n\nbody\n';
+      await writeProjectAgent(projectRoot, 'tools-map.md', raw);
+      const res = await harnessAgentService.listCards('slug');
+      expect(res.malformed).toHaveLength(1);
+      expect(res.malformed[0].reason).toBe('invalid-frontmatter');
+    });
   });
 
   describe('readAgent', () => {

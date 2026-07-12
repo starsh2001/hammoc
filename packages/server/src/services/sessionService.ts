@@ -32,6 +32,7 @@ import {
   buildRawMessageTree,
   getActiveRawBranch,
   getDefaultRawBranchSelections,
+  repairPostCompactParenting,
 } from '../utils/messageTree.js';
 
 const log = createLogger('sessionService');
@@ -447,9 +448,24 @@ export class SessionService {
    */
   async listSessionsBySlug(
     projectSlug: string,
-    params: SessionListParams & { sessionNames?: Record<string, string> } = {}
+    params: SessionListParams & {
+      sessionNames?: Record<string, string>;
+      /**
+       * Turn start times (ms) of sessions with a running stream. A streaming session's
+       * last activity is "now" — the index cache only refreshes at turn end, so without
+       * this override a mid-turn list fetch would sort the session by its previous turn.
+       */
+      activeStreamStartTimes?: Map<string, number>;
+    } = {}
   ): Promise<{ sessions: SessionListItem[]; total: number } | null> {
-    const { includeEmpty = false, limit = 0, offset = 0, query, searchContent, sessionNames } = params;
+    const { includeEmpty = false, limit = 0, offset = 0, query, searchContent, sessionNames, activeStreamStartTimes } = params;
+    const nowIso = new Date().toISOString();
+    const nowMs = new Date(nowIso).getTime();
+    // Most recent activity first; ties (concurrent streams share "now") break by
+    // most recently started turn.
+    const byActivityDesc = (a: { mtimeMs: number; sessionId: string }, b: { mtimeMs: number; sessionId: string }) =>
+      (b.mtimeMs - a.mtimeMs) ||
+      ((activeStreamStartTimes?.get(b.sessionId) ?? 0) - (activeStreamStartTimes?.get(a.sessionId) ?? 0));
     const queryLower = query?.toLowerCase();
     const projectDir = path.join(this.claudeProjectsDir, projectSlug);
     const indexPath = path.join(projectDir, 'sessions-index.json');
@@ -485,6 +501,10 @@ export class SessionService {
         const fileEntries: { file: string; sessionId: string; mtimeMs: number }[] = [];
         for (const file of jsonlFiles) {
           const sessionId = file.replace('.jsonl', '');
+          if (activeStreamStartTimes?.has(sessionId)) {
+            fileEntries.push({ file, sessionId, mtimeMs: nowMs });
+            continue;
+          }
           const cached = indexMap.get(sessionId);
           if (cached && cached.modified) {
             fileEntries.push({ file, sessionId, mtimeMs: new Date(cached.modified).getTime() || 0 });
@@ -516,8 +536,8 @@ export class SessionService {
           }
         }
 
-        // Sort by modified time descending
-        fileEntries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        // Sort by modified time descending (streaming sessions pinned to "now")
+        fileEntries.sort(byActivityDesc);
 
         // When search is active, resolve cache misses for filtering
         let candidates = fileEntries;
@@ -580,7 +600,7 @@ export class SessionService {
             );
             candidates = [...metadataFiltered, ...contentHits];
             // Re-sort after merging
-            candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+            candidates.sort(byActivityDesc);
           } else {
             candidates = metadataFiltered;
           }
@@ -595,7 +615,7 @@ export class SessionService {
               firstPrompt: this.truncateFirstPrompt(cached.firstPrompt),
               messageCount: cached.messageCount,
               created: stat.birthtime.toISOString(),
-              modified: stat.mtime.toISOString(),
+              modified: activeStreamStartTimes?.has(sessionId) ? nowIso : stat.mtime.toISOString(),
             };
           }));
           return { sessions, total: candidates.length };
@@ -650,7 +670,7 @@ export class SessionService {
               firstPrompt: firstPrompt ? this.truncateFirstPrompt(firstPrompt) : '',
               messageCount,
               created: stat.birthtime.toISOString(),
-              modified: stat.mtime.toISOString(),
+              modified: activeStreamStartTimes?.has(sessionId) ? nowIso : stat.mtime.toISOString(),
             });
           } else {
             // Page filled — stop scanning
@@ -733,10 +753,20 @@ export class SessionService {
       return { sessions: [], total: 0 };
     }
 
+    // Streaming sessions' last activity is "now" — override the stale on-disk timestamp
+    if (activeStreamStartTimes) {
+      for (const sid of activeStreamStartTimes.keys()) {
+        const active = sessionMap.get(sid);
+        if (active) active.modified = nowIso;
+      }
+    }
+
+    const byModifiedDesc = (a: SessionListItem, b: SessionListItem) =>
+      (this.parseDate(b.modified) - this.parseDate(a.modified)) ||
+      ((activeStreamStartTimes?.get(b.sessionId) ?? 0) - (activeStreamStartTimes?.get(a.sessionId) ?? 0));
+
     // Sort by modified descending (AC 3)
-    let sorted = [...sessionMap.values()].sort(
-      (a, b) => this.parseDate(b.modified) - this.parseDate(a.modified)
-    );
+    let sorted = [...sessionMap.values()].sort(byModifiedDesc);
 
     // Apply search filter for full path
     if (queryLower) {
@@ -764,7 +794,7 @@ export class SessionService {
         }
 
         sorted = [...metadataFiltered, ...contentHits];
-        sorted.sort((a, b) => this.parseDate(b.modified) - this.parseDate(a.modified));
+        sorted.sort(byModifiedDesc);
       } else {
         sorted = metadataFiltered;
       }
@@ -993,6 +1023,7 @@ export class SessionService {
 
     // Build tree and extract active branch (Story 25.4)
     const tree = buildRawMessageTree(rawMessages);
+    repairPostCompactParenting(tree);
     const effectiveSelections = branchSelections && Object.keys(branchSelections).length > 0
       ? branchSelections
       : getDefaultRawBranchSelections(tree.roots);

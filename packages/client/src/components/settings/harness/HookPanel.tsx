@@ -24,9 +24,11 @@ import type {
 } from '@hammoc/shared';
 import { HARNESS_HOOK_EVENTS, CONTEXT_BUILDER_SCRIPT_MARKER } from '@hammoc/shared';
 import { useHarnessHookStore } from '../../../stores/harnessHookStore';
+import { useFileStore } from '../../../stores/fileStore';
 import { getSocket } from '../../../services/socket';
 import { ApiError } from '../../../services/api/client';
 import { generateUUID } from '../../../utils/uuid';
+import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { HookEditor } from './HookEditor';
 import { HookCopyTypeWarningDialog } from './HookCopyTypeWarningDialog';
 import { HookCopyConflictDialog } from './HookCopyConflictDialog';
@@ -244,6 +246,11 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
     [cardsByEvent],
   );
 
+  // Malformed hook groups never produce a card — their lint cardName is the
+  // event name (or '' when the event itself failed to parse).
+  const findMalformedFile = (cardName: string): string | undefined =>
+    malformed.find((m) => (m.event ?? '') === cardName)?.absoluteFile;
+
   const handleActivateLintIssue = (issue: LintIssue) => {
     // Hook lint cardName is the truncated body of card.config.command/prompt
     // (server-side `hookCardName`). Scan all events to find a match — there
@@ -263,6 +270,36 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         setOpenCard(target);
         return;
       }
+    }
+    // No card to open — show the raw settings file in the global editor overlay.
+    const malformedFile = findMalformedFile(issue.cardName);
+    if (malformedFile) {
+      useFileStore.getState().openFileInEditor(projectSlug, malformedFile);
+    }
+  };
+
+  const handleFixLintIssue = (issue: LintIssue) => {
+    if (issue.cardScope === 'plugin') return;
+    for (const event of HARNESS_HOOK_EVENTS) {
+      const list = cardsByEvent[event] ?? [];
+      const target = list.find((c) => hookLintName(c) === issue.cardName);
+      if (target) {
+        const filePath = target.absoluteFile;
+        const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+        const errorDetail = issue.messageI18nVars
+          ? Object.values(issue.messageI18nVars).join(' ')
+          : issue.ruleId;
+        navigateToFixSession(navigate, projectSlug, snippetName, [filePath, errorDetail]);
+        return;
+      }
+    }
+    const malformedFile = findMalformedFile(issue.cardName);
+    if (malformedFile) {
+      const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+      const errorDetail = issue.messageI18nVars
+        ? Object.values(issue.messageI18nVars).join(' ')
+        : issue.ruleId;
+      navigateToFixSession(navigate, projectSlug, snippetName, [malformedFile, errorDetail]);
     }
   };
 
@@ -391,6 +428,7 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         <LintIssueList
           issues={lintIssues}
           onActivate={handleActivateLintIssue}
+          onFix={handleFixLintIssue}
           onOpenRulePreferences={onOpenLintPreferences}
         />
       )}
@@ -427,9 +465,9 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
             >
               <div className="flex items-center gap-2">
                 {isCollapsed ? (
-                  <ChevronRight className="w-4 h-4 text-gray-500" />
+                  <ChevronRight className="w-4 h-4 text-gray-500 dark:text-gray-400" />
                 ) : (
-                  <ChevronDown className="w-4 h-4 text-gray-500" />
+                  <ChevronDown className="w-4 h-4 text-gray-500 dark:text-gray-400" />
                 )}
                 <h3 className="font-mono text-sm font-medium text-gray-900 dark:text-gray-100">
                   {t(`harness.hook.events.${event}`, { defaultValue: event })}
@@ -525,7 +563,7 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
                                     onClick={() =>
                                       setOpenMenu((curr) => (curr === cardKey ? null : cardKey))
                                     }
-                                    className="px-2 py-1 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+                                    className="px-2 py-1 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
                                   >
                                     ⋮
                                   </button>
@@ -536,7 +574,7 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
                                           <button
                                             type="button"
                                             onClick={() => handleOpenCopyMenu(action)}
-                                            className="block w-full text-left px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                                            className="block w-full text-left px-3 py-2 text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800"
                                           >
                                             {t(`harness.hook.copy.${action.key}.label`)}
                                           </button>

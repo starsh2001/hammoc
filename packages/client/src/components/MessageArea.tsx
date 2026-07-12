@@ -680,7 +680,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
             // so it never flashes as a live bubble; the authoritative reload omits it too.
             if (isInterruptFillerText(seg.content)) return null;
             const isStillStreaming = isStreaming && isLastSegmentIndex(index);
-            const startedAt = useChatStore.getState().streamingStartedAt;
+            const segTimestamp = seg.createdAt ?? useChatStore.getState().streamingStartedAt?.toISOString() ?? new Date().toISOString();
             return (
               <StreamingErrorBoundary key={`seg-text-${index}`}>
                 <MessageBubble
@@ -688,7 +688,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
                     id: `streaming-text-${index}`,
                     type: 'assistant',
                     content: seg.content,
-                    timestamp: startedAt?.toISOString() ?? new Date().toISOString(),
+                    timestamp: segTimestamp,
                   }}
                   isStreaming={isStillStreaming}
                   provisional={segProvisional}

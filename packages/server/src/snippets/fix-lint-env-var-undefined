@@ -1,0 +1,13 @@
+Read the hook configuration file at `{arg1}`.
+
+The problem: an undefined environment variable is referenced — {arg2}
+
+The hook command or prompt references `${VAR}` but that variable is not set on the server's process environment. This means the reference will resolve to an empty string at runtime.
+
+Resolve by either:
+- Defining the missing environment variable on the server (via .env, system config, or shell profile)
+- Replacing the `${VAR}` reference with a literal value if appropriate
+- Removing the reference if it is no longer needed
+- Wrapping the reference in a conditional check if the variable is optional
+
+Explain what you will change before applying the fix.

@@ -57,7 +57,7 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
     <div className="flex flex-col gap-5" data-testid="observability-panel">
       <div>
         <h3 className="text-sm font-semibold text-gray-100">{t('harness.observability.title')}</h3>
-        <p className="text-xs text-gray-500">{t('harness.observability.subtitle')}</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.subtitle')}</p>
       </div>
 
       {/* (A) MCP call log */}
@@ -84,7 +84,7 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
       {/* (B4) tokenizer tier toggle — panel-internal, persists globally */}
       <section data-testid="observability-tokenizer" className="rounded border border-gray-700 bg-gray-800/40 p-3">
         <h4 className="mb-1 text-sm font-semibold text-gray-100">{t('harness.observability.tokenizer.title')}</h4>
-        <p className="mb-2 text-xs text-gray-500">{t('harness.observability.tokenizer.help')}</p>
+        <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.tokenizer.help')}</p>
         <div className="flex flex-col gap-1.5">
           {tokenizerOptions.map((opt) => (
             <label key={opt} className="flex items-center gap-2 text-xs text-gray-200">
@@ -101,13 +101,13 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
           ))}
         </div>
         {/* AC-B4.b — rationale notice (the tokenizer-grade tier was not adopted per spike #1). */}
-        <p className="mt-2 text-[11px] text-gray-600" data-testid="observability-tokenizer-note">
+        <p className="mt-2 text-[11px] text-gray-600 dark:text-gray-400" data-testid="observability-tokenizer-note">
           {t('harness.observability.tokenizer.notAdopted')}
         </p>
       </section>
 
       {(mcpLoading || attrLoading) && (
-        <p className="flex items-center gap-1 text-[11px] text-gray-500">
+        <p className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400">
           <Loader2 size={11} className="animate-spin" /> {t('harness.observability.common.loading')}
         </p>
       )}

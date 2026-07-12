@@ -7,7 +7,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { GitBranch, GitCommitHorizontal, Loader2, ExternalLink, Download, Sparkles, ChevronRight } from 'lucide-react';
+import { GitBranch, GitCommitHorizontal, Loader2, Download, Sparkles, ChevronRight } from 'lucide-react';
 import { useGitStatus } from '../../hooks/useGitStatus';
 import { useGitStore } from '../../stores/gitStore';
 import { formatRelativeTime } from '../../utils/formatters';
@@ -15,7 +15,6 @@ import { generateUUID } from '../../utils/uuid';
 
 interface QuickGitPanelProps {
   projectSlug: string;
-  onNavigateToGitTab?: () => void;
   /** True when the panel overlays the chat (mobile / narrow). In that case actions
    *  that navigate the chat away (e.g. AI split commit) should close the panel so the
    *  new session is visible; in side-by-side layout the panel stays open. */
@@ -26,7 +25,6 @@ interface QuickGitPanelProps {
 
 export function QuickGitPanel({
   projectSlug,
-  onNavigateToGitTab,
   isOverlay,
   onClose,
 }: QuickGitPanelProps) {
@@ -250,18 +248,6 @@ export function QuickGitPanel({
         )}
       </div>
 
-      {/* Footer link */}
-      <div className="px-4 py-3 border-t border-gray-300 dark:border-[#3a4d5e]">
-        <button
-          onClick={onNavigateToGitTab}
-          className="w-full flex items-center justify-center gap-1.5 text-sm text-blue-600 dark:text-blue-400
-                     hover:text-blue-700 dark:hover:text-blue-300 transition-colors
-                     focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg py-1.5"
-        >
-          {t('git.viewInGitTab')}
-          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-        </button>
-      </div>
     </div>
   );
 }

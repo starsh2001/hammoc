@@ -5,7 +5,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, MoreVertical, Trash2, Pencil, X, Play, Pause } from 'lucide-react';
+import { MessageSquare, MoreVertical, Trash2, Pencil, X, Play, Pause, Download } from 'lucide-react';
 import type { SessionListItem as SessionListItemType } from '@hammoc/shared';
 import { formatRelativeTime } from '../utils/formatters';
 
@@ -14,6 +14,7 @@ interface SessionListItemProps {
   onClick: (sessionId: string) => void;
   onDelete?: (sessionId: string) => void;
   onRename?: (sessionId: string, name: string | null) => void;
+  onExport?: (sessionId: string) => void;
   selectionMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (sessionId: string) => void;
@@ -27,7 +28,7 @@ interface SessionListItemProps {
   queueStatus?: 'running' | 'paused';
 }
 
-export function SessionListItem({ session, onClick, onDelete, onRename, selectionMode, selected, onToggleSelect, agentInfo, isEditing, onEditStart, onEditEnd, queueStatus }: SessionListItemProps) {
+export function SessionListItem({ session, onClick, onDelete, onRename, onExport, selectionMode, selected, onToggleSelect, agentInfo, isEditing, onEditStart, onEditEnd, queueStatus }: SessionListItemProps) {
   const { t } = useTranslation('chat');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -66,6 +67,12 @@ export function SessionListItem({ session, onClick, onDelete, onRename, selectio
     e.stopPropagation();
     setMenuOpen(false);
     onRename?.(session.sessionId, null);
+  };
+
+  const handleExportClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setMenuOpen(false);
+    onExport?.(session.sessionId);
   };
 
   const handleEditSubmit = () => {
@@ -238,7 +245,7 @@ export function SessionListItem({ session, onClick, onDelete, onRename, selectio
       </div>
 
       {/* Kebab menu - hidden in selection mode */}
-      {(onDelete || onRename) && !selectionMode && (
+      {(onDelete || onRename || onExport) && !selectionMode && (
         <div ref={menuRef} className="absolute top-2 right-2 z-10">
           <button
             type="button"
@@ -277,12 +284,29 @@ export function SessionListItem({ session, onClick, onDelete, onRename, selectio
                   {t('sessionListItem.removeName')}
                 </button>
               )}
+              {onExport && (
+                <button
+                  type="button"
+                  onClick={handleExportClick}
+                  role="menuitem"
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] transition-colors"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  {t('sessionListItem.export')}
+                </button>
+              )}
               {onDelete && (
                 <button
                   type="button"
                   onClick={handleDeleteClick}
+                  disabled={session.isStreaming}
                   role="menuitem"
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                  className={`w-full flex items-center gap-2 px-3 py-2 text-sm transition-colors ${
+                    session.isStreaming
+                      ? 'text-gray-400 dark:text-gray-500 cursor-not-allowed'
+                      : 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20'
+                  }`}
+                  title={session.isStreaming ? t('sessionListItem.deleteDisabledStreaming') : undefined}
                 >
                   <Trash2 className="w-4 h-4" aria-hidden="true" />
                   {t('sessionListItem.delete')}

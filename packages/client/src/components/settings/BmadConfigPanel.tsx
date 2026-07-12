@@ -259,7 +259,7 @@ export function BmadConfigPanel({ projectSlug }: { projectSlug: string }) {
               </button>
               {unknownExpanded && (
                 <div className="border-t border-gray-800 px-3 py-2">
-                  <p className="mb-2 text-xs text-gray-500">{t('harness.bmad.unknownKeys.description')}</p>
+                  <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">{t('harness.bmad.unknownKeys.description')}</p>
                   <dl className="flex flex-col gap-1">
                     {unknownEntries.map(([key, value]) => (
                       <div key={key} className="flex items-baseline gap-2 text-sm" data-testid={`bmad-unknown-key-${key}`}>
@@ -273,7 +273,7 @@ export function BmadConfigPanel({ projectSlug }: { projectSlug: string }) {
                       </div>
                     ))}
                   </dl>
-                  <p className="mt-2 text-[11px] text-gray-600">{t('harness.bmad.unknownKeys.readOnly')}</p>
+                  <p className="mt-2 text-[11px] text-gray-600 dark:text-gray-400">{t('harness.bmad.unknownKeys.readOnly')}</p>
                 </div>
               )}
             </section>
@@ -285,7 +285,7 @@ export function BmadConfigPanel({ projectSlug }: { projectSlug: string }) {
       {mode === 'raw' && (
         <div className="flex flex-col gap-2" data-testid="bmad-raw-editor">
           <div className="overflow-hidden rounded border border-gray-700">
-            <Suspense fallback={<div className="p-3 text-xs text-gray-500">{t('harness.bmad.loading')}</div>}>
+            <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">{t('harness.bmad.loading')}</div>}>
               <LazyCodeMirror
                 value={rawDraft}
                 onChange={onRawChange}

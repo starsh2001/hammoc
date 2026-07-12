@@ -21,9 +21,12 @@ import type {
   HarnessAgentToolsState,
 } from '@hammoc/shared';
 import { useHarnessAgentStore } from '../../../stores/harnessAgentStore';
+import { useFileStore } from '../../../stores/fileStore';
 import { ApiError } from '../../../services/api/client';
 import { createAgent } from '../../../services/api/harnessAgentsApi';
 import { getSocket } from '../../../services/socket';
+import { useNavigate } from 'react-router-dom';
+import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { AgentEditor } from './AgentEditor';
 import { AgentCopyConflictDialog } from './AgentCopyConflictDialog';
 import { CardShareBadge } from './CardShareBadge';
@@ -138,6 +141,7 @@ function buildCopyActions(card: HarnessAgentCard, projectSlug: string): CopyActi
 
 export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const { t } = useTranslation('settings');
+  const navigate = useNavigate();
 
   const cards = useHarnessAgentStore((s) => s.cards);
   const malformed = useHarnessAgentStore((s) => s.malformed);
@@ -152,15 +156,25 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const [openCard, setOpenCard] = useState<HarnessAgentCard | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
 
-  /**
-   * Open the editor for the card whose name matches the lint issue (AC2.b).
-   * Falls back to scrolling the matching card root into view when the name
-   * lookup fails (e.g. card was deleted between lint evaluation and click).
-   */
+  const findMalformedFile = (cardName: string): string | undefined => {
+    const entry = malformed.find((m) => {
+      const stem = m.absoluteFile.replace(/.*[\\/]/, '').replace(/\.md$/, '');
+      return stem === cardName;
+    });
+    return entry?.absoluteFile;
+  };
+
   const handleActivateLintIssue = (issue: LintIssue) => {
     const target = cards.find((c) => c.name === issue.cardName);
     if (target) {
       setOpenCard(target);
+      return;
+    }
+    // Malformed files have no card to open — show the raw file in the global
+    // editor overlay instead (same pattern as SkillPanel's malformed goto).
+    const malformedFile = findMalformedFile(issue.cardName);
+    if (malformedFile) {
+      useFileStore.getState().openFileInEditor(projectSlug, malformedFile);
       return;
     }
     const el = document.querySelector(
@@ -170,6 +184,18 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   };
+  const handleFixLintIssue = (issue: LintIssue) => {
+    if (issue.cardScope === 'plugin') return;
+    const card = cards.find((c) => c.name === issue.cardName);
+    const absFile = card?.absoluteFile ?? findMalformedFile(issue.cardName);
+    if (!absFile) return;
+    const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+    const errorDetail = issue.messageI18nVars
+      ? Object.values(issue.messageI18nVars).join(' ')
+      : issue.ruleId;
+    navigateToFixSession(navigate, projectSlug, snippetName, [absFile, errorDetail]);
+  };
+
   const [pendingConflict, setPendingConflict] = useState<{
     action: CopyAction;
     errorMessage?: string;
@@ -343,6 +369,7 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
         <LintIssueList
           issues={lintIssues}
           onActivate={handleActivateLintIssue}
+          onFix={handleFixLintIssue}
           onOpenRulePreferences={onOpenLintPreferences}
         />
       )}
@@ -436,7 +463,7 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                         e.stopPropagation();
                         setOpenMenu(openMenu === cardKey ? null : cardKey);
                       }}
-                      className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+                      className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
                     >
                       ⋮
                     </button>
@@ -451,7 +478,7 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                               type="button"
                               onClick={() => handleStartCopy(action)}
                               data-testid={`agent-copy-action-${action.key}`}
-                              className="block w-full text-left px-3 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
+                              className="block w-full text-left px-3 py-1.5 text-xs text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800"
                             >
                               {t(`harness.agent.copy.${action.key}.label`, {
                                 defaultValue:

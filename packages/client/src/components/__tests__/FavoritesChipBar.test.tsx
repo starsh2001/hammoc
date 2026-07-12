@@ -84,8 +84,8 @@ describe('FavoritesChipBar', () => {
     expect(onOpenDialog).toHaveBeenCalledTimes(1);
   });
 
-  // TC7: Graceful degradation for unmatched commands (invalid chip)
-  it('shows AlertTriangle icon for commands not found in command list', () => {
+  // TC7: Favorites whose command isn't available in the current project are hidden
+  it('hides favorites whose command is not in the current command list', () => {
     render(
       <FavoritesChipBar
         {...defaultProps}
@@ -93,12 +93,11 @@ describe('FavoritesChipBar', () => {
       />
     );
 
-    // Fallback: last segment after ":"
-    expect(screen.getByText('unknown-agent')).toBeInTheDocument();
-    // Invalid chip should be disabled
-    const chip = screen.getByTestId('favorite-chip-/BMad:agents:unknown-agent');
-    expect(chip).toBeDisabled();
-    expect(chip.className).toContain('opacity-50');
+    // Dropped entirely rather than shown as a broken/disabled chip.
+    expect(screen.queryByText('unknown-agent')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('favorite-chip-/BMad:agents:unknown-agent')
+    ).not.toBeInTheDocument();
   });
 
   // TC8: ARIA accessibility attributes
@@ -199,8 +198,8 @@ describe('FavoritesChipBar', () => {
       expect(globalChip).toHaveAttribute('title', expect.stringContaining('(global)'));
     });
 
-    // TC-SC6: Invalid chip shows AlertTriangle and is disabled
-    it('renders invalid chip with AlertTriangle icon and disabled', () => {
+    // TC-SC6: Favorite with an unavailable command is hidden (not a broken chip)
+    it('hides favorite whose command is unavailable in this project', () => {
       render(
         <FavoritesChipBar
           {...defaultProps}
@@ -208,9 +207,9 @@ describe('FavoritesChipBar', () => {
         />
       );
 
-      const chip = screen.getByTestId('favorite-chip-/nonexistent-cmd');
-      expect(chip).toBeDisabled();
-      expect(chip.className).toContain('opacity-50');
+      expect(
+        screen.queryByTestId('favorite-chip-/nonexistent-cmd')
+      ).not.toBeInTheDocument();
     });
 
     // TC-SC7: Valid chip renders normally and triggers onExecute
@@ -226,6 +225,21 @@ describe('FavoritesChipBar', () => {
 
       fireEvent.click(screen.getByText('PM'));
       expect(onExecute).toHaveBeenCalledWith('/BMad:agents:pm');
+    });
+
+    // TC-SC8: Chip scope is derived from the command's live source, not the
+    // stored entry.scope — a project-tagged favorite whose command actually loads
+    // from a global source renders as a global (purple) chip.
+    it('derives chip scope from the command source, overriding a stale stored scope', () => {
+      render(
+        <FavoritesChipBar
+          {...defaultProps}
+          favoriteCommands={[{ command: '/my-global-skill', scope: 'project' }]}
+        />
+      );
+
+      const chip = screen.getByTestId('favorite-chip-/my-global-skill');
+      expect(chip.className).toContain('bg-purple-50');
     });
   });
 

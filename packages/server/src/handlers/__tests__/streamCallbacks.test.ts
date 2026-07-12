@@ -124,4 +124,58 @@ describe('buildStreamCallbacks', () => {
       }).not.toThrow();
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Story 38.2 — ack-marker tracker feeding is retired from the SDK path.
+  // The SDK engine judges the turn on the Stop hook; the CLI engine (no hooks)
+  // still feeds the tracker from tool calls/results. task events feed both.
+  // -------------------------------------------------------------------------
+  describe('background tracker feeding by engine mode (Story 38.2)', () => {
+    function makeTracker() {
+      return {
+        trackToolUse: vi.fn(),
+        trackToolResult: vi.fn(),
+        trackTaskStarted: vi.fn(),
+        trackTaskDone: vi.fn(),
+        markMainEnded: vi.fn(),
+      };
+    }
+
+    it('SDK mode: does NOT feed the tracker from tool_use / tool_result (markers retired)', () => {
+      const backgroundTracker = makeTracker();
+      const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode: 'sdk', backgroundTracker: backgroundTracker as any });
+
+      callbacks.onToolUse!({ id: 'tu1', name: 'Bash', input: { run_in_background: true }, status: 'pending' });
+      callbacks.onToolResult!('tu1', { success: true, output: 'Command running in background with ID: b1' });
+
+      expect(backgroundTracker.trackToolUse).not.toHaveBeenCalled();
+      expect(backgroundTracker.trackToolResult).not.toHaveBeenCalled();
+    });
+
+    it('CLI mode: DOES feed the tracker from tool_use / tool_result (its only signal)', () => {
+      const backgroundTracker = makeTracker();
+      const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode: 'cli', backgroundTracker: backgroundTracker as any });
+
+      callbacks.onToolUse!({ id: 'tu1', name: 'Bash', input: { run_in_background: true }, status: 'pending' });
+      callbacks.onToolResult!('tu1', { success: true, output: 'Command running in background with ID: b1' });
+
+      expect(backgroundTracker.trackToolUse).toHaveBeenCalledWith('tu1', { run_in_background: true }, 'Bash');
+      expect(backgroundTracker.trackToolResult).toHaveBeenCalledWith('tu1', 'Command running in background with ID: b1');
+    });
+
+    it('task events feed the tracker on BOTH engines (poller seed, no markers)', () => {
+      for (const engineMode of ['sdk', 'cli'] as const) {
+        const backgroundTracker = makeTracker();
+        const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode, backgroundTracker: backgroundTracker as any });
+
+        callbacks.onTaskStarted!({ taskId: 't1', toolUseId: 'tu1', taskType: 'shell' } as any);
+        callbacks.onTaskNotification!({ taskId: 't1', toolUseId: 'tu1', status: 'completed', summary: 'done' } as any);
+        callbacks.onComplete!({ id: 'm', sessionId: 's', content: '' } as any);
+
+        expect(backgroundTracker.trackTaskStarted).toHaveBeenCalledWith('tu1');
+        expect(backgroundTracker.trackTaskDone).toHaveBeenCalledWith('tu1');
+        expect(backgroundTracker.markMainEnded).toHaveBeenCalled();
+      }
+    });
+  });
 });

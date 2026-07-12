@@ -26,7 +26,7 @@ export function McpCallTimeline({ timeline }: McpCallTimelineProps) {
       </div>
 
       {timeline.length === 0 ? (
-        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500" data-testid="observability-timeline-empty">
+        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400" data-testid="observability-timeline-empty">
           {t('harness.observability.timeline.empty')}
         </p>
       ) : (
@@ -46,7 +46,7 @@ export function McpCallTimeline({ timeline }: McpCallTimelineProps) {
                 ) : (
                   <X size={13} className="shrink-0 text-red-400" aria-label={t('harness.observability.timeline.failure')} />
                 )}
-                <span className="shrink-0 tabular-nums text-gray-500">
+                <span className="shrink-0 tabular-nums text-gray-500 dark:text-gray-400">
                   {new Date(r.startedAt).toLocaleTimeString()}
                 </span>
                 {r.serverName && (
@@ -56,7 +56,7 @@ export function McpCallTimeline({ timeline }: McpCallTimelineProps) {
                 <span className="shrink-0 tabular-nums text-gray-400">
                   {r.durationMs === null ? t('harness.observability.timeline.noDuration') : t('harness.observability.mcp.avgMs', { ms: r.durationMs })}
                 </span>
-                <span className="shrink-0 font-mono text-[10px] text-gray-600" title={r.sessionId}>{shortSession(r.sessionId)}</span>
+                <span className="shrink-0 font-mono text-[10px] text-gray-600 dark:text-gray-400" title={r.sessionId}>{shortSession(r.sessionId)}</span>
               </li>
             );
           })}

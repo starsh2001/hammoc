@@ -177,7 +177,7 @@ class CliSessionPool {
     // interactive REPL on boot: "Auto-updating…" runs before the login menu / first prompt
     // can appear, adding tens of seconds (measured: login menu went from >30s to ~1.7s).
     // A value already present in process.env still wins (explicit opt-in to updates).
-    const withDefaults: Record<string, string> = { DISABLE_AUTOUPDATER: '1', ...normalized };
+    const withDefaults: Record<string, string> = { DISABLE_AUTOUPDATER: '1', HAMMOC_SERVER_PID: String(process.pid), ...normalized };
     return extraEnv ? { ...withDefaults, ...extraEnv } : withDefaults;
   }
 

@@ -102,13 +102,13 @@ export function BmadPathPickerDialog({ projectSlug, keyId, onSelect, onClose }: 
           data-testid={`bmad-path-picker-entry-${fullPath}`}
         >
           {isDir ? (
-            isExpanded ? <ChevronDown size={14} className="shrink-0 text-gray-500" /> : <ChevronRight size={14} className="shrink-0 text-gray-500" />
+            isExpanded ? <ChevronDown size={14} className="shrink-0 text-gray-500 dark:text-gray-400" /> : <ChevronRight size={14} className="shrink-0 text-gray-500 dark:text-gray-400" />
           ) : (
             <span className="w-[14px] shrink-0" />
           )}
           {isDir ? <Folder size={14} className="shrink-0 text-amber-400" /> : <FileIcon size={14} className="shrink-0 text-gray-400" />}
           <span className="truncate">{entry.name}</span>
-          {loadingDirs.has(fullPath) && <Loader2 size={12} className="ml-1 shrink-0 animate-spin text-gray-500" />}
+          {loadingDirs.has(fullPath) && <Loader2 size={12} className="ml-1 shrink-0 animate-spin text-gray-500 dark:text-gray-400" />}
         </button>,
       );
       if (isDir && isExpanded) {

@@ -94,6 +94,12 @@ export const SECTION_COMMON = [
   'Index:',
   '  {homeDir}/.hammoc/docs/internals/INDEX.md',
   'Read individual files only when the user request requires the underlying mechanism. Do not pre-load.',
+  '',
+  '## Background Execution Policy',
+  'NEVER use the Bash tool with `run_in_background: true`. Hammoc treats `end_turn` as "all work is done" — a background process breaks that invariant and causes queued prompts, chain items, and session status to advance before the work actually finishes. If you need a long-lived process (dev server, watcher, test launcher), start it detached at the OS level instead: `Start-Process` on Windows or `nohup … &` on Unix, redirect output to a log file, and capture the PID for later cleanup. The Bash call returns immediately and Hammoc correctly sees the turn as complete.',
+  '',
+  '## Server Process Protection',
+  'The Hammoc server runs as a Node.js process with PID `$env:HAMMOC_SERVER_PID` (PowerShell) / `$HAMMOC_SERVER_PID` (Bash). When killing `node` processes (e.g. to restart a dev server), ALWAYS exclude this PID — killing it crashes the Hammoc server and terminates your session. Use targeted process termination instead of blanket `Get-Process -Name node | Stop-Process` or `killall node`. Example (PowerShell): `Get-Process -Name node | Where-Object { $_.Id -ne $env:HAMMOC_SERVER_PID } | Stop-Process -Force`.',
 ].join('\n');
 
 /** SDK engine section — Agent SDK runtime characteristics */

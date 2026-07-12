@@ -8,7 +8,7 @@
 | `Shift+Enter` | New line in message |
 | `ESC` | Abort generation / close command palette |
 | `Ctrl+C` | Abort generation (only when no text is selected; otherwise copies) |
-| `↑` / `↓` | Navigate prompt history (when cursor is at start/end of input) |
+| `↑` / `↓` | Navigate prompt history (when cursor is at start/end of input; on touch devices, swipe up on the empty input instead) |
 | `/` | Open slash command palette (auto-triggered when input starts with `/`) |
 | `*` | Open star command palette (auto-triggered when input starts with `*`, requires active agent) |
 | `%` | Open snippet autocomplete palette (auto-triggered when input starts with `%`) |
@@ -55,6 +55,13 @@ Note: Quick panel shortcuts are disabled when an input or textarea is focused.
 |----------|--------|
 | `←` / `→` | Previous / next image (when multiple images form a set) |
 | `ESC` | Close image viewer |
+
+### PDF Viewer
+
+| Shortcut | Action |
+|----------|--------|
+| `←` / `→` | Previous / next page |
+| `ESC` | Close PDF viewer |
 
 ### Terminal
 

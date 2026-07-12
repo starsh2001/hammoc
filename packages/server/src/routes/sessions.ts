@@ -22,6 +22,9 @@ router.post('/:projectSlug/sessions/cleanup-phantom', sessionController.cleanupP
 // DELETE /api/projects/:projectSlug/sessions/:sessionId - Delete a session
 router.delete('/:projectSlug/sessions/:sessionId', sessionController.delete);
 
+// GET /api/projects/:projectSlug/sessions/:sessionId/export - Export full session (all branches) as Markdown
+router.get('/:projectSlug/sessions/:sessionId/export', sessionController.export);
+
 // PATCH /api/projects/:projectSlug/sessions/:sessionId/name - Update session name
 router.patch('/:projectSlug/sessions/:sessionId/name', sessionController.updateName);
 

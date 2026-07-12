@@ -34,7 +34,13 @@ vi.mock('../../hooks/usePromptHistory', () => ({
     navigateUp: vi.fn().mockReturnValue(null),
     navigateDown: vi.fn().mockReturnValue(null),
     resetNavigation: vi.fn(),
+    getHistory: vi.fn().mockReturnValue([]),
+    hasHistory: false,
     isNavigating: false,
+    // Session-draft persistence — called on every onChange; missing here surfaced as an
+    // uncaught TypeError inside the React change handler (test assertions still passed).
+    saveDraft: vi.fn(),
+    clearDraft: vi.fn(),
   }),
 }));
 

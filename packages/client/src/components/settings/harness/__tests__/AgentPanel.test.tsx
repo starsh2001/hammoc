@@ -8,16 +8,26 @@
  *  - card click opens AgentEditor modal
  *  - copy menu → copyAgent call sequence
  *  - malformed banner reasons
+ *  - lint issue row actions for malformed files (Fix → fix session, Go-to-file → editor)
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import type {
   HarnessAgentCard,
   HarnessAgentListResponse,
   HarnessAgentMalformedEntry,
 } from '@hammoc/shared';
+
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig<typeof import('react-router-dom')>();
+  return {
+    ...actual,
+    useNavigate: () => vi.fn(),
+  };
+});
 
 vi.mock('../../../../services/socket', () => ({
   getSocket: () => ({
@@ -51,6 +61,14 @@ vi.mock('../../../../services/api/harnessAgentsApi', () => ({
   updateAgent: vi.fn(),
   deleteAgent: vi.fn(),
 }));
+
+vi.mock('../../../../utils/harnessFixNavigation', async (orig) => {
+  const actual = await orig<typeof import('../../../../utils/harnessFixNavigation')>();
+  return {
+    ...actual,
+    navigateToFixSession: vi.fn(),
+  };
+});
 
 vi.mock('@uiw/react-codemirror', () => ({
   default: ({
@@ -87,8 +105,11 @@ import {
   copyAgent,
   readAgent,
 } from '../../../../services/api/harnessAgentsApi';
+import { navigateToFixSession } from '../../../../utils/harnessFixNavigation';
 import { AgentPanel } from '../AgentPanel';
 import { useHarnessAgentStore } from '../../../../stores/harnessAgentStore';
+import { useHarnessLintStore } from '../../../../stores/harnessLintStore';
+import { useFileStore } from '../../../../stores/fileStore';
 
 const mockedList = vi.mocked(listAgents);
 const mockedCopy = vi.mocked(copyAgent);
@@ -121,7 +142,7 @@ function sampleResponse(
 async function renderPanel() {
   let result: ReturnType<typeof render> | undefined;
   await act(async () => {
-    result = render(<AgentPanel projectSlug="slug" />);
+    result = render(<MemoryRouter><AgentPanel projectSlug="slug" /></MemoryRouter>);
     for (let i = 0; i < 3; i += 1) await Promise.resolve();
   });
   await waitFor(() => {
@@ -293,5 +314,70 @@ describe('AgentPanel', () => {
     const banner = screen.getByTestId('agent-malformed-banner');
     expect(banner).toBeTruthy();
     expect(banner.querySelectorAll('li[data-reason]')).toHaveLength(6);
+  });
+
+  describe('lint issue actions for malformed agent files', () => {
+    const MALFORMED_ABS = '/home/user/.claude/agents/broken-agent.md';
+
+    function seedMalformedLintIssue() {
+      mockedList.mockResolvedValue(
+        sampleResponse(
+          [],
+          [
+            {
+              scope: 'user',
+              absoluteFile: MALFORMED_ABS,
+              reason: 'invalid-frontmatter',
+              detail: 'boom',
+            },
+          ],
+        ),
+      );
+      // cardName follows the card-name contract: file stem, no extension.
+      useHarnessLintStore.setState({
+        issues: [
+          {
+            ruleId: 'parse/yaml-json-error',
+            severity: 'error',
+            cardScope: 'user',
+            cardName: 'broken-agent',
+            cardDomain: 'agent',
+            location: { kind: 'line', line: 1 },
+            messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.message',
+            messageI18nVars: { reason: 'invalid-frontmatter' },
+          },
+        ],
+      });
+    }
+
+    afterEach(() => {
+      useHarnessLintStore.getState().reset();
+    });
+
+    it('Go-to-file opens the raw file in the editor overlay', async () => {
+      seedMalformedLintIssue();
+      const openFileSpy = vi.fn();
+      const origOpen = useFileStore.getState().openFileInEditor;
+      useFileStore.setState({ openFileInEditor: openFileSpy });
+      try {
+        await renderPanel();
+        await userEvent.click(screen.getByTestId('lint-goto-btn'));
+        expect(openFileSpy).toHaveBeenCalledWith('slug', MALFORMED_ABS);
+        expect(vi.mocked(navigateToFixSession)).not.toHaveBeenCalled();
+      } finally {
+        useFileStore.setState({ openFileInEditor: origOpen });
+      }
+    });
+
+    it('Fix launches a fix session with the malformed file path', async () => {
+      seedMalformedLintIssue();
+      await renderPanel();
+      await userEvent.click(screen.getByTestId('lint-fix-btn'));
+      expect(vi.mocked(navigateToFixSession)).toHaveBeenCalledTimes(1);
+      const [, slug, snippet, args] = vi.mocked(navigateToFixSession).mock.calls[0];
+      expect(slug).toBe('slug');
+      expect(snippet).toBe('fix-lint-yaml-parse-error');
+      expect(args?.[0]).toBe(MALFORMED_ABS);
+    });
   });
 });

@@ -22,6 +22,8 @@ import type { ChatEngine } from './chatEngine.js';
 import { createChatEngine } from './chatEngineFactory.js';
 import { parseSDKError } from '../utils/errors.js';
 import { createLogger } from '../utils/logger.js';
+import { denyBackgroundBash } from '../utils/backgroundToolGuard.js';
+import { BackgroundTaskTracker } from '../utils/backgroundTaskTracker.js';
 import { clampEffortForModel, supportsAdaptiveThinking } from '../utils/effortUtils.js';
 import i18next from '../i18n.js';
 import { isSnippetRef, resolveSnippet, SnippetError } from '../utils/snippetResolver.js';
@@ -36,8 +38,10 @@ import {
   rekeyStream,
   finalizeStream,
   broadcastStreamChange,
+  evictResidentEngine,
 } from '../handlers/websocket.js';
 import { buildStreamCallbacks } from '../handlers/streamCallbacks.js';
+import { waitForBackgroundTasksAndFollowUp } from '../utils/backgroundTaskPoller.js';
 import { createMcpCallRecorder } from './observabilityService.js';
 
 type ProjectService = typeof _ps;
@@ -775,6 +779,19 @@ export class QueueService {
       return { shouldAdvance: false };
     }
 
+    // The queue's engine is an OUT-OF-BAND writer on a resumed session: a prior
+    // chat turn may have left a resident SDK engine parked on it, holding the
+    // conversation in process memory. Appending queue turns to the JSONL behind
+    // that engine's back would fork its in-memory state from disk (the next chat
+    // send would reuse it and answer without the queue turns) — evict it first.
+    // No-op when nothing is resident (the common case: queue-created sessions).
+    // MUST stay below the streaming guard above: remove() is unconditional, so
+    // running it while a user turn is live on this session would close the
+    // resident engine mid-turn and kill that turn — the guard pauses us first.
+    if (chatOptions.resume) {
+      await evictResidentEngine(chatOptions.resume);
+    }
+
     // Identical to handleChatSend: headless stream → createStreamEmit
     const { stream, emit } = createHeadlessStream(streamKey, this.abortController!, this.projectSlug);
     stream.chatService = this.chatService!;
@@ -785,6 +802,14 @@ export class QueueService {
     // canUseTool — permissions stored in stream.pendingPermissions
     // (same map that permission:respond handler in websocket.ts checks)
     const canUseTool: CanUseTool = async (toolName, input, options): Promise<PermissionResult> => {
+      // Hammoc forbids tool-level background execution so `end_turn = done` stays true —
+      // see backgroundToolGuard. Must run before the bypass auto-approve branch below.
+      const bgDeny = denyBackgroundBash(toolName, input);
+      if (bgDeny) {
+        log.info(`[queue canUseTool] blocking ${toolName} run_in_background — steer to OS-level detach`);
+        return bgDeny;
+      }
+
       // Auto-approve CLI safety checks in Bypass mode when user preference is enabled.
       if (toolName !== 'AskUserQuestion' && this.chatService?.getPermissionMode() === 'bypassPermissions') {
         try {
@@ -862,6 +887,8 @@ export class QueueService {
       // Emit user message to streaming buffer (identical to handleChatSend in websocket.ts)
       emit('user:message', { content: item.prompt, sessionId: streamKey, timestamp: new Date().toISOString() });
 
+      const backgroundTracker = new BackgroundTaskTracker();
+
       // Build shared callbacks (common logic for browser & queue paths)
       const { callbacks, sessionIdRef } = buildStreamCallbacks(
         {
@@ -878,6 +905,7 @@ export class QueueService {
           }),
           // Story 31.3 — projectSlug is known synchronously on the queue path.
           mcpRecorder: createMcpCallRecorder(() => this.projectSlug || undefined),
+          backgroundTracker,
           engineMode: this.engineMode,
         },
         {
@@ -917,19 +945,58 @@ export class QueueService {
       };
 
       const baseOnToolResult = callbacks.onToolResult!;
-      callbacks.onToolResult = (toolCallId, result) => {
+      callbacks.onToolResult = (toolCallId, result, provisional) => {
         // Only log extra detail when there's an error (base already logs id + success)
         if (result.error) {
           log.debug(`executePrompt: onToolResult id=${toolCallId}, error=${result.error.slice(0, 200)}`);
         }
-        baseOnToolResult(toolCallId, result);
+        // Forward provisional — the base callback's background bookkeeping must
+        // skip screen-scraped (truncated/synthetic-id) results.
+        baseOnToolResult(toolCallId, result, provisional);
       };
 
-      const response = await this.chatService!.sendMessageWithCallbacks(item.prompt, callbacks, chatOptions, canUseTool);
+      // The turn boundary inside the SDK engine is DUAL-GATED (Story 38.2 +
+      // 2026-07-12 fix): the engine's Stop-hook background_tasks[] ledger AND
+      // backgroundTracker (arg 10) as gate 2 — a result only ends the turn when
+      // both are empty. Gate 2 covers the queued-notification window (the LAST
+      // task completing while a generation runs leaves the ledger early), which
+      // matters here: an early turn end would advance the queue into the
+      // engine's imminent auto-resume follow-up and shift every later item's
+      // turn attribution. The tracker doubles as the crash-safety-net poller's
+      // pending set (waitForBackgroundTasksAndFollowUp below) if the engine dies
+      // mid-hold; inert on the normal path (the hold drains it to completion).
+      const response = await this.chatService!.sendMessageWithCallbacks(
+        item.prompt, callbacks, chatOptions, canUseTool,
+        undefined, undefined, undefined, undefined, undefined,
+        backgroundTracker,
+      );
+
+      // Wait for background tasks (and any auto-resume follow-up generation)
+      // before checking the response or advancing the queue.
+      if (backgroundTracker.isWaiting) {
+        const slug = this.projectSlug;
+        const sid = sessionIdRef.current || this.currentSessionId;
+        if (slug && sid) {
+          const svc = new (await import('./sessionService.js')).SessionService();
+          const settled = await waitForBackgroundTasksAndFollowUp({
+            filePath: svc.getSessionFilePath(slug, sid),
+            tracker: backgroundTracker,
+            keepRunning: () => this._isRunning,
+            callbacks,
+            logPrefix: '[queue]',
+          });
+          log.info(`[queue] background wait finished: settled=${settled}, pending=${backgroundTracker.pending}`);
+        }
+      }
 
       // Guard: SDK process terminated without yielding a result message.
       // The generator ends silently (no throw) so we must check response.done.
       if (!response.done) {
+        // Abort is intentional — not an error (mirrors the catch-block guard below)
+        if (!this._isRunning) {
+          log.debug(`executePrompt: SDK stream ended (done=false) after abort — not an error`);
+          return { shouldAdvance: false };
+        }
         log.error(`executePrompt: SDK terminated without result message (done=${response.done}, content=${JSON.stringify((response.content || '').slice(0, 120))})`);
         const te = i18next.getFixedT(this.lang);
         this.pauseWithError(te('queue.error.sdkError', { value: 'SDK process terminated unexpectedly without completing the conversation' }));

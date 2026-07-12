@@ -136,6 +136,7 @@ vi.mock('../../handlers/websocket.js', () => ({
   rekeyStream: vi.fn(),
   finalizeStream: vi.fn(),
   broadcastStreamChange: vi.fn(),
+  evictResidentEngine: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock projectService
@@ -148,6 +149,8 @@ const mockProjectService = {
   // Story 33.3: the queue now resolves the effective engine mode before creating the
   // engine. Default to 'sdk' so every existing test keeps the mocked ChatService path.
   getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
+  // BS-5: start() probes for a BMad project to pick the system-prompt sections.
+  checkBmadProject: vi.fn().mockResolvedValue(false),
 };
 
 // Mock notificationService
@@ -728,6 +731,37 @@ describe('QueueService', () => {
       await queueService.abort();
       expect(queueService.getState().isRunning).toBe(false);
     });
+
+    it('abort() stays clean when SDK stream ends with done=false (no error resurrection)', async () => {
+      // Abort kills the SDK process, so the in-flight call unwinds with
+      // done=false instead of throwing — must not resurrect a paused/error state.
+      let resolveSend!: (v: unknown) => void;
+      mockSendMessageWithCallbacks.mockImplementation(
+        () => new Promise((resolve) => { resolveSend = resolve; })
+      );
+
+      const items = [createPromptItem('Test')];
+      const startPromise = queueService.start(items, 'test-project');
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      await queueService.abort();
+      mockEmit.mockClear();
+      mockNotificationService.notifyQueueError.mockClear();
+
+      resolveSend({ id: 'resp-1', sessionId: 'test-session', content: '', done: false, isError: false });
+      await startPromise;
+
+      const state = queueService.getState();
+      expect(state.isRunning).toBe(false);
+      expect(state.isPaused).toBe(false);
+      expect(state.lastError).toBeNull();
+      expect(mockNotificationService.notifyQueueError).not.toHaveBeenCalled();
+      expect(mockEmit.mock.calls.filter(([event]) => event === 'queue:error')).toHaveLength(0);
+      const pausedProgress = mockEmit.mock.calls.filter(
+        ([event, payload]) => event === 'queue:progress' && (payload as { status?: string }).status === 'paused'
+      );
+      expect(pausedProgress).toHaveLength(0);
+    });
   });
 
   describe('TC-QR-18: Queue notifications sent with correct categories', () => {
@@ -1062,7 +1096,8 @@ describe('QueueService', () => {
       // Resume — should execute new items, not re-enter loop
       setupMockChat();
       await queueService.resume();
-      expect(mockSendMessageWithCallbacks).toHaveBeenCalledWith('new item', expect.anything(), expect.anything(), expect.anything());
+      const executedPrompts = mockSendMessageWithCallbacks.mock.calls.map((c) => c[0] as string);
+      expect(executedPrompts).toContain('new item');
     });
 
     it('addItem rejects loop items', async () => {

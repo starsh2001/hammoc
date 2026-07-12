@@ -10,7 +10,8 @@
     "logout": "로그아웃",
     "panelToggle": "패널 열기/닫기",
     "branchViewer": "분기 기록 보기",
-    "exitBranchViewer": "분기 뷰어 종료"
+    "exitBranchViewer": "분기 뷰어 종료",
+    "export": "내보내기"
   },
   "sessionTitle": {
     "placeholder": "세션 이름 입력...",
@@ -36,25 +37,34 @@
     "startVoice": "음성 입력 시작",
     "stopVoice": "음성 입력 중지",
     "voiceDenied": "마이크 접근이 거부되었습니다. 마이크 권한을 허용해주세요.",
-    "voiceError": "음성 입력에 실패했습니다. 다시 시도해주세요."
+    "voiceError": "음성 입력에 실패했습니다. 다시 시도해주세요.",
+    "historyHint": "메시지 입력 · ⬆ 제스쳐로 히스토리"
+  },
+  "history": {
+    "title": "최근 프롬프트",
+    "listAria": "프롬프트 히스토리",
+    "empty": "이전에 보낸 프롬프트가 없습니다",
+    "closeAria": "히스토리 닫기"
   },
   "chainMode": {
     "off": "체인 모드 끄기",
     "on": "체인 모드 켜기"
   },
   "validation": {
-    "onlyImages": "이미지 파일만 첨부할 수 있습니다 (PNG, JPEG, GIF, WebP)",
+    "onlyImages": "이미지 또는 PDF 파일만 첨부할 수 있습니다 (PNG, JPEG, GIF, WebP, PDF)",
     "unsupportedFormat": "지원되지 않는 이미지 형식입니다",
-    "fileTooLarge": "10MB를 초과하는 파일은 첨부할 수 없습니다",
-    "maxImagesExceeded": "이미지는 최대 5개까지 첨부할 수 있습니다",
-    "failedToReadImage": "이미지를 읽을 수 없습니다: {{name}}"
+    "fileTooLarge": "10MB를 초과하는 이미지는 첨부할 수 없습니다",
+    "pdfTooLarge": "20MB를 초과하는 PDF는 첨부할 수 없습니다",
+    "attachmentsTooLarge": "첨부 파일의 총 용량은 20MB를 초과할 수 없습니다",
+    "maxImagesExceeded": "파일은 최대 5개까지 첨부할 수 있습니다",
+    "failedToReadImage": "파일을 읽을 수 없습니다: {{name}}"
   },
   "errors": {
     "apiUnhealthy": "Claude API가 현재 응답하지 않습니다. 메시지가 전달되지 않을 수 있습니다.",
     "disconnected": "서버와 연결이 끊어졌습니다. 재연결 후 다시 시도해주세요."
   },
   "attachment": {
-    "remove": "이미지 제거: {{name}}"
+    "remove": "첨부 제거: {{name}}"
   },
   "interactive": {
     "defaultHeader": "질문",
@@ -95,7 +105,9 @@
     "menu": "세션 메뉴",
     "rename": "이름 변경",
     "removeName": "이름 제거",
-    "delete": "세션 삭제"
+    "delete": "세션 삭제",
+    "deleteDisabledStreaming": "스트리밍 중에는 삭제할 수 없습니다",
+    "export": "내보내기"
   },
   "messageArea": {
     "ariaLabel": "메시지 목록",
@@ -159,7 +171,9 @@
     "searching": "검색 중...",
     "searchError": "검색에 실패했습니다. 다시 시도해 주세요.",
     "searchContentCap": "콘텐츠 검색은 최대 100개 세션까지 지원됩니다",
-    "clearSearch": "검색 지우기"
+    "clearSearch": "검색 지우기",
+    "exportSuccess": "세션을 내보냈습니다",
+    "exportError": "세션 내보내기에 실패했습니다"
   },
   "messageBubble": {
     "ariaLabel": "{{role}} 메시지, {{time}}",
@@ -167,7 +181,8 @@
     "assistantRole": "Claude",
     "assistantName": "Claude",
     "image": "첨부 이미지 {{index}}",
-    "imageAttached": "이미지 첨부됨"
+    "pdf": "첨부 PDF {{index}}",
+    "imageAttached": "파일 첨부됨"
   },
   "streamingMessage": {
     "ariaLabel": "Claude 응답 중",
@@ -234,7 +249,6 @@
       "description": "Claude와 새 대화를 시작하세요."
     },
     "streaming": "응답 중...",
-    "default": "메시지를 입력하세요...",
     "oldBranch": "이전 브랜치를 보고 있습니다 (읽기 전용)",
     "branchViewer": "분기 뷰어 모드 (읽기 전용)",
     "loadingMore": "로딩 중...",
@@ -354,7 +368,8 @@
     "oneMContext": "1M 컨텍스트",
     "oneMIncludedMax": "Max 구독 포함",
     "oneMCreditsWarning": "크레딧 필요",
-    "oneMAria": "1M 컨텍스트 창 토글"
+    "oneMAria": "1M 컨텍스트 창 토글",
+    "creditBadge": "Credit"
   },
   "branch": {
     "prev": "이전 브랜치",

@@ -80,15 +80,22 @@ class CommandService {
     if (!projectPath) return [...BUILTIN_COMMANDS];
 
     const bmadCorePath = await this.resolveBmadCorePath(projectSlug);
-    const skills = await this.scanClaudeSkills(projectPath);
+    // Skills and `.claude/commands/**` (user-global + project + plugin) are not
+    // BMad-specific — scan them for every project. Gating the command scan behind
+    // the BMad check previously dropped user-global commands from non-BMad projects.
+    const [skills, claudeCommands] = await Promise.all([
+      this.scanClaudeSkills(projectPath),
+      this.scanClaudeCommands(projectPath),
+    ]);
 
-    if (!bmadCorePath) return [...BUILTIN_COMMANDS, ...skills];
+    if (!bmadCorePath) {
+      return [...BUILTIN_COMMANDS, ...skills, ...claudeCommands];
+    }
 
     const slashPrefix = await this.getSlashPrefix(bmadCorePath);
-    const [agents, tasks, claudeCommands] = await Promise.all([
+    const [agents, tasks] = await Promise.all([
       this.scanAgents(bmadCorePath, slashPrefix),
       this.scanTasks(bmadCorePath, slashPrefix),
-      this.scanClaudeCommands(projectPath),
     ]);
 
     const existingNames = new Set([...agents, ...tasks].map((c) => c.command));
@@ -108,19 +115,23 @@ class CommandService {
     }
 
     const bmadCorePath = await this.resolveBmadCorePath(projectSlug);
-    const skills = await this.scanClaudeSkills(projectPath);
+    // Skills and `.claude/commands/**` are project-agnostic — scan for every
+    // project, not only BMad ones (see getCommands for rationale).
+    const [skills, claudeCommands] = await Promise.all([
+      this.scanClaudeSkills(projectPath),
+      this.scanClaudeCommands(projectPath),
+    ]);
 
     if (!bmadCorePath) {
-      return { commands: [...BUILTIN_COMMANDS, ...skills], starCommands: {} };
+      return { commands: [...BUILTIN_COMMANDS, ...skills, ...claudeCommands], starCommands: {} };
     }
 
     const slashPrefix = await this.getSlashPrefix(bmadCorePath);
 
-    const [agents, tasks, starCommands, claudeCommands] = await Promise.all([
+    const [agents, tasks, starCommands] = await Promise.all([
       this.scanAgents(bmadCorePath, slashPrefix),
       this.scanTasks(bmadCorePath, slashPrefix),
       this.scanStarCommands(bmadCorePath),
-      this.scanClaudeCommands(projectPath),
     ]);
 
     // Warn if BMad agents exist but .claude/commands/ is missing

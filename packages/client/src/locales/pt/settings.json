@@ -10,6 +10,8 @@
             "system": "Sistema"
         },
         "defaultModel": "Modelo padrão",
+        "allowCreditOnlyModels": "Permitir modelos somente com créditos",
+        "allowCreditOnlyModelsDesc": "Exibe nos seletores os modelos Mythos-class (ex.: Fable), cobrados via créditos de uso da Anthropic em vez da assinatura.",
         "language": "Idioma",
         "displayName": "Nome de exibição",
         "displayNamePlaceholder": "Como o agente deve se dirigir a você?",
@@ -104,6 +106,23 @@
             "10m": "10 min",
             "30m": "30 min"
         },
+        "residentMax": "Limite de motores residentes",
+        "residentMaxDesc": "Quantas sessões de chat ficam ativas ao mesmo tempo para continuar instantaneamente. Acima desse limite, a sessão menos usada recentemente reinicia (cerca de 3 s) na próxima vez. Turnos em andamento nunca são afetados.",
+        "residentMaxOption": {
+            "n4": "4",
+            "n8": "8 (padrão)",
+            "n16": "16",
+            "n32": "32",
+            "n64": "64"
+        },
+        "residentIdle": "Tempo de inatividade do motor residente",
+        "residentIdleDesc": "Por quanto tempo uma sessão inativa permanece ativa antes de ser encerrada para liberar recursos. Sua próxima mensagem a reinicia (cerca de 3 s) sem perda de histórico.",
+        "residentIdleOption": {
+            "5m": "5 min",
+            "10mDefault": "10 min (padrão)",
+            "30m": "30 min",
+            "60m": "60 min"
+        },
         "cliSettingsTitle": "Configurações do modo CLI",
         "cliSettingsDesc": "Aplicado quando o motor de conversa CLI está ativo.",
         "cliShowThinkingSummaries": "Mostrar resumos de raciocínio",
@@ -129,6 +148,8 @@
         "permissionChanged": "Modo de permissão alterado",
         "engineModeChanged": "Motor de conversa alterado",
         "timeoutChanged": "Tempo limite do chat alterado",
+        "residentMaxChanged": "Limite de motores residentes alterado",
+        "residentIdleChanged": "Tempo de inatividade do motor residente alterado",
         "markdownModeChanged": "Modo padrão de markdown alterado",
         "fileExplorerViewChanged": "Visualização padrão do explorador de arquivos alterada",
         "languageChanged": "Idioma alterado",
@@ -375,7 +396,17 @@
             "fiveHour": "Janela de 5 horas",
             "sevenDay": "Janela de 7 dias",
             "resetAt": "Reinicia: {{reset}}",
-            "usageEmpty": "Informações de uso indisponíveis. Apenas para assinantes Claude.ai."
+            "usageEmpty": "Informações de uso indisponíveis. Apenas para assinantes Claude.ai.",
+            "usageLoading": "Verificando uso… aparecerá automaticamente em breve.",
+            "usageThrottled": "As consultas de uso estão temporariamente limitadas devido a solicitações frequentes. Serão retomadas automaticamente em cerca de {{minutes}} min.",
+            "usageNoWindows": "A resposta desta conta não inclui dados de janelas de uso.",
+            "scopedWeekly": "Janela de 7 dias ({{model}})",
+            "credit": "Créditos de uso extra",
+            "creditSpentLabel": "Gasto este mês",
+            "creditMonthlyCapLabel": "Limite de gasto mensal",
+            "creditBalanceLabel": "Saldo atual",
+            "creditOutOfCredits": "Desativado — créditos esgotados. Recarregue na página de cobrança do claude.ai.",
+            "creditDisabled": "O uso extra está desativado no momento."
         },
         "changePassword": "Alterar senha",
         "currentPassword": "Senha atual",
@@ -555,7 +586,8 @@
                 "commands": "Comandos",
                 "agents": "Agentes",
                 "claudeMd": "CLAUDE.md",
-                "snippets": "Snippets"
+                "snippets": "Snippets",
+                "favorites": "Favoritos"
             }
         },
         "skill": {
@@ -652,7 +684,11 @@
                 "staleBanner": "Esta skill mudou externamente — sua gravação foi rejeitada. O conteúdo mais recente foi recarregado."
             },
             "malformed": {
-                "title": "Algumas skills não foram exibidas porque o frontmatter é inválido:"
+                "title": "Algumas skills não foram exibidas porque o frontmatter é inválido:",
+                "action": {
+                    "fix": "Corrigir",
+                    "goToFile": "Abrir arquivo"
+                }
             },
             "cardOpen": "Abrir {{name}}"
         },
@@ -1563,7 +1599,7 @@
             "shareBadge": {
                 "shared": "Compartilhado",
                 "local": "Local",
-                "fullyIgnored": "Ignorado",
+                "fullyIgnored": ".gitignore",
                 "gitignorePatternMissing": {
                     "toastTitle": "Adicione primeiro uma regra ao `.gitignore`",
                     "toastDetail": "Salvar em `{{sibling}}` ainda seria rastreado pelo git. Adicione `{{pattern}}` ao `.gitignore` para excluir o arquivo irmão local.",
@@ -1573,12 +1609,12 @@
             },
             "modeBanner": {
                 "modeA": {
-                    "title": "Projeto harness compartilhado em equipe",
-                    "detail": "Arquivos como `.claude/settings.json` são rastreados pelo git."
+                    "title": "Configurações incluídas no repositório",
+                    "detail": "Estas configurações são incluídas nos commits do git."
                 },
                 "modeB": {
-                    "title": "Modo privado",
-                    "detail": "`.claude/` está excluído do git. Para compartilhar com a equipe, use a exportação de pacote.",
+                    "title": "Configurações salvas apenas neste computador",
+                    "detail": "Estas configurações não são incluídas no git. Use a exportação de pacote para transferi-las.",
                     "exportCta": "Exportar pacote"
                 }
             },
@@ -1611,9 +1647,9 @@
                 "listEmpty": "Nenhum problema de lint nesta seção.",
                 "rule": {
                     "namingDuplicate": {
-                        "title": "Nome duplicado entre fontes",
-                        "description": "O mesmo nome existe em mais de um escopo (project / user / plugin) ou duas vezes no mesmo escopo.",
-                        "message": "«{{name}}» fica oculto no escopo {{scope}} (ativo: {{activeScope}})."
+                        "title": "Nome duplicado dentro de um escopo",
+                        "description": "O mesmo nome está declarado mais de uma vez dentro de um único escopo, então uma cópia vence silenciosamente. O mesmo nome em escopos diferentes (project / user / plugin) é precedência normal e não é sinalizado — o escopo ativo aparece nos selos do cartão.",
+                        "message": "«{{name}}» está declarado mais de uma vez no escopo {{scope}} — apenas uma cópia tem efeito."
                     },
                     "hookMatcherRegexInvalid": {
                         "title": "RegExp inválido no hook matcher",
@@ -1654,7 +1690,7 @@
                     "toggleErrorToast": "Falha ao atualizar a regra de lint. Tente novamente.",
                     "disableRule": "Desativar esta regra",
                     "ruleLabel": {
-                        "namingDuplicate": "Nomes duplicados entre fontes",
+                        "namingDuplicate": "Nomes duplicados dentro de um escopo",
                         "hookMatcherRegexInvalid": "Validade de RegExp do hook matcher",
                         "parseYamlJsonError": "Erros de análise YAML / JSON",
                         "mcpCommandNotOnPath": "Comando MCP no PATH do servidor (opt-in)",
@@ -1663,7 +1699,7 @@
                         "hookEnvVarUndefined": "Variável de ambiente não definida em hooks"
                     },
                     "ruleDescription": {
-                        "namingDuplicate": "Avisa quando o mesmo nome se resolve em mais de um escopo ou aparece duas vezes no mesmo escopo.",
+                        "namingDuplicate": "Avisa quando o mesmo nome está declarado duas vezes dentro de um escopo. Nomes iguais entre escopos são substituição/retorno intencional e não são verificados — o escopo ativo aparece nos cartões.",
                         "hookMatcherRegexInvalid": "Reporta como erro quando um hook matcher não pode ser compilado como JavaScript RegExp.",
                         "parseYamlJsonError": "Reporta como erro quando a análise de frontmatter / JSON falhou em qualquer um dos 5 domínios.",
                         "mcpCommandNotOnPath": "Avisa quando o command de um servidor MCP stdio não está no PATH do servidor Hammoc. Desativado por padrão — o PATH do servidor e de sua CLI podem diferir legitimamente.",
@@ -1671,6 +1707,12 @@
                         "agentToolsNonStandard": "Avisa quando um sub-agente lista uma ferramenta fora do conjunto padrão. Referências diretas a ferramentas MCP sempre aparecem como aviso, nunca como erro.",
                         "hookEnvVarUndefined": "Avisa quando uma referência ${VAR} em um command de hook não está definida no process.env do servidor Hammoc."
                     }
+                },
+                "action": {
+                    "fix": "Corrigir",
+                    "overrideFix": "Substituir e corrigir",
+                    "goToFile": "Abrir arquivo",
+                    "pluginReadOnly": "Arquivos de plugin são somente leitura. Copie o cartão para o escopo de projeto ou usuário primeiro."
                 }
             },
             "bundle": {

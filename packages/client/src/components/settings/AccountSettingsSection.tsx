@@ -6,25 +6,34 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { RefreshCw, LogOut, Check, Plus, Trash2 } from 'lucide-react';
+import { RefreshCw, LogOut, Check, Plus, Trash2, Loader2 } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { useAccountStore } from '../../stores/accountStore';
+import { formatMinorCurrency } from '../../utils/formatters';
 import { accountApi } from '../../services/api/account';
 import { getSocket } from '../../services/socket';
 import { ClaudeLoginFlow } from '../ClaudeLoginFlow';
 import { ConfirmModal } from '../ConfirmModal';
-import type { AccountInfoResponse, AccountInfo, AccountSummary } from '@hammoc/shared';
+import { isCreditDepleted } from '@hammoc/shared';
+import type { AccountInfo, AccountInfoResponse, AccountSummary, AccountSwitchResponse, SubscriptionRateLimit } from '@hammoc/shared';
 
 function UsageBar({
   label,
   utilization,
   reset,
   resetLabel,
+  detail,
+  labelClassName = 'text-gray-700 dark:text-gray-200 font-medium',
 }: {
   label: string;
   utilization: number;
   reset: string | null;
   resetLabel: string;
+  /** Extra line under the bar (e.g. credit money amounts). */
+  detail?: string;
+  /** Override for the label span (e.g. the credit row shows a currency AMOUNT as the label,
+   *  which must match the sibling value rows' size and tabular alignment). */
+  labelClassName?: string;
 }) {
   const pct = Math.min(100, Math.max(0, utilization * 100));
   const barColor =
@@ -37,9 +46,12 @@ function UsageBar({
 
   return (
     <div>
-      <div className="flex justify-between items-baseline text-xs mb-1">
-        <span className="text-gray-700 dark:text-gray-200 font-medium">{label}</span>
-        <span className="text-gray-500 dark:text-gray-400 tabular-nums">{pct.toFixed(0)}%</span>
+      <div className="flex justify-between items-baseline gap-2 text-xs mb-1">
+        {/* min-w-0 + truncate: the label can be a raw currency amount (credit row) — a long
+            localized rendering must ellipsize in the narrow mobile accordion, not wrap the
+            percent onto the next line. */}
+        <span className={`min-w-0 truncate ${labelClassName}`}>{label}</span>
+        <span className="shrink-0 text-gray-500 dark:text-gray-400 tabular-nums">{pct.toFixed(0)}%</span>
       </div>
       <div className="h-2 rounded-full bg-gray-200 dark:bg-[#263240] overflow-hidden">
         <div
@@ -47,6 +59,9 @@ function UsageBar({
           style={{ width: `${pct}%` }}
         />
       </div>
+      {detail && (
+        <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">{detail}</p>
+      )}
       {resetText && (
         <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
           {resetLabel}{resetText}
@@ -56,8 +71,92 @@ function UsageBar({
   );
 }
 
+/** Amount-first row (claude.ai usage-settings style): big tabular value, small gray label. */
+function CreditValueRow({
+  value,
+  label,
+  valueClassName = 'text-gray-900 dark:text-white',
+  testId,
+}: {
+  value: string;
+  label: string;
+  valueClassName?: string;
+  testId?: string;
+}) {
+  return (
+    <div>
+      <p className={`text-sm font-medium tabular-nums ${valueClassName}`} data-testid={testId}>
+        {value}
+      </p>
+      <p className="text-[11px] text-gray-500 dark:text-gray-400">{label}</p>
+    </div>
+  );
+}
+
+/**
+ * Extra-usage credit standing (read-only). Rendered only when the account has a credit
+ * signal at all — the server omits `credit` otherwise, so accounts that never touched
+ * extra usage see nothing here. Layout mirrors claude.ai's own usage-settings section:
+ * spend bar → monthly cap → current balance, each as an amount-first value/label row
+ * (claude.ai displays a negative balance plainly under a "Current balance" label — overdraft
+ * is official presentation, not an error state; we add the red tint as a depletion signal).
+ */
+function CreditSection({ credit }: { credit: NonNullable<SubscriptionRateLimit['credit']> }) {
+  const { t } = useTranslation('settings');
+  const used = formatMinorCurrency(credit.usedMinor, credit.currency, credit.exponent);
+  const limit = credit.limitMinor !== null
+    ? formatMinorCurrency(credit.limitMinor, credit.currency, credit.exponent)
+    : null;
+
+  return (
+    <div className="pt-2">
+      <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-200 mb-2">
+        {t('account.info.credit')}
+      </h4>
+      <div className="space-y-3">
+        {credit.limitMinor !== null ? (
+          <UsageBar
+            label={used}
+            utilization={credit.utilization ?? 0}
+            reset={null}
+            resetLabel=""
+            detail={t('account.info.creditSpentLabel')}
+            labelClassName="text-sm font-medium tabular-nums text-gray-900 dark:text-white"
+          />
+        ) : (
+          <CreditValueRow value={used} label={t('account.info.creditSpentLabel')} />
+        )}
+        {limit !== null && (
+          <CreditValueRow value={limit} label={t('account.info.creditMonthlyCapLabel')} />
+        )}
+        {credit.balanceMinor !== undefined && (
+          <CreditValueRow
+            value={formatMinorCurrency(credit.balanceMinor, credit.currency, credit.exponent)}
+            label={t('account.info.creditBalanceLabel')}
+            valueClassName={isCreditDepleted(credit) ? 'text-red-600 dark:text-red-400' : undefined}
+            testId="credit-balance"
+          />
+        )}
+      </div>
+      {/* Show only when the API ASSERTED disablement: an explicit false flag, or an unknown
+          flag accompanied by an explicit reason (the reason itself asserts it). A wholly
+          unknown state (no flag, no reason) must not be rendered as "turned off". */}
+      {/* mt-3 matches the row stack's rhythm — a tighter gap would visually attach this to the
+          last row (the red balance) as if it were that row's caption, rather than a
+          section-level statement about the whole extra-usage feature. */}
+      {(credit.enabled === false || (credit.enabled === undefined && credit.disabledReason !== null)) && (
+        <p className="mt-3 text-[11px] text-amber-600 dark:text-amber-400">
+          {credit.disabledReason === 'out_of_credits'
+            ? t('account.info.creditOutOfCredits')
+            : t('account.info.creditDisabled')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Multi-account list: active account marked, others switchable/removable, plus "Add account". */
-function MultiAccountList({ onActiveChanged }: { onActiveChanged: () => void }) {
+function MultiAccountList({ onActiveChanged }: { onActiveChanged: (switchedInfo?: AccountSwitchResponse['accountInfo']) => void }) {
   const { t } = useTranslation('settings');
   const accounts = useAccountStore((s) => s.accounts);
   const activeKey = useAccountStore((s) => s.activeKey);
@@ -69,24 +168,17 @@ function MultiAccountList({ onActiveChanged }: { onActiveChanged: () => void }) 
   const [showAddFlow, setShowAddFlow] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<AccountSummary | null>(null);
 
-  // Load the list + wire cross-tab sync for the lifetime of this section.
-  useEffect(() => {
-    fetchAccounts();
-    const unsubscribe = useAccountStore.getState().subscribe();
-    return unsubscribe;
-  }, [fetchAccounts]);
-
   const handleSwitch = useCallback(
     async (key: string) => {
       try {
-        const { reauthRequired } = await switchTo(key);
+        const { reauthRequired, accountInfo } = await switchTo(key);
         if (reauthRequired) {
           toast.warning(t('account.multiAccount.reauthRequired'));
           setShowAddFlow(true); // expired stored token → offer BS-7 re-login (AC12)
         } else {
           toast.success(t('account.multiAccount.switched'));
         }
-        onActiveChanged();
+        onActiveChanged(accountInfo ?? undefined);
       } catch {
         toast.error(t('account.multiAccount.switchFailed'));
       }
@@ -106,12 +198,14 @@ function MultiAccountList({ onActiveChanged }: { onActiveChanged: () => void }) 
     }
   }, [pendingRemoval, removeAccount, t]);
 
-  // Login completion (add account): the server captures the credential on auth:complete;
-  // refresh the list + the active-account display above.
-  const handleAddComplete = useCallback(() => {
+  // Login completion (add account): the server captures the credential on auth:complete and
+  // the flow already delivers the fresh account info — reuse it instead of forcing a second
+  // bootstrap query (the most expensive call in this flow). Adding an account also makes it
+  // the ACTIVE credential, so the switched-info path (with its stale-usage clear) is correct.
+  const handleAddComplete = useCallback((acct: AccountInfo | null) => {
     setShowAddFlow(false);
     fetchAccounts();
-    onActiveChanged();
+    onActiveChanged(acct ? { account: acct, fetchedAt: Date.now() } : undefined);
   }, [fetchAccounts, onActiveChanged]);
 
   const labelFor = (a: AccountSummary): string =>
@@ -233,16 +327,36 @@ export function AccountSettingsSection() {
   const [accountInfo, setAccountInfo] = useState<AccountInfoResponse | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const subscriptionRateLimit = useChatStore((s) => s.subscriptionRateLimit);
+  const usageThrottledUntil = useChatStore((s) => s.usageThrottledUntil);
 
-  // Pull the latest active-account info + usage. Shared by initial load, the Refresh
-  // button, login completion, and an account switch (BS-8) so the top display stays current.
-  const reloadActiveAccount = useCallback(() => {
-    accountApi.get()
-      .then(setAccountInfo)
-      .catch(() => { /* ignore, UI shows empty state */ });
+  // Pull the latest active-account info + usage. On initial mount and page re-entry, force a
+  // fresh bootstrap query (refresh) rather than reading the cache — the cache may be stale if
+  // a switch happened, the CLI auto-refreshed credentials, or the server restarted with a
+  // different credential. When called from an account switch, the switch API response already
+  // carries the refreshed account info — use it directly.
+  const reloadActiveAccount = useCallback((switchedInfo?: AccountSwitchResponse['accountInfo']) => {
+    if (switchedInfo) {
+      setAccountInfo(switchedInfo);
+      // Account switch: the displayed usage still belongs to the PREVIOUS account. Clear it up
+      // front (works even without a live socket) — the getUsage below and the server's
+      // post-switch broadcast refill it with the new account's numbers. A failed fetch then
+      // leaves the bars in the "unknown" state instead of silently keeping stale figures
+      // (the fill below ignores null and never clears, so a late success can't be wiped).
+      useChatStore.getState().setSubscriptionRateLimit(null);
+    } else {
+      accountApi.refresh()
+        .then(setAccountInfo)
+        // A failed INITIAL load must still leave the spinner: fall through to the logged-out
+        // branch (login flow + stored-account list) so the user can re-login or switch. But a
+        // failed RE-fetch (add-account/reauth flows re-enter this path) must keep the already
+        // displayed card — clobbering it would fake a logout on a transient error.
+        .catch(() => setAccountInfo((prev) => prev ?? { account: null, fetchedAt: Date.now() }));
+    }
     accountApi.getUsage()
       .then((res) => {
-        if (res.rateLimit) useChatStore.getState().setSubscriptionRateLimit(res.rateLimit);
+        const chat = useChatStore.getState();
+        chat.setUsageThrottledUntil(res.throttledUntil ?? null);
+        if (res.rateLimit) chat.setSubscriptionRateLimit(res.rateLimit);
       })
       .catch(() => { /* ignore, UI shows empty state */ });
   }, []);
@@ -250,6 +364,29 @@ export function AccountSettingsSection() {
   useEffect(() => {
     reloadActiveAccount();
   }, [reloadActiveAccount]);
+
+  // Load the stored-account list for this section. Cross-tab sync (switched/removed/logged-out
+  // broadcasts, including the stale-usage clears) is NOT wired here — the App mounts
+  // accountStore.subscribe() once globally; subscribing again would double-fetch on every event.
+  useEffect(() => {
+    useAccountStore.getState().fetch();
+  }, []);
+
+  // Cross-tab/device logout (BS-8): when any tab logs out, the server broadcasts (io.emit —
+  // reaches the originating tab too, AFTER activeKey was cleared) so every tab drops to the
+  // login flow instead of showing a now-stale account. Only the section-local card state is
+  // handled here — the list refetch and the stale-usage clear are owned by the App-mounted
+  // accountStore.subscribe() (they must fire on EVERY route, not just while this section shows).
+  useEffect(() => {
+    const socket = getSocket();
+    const onLoggedOut = () => {
+      setAccountInfo({ account: null, fetchedAt: Date.now() });
+    };
+    socket.on('account:logged-out', onLoggedOut);
+    return () => {
+      socket.off('account:logged-out', onLoggedOut);
+    };
+  }, []);
 
   const handleRefreshAccount = useCallback(async () => {
     setIsRefreshing(true);
@@ -259,9 +396,12 @@ export function AccountSettingsSection() {
         accountApi.refreshUsage(),
       ]);
       setAccountInfo(accountRes);
-      if (usageRes.rateLimit) {
-        useChatStore.getState().setSubscriptionRateLimit(usageRes.rateLimit);
-      }
+      useChatStore.getState().setUsageThrottledUntil(usageRes.throttledUntil ?? null);
+      // The user EXPLICITLY asked for fresh data — unlike the passive fills (which ignore null
+      // to avoid clobbering during switch races), a refresh that yields nothing must CLEAR the
+      // bars: keeping the old numbers while toasting success would re-stamp stale usage as
+      // freshly verified (and hide the throttle notice, which only renders on empty bars).
+      useChatStore.getState().setSubscriptionRateLimit(usageRes.rateLimit ?? null);
       if (!accountRes.account) toast.error(t('account.info.refreshFailed'));
       else toast.success(t('account.info.refreshed'));
     } catch {
@@ -286,7 +426,9 @@ export function AccountSettingsSection() {
     setAccountInfo({ account: acct, fetchedAt: Date.now() });
     accountApi.getUsage()
       .then((res) => {
-        if (res.rateLimit) useChatStore.getState().setSubscriptionRateLimit(res.rateLimit);
+        const chat = useChatStore.getState();
+        chat.setUsageThrottledUntil(res.throttledUntil ?? null);
+        if (res.rateLimit) chat.setSubscriptionRateLimit(res.rateLimit);
       })
       .catch(() => { /* ignore */ });
     // BS-8: the credential was captured server-side — refresh the multi-account list.
@@ -298,10 +440,35 @@ export function AccountSettingsSection() {
     return new Date(ts).toLocaleString();
   };
 
-  const account = accountInfo?.account ?? null;
+  // Only a fully authenticated account carries an email. The SDK returns non-null stubs for
+  // unauthenticated states (logged-out → `{ tokenSource: 'none' }`; expired token → `{ subscription,
+  // apiProvider }` with no email), so key off email presence to show the login flow rather than a
+  // half-empty card. The server normalizes this too; this guards a stale/cached response.
+  const rawAccount = accountInfo?.account ?? null;
+  const account = rawAccount && rawAccount.email ? rawAccount : null;
   const dash = '—';
 
-  // Logged-out state (AC20): show the inline login flow in place of the account info.
+  // Loading: spinner where the account card will render, but keep the stored-account list
+  // actionable — the bootstrap refresh has no client-side deadline, and switching from the
+  // list is exactly the rescue path when the active credential is wedged (a switch response
+  // carries fresh account info and exits this state).
+  if (!accountInfo) {
+    return (
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+          {t('account.info.title')}
+        </h3>
+        <div className="flex items-center justify-center py-6">
+          <Loader2 className="w-5 h-5 animate-spin text-gray-400 dark:text-gray-500" />
+        </div>
+        <MultiAccountList onActiveChanged={reloadActiveAccount} />
+      </section>
+    );
+  }
+
+  // Logged-out state (AC20): show the inline login flow in place of the account info. Still render
+  // the multi-account list below it — credentials for other accounts may remain stored, so the user
+  // can switch back into one without re-authenticating (the list shows no active marker here).
   if (!account) {
     return (
       <section className="space-y-3">
@@ -309,6 +476,7 @@ export function AccountSettingsSection() {
           {t('account.info.title')}
         </h3>
         <ClaudeLoginFlow onComplete={handleLoginComplete} />
+        <MultiAccountList onActiveChanged={reloadActiveAccount} />
       </section>
     );
   }
@@ -355,12 +523,11 @@ export function AccountSettingsSection() {
         <dt className="text-gray-500 dark:text-gray-400">{t('account.info.provider')}</dt>
         <dd className="text-gray-900 dark:text-white">{account?.apiProvider || dash}</dd>
 
-        {account?.organization && (
-          <>
-            <dt className="text-gray-500 dark:text-gray-400">{t('account.info.organization')}</dt>
-            <dd className="text-gray-900 dark:text-white">{account.organization}</dd>
-          </>
-        )}
+        {/* Organization intentionally not shown: it comes only from the CLI's on-disk identity
+            cache (`oauthAccount` in ~/.claude.json). The server swaps that cache on switch and
+            guards stale readouts, but the guard substitutes store data (email/tier) which has no
+            organization — so this field could still flicker stale. The shown fields are safe:
+            email/subscription are store-guarded, usage reads the live credential. */}
 
         <dt className="text-gray-500 dark:text-gray-400">{t('account.info.fetchedAt')}</dt>
         <dd className="text-gray-900 dark:text-white">{formatFetchedAt(accountInfo?.fetchedAt ?? null)}</dd>
@@ -371,7 +538,7 @@ export function AccountSettingsSection() {
         <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-200 mb-2">
           {t('account.info.usage')}
         </h4>
-        {subscriptionRateLimit?.fiveHour || subscriptionRateLimit?.sevenDay ? (
+        {subscriptionRateLimit?.fiveHour || subscriptionRateLimit?.sevenDay || subscriptionRateLimit?.scopedWeekly?.length ? (
           <div className="space-y-3">
             {subscriptionRateLimit.fiveHour && (
               <UsageBar
@@ -389,13 +556,46 @@ export function AccountSettingsSection() {
                 resetLabel={t('account.info.resetAt', { reset: '' })}
               />
             )}
+            {/* Per-model weekly caps: plan-dependent — rendered only when the API reports them. */}
+            {subscriptionRateLimit.scopedWeekly?.map((w) => (
+              <UsageBar
+                key={w.modelName}
+                label={t('account.info.scopedWeekly', { model: w.modelName })}
+                utilization={w.utilization}
+                reset={w.reset}
+                resetLabel={t('account.info.resetAt', { reset: '' })}
+              />
+            ))}
           </div>
+        ) : usageThrottledUntil && usageThrottledUntil > Date.now() ? (
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            {/* The usage API declared a Retry-After stand-down (frequent requests, e.g. rapid
+                account switching). Old numbers must NOT be shown — usage may have changed from
+                other devices — so state the limit honestly, with when it resumes. */}
+            {t('account.info.usageThrottled', {
+              minutes: Math.max(1, Math.ceil((usageThrottledUntil - Date.now()) / 60_000)),
+            })}
+          </p>
+        ) : subscriptionRateLimit ? (
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {/* Data ARRIVED but carries no windows (credit-only response) — "checking…" would be
+                a permanent lie here, since nothing further is coming. State it plainly. */}
+            {t('account.info.usageNoWindows')}
+          </p>
         ) : (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            {t('account.info.usageEmpty')}
+            {/* A subscriber (subscriptionType present) with no usage data is a transient state —
+                right after a switch — not a "subscribers only" capability gap. Say "checking…"
+                instead of implying they can't have usage at all. */}
+            {account?.subscriptionType
+              ? t('account.info.usageLoading')
+              : t('account.info.usageEmpty')}
           </p>
         )}
       </div>
+
+      {/* Extra-usage credit standing — present only for accounts with a credit signal */}
+      {subscriptionRateLimit?.credit && <CreditSection credit={subscriptionRateLimit.credit} />}
 
       {/* Story BS-8: multi-account list with switch / remove / add */}
       <MultiAccountList onActiveChanged={reloadActiveAccount} />

@@ -10,6 +10,8 @@
             "system": "跟随系统"
         },
         "defaultModel": "默认模型",
+        "allowCreditOnlyModels": "允许仅限额度的模型",
+        "allowCreditOnlyModelsDesc": "在模型列表中显示按 Anthropic 使用额度（而非订阅）计费的 Mythos-class 模型（如 Fable）。",
         "language": "语言",
         "displayName": "称呼",
         "displayNamePlaceholder": "希望助手怎么称呼您？",
@@ -104,6 +106,23 @@
             "10m": "10 分钟",
             "30m": "30 分钟"
         },
+        "residentMax": "常驻引擎数量上限",
+        "residentMaxDesc": "同时保持预热状态以便即时继续的会话数量。超过此上限后，最久未使用的会话将在下次使用时重新启动（约 3 秒）。进行中的回合不受影响。",
+        "residentMaxOption": {
+            "n4": "4",
+            "n8": "8（默认）",
+            "n16": "16",
+            "n32": "32",
+            "n64": "64"
+        },
+        "residentIdle": "常驻引擎空闲超时",
+        "residentIdleDesc": "空闲会话在被回收以释放资源之前保持预热的时长。下一条消息会将其重新启动（约 3 秒），且不会丢失历史记录。",
+        "residentIdleOption": {
+            "5m": "5 分钟",
+            "10mDefault": "10 分钟（默认）",
+            "30m": "30 分钟",
+            "60m": "60 分钟"
+        },
         "cliSettingsTitle": "CLI 模式设置",
         "cliSettingsDesc": "在 CLI 对话引擎启用时生效。",
         "cliShowThinkingSummaries": "显示思考摘要",
@@ -129,6 +148,8 @@
         "permissionChanged": "权限模式已更改",
         "engineModeChanged": "对话引擎已更改",
         "timeoutChanged": "聊天超时已更改",
+        "residentMaxChanged": "常驻引擎数量上限已更改",
+        "residentIdleChanged": "常驻引擎空闲超时已更改",
         "markdownModeChanged": "Markdown 默认模式已更改",
         "fileExplorerViewChanged": "文件浏览器默认视图已更改",
         "languageChanged": "语言已更改",
@@ -375,7 +396,17 @@
             "fiveHour": "5 小时窗口",
             "sevenDay": "7 天窗口",
             "resetAt": "重置时间：{{reset}}",
-            "usageEmpty": "暂无用量信息。仅对 Claude.ai 订阅用户开放。"
+            "usageEmpty": "暂无用量信息。仅对 Claude.ai 订阅用户开放。",
+            "usageLoading": "正在获取用量… 稍后将自动显示。",
+            "usageThrottled": "由于请求过于频繁，用量查询暂时受限。约 {{minutes}} 分钟后将自动恢复。",
+            "usageNoWindows": "该账户的响应中不包含用量窗口数据。",
+            "scopedWeekly": "7 天窗口（{{model}}）",
+            "credit": "额外用量额度",
+            "creditSpentLabel": "本月已用",
+            "creditMonthlyCapLabel": "每月支出限额",
+            "creditBalanceLabel": "当前余额",
+            "creditOutOfCredits": "额度已用尽，已停用。可在 claude.ai 账单页面充值。",
+            "creditDisabled": "额外用量当前已关闭。"
         },
         "changePassword": "修改密码",
         "currentPassword": "当前密码",
@@ -555,7 +586,8 @@
                 "commands": "命令",
                 "agents": "代理",
                 "claudeMd": "CLAUDE.md",
-                "snippets": "代码片段"
+                "snippets": "代码片段",
+                "favorites": "收藏夹"
             }
         },
         "skill": {
@@ -652,7 +684,11 @@
                 "staleBanner": "该技能在外部被修改 — 你的保存被拒绝。已重新加载最新内容。"
             },
             "malformed": {
-                "title": "因 frontmatter 无效,以下技能未显示:"
+                "title": "因 frontmatter 无效,以下技能未显示:",
+                "action": {
+                    "fix": "修复",
+                    "goToFile": "打开文件"
+                }
             },
             "cardOpen": "打开 {{name}}"
         },
@@ -1563,7 +1599,7 @@
             "shareBadge": {
                 "shared": "共享",
                 "local": "本地",
-                "fullyIgnored": "整体忽略",
+                "fullyIgnored": ".gitignore",
                 "gitignorePatternMissing": {
                     "toastTitle": "请先添加 `.gitignore` 规则",
                     "toastDetail": "即使保存到 `{{sibling}}`，仍会被 git 追踪。请将 `{{pattern}}` 添加到 `.gitignore`，以排除本地兄弟文件。",
@@ -1573,12 +1609,12 @@
             },
             "modeBanner": {
                 "modeA": {
-                    "title": "团队共享 harness 项目",
-                    "detail": "`.claude/settings.json` 等文件会被 git 追踪。"
+                    "title": "包含在仓库中的设置",
+                    "detail": "这些设置会包含在 git 提交中。"
                 },
                 "modeB": {
-                    "title": "非共享模式",
-                    "detail": "`.claude/` 已从 git 中排除。要与团队共享，请使用打包导出。",
+                    "title": "仅保存在本机的设置",
+                    "detail": "这些设置不包含在 git 中。如需迁移到其他环境，请使用打包导出。",
                     "exportCta": "导出捆绑包"
                 }
             },
@@ -1611,9 +1647,9 @@
                 "listEmpty": "此区段没有 lint 问题。",
                 "rule": {
                     "namingDuplicate": {
-                        "title": "多源名称重复",
-                        "description": "同一名称同时出现在多个作用域（project / user / plugin），或在同一作用域中出现两次。",
-                        "message": "「{{name}}」 在作用域 {{scope}} 中被遮蔽（活动：{{activeScope}}）。"
+                        "title": "同一作用域内名称重复",
+                        "description": "同一名称在单个作用域内声明了多次，只有一份会静默生效。不同作用域间的同名（project / user / plugin）属于正常的优先级机制，不作检查 — 活动作用域会显示在卡片的作用域徽章上。",
+                        "message": "「{{name}}」 在作用域 {{scope}} 内重复声明 — 只有一份生效。"
                     },
                     "hookMatcherRegexInvalid": {
                         "title": "Hook matcher 正则错误",
@@ -1654,7 +1690,7 @@
                     "toggleErrorToast": "Lint 规则更新失败。请重试。",
                     "disableRule": "禁用此规则",
                     "ruleLabel": {
-                        "namingDuplicate": "跨源名称重复",
+                        "namingDuplicate": "同一作用域内名称重复",
                         "hookMatcherRegexInvalid": "Hook matcher 正则有效性",
                         "parseYamlJsonError": "YAML / JSON 解析错误",
                         "mcpCommandNotOnPath": "MCP 命令是否在服务 PATH 中（opt-in）",
@@ -1663,7 +1699,7 @@
                         "hookEnvVarUndefined": "Hook 中的未定义环境变量"
                     },
                     "ruleDescription": {
-                        "namingDuplicate": "同一名称出现在多个作用域或同一作用域中重复出现时发出警告。",
+                        "namingDuplicate": "同一名称在单个作用域内重复声明时发出警告。跨作用域的同名可能是有意的覆盖/回退机制，不作检查 — 活动作用域显示在卡片徽章上。",
                         "hookMatcherRegexInvalid": "Hook matcher 无法编译为 JavaScript RegExp 时报告为错误。",
                         "parseYamlJsonError": "5 个领域中的前置元数据 / JSON 解析失败时报告为错误。",
                         "mcpCommandNotOnPath": "stdio MCP 服务器的 command 不在 Hammoc 服务 PATH 时发出警告。默认关闭 — 服务 PATH 和 CLI PATH 可能合理地不同。",
@@ -1671,6 +1707,12 @@
                         "agentToolsNonStandard": "子代理的 tools 包含标准之外的名称时发出警告。MCP 工具直接引用始终显示为警告，永远不会作为错误阻断。",
                         "hookEnvVarUndefined": "Hook command 中的 ${VAR} 引用未在 Hammoc 服务 process.env 中定义时发出警告。"
                     }
+                },
+                "action": {
+                    "fix": "修复",
+                    "overrideFix": "覆盖并修复",
+                    "goToFile": "打开文件",
+                    "pluginReadOnly": "插件文件为只读。请先将卡片复制到项目或用户范围。"
                 }
             },
             "bundle": {

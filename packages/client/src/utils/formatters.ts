@@ -47,3 +47,17 @@ export function formatProjectPath(path: string): string {
   }
   return formatted;
 }
+
+/** Format a minor-unit amount ("12537" cents + exponent 2) as localized currency ("$125.37"). */
+export function formatMinorCurrency(amountMinor: number, currency: string, exponent: number): string {
+  // Clamp a malformed API exponent: toFixed throws outside [0,100], and that throw would happen
+  // INSIDE the catch below (escaping it) — a display formatter must never crash the section.
+  const safeExponent = Number.isInteger(exponent) && exponent >= 0 && exponent <= 8 ? exponent : 2;
+  const amount = amountMinor / 10 ** safeExponent;
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+  } catch {
+    // Unknown currency code from the API — fall back to a plain decimal with the raw code.
+    return `${amount.toFixed(safeExponent)} ${currency}`;
+  }
+}

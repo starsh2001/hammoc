@@ -18,6 +18,8 @@ import { PullToRefreshIndicator } from '../components/PullToRefreshIndicator';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import { useSkeletonCount } from '../hooks/useSkeletonCount';
+import { toast } from 'sonner';
+import { sessionsApi } from '../services/api/sessions';
 import { generateUUID } from '../utils/uuid';
 
 const PULL_THRESHOLD = 80;
@@ -220,7 +222,26 @@ export function ProjectSessionsPage() {
     if (projectSlug) renameSession(projectSlug, sessionId, name);
   }, [projectSlug, renameSession]);
 
-  const handleDeleteRequest = useCallback((sessionId: string) => setDeleteTarget(sessionId), []);
+  const handleDeleteRequest = useCallback((sessionId: string) => {
+    const target = sessions.find((s) => s.sessionId === sessionId);
+    if (target?.isStreaming) return;
+    setDeleteTarget(sessionId);
+  }, [sessions]);
+
+  const [exportingSessionId, setExportingSessionId] = useState<string | null>(null);
+  const handleExport = useCallback(async (sessionId: string) => {
+    if (!projectSlug || exportingSessionId) return;
+    setExportingSessionId(sessionId);
+    const target = sessions.find((s) => s.sessionId === sessionId);
+    try {
+      await sessionsApi.exportSession(projectSlug, sessionId, target?.name || target?.firstPrompt || undefined);
+      toast.success(t('session.exportSuccess'));
+    } catch {
+      toast.error(t('session.exportError'));
+    } finally {
+      setExportingSessionId(null);
+    }
+  }, [projectSlug, sessions, exportingSessionId, t]);
 
   const handleDeleteConfirm = useCallback(async () => {
     if (!deleteTarget || !projectSlug) return;
@@ -244,10 +265,11 @@ export function ProjectSessionsPage() {
   const handleBatchDeleteConfirm = useCallback(async () => {
     if (!projectSlug || selectedIds.size === 0) return;
     setShowBatchDeleteConfirm(false);
-    await deleteSessions(projectSlug, [...selectedIds]);
+    const safeToDel = [...selectedIds].filter((id) => !sessions.find((s) => s.sessionId === id)?.isStreaming);
+    if (safeToDel.length > 0) await deleteSessions(projectSlug, safeToDel);
     setSelectedIds(new Set());
     setSelectionMode(false);
-  }, [projectSlug, selectedIds, deleteSessions]);
+  }, [projectSlug, selectedIds, sessions, deleteSessions]);
 
   const handleEmptyDeleteConfirm = useCallback(async () => {
     if (!projectSlug || emptySessionIds.length === 0) return;
@@ -454,6 +476,7 @@ export function ProjectSessionsPage() {
                 onClick={handleSessionClick}
                 onDelete={handleDeleteRequest}
                 onRename={handleRenameSession}
+                onExport={handleExport}
                 selectionMode={selectionMode}
                 selected={selectedIds.has(session.sessionId)}
                 onToggleSelect={handleToggleSelect}

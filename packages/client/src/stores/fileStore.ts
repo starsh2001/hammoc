@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import { fileSystemApi } from '../services/api/fileSystem';
 import { ApiError } from '../services/api/client';
-import { isMarkdownPath } from '../utils/languageDetect';
+import { isMarkdownPath, isHtmlPath } from '../utils/languageDetect';
 import { usePreferencesStore } from './preferencesStore';
 import i18n from '../i18n';
 
@@ -94,8 +94,8 @@ export const useFileStore = create<FileStore>((set, get) => ({
   ...initialState,
 
   openFileInEditor: async (projectSlug, path, targetLine) => {
-    const defaultPreview = isMarkdownPath(path)
-      && usePreferencesStore.getState().preferences.markdownDefaultMode === 'preview';
+    const defaultPreview = isHtmlPath(path)
+      || (isMarkdownPath(path) && usePreferencesStore.getState().preferences.markdownDefaultMode === 'preview');
     set({
       openFile: { projectSlug, path },
       isLoading: true,

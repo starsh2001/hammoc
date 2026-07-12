@@ -69,7 +69,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
       <label className="block text-sm font-medium text-gray-200">
         {t(`harness.bmad.keys.${keyDef.id}.label`)}
       </label>
-      <p className="mt-0.5 mb-1 text-xs text-gray-500">
+      <p className="mt-0.5 mb-1 text-xs text-gray-500 dark:text-gray-400">
         {t(`harness.bmad.keys.${keyDef.id}.description`)}
       </p>
       <DragDropContext onDragEnd={onDragEnd}>
@@ -87,7 +87,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
                     >
                       <span
                         {...dragProvided.dragHandleProps}
-                        className="shrink-0 cursor-grab text-gray-500"
+                        className="shrink-0 cursor-grab text-gray-500 dark:text-gray-400"
                         aria-label={t('harness.bmad.widgets.array.dragToReorder')}
                       >
                         <GripVertical size={14} />
@@ -104,7 +104,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
                       />
                       <button
                         type="button"
-                        className="shrink-0 rounded p-1 text-gray-500 hover:bg-gray-700 hover:text-red-400"
+                        className="shrink-0 rounded p-1 text-gray-500 dark:text-gray-400 hover:bg-gray-700 hover:text-red-400"
                         onClick={() => commit(items.filter((it) => it.id !== item.id))}
                         aria-label={t('harness.bmad.widgets.array.remove')}
                         data-testid={`bmad-array-remove-${keyDef.id}-${index}`}

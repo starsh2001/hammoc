@@ -92,9 +92,9 @@ export function McpCallChart({ aggregates, filter, onFilterChange, loading }: Mc
       </div>
 
       {loading ? (
-        <p className="px-3 py-4 text-center text-xs text-gray-500">{t('harness.observability.common.loading')}</p>
+        <p className="px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.common.loading')}</p>
       ) : aggregates.length === 0 ? (
-        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500" data-testid="observability-mcp-empty">
+        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400" data-testid="observability-mcp-empty">
           {t('harness.observability.mcp.empty')}
         </p>
       ) : (

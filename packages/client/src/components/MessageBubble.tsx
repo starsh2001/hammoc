@@ -7,7 +7,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HistoryMessage } from '@hammoc/shared';
 import { formatRelativeTime } from '../utils/formatters';
-import { Bot } from 'lucide-react';
+import { Bot, FileText } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { MessageActionBar } from './MessageActionBar';
 import { MessageEditForm } from './MessageEditForm';
@@ -143,11 +143,23 @@ export function MessageBubble({
           </div>
         )}
 
-        {/* Attached images (user messages only) — Story 27.2: URL-based rendering */}
+        {/* Attached images (user messages only) — Story 27.2: URL-based rendering
+            PDF attachments (Story BS-11): checked BEFORE the url condition — PDFs
+            carry an empty url and must not fall into the image / fallback paths. */}
         {isUser && message.images && message.images.length > 0 && (
           <div className="flex flex-wrap gap-2 mb-2">
             {message.images.map((img, idx) =>
-              img.url && !failedImages.has(idx) ? (
+              img.mimeType === 'application/pdf' ? (
+                <div
+                  key={`${message.id}-img-${idx}`}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-200 dark:bg-gray-600 rounded text-xs text-gray-700 dark:text-gray-200"
+                  data-testid="pdf-attachment-bubble"
+                  aria-label={t('messageBubble.pdf', { index: idx + 1 })}
+                >
+                  <FileText size={14} aria-hidden="true" />
+                  <span className="break-all">{img.name || t('messageBubble.pdf', { index: idx + 1 })}</span>
+                </div>
+              ) : img.url && !failedImages.has(idx) ? (
                 <img
                   key={`${message.id}-img-${idx}`}
                   src={img.thumbnailUrl ?? img.url}

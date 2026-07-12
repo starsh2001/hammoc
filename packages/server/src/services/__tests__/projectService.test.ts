@@ -180,6 +180,43 @@ describe('ProjectService', () => {
       expect(result[1].originalPath).toBe('/Users/test/my-project');
     });
 
+    it('should sort a project with a running stream first and refresh its timestamp', async () => {
+      mockFs.access.mockResolvedValue(undefined);
+      mockFs.readdir.mockResolvedValue([
+        'project-older',
+        'project-newer',
+      ] as never);
+
+      mockFs.stat.mockImplementation(async (filePath) => {
+        const pathStr = filePath.toString();
+        if (pathStr.includes('.bmad-core')) {
+          throw new Error('ENOENT');
+        }
+        return {
+          isDirectory: () => true,
+          mtime: new Date('2026-01-30T12:00:00Z'),
+        } as import('fs').Stats;
+      });
+
+      let readFileCallCount = 0;
+      mockFs.readFile.mockImplementation(async () => {
+        readFileCallCount++;
+        // project-older → modified 2026-01-30, project-newer → modified 2026-01-31
+        return JSON.stringify(readFileCallCount === 1 ? mockSessionsIndex : mockSessionsIndex2);
+      });
+
+      const before = Date.now();
+      const result = await projectService.scanProjects(new Set(['project-older']));
+
+      expect(result).toHaveLength(2);
+      // Streaming project ranks first despite its older on-disk timestamp
+      expect(result[0].projectSlug).toBe('project-older');
+      // Its displayed timestamp is live, not the stale index value
+      expect(new Date(result[0].lastModified).getTime()).toBeGreaterThanOrEqual(before);
+      // Idle project keeps its on-disk timestamp
+      expect(result[1].originalPath).toBe('/Users/test/another-project');
+    });
+
     it('should throw error with PERMISSION_DENIED code when permission denied', async () => {
       mockFs.access.mockResolvedValue(undefined);
       const permissionError = new Error('EACCES') as NodeJS.ErrnoException;

@@ -25,18 +25,20 @@ router.post('/refresh', async (_req: Request, res: Response) => {
 
 // GET /api/account/usage — return subscription rate limit (5h/7d).
 // Falls back to a fresh probe if cache is empty (e.g., WebSocket never connected).
+// `throttledUntil` (epoch ms | null) reports an active usage-API Retry-After window so the
+// client can say "temporarily rate-limited" honestly instead of an indefinite "checking…".
 router.get('/usage', async (_req: Request, res: Response) => {
   let rateLimit: SubscriptionRateLimit | null = rateLimitProbeService.getCachedResult();
   if (!rateLimit) {
     rateLimit = await rateLimitProbeService.probe();
   }
-  res.json({ rateLimit });
+  res.json({ rateLimit, throttledUntil: rateLimitProbeService.getThrottledUntil() });
 });
 
 // POST /api/account/usage/refresh — force a fresh probe regardless of cache.
 router.post('/usage/refresh', async (_req: Request, res: Response) => {
   const rateLimit = await rateLimitProbeService.probe();
-  res.json({ rateLimit });
+  res.json({ rateLimit, throttledUntil: rateLimitProbeService.getThrottledUntil() });
 });
 
 export default router;

@@ -855,6 +855,28 @@ description: A shared skill
       expect(result).toEqual([]);
     });
 
+    it('getCommands scans .claude/commands for a NON-BMad project (regression: was gated behind BMad)', async () => {
+      // Project without a .bmad-core directory — previously the command scan was
+      // skipped entirely, dropping user-global and project commands.
+      mockScanProjects.mockResolvedValue([{ ...mockProject, isBmadProject: false }]);
+      mockFs.stat.mockImplementation(async (p: unknown) => {
+        const s = String(p).replace(/\\/g, '/');
+        if (s.endsWith('.bmad-core')) throw new Error('ENOENT');
+        if (s.endsWith('.claude/commands')) return { isDirectory: () => true } as import('fs').Stats;
+        return { isDirectory: () => false } as import('fs').Stats;
+      });
+      setupCommandsReaddir({
+        '/Users/test/my-project/.claude/commands': [{ name: 'foo.md', isFile: true }],
+        '/Users/test/.claude/commands': [{ name: 'global-cmd.md', isFile: true }],
+      });
+      mockFs.readFile.mockResolvedValue('---\ndescription: hi\n---\n\nbody\n');
+
+      const result = await commandService.getCommands('test-slug');
+      const cmds = result.map((c) => c.command);
+      expect(cmds).toContain('/foo'); // project-scoped command
+      expect(cmds).toContain('/global-cmd'); // user-global command
+    });
+
     const agentMdWithCommands = `# Agent SM
 \`\`\`yaml
 agent:

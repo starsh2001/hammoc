@@ -10,11 +10,12 @@
  */
 
 import { memo, useState, useEffect, useCallback, useRef } from 'react';
-import { Copy, Check, X } from 'lucide-react';
+import { Copy, Check, X, Workflow } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../hooks/useTheme';
 import { getHighlighter, isSupportedLanguage } from '../utils/shiki';
 import { debugLogger } from '../utils/debugLogger';
+import { useMermaidViewerStore } from '../stores/mermaidViewerStore';
 
 interface CodeBlockProps {
   /** Code content to display */
@@ -43,6 +44,7 @@ export const CodeBlock = memo(function CodeBlock({
   // Normalize language name
   const normalizedLang = language?.toLowerCase() || 'text';
   const displayLang = language || 'text';
+  const isMermaid = normalizedLang === 'mermaid';
 
   // Shiki highlighting effect — debounced to avoid re-highlighting on every
   // keystroke/chunk during streaming. The previous highlighted HTML is kept
@@ -130,6 +132,11 @@ export const CodeBlock = memo(function CodeBlock({
     }
   }, [code, onCopy]);
 
+  // Open the mermaid source in the fullscreen diagram viewer
+  const handleViewDiagram = useCallback(() => {
+    useMermaidViewerStore.getState().openMermaidViewer(code);
+  }, [code]);
+
   // Get aria-label based on copy state
   const getCopyAriaLabel = () => {
     switch (copyState) {
@@ -179,27 +186,44 @@ export const CodeBlock = memo(function CodeBlock({
         }`}
       >
         <span aria-hidden="false">{displayLang}</span>
-        <button
-          onClick={handleCopy}
-          aria-label={getCopyAriaLabel()}
-          title={getCopyAriaLabel()}
-          className={`p-1 rounded transition-all duration-200
-            opacity-0 group-hover:opacity-100 focus:opacity-100
-            md:opacity-0 md:group-hover:opacity-100
-            max-md:opacity-100
-            ${
-              copyState === 'error'
-                ? 'text-red-500'
-                : copyState === 'copied'
-                  ? 'text-green-500'
-                  : isDark
-                    ? 'text-gray-500 hover:text-gray-300 hover:bg-gray-700'
-                    : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200'
-            }
-          `}
-        >
-          {renderCopyIcon()}
-        </button>
+        <div className="flex items-center gap-1">
+          {isMermaid && (
+            <button
+              onClick={handleViewDiagram}
+              aria-label={t('code.viewDiagram')}
+              title={t('code.viewDiagram')}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
+                isDark
+                  ? 'text-blue-400 hover:text-blue-300 hover:bg-gray-700'
+                  : 'text-blue-600 hover:text-blue-700 hover:bg-gray-200'
+              }`}
+            >
+              <Workflow size={14} aria-hidden="true" />
+              <span>{t('code.viewDiagram')}</span>
+            </button>
+          )}
+          <button
+            onClick={handleCopy}
+            aria-label={getCopyAriaLabel()}
+            title={getCopyAriaLabel()}
+            className={`p-1 rounded transition-all duration-200
+              opacity-0 group-hover:opacity-100 focus:opacity-100
+              md:opacity-0 md:group-hover:opacity-100
+              max-md:opacity-100
+              ${
+                copyState === 'error'
+                  ? 'text-red-500'
+                  : copyState === 'copied'
+                    ? 'text-green-500'
+                    : isDark
+                      ? 'text-gray-500 hover:text-gray-300 hover:bg-gray-700'
+                      : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200'
+              }
+            `}
+          >
+            {renderCopyIcon()}
+          </button>
+        </div>
       </div>
 
       {/* Code content - with background */}

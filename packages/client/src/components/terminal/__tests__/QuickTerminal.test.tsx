@@ -43,7 +43,6 @@ function makeTerminals(...sessions: TerminalSession[]): Map<string, TerminalSess
 
 const defaultProps = {
   projectSlug: 'test-project',
-  onNavigateToTerminalTab: vi.fn(),
 };
 
 describe('QuickTerminal', () => {
@@ -90,19 +89,6 @@ describe('QuickTerminal', () => {
   it('does not call create when terminals already exist', () => {
     render(<QuickTerminal {...defaultProps} />);
     expect(mockCreate).not.toHaveBeenCalled();
-  });
-
-  it('calls onNavigateToTerminalTab when "터미널 탭에서 열기" is clicked', () => {
-    const onNavigateToTerminalTab = vi.fn();
-    const { container } = render(
-      <QuickTerminal {...defaultProps} onNavigateToTerminalTab={onNavigateToTerminalTab} />
-    );
-    const navigateBtn = Array.from(container.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.includes('터미널 탭에서 열기')
-    );
-    expect(navigateBtn).toBeDefined();
-    navigateBtn!.click();
-    expect(onNavigateToTerminalTab).toHaveBeenCalledTimes(1);
   });
 
   it('does not call close or closeById on unmount', () => {

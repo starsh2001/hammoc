@@ -12,6 +12,7 @@ Each project card displays:
 - **Last modified** — When the project was last active
 - **BMad badge** — Indicates BMAD-METHOD enabled projects
 - **Status indicators** — Active sessions (green dot), pending question count (cyan dot), queue status badge, terminal count (updates in real-time)
+- **Live ordering** — Cards sort by latest activity; a project whose session starts streaming moves to the top and its timestamp stays current during the stream
 
 Each card has a **kebab menu** (⋮) with:
 

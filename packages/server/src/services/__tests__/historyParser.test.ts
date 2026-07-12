@@ -28,8 +28,19 @@ vi.mock('../../utils/logger.js', () => ({
   }),
 }));
 
+// Mock sharp (Story BS-11) — lets the PDF tests assert the thumbnail pipeline is
+// skipped for document blocks; image lazy-backfill calls resolve harmlessly.
+const mockSharpToFile = vi.fn().mockResolvedValue({});
+const mockSharpResize = vi.fn().mockReturnValue({ toFile: mockSharpToFile });
+vi.mock('sharp', () => ({
+  default: vi.fn().mockImplementation(() => ({ resize: mockSharpResize })),
+}));
+
+import sharp from 'sharp';
+
 const mockFs = vi.mocked(fs);
 const mockExistsSync = vi.mocked(existsSync);
+const mockSharp = vi.mocked(sharp);
 
 describe('historyParser', () => {
   beforeEach(() => {
@@ -1222,6 +1233,94 @@ invalid json line
       const result = transformToHistoryMessages(raw);
       expect(result).toHaveLength(1);
       expect(result[0].images).toBeUndefined();
+    });
+  });
+
+  describe('extractImages — PDF document blocks (Story BS-11)', () => {
+    const makeDocMessage = (uuid: string, title?: string): RawJSONLMessage => ({
+      uuid,
+      type: 'user',
+      timestamp: '2026-07-11T10:00:00Z',
+      message: {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Check this PDF' },
+          {
+            type: 'document',
+            source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' },
+            ...(title !== undefined ? { title } : {}),
+          },
+        ],
+      },
+    });
+
+    it('converts a document block to a URL-less ImageRef with mimeType application/pdf', () => {
+      mockExistsSync.mockReturnValue(false); // would trigger backfill for images
+
+      const result = transformToHistoryMessages([makeDocMessage('u1', 'spec.pdf')], 'proj1', 'sess1');
+
+      expect(result).toHaveLength(1);
+      expect(result[0].images).toHaveLength(1);
+      const ref = result[0].images![0];
+      expect(ref.url).toBe('');
+      expect(ref.mimeType).toBe('application/pdf');
+      expect(ref.name).toBe('spec.pdf');
+      expect(ref.thumbnailUrl).toBeUndefined();
+    });
+
+    it('skips disk backfill and sharp entirely for document blocks', () => {
+      mockExistsSync.mockReturnValue(false);
+      mockFs.mkdir.mockResolvedValue(undefined);
+      mockFs.writeFile.mockResolvedValue();
+
+      transformToHistoryMessages([makeDocMessage('u1', 'spec.pdf')], 'proj1', 'sess1');
+
+      expect(mockFs.mkdir).not.toHaveBeenCalled();
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+      expect(mockSharp).not.toHaveBeenCalled();
+    });
+
+    it('falls back to pdf-N.pdf name when the document block has no title', () => {
+      mockExistsSync.mockReturnValue(true);
+
+      const result = transformToHistoryMessages([makeDocMessage('u1')], 'proj1', 'sess1');
+
+      expect(result[0].images![0].name).toBe('pdf-1.pdf');
+    });
+
+    it('handles mixed image + document blocks preserving both refs', () => {
+      mockExistsSync.mockReturnValue(true); // image file already on disk — no backfill
+
+      const raw: RawJSONLMessage[] = [
+        {
+          uuid: 'u1',
+          type: 'user',
+          timestamp: '2026-07-11T10:00:00Z',
+          message: {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Both attachments' },
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' },
+              },
+              {
+                type: 'document',
+                source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' },
+                title: 'doc.pdf',
+              },
+            ],
+          },
+        },
+      ];
+
+      const result = transformToHistoryMessages(raw, 'proj1', 'sess1');
+
+      expect(result[0].images).toHaveLength(2);
+      expect(result[0].images![0].mimeType).toBe('image/png');
+      expect(result[0].images![0].name).toBe('image-1');
+      expect(result[0].images![0].url).not.toBe('');
+      expect(result[0].images![1]).toEqual({ url: '', mimeType: 'application/pdf', name: 'doc.pdf' });
     });
   });
 });

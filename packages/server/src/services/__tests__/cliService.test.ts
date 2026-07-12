@@ -12,8 +12,8 @@ let mockExecResult: { stdout: string; stderr: string } | Error = {
   stderr: '',
 };
 
-// Mock fs functions
-let mockExistsSync = true;
+// Mock fs functions (an Error value makes existsSync throw — exercises catch branches)
+let mockExistsSync: boolean | Error = true;
 let mockReaddirSync: string[] = ['credentials.json'];
 
 vi.mock('child_process', () => ({
@@ -32,7 +32,10 @@ vi.mock('util', () => ({
 }));
 
 vi.mock('fs', () => ({
-  existsSync: () => mockExistsSync,
+  existsSync: () => {
+    if (mockExistsSync instanceof Error) throw mockExistsSync;
+    return mockExistsSync;
+  },
   readdirSync: () => mockReaddirSync,
 }));
 
@@ -92,24 +95,24 @@ describe('CliService', () => {
   });
 
   describe('checkAuthentication', () => {
-    it('should return true when credentials directory exists with files', async () => {
+    // checkAuthentication is a single-file existence check on ~/.claude/.credentials.json —
+    // the old directory-listing semantics (readdirSync / "empty directory") no longer exist.
+    it('should return true when the credentials file exists', async () => {
       mockExistsSync = true;
-      mockReaddirSync = ['credentials.json'];
 
       const result = await service.checkAuthentication();
       expect(result).toBe(true);
     });
 
-    it('should return false when credentials directory does not exist', async () => {
+    it('should return false when the credentials file is missing', async () => {
       mockExistsSync = false;
 
       const result = await service.checkAuthentication();
       expect(result).toBe(false);
     });
 
-    it('should return false when credentials directory is empty', async () => {
-      mockExistsSync = true;
-      mockReaddirSync = [];
+    it('should return false when the filesystem check throws', async () => {
+      mockExistsSync = new Error('EACCES: permission denied');
 
       const result = await service.checkAuthentication();
       expect(result).toBe(false);

@@ -19,6 +19,7 @@ Claude's responses stream in real-time, character by character. You'll see:
 - **Timestamps** — Each message shows a relative timestamp (e.g., "2 hours ago")
 - **Copy button** — Click the copy icon on any message to copy its content to the clipboard
 - **Scroll to bottom** — When scrolled up, a down-arrow button appears to jump back to the latest message
+- **Turn grouping** — When one response arrives as several fragments (text, tool calls, more text), the fragments are grouped tightly together as a single turn instead of rendering as widely-spaced separate messages
 
 ### 2.3 Markdown & Code Blocks
 
@@ -45,18 +46,25 @@ Messages support full GitHub-flavored markdown:
 - Copy button (top-right corner)
 - File reference links that open directly in the editor
 
-### 2.4 Image Attachments
+**Mermaid diagrams:**
+- Code blocks tagged `mermaid` get a **"View diagram"** button in the block header
+- Clicking it renders the diagram in a fullscreen viewer with zoom controls (25%–400%), a fit-reset button, and `Escape` / X to close
+- The diagram engine loads on demand the first time you open a diagram, so it adds nothing to normal page loads
 
-Attach images to your messages for Claude to analyze:
+### 2.4 Attachments (Images & PDFs)
+
+Attach images or PDF documents to your messages for Claude to analyze:
 
 - Click the attachment button (paperclip icon) in the input area
-- Drag and drop images directly onto the input area
+- Drag and drop files directly onto the input area
 - Paste from clipboard (`Ctrl+V` / `Cmd+V`)
-- Supported formats: PNG, JPEG, GIF, WebP
-- Maximum: 5 images per message, 10MB per image
-- Images preview in the input area before sending
+- Supported formats: PNG, JPEG, GIF, WebP images and PDF documents
+- Limits: **5 attachments per message** (images and PDFs combined), 10MB per image, 20MB per PDF, and 20MB combined per message
+- Attachments preview in the input area before sending — images as thumbnails, PDFs as a file chip with name and size
 - Sent images display as clickable thumbnails above the message text. Clicking a thumbnail opens the full image viewer with multi-image navigation (see §6.4)
+- Sent PDFs display as a file chip (icon + filename). The chip is informational only — it is not yet clickable
 - Image attachments work with both conversation engines (SDK and CLI). With the CLI engine the image is passed to Claude by file reference instead of being embedded inline, but you attach it exactly the same way — the model still sees it
+- **PDF attachments require the SDK engine.** On the CLI engine, sending a message with a PDF attached is rejected with an error — remove the PDF or switch engines (see §13.17)
 
 ### 2.5 Tool Call Visualization
 
@@ -125,7 +133,7 @@ Monitor token usage in real-time:
 - **Usage donut** — Visual indicator showing used/limit tokens and percentage
 - **Cost display** — Estimated cost for the session
 - **Cache tokens** — Cache creation and read token counts
-- **Rate limit dots** — 5h/7d utilization indicators in the input area
+- **Rate limit dots** — 5h/7d utilization indicators in the input area. When a subscription window is fully used and extra-usage credits are enabled, the indicator alternates every few seconds with your remaining **credit balance** (see §13.14)
 - **Color thresholds** — Green (normal), Yellow (moderate), Red (high usage)
 - **Context compaction** — Click the usage donut to trigger compaction, which summarizes the conversation to free up context space. At critical usage levels, clicking instead creates a new session
 - **Auto-compact on overflow** — When message history hits the context window limit, Hammoc automatically compacts the context and retries the message instead of losing the session. A master switch in Advanced Settings (see §13.18) lets you disable auto-compaction entirely and manage compaction manually instead
@@ -145,6 +153,7 @@ Navigate through your previous inputs:
 - Press `↑` (Up arrow) to recall the previous prompt
 - Press `↓` (Down arrow) to go forward
 - History is per-session
+- **On touch devices** — Swipe up on the empty input field to open the prompt history list above it. Tap an entry to fill the input (it is not sent automatically). Dismiss by tapping the input again, the ✕ button in the list header, tapping outside, or just starting to type
 
 ### 2.13 Voice Input (Speech Recognition)
 
@@ -170,11 +179,11 @@ When Claude uses extended thinking, the reasoning is shown in a collapsible bloc
 
 The model selector button is located in the chat input toolbar. It displays the current model family name (e.g., "Opus", "Sonnet", "Haiku") directly on the button. When using the default model, it shows "Default". Click to open a dropdown for choosing a different model and adjusting thinking effort.
 
-**1M context window** — For models that support a 1-million-token context window (Opus 4.8, Sonnet 4.6), a **"1M context"** toggle appears near the top of the dropdown:
+**1M context window** — For models that support a 1-million-token context window, a **"1M context"** toggle appears near the top of the dropdown:
 
-- **Opus** — Locked on. The 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
-- **Sonnet** (and other non-Opus 1M-capable models) — Off by default. Sonnet's 1M window bills to usage credits rather than your subscription, so you opt in explicitly. The toggle shows a "Requires usage credits" hint that turns amber once enabled. Left off, Sonnet runs at the standard 200K context window.
-- **Fable 5** — Opt-in, same as Sonnet. The toggle appears and defaults to off.
+- **Opus 4.8 / Sonnet 5** — Locked on. Their 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
+- **Sonnet 4.6** — Off by default. Its 1M window bills to usage credits rather than your subscription, so you opt in explicitly. The toggle shows a "Requires usage credits" hint that turns amber once enabled. Left off, Sonnet 4.6 runs at the standard 200K context window. The bare **Sonnet** alias follows the same opt-in rule, since it may resolve to a version whose 1M window is credit-billed.
+- **Fable 5** — No toggle at all. Mythos-class models always run at 1M; their billing is per-model (usage credits, see §13.3), not per-window, so there is nothing to opt into.
 
 The toggle only appears for 1M-capable models; every other model uses its native context window and shows no toggle.
 
@@ -183,8 +192,8 @@ The toggle only appears for 1M-capable models; every other model uses its native
 Control how much Claude "thinks" before responding. The intensity bar appears inside the model selector dropdown. The number of bars depends on the selected model:
 
 - **Low / Medium / High** — 3 levels, available for all models
-- **Max** — 4th level, added for Opus 4.6 / Sonnet 4.6
-- **XHigh** — 5th level, added for **Opus 4.7+** and **Fable 5** (the default effort for these models is XHigh)
+- **Max** — 4th level, added for Opus 4.6 / Sonnet 4.6 / Sonnet 5
+- **XHigh** — 5th level, added for **Opus 4.7+**, **Sonnet 5**, and **Fable 5** (the default effort for Opus 4.7+ and Fable 5 is XHigh; Sonnet 5 defaults to High)
 
 Behavior:
 
@@ -301,4 +310,12 @@ When Claude launches background tasks (e.g., background `Agent` sub-tasks), an a
 - **Stop button** — Appears after a configurable delay (default 60 seconds) to let you abort if something seems stuck
 
 The card disappears automatically once all background tasks complete.
+
+### 2.26 Input Drafts
+
+Text you type in the chat input but haven't sent is kept as a per-session draft:
+
+- Switching to another session, navigating to other tabs, or closing the browser does not lose it — the draft is restored when you return to that session
+- The draft is cleared the moment the message is sent
+- Only text is kept; attachments are not part of the draft
 

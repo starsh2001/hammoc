@@ -16,6 +16,9 @@ vi.mock('../../utils/messageTree.js', () => ({
   buildRawMessageTree: vi.fn(),
   getActiveRawBranch: vi.fn(),
   getDefaultRawBranchSelections: vi.fn(),
+  // In-place tree repair (no return value consumed) — real behavior is covered
+  // by messageTree.test.ts; the buffer tests only need the export to exist.
+  repairPostCompactParenting: vi.fn(),
 }));
 
 import { parseJSONLFile, transformToHistoryMessages } from '../historyParser.js';
@@ -276,7 +279,7 @@ describe('SessionBufferManager', () => {
       expect(result[2].branchInfo).toEqual({ total: 2, current: 0, selectionKey: 'parent-uuid' });
     });
 
-    it('should attach ROOT_BRANCH_KEY branchInfo to the first message', async () => {
+    it('should attach ROOT_BRANCH_KEY branchInfo to the first visible user message when no compact divider exists', async () => {
       manager.create('s1');
       const rawMessages = [{ uuid: 'r1', type: 'user' }];
       const msg1 = makeMsg('r1', 'user');
@@ -302,6 +305,88 @@ describe('SessionBufferManager', () => {
 
       expect(result[0].branchInfo).toEqual({ total: 2, current: 1, selectionKey: '__root__' });
       expect(result[1].branchInfo).toBeUndefined();
+    });
+
+    it('should attach ROOT_BRANCH_KEY branchInfo to the compact divider, not the hidden summary echo that sorts first', async () => {
+      manager.create('s1');
+      const rawMessages = [{ uuid: 'b1', type: 'system' }];
+      // Real-world shape: the SDK stamps the summary echo 1-2ms BEFORE the
+      // boundary, so after chronological sort the hidden echo is messages[0].
+      const boundary: HistoryMessage = {
+        id: 'b1', type: 'system', subtype: 'compact_boundary',
+        content: 'Conversation compacted', timestamp: '2026-07-10T13:32:20.736Z',
+      };
+      const summaryEcho: HistoryMessage = {
+        id: 'sum1', type: 'user',
+        content: 'This session is being continued from a previous conversation that ran out of context.',
+        timestamp: '2026-07-10T13:32:20.735Z',
+      };
+      const reply: HistoryMessage = {
+        id: 'a1', type: 'assistant', content: 'hello', timestamp: '2026-07-10T13:32:28.000Z',
+      };
+
+      mockGetSessionFilePath.mockReturnValue('/path/to/s1.jsonl');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockParseJSONLFile.mockResolvedValue(rawMessages as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockBuildRawMessageTree.mockReturnValue({ roots: [], nodeMap: new Map() } as any);
+      mockGetDefaultRawBranchSelections.mockReturnValue({});
+      mockGetActiveRawBranch.mockReturnValue({
+        messages: rawMessages,
+        branchPoints: {
+          __root__: { total: 2, current: 1, selectionKey: '__root__' },
+        },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      // Tree order: boundary first — reloadFromJSONL re-sorts by timestamp
+      mockTransformToHistoryMessages.mockReturnValue([boundary, summaryEcho, reply]);
+
+      const result = await manager.reloadFromJSONL('s1', 'test-project');
+
+      // Chronological sort puts the hidden echo first…
+      expect(result[0].id).toBe('sum1');
+      // …but the branch info must land on the rendered divider, not the echo.
+      expect(result[0].branchInfo).toBeUndefined();
+      expect(result.find((m) => m.id === 'b1')!.branchInfo)
+        .toEqual({ total: 2, current: 1, selectionKey: '__root__' });
+    });
+
+    it('should skip hidden compact echoes when picking a user-message carrier without a divider', async () => {
+      manager.create('s1');
+      const rawMessages = [{ uuid: 'u1', type: 'user' }];
+      const commandEcho: HistoryMessage = {
+        id: 'cmd1', type: 'user', content: '/compact', timestamp: '2026-07-10T13:30:00.000Z',
+      };
+      const summaryEcho: HistoryMessage = {
+        id: 'sum1', type: 'user',
+        content: 'This session is being continued from a previous conversation that ran out of context.',
+        timestamp: '2026-07-10T13:32:20.735Z',
+      };
+      const visibleUser: HistoryMessage = {
+        id: 'u1', type: 'user', content: '계속 진행해줘', timestamp: '2026-07-10T13:33:00.000Z',
+      };
+
+      mockGetSessionFilePath.mockReturnValue('/path/to/s1.jsonl');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockParseJSONLFile.mockResolvedValue(rawMessages as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockBuildRawMessageTree.mockReturnValue({ roots: [], nodeMap: new Map() } as any);
+      mockGetDefaultRawBranchSelections.mockReturnValue({});
+      mockGetActiveRawBranch.mockReturnValue({
+        messages: rawMessages,
+        branchPoints: {
+          __root__: { total: 2, current: 0, selectionKey: '__root__' },
+        },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      mockTransformToHistoryMessages.mockReturnValue([commandEcho, summaryEcho, visibleUser]);
+
+      const result = await manager.reloadFromJSONL('s1', 'test-project');
+
+      expect(result.find((m) => m.id === 'cmd1')!.branchInfo).toBeUndefined();
+      expect(result.find((m) => m.id === 'sum1')!.branchInfo).toBeUndefined();
+      expect(result.find((m) => m.id === 'u1')!.branchInfo)
+        .toEqual({ total: 2, current: 0, selectionKey: '__root__' });
     });
 
     it('should not setMessages for empty JSONL when branchSelections is provided', async () => {

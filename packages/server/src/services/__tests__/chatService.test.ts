@@ -409,7 +409,10 @@ describe('sendMessageWithCallbacks (Story 4.6)', () => {
     );
   });
 
-  it('should pass string prompt to query() when no images are provided', async () => {
+  // Epic 38 (38.1): the prompt is ALWAYS the persistent AsyncIterable prompt
+  // queue now (the single-shot string prompt is gone). The text goes into the
+  // queue, not the query() `prompt` field.
+  it('should pass the persistent AsyncIterable prompt queue to query() (no images)', async () => {
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     const mockIterator = {
       [Symbol.asyncIterator]: async function* () {
@@ -439,7 +442,9 @@ describe('sendMessageWithCallbacks (Story 4.6)', () => {
 
     expect(query).toHaveBeenCalledWith(
       expect.objectContaining({
-        prompt: 'Hello no images',
+        prompt: expect.objectContaining({
+          [Symbol.asyncIterator]: expect.any(Function),
+        }),
       })
     );
   });
@@ -777,6 +782,497 @@ describe('sendMessageWithCallbacks (Story 4.6)', () => {
     expect(callArgs.options).toHaveProperty('forkSession', true);
     expect(callArgs.options).toHaveProperty('resumeSessionAt', 'assistant-uuid');
     expect(callArgs.options).toHaveProperty('resume', 'original-session-id');
+  });
+});
+
+// Epic 38 (Story 38.1): persistent stream core. One query() serves multiple turns
+// on a single engine instance — the generator is NOT recreated per turn, and the
+// control channel stays open (result ≠ generator end).
+describe('persistent stream (Story 38.1)', () => {
+  let service: ChatService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new ChatService({ workingDirectory: '/test/path' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+
+  it('serves two sequential turns from ONE persistent query, keeping the stream alive', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    // A single output generator that yields turn-1 then turn-2 messages. Because
+    // the query is persistent, both turns are read from the SAME iterator — the
+    // result of turn 1 does not end it.
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'A', session_id: 's', uuid: 'turn-1', is_error: false, usage, total_cost_usd: 0.001 };
+        yield { type: 'result', subtype: 'success', result: 'B', session_id: 's', uuid: 'turn-2', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    // Turn 1 — consume up to its result WITHOUT draining (manual loop, no auto-return).
+    const gen1 = service.sendMessage('first prompt');
+    const turn1: string[] = [];
+    for (let r = await gen1.next(); !r.done; r = await gen1.next()) {
+      turn1.push((r.value as { type: string }).type);
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+
+    // The persistent query is still alive between turns (not closed).
+    expect(service.getHookBridge()).not.toBeNull();
+
+    // Turn 2 — same instance, same persistent stream.
+    const gen2 = service.sendMessage('second prompt');
+    const turn2Uuids: string[] = [];
+    for (let r = await gen2.next(); !r.done; r = await gen2.next()) {
+      const v = r.value as { type: string; uuid?: string };
+      if (v.type === 'result') { turn2Uuids.push(v.uuid ?? ''); break; }
+    }
+
+    // ONE query() for both turns (no per-turn re-spawn).
+    expect(query).toHaveBeenCalledTimes(1);
+    // Two independent turns sliced by their own result.
+    expect(turn1).toContain('init');
+    expect(turn1[turn1.length - 1]).toBe('result');
+    expect(turn2Uuids).toEqual(['turn-2']);
+  });
+
+  it('routes SDK permission prompts to the CURRENT turn handler on a reused engine', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'A', session_id: 's', uuid: 'turn-1', is_error: false, usage, total_cost_usd: 0.001 };
+        yield { type: 'result', subtype: 'success', result: 'B', session_id: 's', uuid: 'turn-2', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    const allow = { behavior: 'allow', updatedInput: {} };
+    const turn1Handler = vi.fn().mockResolvedValue(allow);
+    const turn2Handler = vi.fn().mockResolvedValue(allow);
+
+    // Turn 1 — the persistent query is created with turn 1's handler in scope.
+    const gen1 = service.sendMessage('first prompt', {}, turn1Handler);
+    for (let r = await gen1.next(); !r.done; r = await gen1.next()) {
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+
+    // Turn 2 — resident reuse: same instance, a NEW per-turn handler (bound to
+    // the new turn's live stream in production).
+    const gen2 = service.sendMessage('second prompt', {}, turn2Handler);
+    for (let r = await gen2.next(); !r.done; r = await gen2.next()) {
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+
+    // The SDK holds ONE canUseTool captured at query creation. Invoking it now
+    // (as the SDK would for an AskUserQuestion on turn 2) must reach turn 2's
+    // handler — the creation-turn handler points at a dead stream.
+    type LooseCanUseTool = (toolName: string, input: Record<string, unknown>, opts: unknown) => Promise<unknown>;
+    const creationArgs = vi.mocked(query).mock.calls[0][0] as unknown as { options: { canUseTool?: LooseCanUseTool } };
+    const registered = creationArgs.options.canUseTool;
+    expect(registered).toBeDefined();
+
+    const decision = await registered!('AskUserQuestion', { questions: [] }, { signal: new AbortController().signal });
+
+    expect(turn2Handler).toHaveBeenCalledTimes(1);
+    expect(turn1Handler).not.toHaveBeenCalled();
+    expect(decision).toEqual(allow);
+  });
+
+  it('closes the persistent query at turn end on the callback path (regression-0 process lifecycle)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const close = vi.fn();
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'Done', session_id: 's', uuid: 'm1', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close,
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    await service.sendMessageWithCallbacks('hello', { onComplete: vi.fn() });
+
+    // The callback path (one turn per engine instance in production) tears down
+    // the persistent stream so no idle engine process leaks.
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(service.getHookBridge()).toBeNull();
+  });
+
+  it('registers TaskCreated/TaskCompleted/Stop/SubagentStop hooks in the SDK query options', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'Done', session_id: 's', uuid: 'm1', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    await service.sendMessageWithCallbacks('hello', { onComplete: vi.fn() });
+
+    const callArgs = vi.mocked(query).mock.calls[0][0] as { options: { hooks?: Record<string, unknown> } };
+    expect(callArgs.options.hooks).toBeDefined();
+    expect(Object.keys(callArgs.options.hooks!)).toEqual(
+      expect.arrayContaining(['TaskCreated', 'TaskCompleted', 'Stop', 'SubagentStop'])
+    );
+  });
+});
+
+// Story 38.3: abort vs interrupt separation. interrupt() stops the current turn's
+// generation but keeps the persistent session alive (turn-only); close() tears the
+// whole session down (the "abort" verb). They must reach DIFFERENT SDK primitives.
+describe('buildUserMessage attachment blocks (Story BS-11)', () => {
+  let service: ChatService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new ChatService({ workingDirectory: '/test/path' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+
+  function mockOneTurn(query: typeof import('@anthropic-ai/claude-agent-sdk').query) {
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'ok', session_id: 's', uuid: 't1', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+  }
+
+  /** Pulls the user message that sendMessage pushed onto the prompt queue. */
+  async function readQueuedUserMessage(query: typeof import('@anthropic-ai/claude-agent-sdk').query) {
+    const promptArg = vi.mocked(query).mock.calls[0][0].prompt as AsyncIterable<{ message: { content: unknown } }>;
+    const first = await promptArg[Symbol.asyncIterator]().next();
+    return first.value as { message: { content: Array<Record<string, unknown>> | string } };
+  }
+
+  it('builds a document block (with title) for PDFs and an image block for images', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    mockOneTurn(query);
+
+    const gen = service.sendMessage('analyze these', {
+      images: [
+        { mimeType: 'application/pdf', data: 'JVBERi0=', name: 'report.pdf' },
+        { mimeType: 'image/png', data: 'iVBORw0KGgo=', name: 'chart.png' },
+      ],
+    });
+    for (let r = await gen.next(); !r.done; r = await gen.next()) {
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+
+    const msg = await readQueuedUserMessage(query);
+    const content = msg.message.content as Array<Record<string, unknown>>;
+    expect(content).toHaveLength(3);
+    expect(content[0]).toEqual({ type: 'text', text: 'analyze these' });
+    expect(content[1]).toEqual({
+      type: 'document',
+      source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' },
+      title: 'report.pdf',
+    });
+    expect(content[2]).toEqual({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' },
+    });
+  });
+
+  it('keeps image-only attachments on the image block path (no document block)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    mockOneTurn(query);
+
+    const gen = service.sendMessage('just an image', {
+      images: [{ mimeType: 'image/jpeg', data: 'ZGF0YQ==', name: 'photo.jpg' }],
+    });
+    for (let r = await gen.next(); !r.done; r = await gen.next()) {
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+
+    const msg = await readQueuedUserMessage(query);
+    const content = msg.message.content as Array<Record<string, unknown>>;
+    expect(content).toHaveLength(2);
+    expect(content[1].type).toBe('image');
+    expect(content.some((b) => b.type === 'document')).toBe(false);
+  });
+});
+
+describe('interrupt vs close separation (Story 38.3)', () => {
+  let service: ChatService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new ChatService({ workingDirectory: '/test/path' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+
+  /** Build a persistent query mock and consume turn 1 up to its result WITHOUT
+   *  draining, leaving the query alive (currentQuery set) for interrupt/close. */
+  const startLiveQuery = async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const interrupt = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'A', session_id: 's', uuid: 'turn-1', is_error: false, usage, total_cost_usd: 0.001 };
+        // A second result is available so the query does not end after turn 1.
+        yield { type: 'result', subtype: 'success', result: 'B', session_id: 's', uuid: 'turn-2', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt,
+      setPermissionMode: vi.fn(),
+      close,
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    const gen = service.sendMessage('first prompt');
+    for (let r = await gen.next(); !r.done; r = await gen.next()) {
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+    return { interrupt, close };
+  };
+
+  it('interrupt() calls the persistent query interrupt() and keeps the session alive', async () => {
+    const { interrupt, close } = await startLiveQuery();
+
+    await service.interrupt();
+
+    // Turn-only: interrupt reached, the query is NOT closed, the session survives.
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(service.getHookBridge()).not.toBeNull();
+  });
+
+  it('close() tears down the query (session end) and does NOT interrupt', async () => {
+    const { interrupt, close } = await startLiveQuery();
+
+    await service.close();
+
+    // Session-end: the query is closed and references cleared; interrupt untouched.
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(service.getHookBridge()).toBeNull();
+  });
+
+  it('interrupt() is a safe no-op before the first send (no live query yet)', async () => {
+    await expect(service.interrupt()).resolves.toBeUndefined();
+  });
+
+  it('close() is idempotent (second call is a no-op)', async () => {
+    const { close } = await startLiveQuery();
+
+    await service.close();
+    await service.close();
+
+    // The underlying query.close() only fires once (refs cleared after the first).
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Story 38.4: runtime model switch. setModel() reaches the LIVE persistent query
+// via Query.setModel (probe-confirmed GO), resolving the [1m] suffix identically
+// to the creation path, and is a safe no-op before the first send.
+describe('setModel runtime injection (Story 38.4)', () => {
+  let service: ChatService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new ChatService({ workingDirectory: '/test/path' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+
+  /** Start a persistent query and consume turn 1 up to its result WITHOUT
+   *  draining, leaving currentQuery alive so setModel can reach it. */
+  const startLiveQuery = async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const setModel = vi.fn().mockResolvedValue(undefined);
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield { type: 'result', subtype: 'success', result: 'A', session_id: 's', uuid: 'turn-1', is_error: false, usage, total_cost_usd: 0.001 };
+        yield { type: 'result', subtype: 'success', result: 'B', session_id: 's', uuid: 'turn-2', is_error: false, usage, total_cost_usd: 0.001 };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      setModel,
+      close: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    const gen = service.sendMessage('first prompt');
+    for (let r = await gen.next(); !r.done; r = await gen.next()) {
+      if ((r.value as { type: string }).type === 'result') break;
+    }
+    return { setModel };
+  };
+
+  it('calls the live query setModel and keeps the session alive', async () => {
+    const { setModel } = await startLiveQuery();
+
+    await service.setModel('claude-sonnet-4-6');
+
+    expect(setModel).toHaveBeenCalledTimes(1);
+    // Sonnet stays bare (200K) — same resolveEffectiveModel outcome as creation.
+    expect(setModel).toHaveBeenCalledWith('claude-sonnet-4-6');
+    // Runtime injection does NOT tear the session down.
+    expect(service.getHookBridge()).not.toBeNull();
+  });
+
+  it('resolves the [1m] suffix identically to the creation path (Opus auto-upgrades)', async () => {
+    const { setModel } = await startLiveQuery();
+
+    await service.setModel('claude-opus-4-8');
+
+    // Opus auto-applies [1m] (free on Max) via resolveEffectiveModel — the runtime
+    // path must match the creation path so a switch and a fresh query agree.
+    expect(setModel).toHaveBeenCalledWith('claude-opus-4-8[1m]');
+  });
+
+  it('passes undefined through to reset to the default model', async () => {
+    const { setModel } = await startLiveQuery();
+
+    await service.setModel(undefined);
+
+    // resolveEffectiveModel(undefined) → undefined (|| undefined keeps it undefined).
+    expect(setModel).toHaveBeenCalledWith(undefined);
+  });
+
+  it('is a safe no-op before the first send (no live query yet)', async () => {
+    // No send happened → currentQuery is null → setModel must not throw.
+    await expect(service.setModel('claude-opus-4-8')).resolves.toBeUndefined();
+  });
+});
+
+// Story 38.5: process residency. (Task 6d) sendMessageSync must not hang on the
+// parked persistent iterator; (Task 2) a resident engine skips the turn-end close.
+describe('process residency (Story 38.5)', () => {
+  let service: ChatService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new ChatService({ workingDirectory: '/test/path' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const resultMsg = { type: 'result', subtype: 'success', result: 'A', session_id: 's', uuid: 'turn-1', is_error: false, usage, total_cost_usd: 0.001 };
+
+  it('sendMessageSync returns at the first result and does NOT block on the parked iterator (Task 6d)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    // A hand-driven iterator: init, then the turn result, then a PARKED next() that
+    // never resolves — the real persistent stream behavior between turns. The old
+    // "pull until done" loop would await that parked next() forever.
+    let step = 0;
+    let parkedNextCalled = false;
+    const mockIterator = {
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => {
+            step++;
+            if (step === 1) return Promise.resolve({ value: { type: 'init', session_id: 's' }, done: false });
+            if (step === 2) return Promise.resolve({ value: resultMsg, done: false });
+            parkedNextCalled = true;
+            return new Promise<never>(() => {}); // parked forever
+          },
+        };
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close: vi.fn(),
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    // Race against a sentinel so a regression (hang) fails fast instead of timing out.
+    const sentinel = new Promise<'TIMEOUT'>((r) => setTimeout(() => r('TIMEOUT'), 1000));
+    const outcome = await Promise.race([service.sendMessageSync('hello'), sentinel]);
+
+    expect(outcome).not.toBe('TIMEOUT');
+    expect(outcome).toMatchObject({ id: 'turn-1', sessionId: 's', content: 'A', done: true, isError: false });
+    // The guard stopped at the result — the parked (turn-2 awaiting) next() was never pulled.
+    expect(parkedNextCalled).toBe(false);
+  });
+
+  it('a resident engine skips the turn-end close (registry owns lifecycle) (Task 2)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const close = vi.fn();
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield resultMsg;
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close,
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    service.setResident(true);
+    await service.sendMessageWithCallbacks('hello', { onComplete: vi.fn() });
+
+    // Resident: the persistent query survives the turn (no close, engine still live).
+    expect(close).not.toHaveBeenCalled();
+    expect(service.getHookBridge()).not.toBeNull();
+    expect(service.isLive()).toBe(true);
+  });
+
+  it('a non-resident engine still closes at turn end (default, regression-0)', async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const close = vi.fn();
+    const mockIterator = {
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'init', session_id: 's' };
+        yield resultMsg;
+      },
+      interrupt: vi.fn(),
+      setPermissionMode: vi.fn(),
+      close,
+    };
+    vi.mocked(query).mockReturnValue(mockIterator as unknown as ReturnType<typeof query>);
+
+    // No setResident(true) → default non-resident.
+    await service.sendMessageWithCallbacks('hello', { onComplete: vi.fn() });
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(service.getHookBridge()).toBeNull();
+    expect(service.isLive()).toBe(false);
   });
 });
 

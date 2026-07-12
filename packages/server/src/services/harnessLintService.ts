@@ -180,7 +180,6 @@ interface DomainBundle {
 interface NamingEntry {
   name: string;
   scope: 'project' | 'user' | 'plugin';
-  isActiveSource: boolean;
   domain: LintCardDomain;
 }
 
@@ -191,7 +190,6 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
     card.sources.map((src) => ({
       name: card.name,
       scope: src.scope,
-      isActiveSource: src.scope === card.activeScope,
       domain: 'skill' as const,
     })),
   );
@@ -201,31 +199,26 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
     card.sources.map((src) => ({
       name: card.name,
       scope: src.scope,
-      isActiveSource: src.scope === card.activeScope,
       domain: 'mcp' as const,
     })),
   );
   issues.push(...findDuplicates(mcpEntries, 'mcp'));
 
-  // Commands — every card is itself one source (no per-card sources[]). A
-  // duplicate is two cards with the same `slashName` but different scope OR
-  // two cards in the same scope with the same `slashName`.
+  // Commands — every card is itself one source (no per-card sources[]).
   const commandEntries = bundle.commands.cards.map<NamingEntry>((card) => ({
     name: card.slashName,
     scope: card.scope,
-    isActiveSource: false, // We pick the active one inline below.
     domain: 'command' as const,
   }));
-  issues.push(...findDuplicatesCommandLike(commandEntries, 'command'));
+  issues.push(...findDuplicates(commandEntries, 'command'));
 
   // Agents — similar to commands, but keyed by frontmatter name.
   const agentEntries = bundle.agents.cards.map<NamingEntry>((card) => ({
     name: card.name,
     scope: card.scope,
-    isActiveSource: false,
     domain: 'agent' as const,
   }));
-  issues.push(...findDuplicatesCommandLike(agentEntries, 'agent'));
+  issues.push(...findDuplicates(agentEntries, 'agent'));
 
   // Hooks — name = `command || prompt body excerpt`. Hooks rarely share names
   // because the matcher + event grouping carries identity. We skip hook
@@ -234,8 +227,18 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
   return issues;
 }
 
-const SCOPE_PRIORITY = { project: 0, user: 1, plugin: 2 } as const;
-
+/**
+ * Same-scope duplicates ONLY — the same name declared twice within one scope
+ * (e.g. an MCP server present in both `.mcp.json` and `.claude/.mcp.json` of
+ * the same project), where one copy silently wins with no visible signal.
+ *
+ * The same name across DIFFERENT scopes is deliberately not an issue: scope
+ * precedence (project > user > plugin) is Claude Code's designed
+ * override/fallback mechanism — identical copies can be intentional
+ * distribution (global for me everywhere, project for teammates), and the
+ * active scope is already surfaced on the cards themselves (highlighted scope
+ * badges, dimmed shadowed cards). 2026-07-12 owner decision.
+ */
 function findDuplicates(entries: NamingEntry[], domain: LintCardDomain): LintIssue[] {
   const issues: LintIssue[] = [];
   const groups = new Map<string, NamingEntry[]>();
@@ -246,9 +249,6 @@ function findDuplicates(entries: NamingEntry[], domain: LintCardDomain): LintIss
   }
   for (const [name, group] of groups) {
     if (group.length < 2) continue;
-    // Same-scope duplicates always warn (every entry except the first by
-    // alphabetical scope-of-arrival). For cross-scope duplicates, only the
-    // shadowed entries (lower priority than the active one) warn.
     const sameScope = new Map<string, NamingEntry[]>();
     for (const e of group) {
       const list = sameScope.get(e.scope);
@@ -270,93 +270,6 @@ function findDuplicates(entries: NamingEntry[], domain: LintCardDomain): LintIss
           });
         }
       }
-    }
-    // Cross-scope shadowing (only emit per non-active scope, once each).
-    const seenScopes = new Set<string>();
-    let activeScope: 'project' | 'user' | 'plugin' | undefined;
-    let activePriority = Infinity;
-    for (const e of group) {
-      const p = SCOPE_PRIORITY[e.scope];
-      if (p < activePriority) {
-        activePriority = p;
-        activeScope = e.scope;
-      }
-    }
-    for (const e of group) {
-      if (e.scope === activeScope) continue;
-      if (seenScopes.has(e.scope)) continue;
-      seenScopes.add(e.scope);
-      issues.push({
-        ruleId: 'naming/duplicate-across-sources',
-        severity: 'warn',
-        cardScope: e.scope,
-        cardName: name,
-        cardDomain: domain,
-        location: { kind: 'path', path: ['name'] },
-        messageI18nKey: 'harness.tools.lint.rule.namingDuplicate.message',
-        messageI18nVars: { name, scope: e.scope, activeScope: activeScope ?? '' },
-      });
-    }
-  }
-  return issues;
-}
-
-/** For commands/agents — each card is a single source, so duplicates are detected at card level. */
-function findDuplicatesCommandLike(entries: NamingEntry[], domain: LintCardDomain): LintIssue[] {
-  const issues: LintIssue[] = [];
-  const groups = new Map<string, NamingEntry[]>();
-  for (const e of entries) {
-    const list = groups.get(e.name);
-    if (list) list.push(e);
-    else groups.set(e.name, [e]);
-  }
-  for (const [name, group] of groups) {
-    if (group.length < 2) continue;
-    let activeScope: 'project' | 'user' | 'plugin' | undefined;
-    let activePriority = Infinity;
-    for (const e of group) {
-      const p = SCOPE_PRIORITY[e.scope];
-      if (p < activePriority) {
-        activePriority = p;
-        activeScope = e.scope;
-      }
-    }
-    // Same-scope duplicates: every entry warns.
-    const sameScope = new Map<string, NamingEntry[]>();
-    for (const e of group) {
-      const list = sameScope.get(e.scope);
-      if (list) list.push(e);
-      else sameScope.set(e.scope, [e]);
-    }
-    for (const [, sg] of sameScope) {
-      if (sg.length >= 2) {
-        for (const dup of sg) {
-          issues.push({
-            ruleId: 'naming/duplicate-across-sources',
-            severity: 'warn',
-            cardScope: dup.scope,
-            cardName: name,
-            cardDomain: domain,
-            location: { kind: 'path', path: ['name'] },
-            messageI18nKey: 'harness.tools.lint.rule.namingDuplicate.message',
-            messageI18nVars: { name, scope: dup.scope },
-          });
-        }
-      }
-    }
-    // Cross-scope: only the shadowed (non-active) entries warn.
-    for (const e of group) {
-      if (e.scope === activeScope) continue;
-      issues.push({
-        ruleId: 'naming/duplicate-across-sources',
-        severity: 'warn',
-        cardScope: e.scope,
-        cardName: name,
-        cardDomain: domain,
-        location: { kind: 'path', path: ['name'] },
-        messageI18nKey: 'harness.tools.lint.rule.namingDuplicate.message',
-        messageI18nVars: { name, scope: e.scope, activeScope: activeScope ?? '' },
-      });
     }
   }
   return issues;
@@ -405,7 +318,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
-      cardName: malformedSkillName(m.absoluteRoot),
+      cardName: malformedCardName(m.absoluteRoot),
       cardDomain: 'skill',
       location: { kind: 'line', line: 1 },
       messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.message',
@@ -442,7 +355,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
-      cardName: malformedSkillName(m.absoluteFile),
+      cardName: malformedCardName(m.absoluteFile),
       cardDomain: 'command',
       location: { kind: 'line', line: 1 },
       messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.message',
@@ -454,7 +367,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
-      cardName: malformedSkillName(m.absoluteFile),
+      cardName: malformedCardName(m.absoluteFile),
       cardDomain: 'agent',
       location: { kind: 'line', line: 1 },
       messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.message',
@@ -633,12 +546,15 @@ function hookCardName(card: HarnessHookCard): string {
   return prompt.length > 80 ? `${prompt.slice(0, 77)}…` : prompt;
 }
 
-function malformedSkillName(absolutePath: string): string {
+function malformedCardName(absolutePath: string): string {
   // Skills/commands/agents — surface the leaf segment so the issue list isn't
-  // dominated by absolute paths. The Path is preserved in the line location
-  // so panels with file-tree access can still navigate.
+  // dominated by absolute paths. Skills pass their directory root (leaf =
+  // skill name); commands/agents pass the .md file itself, so strip the
+  // extension: LintIssue.cardName must follow the card-name contract
+  // (name = file stem) that every panel lookup matches against.
   const segs = absolutePath.split(/[\\/]/);
-  return segs[segs.length - 1] || absolutePath;
+  const leaf = segs[segs.length - 1] || absolutePath;
+  return leaf.replace(/\.md$/i, '');
 }
 
 async function safeListCards<T>(load: () => Promise<T>, fallback: T): Promise<T> {

@@ -94,7 +94,6 @@ vi.mock('../../../stores/gitStore', () => ({
 
 const defaultProps = {
   projectSlug: 'test-project',
-  onNavigateToGitTab: vi.fn(),
 };
 
 function renderPanel(props = {}) {
@@ -177,11 +176,6 @@ describe('QuickGitPanel', () => {
     });
   });
 
-  it('shows footer link to Git tab', () => {
-    renderPanel();
-    expect(screen.getByText('Git 탭에서 상세 보기')).toBeInTheDocument();
-  });
-
   it('shows Git Init button when not initialized', () => {
     storeState.status = mockUninitializedStatus;
     renderPanel();
@@ -208,13 +202,6 @@ describe('QuickGitPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('commit-success')).toHaveTextContent('커밋 완료');
     });
-  });
-
-  it('calls onNavigateToGitTab when footer link clicked', () => {
-    const onNavigateToGitTab = vi.fn();
-    renderPanel({ onNavigateToGitTab });
-    fireEvent.click(screen.getByText('Git 탭에서 상세 보기'));
-    expect(onNavigateToGitTab).toHaveBeenCalled();
   });
 
   it('fetches log with limit 3 on mount', () => {

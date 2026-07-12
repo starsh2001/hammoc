@@ -241,14 +241,17 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     const { sessions } = get();
     const idx = sessions.findIndex((s) => s.sessionId === sessionId);
     if (idx === -1) return;
+    // Turn start and turn end are both "last activity" — refresh the card timestamp
+    // at both boundaries so the displayed time and sort position update immediately.
     const session = {
       ...sessions[idx],
       isStreaming: active || undefined,
+      modified: new Date().toISOString(),
       ...(!active && { hasPendingQuestion: undefined }),
     };
     if (active && idx > 0) {
       const updated = [
-        { ...session, modified: new Date().toISOString() },
+        session,
         ...sessions.slice(0, idx),
         ...sessions.slice(idx + 1),
       ];
@@ -407,11 +410,22 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 let listenerRegistered = false;
 let listenerRetryCount = 0;
 const MAX_LISTENER_RETRIES = 20;
-const streamEndRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const listRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // Track sessions whose streaming state was recently updated via socket event.
 // Stores the timestamp of the most recent socket-based streaming state change
 // so fetchSessions can detect and discard stale API values.
 const recentStreamChanges = new Map<string, { active: boolean; at: number }>();
+
+// Debounce-refresh the session list per project so concurrent multi-project
+// streams each get their own refresh and rapid start/end bursts coalesce.
+function scheduleListRefresh(slug: string) {
+  const prev = listRefreshTimers.get(slug);
+  if (prev) clearTimeout(prev);
+  listRefreshTimers.set(slug, setTimeout(() => {
+    listRefreshTimers.delete(slug);
+    useSessionStore.getState().fetchSessions(slug);
+  }, 500));
+}
 
 function registerStreamChangeListener() {
   if (listenerRegistered) return;
@@ -420,26 +434,23 @@ function registerStreamChangeListener() {
     const socket = getSocket();
 
     socket.on('session:stream-change', (data: { sessionId: string; active: boolean; projectSlug?: string | null }) => {
-      useSessionStore.getState().updateSessionStreaming(data.sessionId, data.active);
+      const state = useSessionStore.getState();
+      const isKnownSession = state.sessions.some((s) => s.sessionId === data.sessionId);
+      state.updateSessionStreaming(data.sessionId, data.active);
 
       // Track socket-based streaming state changes (both start and end) with timestamp.
       // fetchSessions uses this to avoid overwriting fresher local state with stale API data.
       recentStreamChanges.set(data.sessionId, { active: data.active, at: Date.now() });
 
-      // When streaming ends, debounce-refresh session list to update messageCount and modified time.
-      // Debounce per project so concurrent multi-project streams each get their own refresh.
+      // Refresh the list from the server when the stream ends (messageCount and
+      // modified time are final) or when a session NOT in the list starts streaming —
+      // there is no local card to move to the top, so pull it from the server, which
+      // sorts streaming sessions first.
       // Use server-provided projectSlug (authoritative); fall back to currentProjectSlug
       // only when server didn't resolve the project (e.g., very short-lived session).
-      if (!data.active) {
-        const slug = data.projectSlug ?? useSessionStore.getState().currentProjectSlug;
-        if (slug) {
-          const prev = streamEndRefreshTimers.get(slug);
-          if (prev) clearTimeout(prev);
-          streamEndRefreshTimers.set(slug, setTimeout(() => {
-            streamEndRefreshTimers.delete(slug);
-            useSessionStore.getState().fetchSessions(slug);
-          }, 500));
-        }
+      if (!data.active || !isKnownSession) {
+        const slug = data.projectSlug ?? state.currentProjectSlug;
+        if (slug) scheduleListRefresh(slug);
       }
     });
 

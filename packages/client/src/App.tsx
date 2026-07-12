@@ -12,7 +12,7 @@
  * Main application entry point with routing and auth guard
  */
 
-import { useEffect } from 'react';
+import { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { LoginPage } from './pages/LoginPage';
@@ -32,18 +32,41 @@ import { AuthGuard } from './components/AuthGuard';
 import { PublicRoute } from './components/PublicRoute';
 import { useTheme } from './hooks/useTheme';
 import { usePreferencesStore } from './stores/preferencesStore';
+import { useAccountStore } from './stores/accountStore';
 import { TextEditor } from './components/editor/TextEditor';
 import { ExpandedTextEditor } from './components/editor/ExpandedTextEditor';
 import { ImageViewer } from './components/viewer/ImageViewer';
+import { usePdfViewerStore } from './stores/pdfViewerStore';
+import { useMermaidViewerStore } from './stores/mermaidViewerStore';
 import { FileExplorerTab } from './components/files/FileExplorerTab.js';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useAppResumeRecovery } from './hooks/useAppResumeRecovery';
+
+// The PDF viewer pulls in pdf.js (~hundreds of KB), so lazy-load it — the chunk
+// is only fetched when a PDF is actually opened.
+const PdfViewer = lazy(() =>
+  import('./components/viewer/PdfViewer').then((m) => ({ default: m.PdfViewer })),
+);
+
+// mermaid pulls in d3 (~hundreds of KB), so lazy-load it too — the chunk is
+// only fetched when a diagram is actually opened.
+const MermaidViewer = lazy(() =>
+  import('./components/viewer/MermaidViewer').then((m) => ({ default: m.MermaidViewer })),
+);
 
 function AppContent() {
   // Initialize server-side preferences (fetches from server, migrates localStorage if needed)
   useEffect(() => {
     usePreferencesStore.getState().init();
   }, []);
+
+  // Account-lifecycle + usage sync must outlive any page: a logout broadcast landing while the
+  // user sits on a board/git/terminal route has no page-level listener, and nothing can correct
+  // the stale usage afterwards (no credential → no further broadcasts). Also carries the 2-min
+  // usage poll into pages other than chat (the settings page promises "resumes automatically"
+  // during a throttle window, which needs this). Mounted ONCE here — page components must not
+  // subscribe again (duplicate handlers would double-fetch on every event).
+  useEffect(() => useAccountStore.getState().subscribe(), []);
 
   // Recover socket + auth state when browser resumes from background
   useAppResumeRecovery();
@@ -110,6 +133,8 @@ function AppContent() {
 }
 
 function App() {
+  const openPdf = usePdfViewerStore((s) => s.openPdf);
+  const openMermaid = useMermaidViewerStore((s) => s.openMermaid);
   return (
     <ErrorBoundary>
       <BrowserRouter>
@@ -117,6 +142,16 @@ function App() {
         <TextEditor />
         <ExpandedTextEditor />
         <ImageViewer />
+        {openPdf && (
+          <Suspense fallback={null}>
+            <PdfViewer />
+          </Suspense>
+        )}
+        {openMermaid && (
+          <Suspense fallback={null}>
+            <MermaidViewer />
+          </Suspense>
+        )}
         <AppContent />
       </BrowserRouter>
     </ErrorBoundary>

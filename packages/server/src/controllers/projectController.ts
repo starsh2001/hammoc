@@ -21,7 +21,7 @@ import {
 import type { PermissionMode } from '@hammoc/shared';
 import { validateBoardConfig } from '@hammoc/shared';
 import { projectService } from '../services/projectService.js';
-import { broadcastProjectSettingsChange } from '../handlers/websocket.js';
+import { broadcastProjectSettingsChange, getActiveSessionCountsByProject } from '../handlers/websocket.js';
 import { SECTION_COMMON, SECTION_SDK, SECTION_CLI, SECTION_BMAD, TEMPLATE_VARIABLES, buildSystemPrompt, resolveTemplateVariables } from '../services/workspaceContext.js';
 import { preferencesService } from '../services/preferencesService.js';
 import { createLogger } from '../utils/logger.js';
@@ -36,7 +36,9 @@ export const projectController = {
    */
   async list(req: Request, res: Response): Promise<void> {
     try {
-      const projects = await projectService.scanProjects();
+      // Projects with a running stream sort as "active now" — see scanProjects.
+      const activeSlugs = new Set(getActiveSessionCountsByProject().keys());
+      const projects = await projectService.scanProjects(activeSlugs);
 
       const response: ProjectListResponse = { projects };
       res.json(response);

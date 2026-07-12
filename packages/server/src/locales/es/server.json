@@ -104,6 +104,7 @@
       "invalidPath": "Se detectó una ruta inválida.",
       "parseError": "Error al analizar datos de sesión.",
       "deleteError": "Error al eliminar sesión.",
+      "streamingDelete": "No se puede eliminar una sesión en transmisión.",
       "nameError": "Error al actualizar nombre de sesión."
     }
   },
@@ -255,9 +256,12 @@
     "error": {
       "queueSessionLocked": "No se pueden enviar mensajes a una sesión donde hay una cola en ejecución.",
       "queueAlreadyRunning": "La cola ya está en ejecución para este proyecto",
-      "maxImages": "Puede adjuntar hasta {{value}} imágenes.",
-      "unsupportedImageFormat": "Formato de imagen no soportado: {{value}}",
+      "maxImages": "Puede adjuntar hasta {{value}} archivos.",
+      "unsupportedImageFormat": "Formato de adjunto no soportado: {{value}} (soportados: PNG, JPEG, GIF, WebP, PDF)",
       "imageSizeExceeded": "El tamaño de la imagen excede 10MB: {{value}}",
+      "pdfSizeExceeded": "El tamaño del PDF excede 20MB: {{value}}",
+      "attachmentsSizeExceeded": "El tamaño total de los adjuntos excede 20MB.",
+      "pdfRequiresSdkEngine": "Los adjuntos PDF solo son compatibles con el motor SDK. Esta sesión se está ejecutando en el motor CLI.",
       "projectPathNotFound": "La ruta del proyecto especificada no existe.",
       "sessionNotFound": "Sesión no encontrada. Inicie una nueva sesión.",
       "timeout": "Tiempo de respuesta agotado. Inténtelo de nuevo.",
@@ -273,7 +277,9 @@
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "Archivo de snippet no encontrado: {{name}}",
       "snippetParseError": "Error al analizar snippet: {{message}}",
-      "snippetSizeExceeded": "El archivo de snippet excede el límite de 100KB: {{name}}"
+      "snippetSizeExceeded": "El archivo de snippet excede el límite de 100KB: {{name}}",
+      "engineTerminated": "El proceso del motor terminó inesperadamente antes de completar la respuesta. La sesión se conserva: envía otro mensaje para reanudarla.",
+      "rewindWhileStreaming": "No se pueden revertir archivos mientras se transmite una respuesta. Detén primero la respuesta actual."
     }
   },
   "pathGuard": {

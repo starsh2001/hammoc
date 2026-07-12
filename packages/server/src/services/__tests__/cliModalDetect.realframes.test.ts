@@ -111,6 +111,12 @@ describe('Story 37.9 — real captured AskUserQuestion-modal-with-prose frame', 
       '초록색을 선호합니다.',
       '파란색을 선호합니다.',
     ]);
+    // The real frame renders "4. Type something." — but interleaved with ANSI color codes in the
+    // raw byte stream, so a naive substring scan over the capture says it's absent. The detection
+    // reads the RECONSTRUCTED grid rows (cells reassembled), which is exactly why it survives real
+    // frames. Locks hasCustomOption=true on a real variant-A modal; variant-B (no row → false) is
+    // covered by the unit fixtures.
+    expect(parsed?.hasCustomOption).toBe(true);
   });
 
   it('parsePrecedingText extracts the real SHORT lead-in prose above the question modal (AC4 + 16→4 floor fix)', async () => {

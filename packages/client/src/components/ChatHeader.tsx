@@ -11,7 +11,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, RefreshCw, Plus, Settings, PanelRight, PanelLeft, GitBranch } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Plus, Settings, PanelRight, PanelLeft, GitBranch, Download } from 'lucide-react';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { ConnectionStatusIndicator } from './ConnectionStatusIndicator';
 import { useChatStore } from '../stores/chatStore';
@@ -66,6 +66,8 @@ interface ChatHeaderProps {
   onExitBranchViewer?: () => void;
   /** Whether streaming is active (disables branch viewer entry) */
   isStreaming?: boolean;
+  /** Callback to export the current session as Markdown */
+  onExport?: () => void;
 }
 
 export function ChatHeader({
@@ -91,6 +93,7 @@ export function ChatHeader({
   onEnterBranchViewer,
   onExitBranchViewer,
   isStreaming,
+  onExport,
 }: ChatHeaderProps) {
   const { t } = useTranslation('chat');
   const navigate = useNavigate();
@@ -299,6 +302,19 @@ export function ChatHeader({
             </button>
           )}
 
+          {onExport && (
+            <button
+              onClick={onExport}
+              className="hidden md:block p-2 hover:bg-white/10 dark:hover:bg-gray-700 rounded-lg
+                         text-white/80 dark:text-gray-200
+                         focus:outline-none focus:ring-2 focus:ring-blue-500"
+              aria-label={t('header.export')}
+              title={t('header.export')}
+            >
+              <Download className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
+
           <div className="hidden md:flex items-center">
             <LayoutToggleButton />
           </div>
@@ -325,6 +341,7 @@ export function ChatHeader({
               onNewSession={onNewSession}
               onRefresh={onRefresh}
               isRefreshing={isRefreshing}
+              onExport={onExport}
               onNavigateSettings={() => navigate('/settings')}
               onToggleBranchViewer={hasBranches ? (isBranchViewerMode ? onExitBranchViewer : onEnterBranchViewer) : undefined}
               isBranchViewerMode={isBranchViewerMode}

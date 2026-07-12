@@ -329,7 +329,7 @@ export function BundleImportDialog({ projectSlug }: Props) {
               data-testid="bundle-import-apply"
               disabled={isImporting}
               onClick={() => void handleApply()}
-              className="px-3 py-1.5 text-sm rounded bg-blue-600 text-white hover:bg-blue-500 disabled:bg-gray-300 disabled:text-gray-500"
+              className="px-3 py-1.5 text-sm rounded bg-blue-600 text-white hover:bg-blue-500 disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
             >
               {isImporting
                 ? t('harness.tools.bundle.importPreview.applying')

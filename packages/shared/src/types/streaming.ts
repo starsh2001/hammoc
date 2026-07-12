@@ -160,11 +160,21 @@ export interface TaskNotificationData {
   toolUseId?: string;
 }
 
+/** Task started data from system subtype — the engine announces every background
+ *  task launch (Bash/Agent run_in_background, engine-initiated async agents, …) */
+export interface TaskStartedData {
+  taskId: string;
+  toolUseId?: string;
+  description?: string;
+  taskType?: string;
+}
+
 export interface ParsedSystemMessage extends ParsedSDKMessageBase {
   type: SDKMessageType.SYSTEM;
-  subtype?: 'init' | 'compact_boundary' | 'task_notification';
+  subtype?: 'init' | 'compact_boundary' | 'task_notification' | 'task_started';
   compactMetadata?: CompactMetadata;
   taskNotification?: TaskNotificationData;
+  taskStarted?: TaskStartedData;
 }
 
 /**
@@ -279,7 +289,13 @@ export interface StreamCallbacks {
   // path and leaves it unset on the file-drain / reload (authoritative) path — the two paths share
   // these callbacks, so the SOURCE must be passed explicitly, not inferred from callback identity.
   onTextChunk?: (chunk: StreamChunk) => void;
-  onThinking?: (content: string, provisional?: boolean) => void;
+  /**
+   * `messageId` is the block-stable chunk id (same contract as StreamChunk.messageId):
+   * every delta of ONE thinking block carries the SAME id so the client can re-attach
+   * a delta to its block's card when another card interleaves mid-block. Emitters that
+   * deliver whole blocks (CLI drain, poller re-broadcast) may omit it.
+   */
+  onThinking?: (content: string, provisional?: boolean, messageId?: string) => void;
   onToolUse?: (toolCall: TrackedToolCall) => void;
   onToolInputUpdate?: (toolCallId: string, input: Record<string, unknown>) => void;
   onToolResult?: (toolCallId: string, result: ToolResult, provisional?: boolean) => void;
@@ -288,6 +304,18 @@ export interface StreamCallbacks {
   onCompact?: (metadata: CompactMetadata) => void;
   onToolProgress?: (toolUseId: string, elapsedTimeSeconds: number, toolName: string) => void;
   onTaskNotification?: (data: TaskNotificationData) => void;
+  /** Fired when the engine launches a background task (task_started system message) */
+  onTaskStarted?: (data: TaskStartedData) => void;
+  /**
+   * Turn-boundary background-work state, derived from the DUAL-GATE verdict
+   * (Epic 38, Story 38.2 + the 2026-07-12 queued-notification fix): the engine's
+   * Stop-hook `background_tasks[]` snapshot OR'd with the tracked-task pending
+   * set. Fired at each result the stream consumer processes: `waiting` reflects
+   * whether work is still in flight by either gate (amber card on),
+   * `pendingCount` is the larger of the two counts. Single source for the
+   * `background:waiting` emit + inactivity-timer pause/resume.
+   */
+  onBackgroundState?: (state: { waiting: boolean; pendingCount: number }) => void;
   onToolUseSummary?: (summary: string, precedingToolUseIds: string[]) => void;
   onResultError?: (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => void;
   /** Assistant message usage (main chain only) for context window tracking */

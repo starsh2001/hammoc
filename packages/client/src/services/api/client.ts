@@ -26,6 +26,26 @@ const AUTH_STATE_PATHS = new Set([
   '/auth/setup',
 ]);
 
+/**
+ * Extract a filename from a Content-Disposition header, preferring the RFC 5987
+ * `filename*=UTF-8''…` form (so non-ASCII names survive) over the plain
+ * `filename="…"` fallback.
+ */
+export function parseContentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const star = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* malformed encoding — fall through to plain filename */
+    }
+  }
+  const quoted = header.match(/filename="([^"]+)"/i);
+  if (quoted) return quoted[1];
+  return null;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -123,6 +143,38 @@ class ApiClient {
       method: 'DELETE',
       body: data ? JSON.stringify(data) : undefined,
     });
+  }
+
+  /**
+   * Fetch a binary/text file for download. Returns the Blob plus the filename
+   * parsed from the Content-Disposition header (null if absent). Uses the same
+   * cookie auth + Accept-Language as request(), but does not JSON-parse.
+   */
+  async download(path: string): Promise<{ blob: Blob; filename: string | null }> {
+    const response = await fetch(`${this.baseURL}${path}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        'Accept-Language': i18n.language || 'en',
+      },
+    });
+
+    if (!response.ok) {
+      if (response.status === 401 && !AUTH_STATE_PATHS.has(path) && unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+      const errorData = await response.json().catch(() => null);
+      throw new ApiError(
+        response.status,
+        errorData?.error?.code || 'UNKNOWN_ERROR',
+        errorData?.error?.message || `요청 실패 (${response.status} ${response.statusText})`,
+        errorData?.error?.details,
+      );
+    }
+
+    const blob = await response.blob();
+    const filename = parseContentDispositionFilename(response.headers.get('Content-Disposition'));
+    return { blob, filename };
   }
 
   /**

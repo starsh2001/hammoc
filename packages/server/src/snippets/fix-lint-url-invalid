@@ -1,0 +1,13 @@
+Read the MCP server configuration file at `{arg1}`.
+
+The problem: the MCP server URL is invalid — {arg2}
+
+The `url` field for sse / http / ws transports must be a parseable URL with an allowed protocol (http, https, ws, or wss). Common issues:
+- Missing protocol prefix (e.g. `localhost:3000` instead of `http://localhost:3000`)
+- Typos in the URL
+- Using an unsupported protocol
+- Empty or missing url field
+
+Diagnose and fix the URL so it is a valid, parseable address.
+
+Explain what you will change before applying the fix.

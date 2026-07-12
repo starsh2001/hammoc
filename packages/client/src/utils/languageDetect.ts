@@ -51,6 +51,14 @@ export function isMarkdownPath(filePath: string): boolean {
   return filePath.toLowerCase().endsWith('.md');
 }
 
+/**
+ * Check if a file path corresponds to an HTML file.
+ */
+export function isHtmlPath(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return lower.endsWith('.html') || lower.endsWith('.htm');
+}
+
 const IMAGE_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico',
 ]);
@@ -62,6 +70,13 @@ export function isImagePath(filePath: string): boolean {
   const lastDotIndex = filePath.lastIndexOf('.');
   if (lastDotIndex === -1) return false;
   return IMAGE_EXTENSIONS.has(filePath.slice(lastDotIndex).toLowerCase());
+}
+
+/**
+ * Check if a file path corresponds to a PDF file.
+ */
+export function isPdfPath(filePath: string): boolean {
+  return filePath.toLowerCase().endsWith('.pdf');
 }
 
 const EXTENSION_TO_LANGUAGE_STRING: Record<string, string> = {

@@ -135,9 +135,12 @@ class ProjectService {
 
   /**
    * Scan the projects directory and return project list
+   * @param activeProjectSlugs Projects with a running stream. Their last activity is
+   *   "now" — on-disk timestamps only advance at turn end, so without this override a
+   *   mid-turn fetch would rank a streaming project by its previous turn.
    * @returns Array of ProjectInfo sorted by lastModified (descending)
    */
-  async scanProjects(): Promise<ProjectInfo[]> {
+  async scanProjects(activeProjectSlugs?: ReadonlySet<string>): Promise<ProjectInfo[]> {
     const projectsDir = this.getClaudeProjectsDir();
 
     // Check if directory exists (AC 6: return empty array if not)
@@ -187,6 +190,17 @@ class ProjectService {
         const pathExists = await this.checkPathExists(projectInfo.originalPath);
         if (pathExists) {
           projects.push(projectInfo);
+        }
+      }
+    }
+
+    // Streaming projects' last activity is "now" — override before sorting so the
+    // displayed timestamp and the sort position stay consistent.
+    if (activeProjectSlugs && activeProjectSlugs.size > 0) {
+      const nowIso = new Date().toISOString();
+      for (const project of projects) {
+        if (activeProjectSlugs.has(project.projectSlug)) {
+          project.lastModified = nowIso;
         }
       }
     }

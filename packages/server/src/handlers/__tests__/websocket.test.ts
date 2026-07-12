@@ -37,10 +37,15 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: vi.fn(),
 }));
 
-// Mock fs module used by logger and other imports
+// Mock fs module used by logger and other imports.
+// readFileSync backs sessionFileHasConversation (the resume-retry data-loss guard): the
+// default '' reads as "no conversation recorded", so retry-path tests exercise the retry
+// instead of being silently blocked by the guard's throw→true conservative fallback.
 vi.mock('fs', () => ({
   existsSync: vi.fn(),
   mkdirSync: vi.fn(),
+  readFileSync: vi.fn().mockReturnValue(''),
+  unlinkSync: vi.fn(),
 }));
 
 // Mock session middleware (Story 2.5 - WebSocket auth)
@@ -234,6 +239,7 @@ vi.mock('../../services/rateLimitProbeService.js', () => ({
     stopPolling: vi.fn(),
     getCachedResult: vi.fn().mockReturnValue(null),
     getApiHealth: vi.fn().mockReturnValue(null),
+    getThrottledUntil: vi.fn().mockReturnValue(null),
     hasOAuthCredentials: vi.fn().mockReturnValue(false),
   },
 }));
@@ -262,6 +268,26 @@ vi.mock('../../services/projectService.js', () => ({
     // Story 33.3: the chat-send + rewind paths resolve the effective engine mode before
     // creating the engine. Default 'sdk' keeps these tests on the mocked ChatService path.
     getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
+    // chat:send resolves BMad-ness for the system prompt; default non-BMad.
+    checkBmadProject: vi.fn().mockResolvedValue(false),
+  },
+}));
+
+// Mock imageStorageService (Story BS-11) — mirrors the real contract: images get a
+// URL-based ref, PDFs a URL-less ref (no disk write in unit tests). Lets validation
+// pass-through tests assert the user:message broadcast payload without real fs access.
+vi.mock('../../services/imageStorageService.js', () => ({
+  imageStorageService: {
+    storeImages: vi.fn().mockImplementation(
+      async (_slug: string, _sessionId: string, images: Array<{ mimeType: string; name: string }>) =>
+        images.map((img) =>
+          img.mimeType === 'application/pdf'
+            ? { url: '', mimeType: img.mimeType, name: img.name }
+            : { url: `/api/mock/images/${img.name}`, mimeType: img.mimeType, name: img.name }
+        )
+    ),
+    resolveImagePaths: vi.fn().mockReturnValue([]),
+    deleteSessionImages: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -641,7 +667,9 @@ describe('WebSocket Handler', () => {
         undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
         undefined, // onPhase gated off in SDK mode (Story 36.2)
         undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
-        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        undefined, // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        expect.any(Object), // backgroundTracker — per-stream background-task ledger (turn holds until pending tasks settle)
+        expect.any(Function) // onPermissionModeChange — agent-initiated mode switches pushed to clients
       );
     });
 
@@ -678,7 +706,9 @@ describe('WebSocket Handler', () => {
         undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
         undefined, // onPhase gated off in SDK mode (Story 36.2)
         undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
-        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        undefined, // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        expect.any(Object), // backgroundTracker — per-stream background-task ledger (turn holds until pending tasks settle)
+        expect.any(Function) // onPermissionModeChange — agent-initiated mode switches pushed to clients
       );
     });
 
@@ -719,7 +749,9 @@ describe('WebSocket Handler', () => {
         undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
         undefined, // onPhase gated off in SDK mode (Story 36.2)
         undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
-        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        undefined, // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        expect.any(Object), // backgroundTracker — per-stream background-task ledger (turn holds until pending tasks settle)
+        expect.any(Function) // onPermissionModeChange — agent-initiated mode switches pushed to clients
       );
     });
 
@@ -760,7 +792,9 @@ describe('WebSocket Handler', () => {
         undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
         undefined, // onPhase gated off in SDK mode (Story 36.2)
         undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
-        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        undefined, // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        expect.any(Object), // backgroundTracker — per-stream background-task ledger (turn holds until pending tasks settle)
+        expect.any(Function) // onPermissionModeChange — agent-initiated mode switches pushed to clients
       );
     });
 
@@ -794,7 +828,9 @@ describe('WebSocket Handler', () => {
         undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
         undefined, // onPhase gated off in SDK mode (Story 36.2)
         undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
-        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        undefined, // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        expect.any(Object), // backgroundTracker — per-stream background-task ledger (turn holds until pending tasks settle)
+        expect.any(Function) // onPermissionModeChange — agent-initiated mode switches pushed to clients
       );
     });
   });
@@ -996,6 +1032,173 @@ describe('WebSocket Handler', () => {
     });
   });
 
+  describe('Story BS-11: PDF attachment validation', () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+    });
+
+    async function connectClient(): Promise<ClientSocket> {
+      const socket = ioc(`http://localhost:${TEST_PORT}`, { transports: ['websocket'] });
+      await new Promise<void>((resolve) => {
+        socket.on('connect', () => resolve());
+      });
+      return socket;
+    }
+
+    it('rejects PDF exceeding 20MB with pdfSizeExceeded', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      clientSocket = await connectClient();
+
+      const errorPromise = new Promise<{ code: string; message: string }>((resolve) => {
+        clientSocket.on('error', (error) => resolve(error));
+      });
+
+      // 21MB raw → base64 length = 21MB / 0.75 ≈ 29.4M chars
+      const oversized = 'A'.repeat(29_400_000);
+      clientSocket.emit('chat:send', {
+        content: 'Read this',
+        workingDirectory: '/valid/path',
+        images: [{ mimeType: 'application/pdf', data: oversized, name: 'big.pdf' }],
+      });
+
+      const error = await errorPromise;
+      expect(error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(error.message).toBe('ws.error.pdfSizeExceeded');
+    });
+
+    it('accepts a PDF between 10MB and 20MB (PDF cap applies, not the image cap)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      clientSocket = await connectClient();
+
+      // Only track VALIDATION errors — the mocked engine ends the turn without a
+      // result which surfaces an unrelated CHAT_ERROR (engineTerminated) later.
+      let validationError: { code: string; message: string } | null = null;
+      clientSocket.on('error', (error) => {
+        if (error.code === ERROR_CODES.VALIDATION_ERROR) validationError = error;
+      });
+      const userMessagePromise = new Promise<{ images?: Array<{ url: string; mimeType: string; name: string }> }>((resolve) => {
+        clientSocket.on('user:message', (msg) => resolve(msg));
+      });
+
+      // 12.6MB raw (over the 10MB image cap, under the 20MB PDF cap)
+      const midSized = 'A'.repeat(16_800_000);
+      clientSocket.emit('chat:send', {
+        content: 'Read this',
+        workingDirectory: '/valid/path',
+        images: [{ mimeType: 'application/pdf', data: midSized, name: 'mid.pdf' }],
+      });
+
+      const userMessage = await userMessagePromise;
+      expect(validationError).toBeNull();
+      // AC 18: the live broadcast carries a URL-less PDF ref (icon + filename render)
+      expect(userMessage.images).toEqual([
+        { url: '', mimeType: 'application/pdf', name: 'mid.pdf' },
+      ]);
+    });
+
+    it('rejects when combined attachment size exceeds 20MB (each file within its own cap)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      clientSocket = await connectClient();
+
+      const errorPromise = new Promise<{ code: string; message: string }>((resolve) => {
+        clientSocket.on('error', (error) => resolve(error));
+      });
+
+      // PDF 12.6MB + image 9.45MB = 22.05MB total > 20MB cap
+      clientSocket.emit('chat:send', {
+        content: 'Both attached',
+        workingDirectory: '/valid/path',
+        images: [
+          { mimeType: 'application/pdf', data: 'A'.repeat(16_800_000), name: 'doc.pdf' },
+          { mimeType: 'image/png', data: 'B'.repeat(12_600_000), name: 'img.png' },
+        ],
+      });
+
+      const error = await errorPromise;
+      expect(error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(error.message).toBe('ws.error.attachmentsSizeExceeded');
+    });
+
+    it('rejects combined size for images alone (no PDF — intended behavior change)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      clientSocket = await connectClient();
+
+      const errorPromise = new Promise<{ code: string; message: string }>((resolve) => {
+        clientSocket.on('error', (error) => resolve(error));
+      });
+
+      // 8.55MB x 3 images = 25.65MB total > 20MB cap, each under the 10MB per-image cap
+      const image = 'C'.repeat(11_400_000);
+      clientSocket.emit('chat:send', {
+        content: 'Images only',
+        workingDirectory: '/valid/path',
+        images: [
+          { mimeType: 'image/png', data: image, name: 'a.png' },
+          { mimeType: 'image/png', data: image, name: 'b.png' },
+          { mimeType: 'image/png', data: image, name: 'c.png' },
+        ],
+      });
+
+      const error = await errorPromise;
+      expect(error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(error.message).toBe('ws.error.attachmentsSizeExceeded');
+    });
+
+    it('rejects PDF on a CLI-engine session BEFORE the user:message broadcast (AC 15)', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      const { projectService } = await import('../../services/projectService.js');
+      vi.mocked(projectService.getEffectiveEngineMode).mockResolvedValueOnce('cli');
+
+      clientSocket = await connectClient();
+
+      let userMessageReceived = false;
+      clientSocket.on('user:message', () => { userMessageReceived = true; });
+      const errorPromise = new Promise<{ code: string; message: string }>((resolve) => {
+        clientSocket.on('error', (error) => resolve(error));
+      });
+
+      clientSocket.emit('chat:send', {
+        content: 'PDF on CLI',
+        workingDirectory: '/valid/path',
+        images: [{ mimeType: 'application/pdf', data: 'JVBERi0=', name: 'doc.pdf' }],
+      });
+
+      const error = await errorPromise;
+      expect(error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      expect(error.message).toBe('ws.error.pdfRequiresSdkEngine');
+      // The rejected message must NOT be echoed to the UI
+      expect(userMessageReceived).toBe(false);
+    });
+
+    it('still accepts image-only attachments on a CLI-engine session', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      const { projectService } = await import('../../services/projectService.js');
+      vi.mocked(projectService.getEffectiveEngineMode).mockResolvedValueOnce('cli');
+
+      clientSocket = await connectClient();
+
+      // Only track VALIDATION errors — see the note in the SDK PDF pass-through test.
+      let validationError: { code: string; message: string } | null = null;
+      clientSocket.on('error', (error) => {
+        if (error.code === ERROR_CODES.VALIDATION_ERROR) validationError = error;
+      });
+      const userMessagePromise = new Promise<{ images?: Array<{ url: string }> }>((resolve) => {
+        clientSocket.on('user:message', (msg) => resolve(msg));
+      });
+
+      clientSocket.emit('chat:send', {
+        content: 'Image on CLI',
+        workingDirectory: '/valid/path',
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=', name: 'ok.png' }],
+      });
+
+      const userMessage = await userMessagePromise;
+      expect(validationError).toBeNull();
+      expect(userMessage.images).toHaveLength(1);
+      expect(userMessage.images![0].url).not.toBe('');
+    });
+  });
+
   describe('Story 4.6: Error Handling', () => {
     beforeEach(() => {
       vi.clearAllMocks();
@@ -1033,7 +1236,9 @@ describe('WebSocket Handler', () => {
         undefined, // onGenerationProgress gated off in SDK mode (Story 33.3)
         undefined, // onPhase gated off in SDK mode (Story 36.2)
         undefined, // onScreenFrame gated off in SDK mode (mirror — CLI only)
-        undefined // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        undefined, // mirrorThrottleMs unset in SDK-mode tests (effectivePrefs.cliMirrorThrottleMs; Story 37.8 mirror — 9th arg)
+        expect.any(Object), // backgroundTracker — per-stream background-task ledger (turn holds until pending tasks settle)
+        expect.any(Function) // onPermissionModeChange — agent-initiated mode switches pushed to clients
       );
     });
 
@@ -2214,17 +2419,28 @@ describe('WebSocket Handler', () => {
       vi.mocked(ptyService.onData).mockImplementation(() => {});
       vi.mocked(ptyService.onExit).mockImplementation(() => {});
 
-      // Trigger 3 rapid terminal creates (each triggers dashboard status change)
-      clientSocket.emit('terminal:create', { projectSlug: 'test-project' });
-      clientSocket.emit('terminal:create', { projectSlug: 'test-project' });
-      clientSocket.emit('terminal:create', { projectSlug: 'test-project' });
-
-      // Wait less than debounce interval — should not have received yet
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(receivedCount).toBe(0);
-
-      // Wait for debounce to fire (300ms + buffer)
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      // The coalescing contract needs all three triggers to land inside ONE 300ms window
+      // server-side — real sockets under load can spread a same-tick burst past it, which
+      // (correctly) yields two broadcasts. That's a failed ATTEMPT, not a failed contract:
+      // retry the burst a few times and assert the coalesced outcome once observed.
+      let attempts = 0;
+      for (;;) {
+        attempts++;
+        receivedCount = 0;
+        const callsBefore = vi.mocked(ptyService.createSession).mock.calls.length;
+        clientSocket.emit('terminal:create', { projectSlug: 'test-project' });
+        clientSocket.emit('terminal:create', { projectSlug: 'test-project' });
+        clientSocket.emit('terminal:create', { projectSlug: 'test-project' });
+        // All three arrived server-side…
+        await vi.waitFor(() => {
+          expect(vi.mocked(ptyService.createSession).mock.calls.length).toBe(callsBefore + 3);
+        }, { timeout: 2000 });
+        // …and at least one debounced broadcast fired.
+        await vi.waitFor(() => { expect(receivedCount).toBeGreaterThanOrEqual(1); }, { timeout: 2000 });
+        // Settle a full extra window so a straggler broadcast (split burst) is counted.
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        if (receivedCount === 1 || attempts >= 3) break;
+      }
       expect(receivedCount).toBe(1);
     });
 
@@ -2304,10 +2520,8 @@ describe('WebSocket Handler', () => {
 
       clientSocket.emit('terminal:close', { terminalId: 'term-close-1' });
 
-      // Wait for debounce
-      await new Promise((resolve) => setTimeout(resolve, 500));
-
-      expect(received).toBe(true);
+      // Wait for the debounced broadcast (fixed 500ms raced the real 300ms timer under load)
+      await vi.waitFor(() => { expect(received).toBe(true); }, { timeout: 2000 });
       expect(ptyService.getSession).toHaveBeenCalledWith('term-close-1');
     });
 

@@ -631,4 +631,43 @@ export const fileSystemController = {
       });
     }
   },
+
+  /**
+   * POST /api/projects/:projectSlug/fs/html-preview
+   * Echo HTML content back with a relaxed CSP so external resources
+   * (Google Fonts, CDN scripts/stylesheets) load inside a sandboxed iframe.
+   */
+  async htmlPreview(req: Request, res: Response): Promise<void> {
+    const content = req.body?.content;
+    if (typeof content !== 'string') {
+      res.status(400).json({ error: { code: 'INVALID_REQUEST', message: 'content field required' } });
+      return;
+    }
+
+    let result = content;
+    if (/<head[^>]*>/i.test(result)) {
+      result = result.replace(/(<head[^>]*>)/i, '$1<base target="_blank">');
+    }
+
+    result += `<script>
+document.addEventListener('click', function(e) {
+  var el = e.target;
+  while (el && el.tagName !== 'A') el = el.parentElement;
+  if (!el || !el.href) return;
+  if (el.protocol === location.protocol && el.hostname === location.hostname
+      && el.pathname === location.pathname) return;
+  e.preventDefault();
+  e.stopPropagation();
+  window.open(el.href, '_blank', 'noopener');
+}, true);
+</script>`;
+
+    res.setHeader('Content-Security-Policy',
+      "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; " +
+      "font-src * data:; style-src * 'unsafe-inline'; " +
+      "img-src * data: blob:; script-src * 'unsafe-inline' 'unsafe-eval'");
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(result);
+  },
 };

@@ -49,10 +49,10 @@ export function FileListEditor({ projectSlug, files, sizes, onAdd, onRemove, dis
         </button>
       </div>
 
-      <p className="mb-2 text-xs text-gray-500">{t('harness.contextBuilder.files.help')}</p>
+      <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">{t('harness.contextBuilder.files.help')}</p>
 
       {files.length === 0 ? (
-        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500">
+        <p className="rounded border border-dashed border-gray-700 px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400">
           {t('harness.contextBuilder.files.empty')}
         </p>
       ) : (
@@ -76,13 +76,13 @@ export function FileListEditor({ projectSlug, files, sizes, onAdd, onRemove, dis
                   <span className="shrink-0 text-xs text-gray-400">
                     {formatBytes(size)} · ~{approximateTokens(size)} {t('harness.contextBuilder.files.tokens')}
                     {TOKEN_APPROXIMATION_IS_HEURISTIC && (
-                      <span className="ml-1 text-gray-600" title={t('harness.contextBuilder.files.tokenApproxNote')}>≈</span>
+                      <span className="ml-1 text-gray-600 dark:text-gray-400" title={t('harness.contextBuilder.files.tokenApproxNote')}>≈</span>
                     )}
                   </span>
                 )}
                 <button
                   type="button"
-                  className="shrink-0 rounded p-0.5 text-gray-500 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50"
+                  className="shrink-0 rounded p-0.5 text-gray-500 dark:text-gray-400 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50"
                   onClick={() => onRemove(file)}
                   disabled={disabled}
                   aria-label={t('harness.contextBuilder.files.remove')}

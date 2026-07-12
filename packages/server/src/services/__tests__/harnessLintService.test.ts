@@ -195,22 +195,40 @@ describe('evaluateNamingDuplicates', () => {
     expect(issues).toHaveLength(0);
   });
 
-  it('edge: same skill name across project + user warns the shadowed (user) entry', () => {
+  it('happy: same name across scopes is scope precedence, not an issue', () => {
+    // project + user + plugin all sharing one name — a designed
+    // override/fallback chain. The active scope is surfaced on the cards;
+    // lint must stay silent (2026-07-12 owner decision).
     const issues = evaluateNamingDuplicates({
-      skills: emptySkills([skillCard('foo', ['project', 'user'])]),
+      skills: emptySkills([skillCard('foo', ['project', 'user', 'plugin'])]),
       mcps: emptyMcps(),
       hooks: hooksWith([]),
       commands: emptyCommands(),
       agents: emptyAgents(),
     });
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({
-      ruleId: 'naming/duplicate-across-sources',
-      severity: 'warn',
-      cardScope: 'user',
-      cardName: 'foo',
-      cardDomain: 'skill',
+    expect(issues).toHaveLength(0);
+  });
+
+  it('edge: same name twice within ONE scope warns every colliding entry', () => {
+    // e.g. an MCP server declared in both `.mcp.json` and `.claude/.mcp.json`
+    // of the same project — one silently wins with no visible signal.
+    const dup = mcpCard({ name: 'github' });
+    dup.sources = [
+      dup.sources[0]!,
+      { ...dup.sources[0]!, absoluteFile: '/tmp/project/.claude/.mcp.json' },
+    ] as HarnessMcpCard['sources'];
+    const issues = evaluateNamingDuplicates({
+      skills: emptySkills(),
+      mcps: emptyMcps([dup]),
+      hooks: hooksWith([]),
+      commands: emptyCommands(),
+      agents: emptyAgents(),
     });
+    expect(issues).toHaveLength(2);
+    expect(issues.every((i) => i.ruleId === 'naming/duplicate-across-sources')).toBe(true);
+    expect(issues.every((i) => i.severity === 'warn')).toBe(true);
+    expect(issues.every((i) => i.cardScope === 'project')).toBe(true);
+    expect(issues.every((i) => i.cardName === 'github')).toBe(true);
   });
 });
 
@@ -286,6 +304,35 @@ describe('evaluateParseErrors', () => {
     expect(issues).toHaveLength(2);
     expect(issues.every((i) => i.severity === 'error')).toBe(true);
     expect(issues.map((i) => i.cardDomain).sort()).toEqual(['agent', 'skill']);
+    // cardName must follow the card-name contract (file stem, no extension) —
+    // panels match it against card.name / malformed file stems to resolve the
+    // Fix / Go-to-file actions.
+    const agentIssue = issues.find((i) => i.cardDomain === 'agent')!;
+    expect(agentIssue.cardName).toBe('bad');
+    const skillIssue = issues.find((i) => i.cardDomain === 'skill')!;
+    expect(skillIssue.cardName).toBe('foo');
+  });
+
+  it('edge: malformed command cardName is the file stem (no .md)', () => {
+    const issues = evaluateParseErrors({
+      skills: emptySkills(),
+      mcps: emptyMcps(),
+      hooks: hooksWith([]),
+      commands: {
+        cards: [],
+        malformed: [
+          {
+            scope: 'project',
+            absoluteFile: 'C:\\proj\\.claude\\commands\\sub\\deep-cmd.md',
+            reason: 'invalid frontmatter',
+          },
+        ],
+        paletteVisibleCount: 0,
+      },
+      agents: emptyAgents(),
+    });
+    expect(issues).toHaveLength(1);
+    expect(issues[0].cardName).toBe('deep-cmd');
   });
 });
 

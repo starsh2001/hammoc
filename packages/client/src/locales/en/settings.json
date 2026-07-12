@@ -11,6 +11,8 @@
         },
         "themeSystemUnsupported": "Samsung Internet does not support system theme detection. Please select Dark or Light manually.",
         "defaultModel": "Default Model",
+        "allowCreditOnlyModels": "Allow credit-only models",
+        "allowCreditOnlyModelsDesc": "Show Mythos-class models (e.g. Fable) in model pickers. They bill to Anthropic usage credits instead of your subscription.",
         "language": "Language",
         "displayName": "Display Name",
         "displayNamePlaceholder": "How should the agent address you?",
@@ -105,6 +107,23 @@
             "10m": "10 min",
             "30m": "30 min"
         },
+        "residentMax": "Resident Engine Limit",
+        "residentMaxDesc": "How many chat sessions stay warm at once for instant follow-ups. Beyond this limit, the least-recently-used session restarts (about 3s) the next time you use it. Turns in progress are never affected.",
+        "residentMaxOption": {
+            "n4": "4",
+            "n8": "8 (default)",
+            "n16": "16",
+            "n32": "32",
+            "n64": "64"
+        },
+        "residentIdle": "Resident Engine Idle Timeout",
+        "residentIdleDesc": "How long an idle session stays warm before it is retired to free resources. Your next message restarts it (about 3s) with no loss of history.",
+        "residentIdleOption": {
+            "5m": "5 min",
+            "10mDefault": "10 min (default)",
+            "30m": "30 min",
+            "60m": "60 min"
+        },
         "cliSettingsTitle": "CLI Mode Settings",
         "cliSettingsDesc": "Applied when the CLI conversation engine is active.",
         "cliShowThinkingSummaries": "Show thinking summaries",
@@ -132,6 +151,8 @@
         "permissionChanged": "Permission Mode changed",
         "engineModeChanged": "Conversation engine changed",
         "timeoutChanged": "Chat timeout changed",
+        "residentMaxChanged": "Resident engine limit changed",
+        "residentIdleChanged": "Resident engine idle timeout changed",
         "markdownModeChanged": "Markdown default mode changed",
         "fileExplorerViewChanged": "File explorer default view changed",
         "languageChanged": "Language changed",
@@ -378,7 +399,17 @@
             "fiveHour": "5-hour window",
             "sevenDay": "7-day window",
             "resetAt": "Resets {{reset}}",
-            "usageEmpty": "Rate limit info not available. Available for Claude.ai subscribers."
+            "usageEmpty": "Rate limit info not available. Available for Claude.ai subscribers.",
+            "usageLoading": "Checking usage… it will appear automatically shortly.",
+            "usageThrottled": "Usage checks are temporarily rate-limited due to frequent requests. They resume automatically in about {{minutes}} min.",
+            "usageNoWindows": "This account's response does not include usage window data.",
+            "scopedWeekly": "7-day window ({{model}})",
+            "credit": "Extra usage credits",
+            "creditSpentLabel": "Spent this month",
+            "creditMonthlyCapLabel": "Monthly spending limit",
+            "creditBalanceLabel": "Current balance",
+            "creditOutOfCredits": "Disabled — credits exhausted. Top up from claude.ai billing.",
+            "creditDisabled": "Extra usage is currently turned off."
         },
         "claudeLogout": {
             "button": "Sign out",
@@ -583,7 +614,8 @@
                 "commands": "Commands",
                 "agents": "Agents",
                 "claudeMd": "CLAUDE.md",
-                "snippets": "Snippets"
+                "snippets": "Snippets",
+                "favorites": "Favorites"
             }
         },
         "skill": {
@@ -680,7 +712,11 @@
                 "staleBanner": "This skill was changed externally — your save was rejected. Latest contents loaded."
             },
             "malformed": {
-                "title": "Some skills were skipped because their frontmatter is invalid:"
+                "title": "Some skills were skipped because their frontmatter is invalid:",
+                "action": {
+                    "fix": "Fix",
+                    "goToFile": "Go to file"
+                }
             },
             "cardOpen": "Open {{name}}"
         },
@@ -1587,11 +1623,36 @@
                 "bundledReadOnly": "Bundled snippets are read-only. Clone to project or global scope to customize."
             }
         },
+        "favorites": {
+            "title": "Favorites",
+            "filter": {
+                "all": "All",
+                "project": "Project",
+                "global": "Global"
+            },
+            "scope": {
+                "project": "Project",
+                "global": "Global"
+            },
+            "addCta": "Add favorite",
+            "addTitle": "Add favorite slash command",
+            "addScope": "Scope",
+            "remove": "Remove favorite",
+            "moveUp": "Move up",
+            "moveDown": "Move down",
+            "dragHandle": "Drag to reorder",
+            "rowAria": "Favorite {{command}}, position {{index}} of {{total}}. Use Arrow Up or Arrow Down to reorder.",
+            "notFound": "Not found",
+            "empty": "No favorites yet — pick frequently used /slash commands to surface them in the chip bar above the chat input.",
+            "emptyFiltered": "No {{scope}} favorites yet.",
+            "noCandidates": "No more commands available — every visible /slash command is already starred.",
+            "maxReached": "You can star at most {{max}} commands. Remove one to add another."
+        },
         "tools": {
             "shareBadge": {
                 "shared": "Shared",
                 "local": "Local",
-                "fullyIgnored": "Ignored",
+                "fullyIgnored": ".gitignore",
                 "gitignorePatternMissing": {
                     "toastTitle": "Add `.gitignore` rule first",
                     "toastDetail": "Saving to `{{sibling}}` would still be tracked by git. Add `{{pattern}}` to `.gitignore` so the local sibling is excluded.",
@@ -1601,12 +1662,12 @@
             },
             "modeBanner": {
                 "modeA": {
-                    "title": "Team-shared harness project",
-                    "detail": "Files like `.claude/settings.json` are tracked by git."
+                    "title": "Settings included in the repository",
+                    "detail": "These settings are tracked by git and included in commits."
                 },
                 "modeB": {
-                    "title": "Private harness mode",
-                    "detail": "`.claude/` is excluded from git. To share with the team, use the bundle export.",
+                    "title": "Settings saved on this machine only",
+                    "detail": "These settings are not tracked by git. Use bundle export to transfer them.",
                     "exportCta": "Export bundle"
                 }
             },
@@ -1639,9 +1700,9 @@
                 "listEmpty": "No lint issues in this section.",
                 "rule": {
                     "namingDuplicate": {
-                        "title": "Duplicate name across sources",
-                        "description": "The same name exists in more than one scope (project / user / plugin) or twice in the same scope.",
-                        "message": "\"{{name}}\" is shadowed in scope {{scope}} (active: {{activeScope}})."
+                        "title": "Duplicate name within a scope",
+                        "description": "The same name is declared more than once within a single scope, so one copy silently wins. The same name across different scopes (project / user / plugin) is normal precedence and is not flagged — the active scope is shown on the card badges.",
+                        "message": "\"{{name}}\" is declared more than once in the {{scope}} scope — only one copy takes effect."
                     },
                     "hookMatcherRegexInvalid": {
                         "title": "Invalid hook matcher regex",
@@ -1682,7 +1743,7 @@
                     "toggleErrorToast": "Failed to update lint rule. Please retry.",
                     "disableRule": "Disable this rule",
                     "ruleLabel": {
-                        "namingDuplicate": "Duplicate names across sources",
+                        "namingDuplicate": "Duplicate names within a scope",
                         "hookMatcherRegexInvalid": "Hook matcher regex validity",
                         "parseYamlJsonError": "YAML / JSON parse errors",
                         "mcpCommandNotOnPath": "MCP command on server PATH (opt-in)",
@@ -1691,7 +1752,7 @@
                         "hookEnvVarUndefined": "Undefined env variable in hooks"
                     },
                     "ruleDescription": {
-                        "namingDuplicate": "Warn when the same name resolves to more than one scope or appears twice in the same scope.",
+                        "namingDuplicate": "Warn when the same name is declared twice within one scope. Same names across scopes are intentional override/fallback and are not checked — the active scope is shown on the cards.",
                         "hookMatcherRegexInvalid": "Error when a hook matcher cannot be compiled as a JavaScript RegExp.",
                         "parseYamlJsonError": "Error when frontmatter / JSON parsing failed in any of the 5 harness domains.",
                         "mcpCommandNotOnPath": "Warn when an MCP stdio server's command is not on the Hammoc server's PATH. Off by default — Hammoc server PATH and your CLI PATH may legitimately differ.",
@@ -1699,6 +1760,12 @@
                         "agentToolsNonStandard": "Warn when a sub-agent lists a tool name outside the standard set. Direct MCP-tool references are surfaced as warnings, never errors.",
                         "hookEnvVarUndefined": "Warn when a ${VAR} reference in a hook command is not defined on the Hammoc server's process.env."
                     }
+                },
+                "action": {
+                    "fix": "Fix",
+                    "overrideFix": "Override & Fix",
+                    "goToFile": "Go to file",
+                    "pluginReadOnly": "Plugin files are read-only. Copy the card to project or user scope first."
                 }
             },
             "bundle": {

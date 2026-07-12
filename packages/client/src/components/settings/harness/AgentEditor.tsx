@@ -532,7 +532,7 @@ export function AgentEditor({ card, projectSlug, onClose }: Props) {
             type="button"
             onClick={onClose}
             aria-label={t('common.close', { defaultValue: 'Close' })}
-            className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+            className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
           >
             <X className="w-4 h-4" />
           </button>
@@ -648,7 +648,7 @@ export function AgentEditor({ card, projectSlug, onClose }: Props) {
             onClick={() => setMode('form')}
             disabled={rawParseError}
             data-testid="agent-mode-form"
-            className={`px-2 py-1 rounded-md ${mode === 'form' ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200' : 'text-gray-600'}`}
+            className={`px-2 py-1 rounded-md ${mode === 'form' ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200' : 'text-gray-600 dark:text-gray-400'}`}
           >
             Form
           </button>
@@ -656,7 +656,7 @@ export function AgentEditor({ card, projectSlug, onClose }: Props) {
             type="button"
             onClick={() => setMode('raw')}
             data-testid="agent-mode-raw"
-            className={`px-2 py-1 rounded-md ${mode === 'raw' ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200' : 'text-gray-600'}`}
+            className={`px-2 py-1 rounded-md ${mode === 'raw' ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200' : 'text-gray-600 dark:text-gray-400'}`}
           >
             {t('harness.agent.editor.rawToggle', { defaultValue: 'Raw' })}
           </button>
@@ -664,7 +664,7 @@ export function AgentEditor({ card, projectSlug, onClose }: Props) {
 
         {isLoading && (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="w-5 h-5 animate-spin text-gray-500" />
+            <Loader2 className="w-5 h-5 animate-spin text-gray-500 dark:text-gray-400" />
           </div>
         )}
 
@@ -943,7 +943,7 @@ export function AgentEditor({ card, projectSlug, onClose }: Props) {
                 data-has-example={hasExampleNow ? 'true' : 'false'}
                 className="rounded border border-gray-300 dark:border-gray-700 overflow-hidden"
               >
-                <Suspense fallback={<div className="p-3 text-xs text-gray-500">Loading editor…</div>}>
+                <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">Loading editor…</div>}>
                   <LazyCodeMirror
                     value={bodyDraft}
                     onChange={(next) => {
@@ -977,7 +977,7 @@ export function AgentEditor({ card, projectSlug, onClose }: Props) {
               </button>
             </div>
             <div className="rounded border border-gray-300 dark:border-gray-700 overflow-hidden">
-            <Suspense fallback={<div className="p-3 text-xs text-gray-500">Loading editor…</div>}>
+            <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">Loading editor…</div>}>
               <LazyCodeMirror
                 value={rawDraft}
                 onChange={(next) => {

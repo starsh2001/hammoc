@@ -4,7 +4,7 @@ import { createConnection } from 'net';
 import fs from 'fs';
 import os from 'os';
 import { createApp } from './app.js';
-import { initializeWebSocket } from './handlers/websocket.js';
+import { initializeWebSocket, shutdownEngineResidency } from './handlers/websocket.js';
 import { AuthConfigService } from './services/authConfigService.js';
 import { notificationService } from './services/notificationService.js';
 import { webPushService } from './services/webPushService.js';
@@ -236,6 +236,9 @@ async function main() {
   const shutdown = () => {
     ptyService.destroyAll();
     cliSessionPool.destroyAll();
+    // Story 38.7: stop the idle sweep + close every resident SDK engine (clean
+    // control-channel teardown). Fire-and-forget — the 2s force-exit backstops it.
+    void shutdownEngineResidency();
     httpServer.close(() => process.exit(0));
     // Force exit if close hangs longer than 2s
     setTimeout(() => process.exit(0), 2000).unref();

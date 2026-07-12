@@ -30,8 +30,12 @@ vi.mock('../../controllers/queueController.js', () => ({
 }));
 
 const mockGetActiveSessionCountsByProject = vi.fn();
+const mockGetPendingQuestionCountsByProject = vi.fn();
 vi.mock('../../handlers/websocket.js', () => ({
   getActiveSessionCountsByProject: () => mockGetActiveSessionCountsByProject(),
+  // Default to "no pending questions" — the field is emitted only for counts > 0, so the
+  // pre-existing status-shape assertions stay valid; tests can override per-case.
+  getPendingQuestionCountsByProject: () => mockGetPendingQuestionCountsByProject() ?? new Map(),
 }));
 
 vi.mock('../../utils/logger.js', () => ({

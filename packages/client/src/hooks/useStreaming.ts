@@ -262,7 +262,7 @@ export function useStreaming() {
     };
 
     // Handle incoming thinking chunks
-    const handleThinkingChunk = (data: { content: string; provisional?: boolean }) => {
+    const handleThinkingChunk = (data: { content: string; provisional?: boolean; messageId?: string }) => {
       const state = useChatStore.getState();
       // Start streaming if not yet active — covers both first chunk (sessionId null)
       // and passive viewer (another browser set streamingSessionId via session:resumed
@@ -274,9 +274,11 @@ export function useStreaming() {
       if (state.isCompacting) {
         useChatStore.setState({ isCompacting: false });
       }
-      // Reveal the thinking card: flush any buffered text first, then insert. Story 37.11: provisional flag.
-      debugLog.cliLog('recv-thinking', { len: data.content.length, provisional: data.provisional, segCount: useChatStore.getState().streamingSegments.length });
-      revealSegment(() => addStreamingThinking(data.content, data.provisional));
+      // Reveal the thinking card: flush any buffered text first, then insert. Story 37.11: provisional
+      // flag. messageId = block-stable id so deltas re-attach to their block's card when a tool card
+      // (background subagent activity) interleaves mid-block.
+      debugLog.cliLog('recv-thinking', { len: data.content.length, provisional: data.provisional, messageId: data.messageId, segCount: useChatStore.getState().streamingSegments.length });
+      revealSegment(() => addStreamingThinking(data.content, data.provisional, data.messageId));
     };
 
     // Handle incoming stream chunks
@@ -333,14 +335,16 @@ export function useStreaming() {
       // Story 37.11: a canonical (provisional === false) block FINALIZES the provisional text segment in
       // place. It runs through revealSegment (which flushes buffered text first) so it lands right after
       // the provisional segment exists → in-place replace, never a duplicate.
-      // SDK engine: strip provisional/messageId so text merges into one segment (v1.6.0 behavior).
-      // CLI engine: forward all three for provisional/canonical finalize + messageId-based block separation.
+      // SDK engine: strip provisional (SDK text is always authoritative) but KEEP messageId — the server
+      // tags every delta of one text block with the same id, and the store re-attaches a delta to its
+      // block's segment by id when a tool/thinking card (e.g. background subagent activity) interleaves
+      // mid-block. CLI engine: forward all three for provisional/canonical finalize + block separation.
       const isSDK = useChatStore.getState().streamingEngineMode !== 'cli';
       debugLog.cliLog('recv-text', { len: data.content.length, provisional: data.provisional, messageId: data.messageId, preview: data.content.slice(0, 60) });
       if (data.provisional === false) {
         revealSegment(() => appendStreamingContent(data.content, false, data.messageId));
       } else {
-        enqueueChunk(data.content, isSDK ? undefined : data.provisional, isSDK ? undefined : data.messageId);
+        enqueueChunk(data.content, isSDK ? undefined : data.provisional, data.messageId);
       }
     };
 
@@ -499,6 +503,7 @@ export function useStreaming() {
           header: string;
           options: Array<{ label: string; description?: string }>;
           multiSelect?: boolean;
+          hasCustomOption?: boolean;
         }>;
         if (rawQuestions.length > 0) {
           // Map all questions with their choices
@@ -511,6 +516,9 @@ export function useStreaming() {
               value: opt.label,
             })),
             multiSelect: q.multiSelect,
+            // CLI-scraped flag: false ⇒ the terminal modal has no free-text row, hide Other.
+            // SDK questions omit it (undefined) and keep the Other button.
+            hasCustomOption: q.hasCustomOption,
           }));
           // First question's choices as top-level for backward compat
           const firstQuestion = mappedQuestions[0];
@@ -1063,6 +1071,9 @@ export function useStreaming() {
       // Story 37.11 (AC4): carry the provisional flag through the buffered-text accumulator so a
       // reconnect mid-turn restores the dimmed + live-badged state (until the authoritative reload).
       let pendingTextProvisional: boolean | undefined;
+      // Block-stable id of the chunks currently in pendingTextBuffer. Chunks of one text block share
+      // one messageId (server contract), so an id change is a block boundary → flush first.
+      let pendingTextMessageId: string | undefined;
       const localSeenPermissionIds = new Set<string>();
       // Track completed turns — when message:complete arrives, convert segments to messages
       const completedMessages: HistoryMessage[] = [];
@@ -1087,22 +1098,43 @@ export function useStreaming() {
         if (pendingTextProvisional === false) {
           const idx = segments.findIndex((s) => s.type === 'text' && (s as { provisional?: boolean }).provisional);
           if (idx >= 0) {
-            segments[idx] = { type: 'text', content: pendingTextBuffer };
+            const existingCreatedAt = (segments[idx] as { createdAt?: string }).createdAt;
+            segments[idx] = { type: 'text', content: pendingTextBuffer, ...(existingCreatedAt ? { createdAt: existingCreatedAt } : {}) };
             pendingTextBuffer = '';
             pendingTextProvisional = undefined;
+            pendingTextMessageId = undefined;
             return;
           }
         }
-        // Merge only into a SAME-state trailing text segment; otherwise start a new one. Merging a
-        // canonical flush into a provisional segment (or vice-versa) is what left both copies alive.
-        const lastSeg = segments[segments.length - 1];
-        if (lastSeg && lastSeg.type === 'text' && Boolean((lastSeg as { provisional?: boolean }).provisional) === Boolean(pendingTextProvisional)) {
-          (lastSeg as { type: 'text'; content: string }).content += pendingTextBuffer;
+        // Block-id re-attach (mirrors chatStore.appendStreamingContent): chunks carrying a messageId
+        // re-attach to THEIR block's segment wherever it sits, so a tool card interleaved mid-block
+        // (e.g. background subagent activity) doesn't split the text on replay either.
+        const matchIdx = pendingTextMessageId
+          ? segments.findIndex((s) => s.type === 'text'
+              && ((s as { provisional?: boolean }).provisional === true) === (pendingTextProvisional === true)
+              && (s as { messageId?: string }).messageId === pendingTextMessageId)
+          : -1;
+        if (matchIdx >= 0) {
+          (segments[matchIdx] as { type: 'text'; content: string }).content += pendingTextBuffer;
         } else {
-          segments.push({ type: 'text', content: pendingTextBuffer, ...(pendingTextProvisional ? { provisional: true } : {}) });
+          // Merge only into a SAME-state, id-compatible trailing text segment; otherwise start a new
+          // one. Merging a canonical flush into a provisional segment (or vice-versa) is what left both
+          // copies alive; merging across different block ids would glue two genuinely distinct blocks.
+          const lastSeg = segments[segments.length - 1];
+          const lastSegId = lastSeg ? (lastSeg as { messageId?: string }).messageId : undefined;
+          if (lastSeg && lastSeg.type === 'text'
+            && Boolean((lastSeg as { provisional?: boolean }).provisional) === Boolean(pendingTextProvisional)
+            && (!pendingTextMessageId || !lastSegId || lastSegId === pendingTextMessageId)) {
+            (lastSeg as { type: 'text'; content: string }).content += pendingTextBuffer;
+            // Keep the block id on the segment so post-replay LIVE deltas of the same block re-attach.
+            if (pendingTextMessageId) (lastSeg as { messageId?: string }).messageId = pendingTextMessageId;
+          } else {
+            segments.push({ type: 'text', content: pendingTextBuffer, ...(pendingTextProvisional ? { provisional: true } : {}), ...(pendingTextMessageId ? { messageId: pendingTextMessageId } : {}), createdAt: new Date().toISOString() });
+          }
         }
         pendingTextBuffer = '';
         pendingTextProvisional = undefined;
+        pendingTextMessageId = undefined;
       };
 
       /** Find a tool segment by toolCallId */
@@ -1246,15 +1278,18 @@ export function useStreaming() {
             // block when another block's provisional was interleaved after it, leaving the provisional +
             // canonical copies BOTH alive ("sleep/wake 후 잠정+정본 둘 다 남는" 재연결 중복).
             const incomingProv = d.provisional === false ? false : (d.provisional ? true : undefined);
-            if (pendingTextBuffer.length > 0 && pendingTextProvisional !== incomingProv) {
+            // A provisional-state flip OR a block-id change is a boundary — flush so each flush is
+            // purely one state and one block (the id routes it back to its own segment).
+            if (pendingTextBuffer.length > 0 && (pendingTextProvisional !== incomingProv || pendingTextMessageId !== d.messageId)) {
               flushText();
             }
             pendingTextProvisional = incomingProv;
+            pendingTextMessageId = d.messageId;
             pendingTextBuffer += d.content;
             break;
           }
           case 'thinking:chunk': {
-            const d = eventData as { content: string; provisional?: boolean };
+            const d = eventData as { content: string; provisional?: boolean; messageId?: string };
             flushText();
             isCompacting = false;
             // reconnect parity (Story 37.11): a canonical thinking chunk FINALIZES the matching provisional
@@ -1275,11 +1310,28 @@ export function useStreaming() {
                 }
               }
             } else {
-              const lastSeg = segments[segments.length - 1];
-              if (lastSeg && lastSeg.type === 'thinking' && Boolean((lastSeg as { provisional?: boolean }).provisional) === Boolean(d.provisional)) {
-                (lastSeg as { type: 'thinking'; content: string }).content += d.content;
+              // Block-id re-attach (mirrors chatStore.addStreamingThinking): a chunk carrying a
+              // messageId re-attaches to ITS block's segment wherever it sits — a tool card
+              // interleaved mid-block doesn't split the thinking card on replay either. The segment
+              // keeps the id so post-replay LIVE deltas of the same block re-attach seamlessly.
+              const matchIdx = d.messageId
+                ? segments.findIndex((s) => s.type === 'thinking'
+                    && ((s as { provisional?: boolean }).provisional === true) === (d.provisional === true)
+                    && (s as { messageId?: string }).messageId === d.messageId)
+                : -1;
+              if (matchIdx >= 0) {
+                (segments[matchIdx] as { type: 'thinking'; content: string }).content += d.content;
               } else {
-                segments.push({ type: 'thinking', content: d.content, ...(d.provisional ? { provisional: true } : {}) });
+                const lastSeg = segments[segments.length - 1];
+                const lastSegId = lastSeg ? (lastSeg as { messageId?: string }).messageId : undefined;
+                if (lastSeg && lastSeg.type === 'thinking'
+                  && Boolean((lastSeg as { provisional?: boolean }).provisional) === Boolean(d.provisional)
+                  && (!d.messageId || !lastSegId || lastSegId === d.messageId)) {
+                  (lastSeg as { type: 'thinking'; content: string }).content += d.content;
+                  if (d.messageId) (lastSeg as { messageId?: string }).messageId = d.messageId;
+                } else {
+                  segments.push({ type: 'thinking', content: d.content, ...(d.provisional ? { provisional: true } : {}), ...(d.messageId ? { messageId: d.messageId } : {}) });
+                }
               }
             }
             break;
@@ -1687,7 +1739,10 @@ export function useStreaming() {
       }
     };
 
-    // Handle rateLimit:update — subscription rate limit polling from server
+    // Handle rateLimit:update — subscription rate limit polling from server. (Also registered
+    // globally via the App-mounted accountStore.subscribe(); this duplicate delivers the same
+    // object so the second store write is a no-op. Logout clearing lives ONLY in that global
+    // subscription — it must fire on every route, not just while the chat page is mounted.)
     const handleRateLimitUpdate = (data: SubscriptionRateLimit) => {
       useChatStore.getState().setSubscriptionRateLimit(data);
     };

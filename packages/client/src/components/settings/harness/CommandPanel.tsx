@@ -16,12 +16,14 @@ import type {
   HarnessCommandSourceScope,
 } from '@hammoc/shared';
 import { useHarnessCommandStore } from '../../../stores/harnessCommandStore';
+import { useFileStore } from '../../../stores/fileStore';
 import { ApiError } from '../../../services/api/client';
 import {
   copyCommandDirectory,
   createCommand,
 } from '../../../services/api/harnessCommandsApi';
 import { getSocket } from '../../../services/socket';
+import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { CommandEditor } from './CommandEditor';
 import { CommandCopyConflictDialog } from './CommandCopyConflictDialog';
 import { CommandDirectoryCopyDialog } from './CommandDirectoryCopyDialog';
@@ -30,6 +32,7 @@ import { LintMarker } from './LintMarker';
 import { LintIssueList } from './LintIssueList';
 import { useCardLintIssues, useDomainLintIssues } from '../../../hooks/useCardLintIssues';
 import type { LintIssue } from '@hammoc/shared';
+import { useNavigate } from 'react-router-dom';
 
 function CommandLintMarker({
   name,
@@ -185,6 +188,7 @@ function buildTrees(cards: HarnessCommandCard[]): ScopedTree[] {
 
 export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const { t } = useTranslation('settings');
+  const navigate = useNavigate();
 
   const cards = useHarnessCommandStore((s) => s.cards);
   const malformed = useHarnessCommandStore((s) => s.malformed);
@@ -202,11 +206,40 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [pendingCopy, setPendingCopy] = useState<CopyAction | null>(null);
 
-  const handleActivateLintIssue = (issue: LintIssue) => {
-    // Lint cardName for commands === slashName.
-    const target = cards.find((c) => c.slashName === issue.cardName);
-    if (target) setOpenCard(target);
+  const findMalformedFile = (cardName: string): string | undefined => {
+    const entry = malformed.find((m) => {
+      const stem = m.absoluteFile.replace(/.*[\\/]/, '').replace(/\.md$/, '');
+      return stem === cardName;
+    });
+    return entry?.absoluteFile;
   };
+
+  const handleActivateLintIssue = (issue: LintIssue) => {
+    const target = cards.find((c) => c.slashName === issue.cardName);
+    if (target) {
+      setOpenCard(target);
+      return;
+    }
+    // Malformed files have no card to open — show the raw file in the global
+    // editor overlay instead (same pattern as AgentPanel/SkillPanel).
+    const malformedFile = findMalformedFile(issue.cardName);
+    if (malformedFile) {
+      useFileStore.getState().openFileInEditor(projectSlug, malformedFile);
+    }
+  };
+
+  const handleFixLintIssue = (issue: LintIssue) => {
+    if (issue.cardScope === 'plugin') return;
+    const card = cards.find((c) => c.slashName === issue.cardName);
+    const absFile = card?.absoluteFile ?? findMalformedFile(issue.cardName);
+    if (!absFile) return;
+    const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+    const errorDetail = issue.messageI18nVars
+      ? Object.values(issue.messageI18nVars).join(' ')
+      : issue.ruleId;
+    navigateToFixSession(navigate, projectSlug, snippetName, [absFile, errorDetail]);
+  };
+
   const [pendingConflict, setPendingConflict] = useState<{ action: CopyAction; errorMessage?: string } | null>(null);
   const [pendingDirCopy, setPendingDirCopy] = useState<{
     sourceScope: HarnessCommandSourceScope;
@@ -403,7 +436,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
                     defaultValue: tree.scope === 'project' ? 'Project' : 'Global',
                   })}
             </span>
-            <span className="text-xs text-gray-500">{tree.cards.length}</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400">{tree.cards.length}</span>
           </div>
         </header>
         <ul className="px-3 pb-3 space-y-1" role="tree">
@@ -431,7 +464,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
               {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
               <FolderOpen className="w-3 h-3 text-amber-600 dark:text-amber-400" />
               <span className="font-mono">{node.name}</span>
-              <span className="text-gray-500">{cardCount}</span>
+              <span className="text-gray-500 dark:text-gray-400">{cardCount}</span>
             </button>
             {tree.scope !== 'plugin' || true /* plugin dirs also overrideable */ ? (
               <button
@@ -475,7 +508,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
               slashName: card.slashName,
               defaultValue: `Open ${card.slashName}`,
             })}
-            className="flex items-center gap-2 min-w-0 text-left text-sm hover:text-blue-700 dark:hover:text-blue-300"
+            className="flex items-center gap-2 min-w-0 text-left text-sm text-gray-900 dark:text-gray-100 hover:text-blue-700 dark:hover:text-blue-300"
           >
             {card.isBmadMirror && (
               <Lock
@@ -514,7 +547,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
                   e.stopPropagation();
                   setOpenMenu(openMenu === key ? null : key);
                 }}
-                className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100"
+                className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
               >
                 ⋮
               </button>
@@ -528,7 +561,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
                       <button
                         type="button"
                         onClick={() => handleStartCopy(action)}
-                        className="block w-full text-left px-3 py-1.5 text-xs hover:bg-gray-100 dark:hover:bg-gray-800"
+                        className="block w-full text-left px-3 py-1.5 text-xs text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800"
                       >
                         {t(`harness.command.copy.${action.key}.label`, {
                           defaultValue:
@@ -599,6 +632,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
         <LintIssueList
           issues={lintIssues}
           onActivate={handleActivateLintIssue}
+          onFix={handleFixLintIssue}
           onOpenRulePreferences={onOpenLintPreferences}
         />
       )}

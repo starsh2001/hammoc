@@ -92,7 +92,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-gray-100">{t('harness.contextBuilder.title')}</h3>
-          <p className="text-xs text-gray-500">{t('harness.contextBuilder.subtitle')}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">{t('harness.contextBuilder.subtitle')}</p>
         </div>
         <label className="flex items-center gap-2 text-xs text-gray-300">
           {t('harness.contextBuilder.enable')}
@@ -117,7 +117,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
       </div>
 
       {manifest.enabled && entryRegistered && (
-        <p className="text-[11px] text-gray-500" data-testid="context-builder-registered-note">
+        <p className="text-[11px] text-gray-500 dark:text-gray-400" data-testid="context-builder-registered-note">
           {t('harness.contextBuilder.registeredNote')}
         </p>
       )}
@@ -200,7 +200,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
       />
 
       {isSaving && (
-        <p className="flex items-center gap-1 text-[11px] text-gray-500" data-testid="context-builder-saving">
+        <p className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400" data-testid="context-builder-saving">
           <Loader2 size={11} className="animate-spin" /> {t('harness.contextBuilder.saving')}
         </p>
       )}

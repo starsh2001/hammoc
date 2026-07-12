@@ -141,4 +141,30 @@ describe('GlobalSettingsSection', () => {
     fireEvent.click(screen.getByRole('radio', { name: /CLI/ }));
     expect(updateSpy).toHaveBeenCalledWith('engineMode', 'cli');
   });
+
+  // Credit-only model gate — Mythos-class (Fable) visibility in the default-model select
+  it('TC-12: hides Fable from the default-model select when the gate is off (default)', () => {
+    render(<GlobalSettingsSection />);
+    const modelSelect = screen.getByLabelText('기본 모델') as HTMLSelectElement;
+    const values = [...modelSelect.querySelectorAll('option')].map((o) => o.value);
+    expect(values).not.toContain('claude-fable-5');
+  });
+
+  it('TC-13: shows Fable (with Credit marker) when the gate is on', () => {
+    usePreferencesStore.setState({
+      preferences: { ...usePreferencesStore.getState().preferences, allowCreditOnlyModels: true },
+    });
+    render(<GlobalSettingsSection />);
+    const modelSelect = screen.getByLabelText('기본 모델') as HTMLSelectElement;
+    const fableOption = [...modelSelect.querySelectorAll('option')].find((o) => o.value === 'claude-fable-5');
+    expect(fableOption).toBeDefined();
+    expect(fableOption!.textContent).toContain('Credit');
+  });
+
+  it('TC-14: toggling the credit-only gate calls updatePreference', () => {
+    const updateSpy = vi.spyOn(usePreferencesStore.getState(), 'updatePreference');
+    render(<GlobalSettingsSection />);
+    fireEvent.click(screen.getByLabelText(/크레딧 전용 모델 허용/));
+    expect(updateSpy).toHaveBeenCalledWith('allowCreditOnlyModels', true);
+  });
 });

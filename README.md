@@ -125,7 +125,8 @@ Real-time conversations with Claude through a rich web UI.
 
 - **Streaming responses** — Messages appear progressively as Claude generates them
 - **Markdown rendering** — Full markdown support with syntax-highlighted code blocks, copy buttons, and inline HTML rendering
-- **Image attachments** — Attach up to 5 images (PNG, JPEG, GIF, WebP) per message with thumbnail display
+- **Mermaid diagram viewer** — Render `mermaid` code blocks in a fullscreen viewer with zoom controls
+- **Image & PDF attachments** — Attach up to 5 files per message (PNG, JPEG, GIF, WebP images and PDF documents)
 - **Tool call visualization** — See what tools Claude uses, with inputs, outputs, and execution time
 - **Diff viewer** — Side-by-side file diff display for code changes
 - **Extended thinking** — View Claude's reasoning process in collapsible blocks
@@ -145,6 +146,7 @@ Real-time conversations with Claude through a rich web UI.
 
 - **Session list** — Browse past conversations with preview, message count, and date
 - **Session search** — Search by name or conversation content (server-side)
+- **Session export** — Download any conversation (all branches, tool calls, thinking) as a Markdown file
 - **Session renaming & deletion** — Keep conversations organized
 - **Quick session panel** — Access sessions without leaving the chat
 - **Active streaming indicator** — See which sessions are currently active
@@ -162,8 +164,8 @@ Real-time conversations with Claude through a rich web UI.
 
 ### Model & Permission Control
 
-- **Model selector** — Choose between Claude Sonnet, Opus, Haiku, and Fable variants with the model name on the button, plus a **1M context** toggle (auto-on for Opus, opt-in for Sonnet and Fable)
-- **Thinking effort** — Adjust reasoning intensity (Low / Medium / High, plus Max on 4.6 models and XHigh on Opus 4.7+ / Fable 5)
+- **Model selector** — Choose between Claude Sonnet, Opus, Haiku, and Fable variants with the model name on the button, plus a **1M context** toggle (auto-on for Opus 4.8 / Sonnet 5, opt-in for Sonnet 4.6); credit-billed Mythos-class models are gated behind an explicit opt-in with a Credit badge
+- **Thinking effort** — Adjust reasoning intensity (Low / Medium / High, plus Max / XHigh on newer models such as Opus 4.7+, Sonnet 5, and Fable 5)
 - **Permission modes** — Plan, Ask (default), Auto, or Bypass
 - **Conversation engine** — Run chats through the Claude Agent SDK (API credits, Recommended) or the Claude Code CLI (subscription billing, Beta), switchable globally or per-project with side-by-side comparison
 - **Per-project overrides** — Different settings per project
@@ -184,7 +186,7 @@ Edit the `.claude/` configuration tree from inside Hammoc — no need to hand-ed
 - **CLAUDE.md editor** — Two-column edit of project and global instruction documents with live Markdown preview
 - **Snippets & Favorites** — Manage Hammoc `%snippets` (project / global / bundled) alongside Claude Code slash-command favorites in a single panel
 - **Share badges + mode banner** — See at a glance which files are git-tracked vs local, so you know which edits will reach teammates
-- **Static lint (7 rules)** — Surfaces duplicate names, invalid hook regex, missing env vars, malformed MCP URLs, non-standard agent tools, etc.; per-rule on/off preferences
+- **Static lint (7 rules)** — Surfaces duplicate names, invalid hook regex, missing env vars, malformed MCP URLs, non-standard agent tools, etc.; per-rule on/off preferences and a one-click **Fix** that hands the broken file to Claude in a new session
 - **Secret-on-shared guard** — Blocks plaintext API keys / tokens from sneaking into committed config files, with one-click "move to local sibling" remediation
 - **Bundle Export / Import** — Pack the entire workbench (5 domains + `CLAUDE.md` + snippets) into a single `.zip` with a chosen secrets policy (exclude / env-ref placeholders / explicit with multi-layer guards), import on another machine with a per-item conflict preview — round-trip identical, ideal for Mode B projects where `.claude/` is git-ignored
 - **Fullscreen editor overlay** — Maximize any body field (skill, command, agent, CLAUDE.md, snippet) into a fullscreen CodeMirror
@@ -198,8 +200,9 @@ Edit the `.claude/` configuration tree from inside Hammoc — no need to hand-ed
 - **Grid & List views** — Finder-style grid or traditional list layout
 - **Tree navigation** — Directory hierarchy with breadcrumbs
 - **Text editor** — Syntax highlighting with save (Ctrl+S) and binary file download
-- **Markdown preview** — Toggle between edit and preview modes
+- **Markdown & HTML preview** — Toggle between edit and preview modes (`.md` rendered inline, `.html` in a sandboxed frame)
 - **Image viewer** — Full-screen viewer with zoom, fit-to-screen/width/height and 1:1 toggles, touch gestures (pinch, swipe, pan), and multi-image navigation across attachments or folder siblings
+- **PDF viewer** — In-app fullscreen PDF rendering with page navigation, zoom, and download
 - **External change detection** — Editor alerts you when an open file is modified or deleted on disk, with reload / overwrite options for stale-write conflicts
 - **File operations** — Create, rename, and delete files and folders
 
@@ -247,7 +250,7 @@ Automate repetitive prompt sequences.
 - **Chat timeout** — 1m, 3m, 5m (default), 10m, 30m
 - **Web Push & Telegram notifications** — Get notified on permission requests, completions, and errors
 - **Display name** — Set a preferred name for the agent to use when addressing you
-- **Claude account & usage** — In-app Claude sign-in, multi-account management (add/switch/remove), and live 5h / 7d usage quota monitoring
+- **Claude account & usage** — In-app Claude sign-in, multi-account management (add/switch/remove), and live usage monitoring: 5h / 7d windows, per-model weekly caps, and extra-usage credit balance
 - **System prompt editing** — Customize Claude's behavior per project
 - **Advanced** — Server restart, software updates, SDK parameters (thinking tokens, turns, budget — now applied to both chat and queue runs)
 

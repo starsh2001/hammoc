@@ -14,6 +14,15 @@ const mockTerminal = {
   open: vi.fn(),
   write: vi.fn(),
   onData: vi.fn(() => ({ dispose: vi.fn() })),
+  // Touch text-selection & copy support (mobile long-press) registers these on mount.
+  onSelectionChange: vi.fn(() => ({ dispose: vi.fn() })),
+  onScroll: vi.fn(() => ({ dispose: vi.fn() })),
+  getSelection: vi.fn(() => ''),
+  hasSelection: vi.fn(() => false),
+  clearSelection: vi.fn(),
+  select: vi.fn(),
+  selectAll: vi.fn(),
+  buffer: { active: { viewportY: 0, getLine: vi.fn(() => null) } },
   dispose: vi.fn(),
   loadAddon: vi.fn(),
   focus: vi.fn(),
@@ -135,11 +144,14 @@ describe('TerminalEmulator', () => {
     expect(instance.dispose).toHaveBeenCalled();
   });
 
-  // TC-TERM-C4: Registers onData handler for user input
-  it('registers onData handler for keyboard input', () => {
-    render(<TerminalEmulator terminalId="term-1" />);
+  // TC-TERM-C4: keyboard input flows through the dedicated composition-aware input line —
+  // the raw xterm onData capture was retired with the mobile/IME input redesign, leaving
+  // xterm as a display-only surface.
+  it('routes input through the dedicated input line instead of xterm onData', () => {
+    const { container } = render(<TerminalEmulator terminalId="term-1" />);
     const instance = (Terminal as unknown as ReturnType<typeof vi.fn>).mock.results[0]?.value;
-    expect(instance.onData).toHaveBeenCalledWith(expect.any(Function));
+    expect(instance.onData).not.toHaveBeenCalled();
+    expect(container.querySelector('input[type="text"]')).toBeInTheDocument();
   });
 
   // TC-TERM-C5: Sets up ResizeObserver

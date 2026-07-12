@@ -41,6 +41,14 @@ class ImageStorageService {
 
     const settled = await Promise.allSettled(
       images.map(async (img): Promise<ImageRef | null> => {
+        // Story BS-11 Stage 1: PDFs are not stored on disk (no filename mapping, no
+        // sharp thumbnail — sharp would throw on PDF data). Return a URL-less ref so
+        // the live user:message broadcast still renders icon + filename; Stage 2
+        // introduces workspace storage + a download path.
+        if (img.mimeType === 'application/pdf') {
+          return { url: '', mimeType: img.mimeType, name: img.name };
+        }
+
         const filename = buildImageFilename(img.data, img.mimeType);
         if (!filename) {
           logger.warn(`Unsupported mimeType: ${img.mimeType}, skipping image`);

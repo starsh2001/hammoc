@@ -1,0 +1,17 @@
+Read the skill file at `{arg1}`.
+
+The problem: this skill file is malformed — {arg2}
+
+Diagnose and fix based on the failure reason:
+
+**If "read error"**: Check that the file exists, has correct permissions, and uses UTF-8 encoding. If the file is missing, create a minimal valid SKILL.md with proper frontmatter.
+
+**If "missing frontmatter"**: The file lacks YAML frontmatter fences. Add the required `---` delimiters and include the mandatory `name` and `description` fields:
+  name: skill-name
+  description: What this skill does
+
+**If "invalid frontmatter fields"**: The frontmatter exists but is missing required fields or has invalid values. Ensure at minimum:
+  name — a non-empty string matching the skill directory name
+  description — a non-empty string explaining when to use this skill
+
+Explain what you will change before applying the fix.

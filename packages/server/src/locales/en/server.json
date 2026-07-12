@@ -104,6 +104,7 @@
       "invalidPath": "Invalid path detected.",
       "parseError": "Error parsing session data.",
       "deleteError": "Error deleting session.",
+      "streamingDelete": "Cannot delete a session that is currently streaming.",
       "nameError": "Error updating session name."
     }
   },
@@ -303,9 +304,12 @@
     "error": {
       "queueSessionLocked": "Cannot send messages to a session where a queue is running.",
       "queueAlreadyRunning": "Queue is already running for this project",
-      "maxImages": "You can attach up to {{value}} images.",
-      "unsupportedImageFormat": "Unsupported image format: {{value}}",
+      "maxImages": "You can attach up to {{value}} files.",
+      "unsupportedImageFormat": "Unsupported attachment format: {{value}} (supported: PNG, JPEG, GIF, WebP, PDF)",
       "imageSizeExceeded": "Image size exceeds 10MB: {{value}}",
+      "pdfSizeExceeded": "PDF size exceeds 20MB: {{value}}",
+      "attachmentsSizeExceeded": "Total attachment size exceeds 20MB.",
+      "pdfRequiresSdkEngine": "PDF attachments are only supported on the SDK engine. This session is running on the CLI engine.",
       "projectPathNotFound": "The specified project path does not exist.",
       "sessionNotFound": "Session not found. Please start a new session.",
       "timeout": "Response timed out. Please try again.",
@@ -321,7 +325,9 @@
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "Snippet file not found: {{name}}",
       "snippetParseError": "Snippet parse error: {{message}}",
-      "snippetSizeExceeded": "Snippet file exceeds 100KB limit: {{name}}"
+      "snippetSizeExceeded": "Snippet file exceeds 100KB limit: {{name}}",
+      "engineTerminated": "The engine process ended unexpectedly before completing the response. The session is preserved - sending another message will resume it.",
+      "rewindWhileStreaming": "Cannot rewind files while a response is streaming. Stop the current response first."
     }
   },
   "pathGuard": {

@@ -8,10 +8,29 @@ import { Request, Response } from 'express';
 import { SESSION_ERRORS, SessionListResponse, DeleteSessionsBatchRequest, UpdateSessionNameRequest } from '@hammoc/shared';
 import { sessionService } from '../services/sessionService.js';
 import { projectService } from '../services/projectService.js';
+import { exportSessionToMarkdown } from '../services/sessionExportService.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('sessionController');
-import { getActiveStreamSessionIds, getJoinedSessionIdsByProject, getActiveStreamMetaByProject, sessionHasPendingQuestion } from '../handlers/websocket.js';
+import { getActiveStreamStartTimes, getJoinedSessionIdsByProject, getActiveStreamMetaByProject, sessionHasPendingQuestion, isSessionStreaming, evictResidentEngine } from '../handlers/websocket.js';
+
+/**
+ * Sanitize a session name/id into a safe download filename stem (no path
+ * separators or control chars, capped length).
+ */
+function sanitizeExportFilename(name: string): string {
+  const cleaned = name.replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, '_').trim();
+  return cleaned.slice(0, 80) || 'session';
+}
+
+/**
+ * Build a Content-Disposition value that carries both an ASCII fallback and a
+ * UTF-8 encoded filename (RFC 5987) so non-ASCII session names survive.
+ */
+function buildAttachmentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
 
 export const sessionController = {
   /**
@@ -46,6 +65,11 @@ export const sessionController = {
       // Load session names BEFORE calling service (needed for search)
       const sessionNames = await projectService.readSessionNamesBySlug(projectSlug);
 
+      // Snapshot running streams up front — the service pins their sort/display
+      // timestamp to "now" so a mid-turn fetch doesn't rank them by the stale
+      // index entry from their previous turn.
+      const activeStartTimes = getActiveStreamStartTimes();
+
       const result = await sessionService.listSessionsBySlug(projectSlug, {
         includeEmpty,
         limit: limit > 0 ? limit : 0,
@@ -53,6 +77,7 @@ export const sessionController = {
         query,
         searchContent,
         sessionNames,
+        activeStreamStartTimes: activeStartTimes,
       });
 
       // AC 6: Return 404 for non-existent project
@@ -68,7 +93,7 @@ export const sessionController = {
 
       // Note: Empty array is a valid response (project exists but no sessions)
       // Mark sessions that have an active background stream + merge session names
-      const activeIds = new Set(getActiveStreamSessionIds());
+      const activeIds = new Set(activeStartTimes.keys());
       const joinedIds = getJoinedSessionIdsByProject(projectSlug);
       const activeMeta = getActiveStreamMetaByProject(projectSlug);
       const promptById = new Map(activeMeta.map(m => [m.sessionId, m.firstPrompt]));
@@ -152,7 +177,21 @@ export const sessionController = {
       return;
     }
 
+    if (isSessionStreaming(sessionId)) {
+      res.status(SESSION_ERRORS.SESSION_STREAMING.httpStatus).json({
+        error: {
+          code: SESSION_ERRORS.SESSION_STREAMING.code,
+          message: req.t!('session.error.streamingDelete'),
+        },
+      });
+      return;
+    }
+
     try {
+      // A resident SDK engine parked on this session holds a live process +
+      // control channel — deleting the session must release it now, not leave
+      // it lingering until the idle sweep.
+      await evictResidentEngine(sessionId);
       await sessionService.deleteSession(projectSlug, sessionId);
       res.json({ success: true });
     } catch {
@@ -193,8 +232,23 @@ export const sessionController = {
       return;
     }
 
+    const safeToDel = sessionIds.filter((id) => !isSessionStreaming(id));
+    if (safeToDel.length === 0) {
+      res.status(SESSION_ERRORS.SESSION_STREAMING.httpStatus).json({
+        error: {
+          code: SESSION_ERRORS.SESSION_STREAMING.code,
+          message: req.t!('session.error.streamingDelete'),
+        },
+      });
+      return;
+    }
+
     try {
-      const result = await sessionService.deleteSessions(projectSlug, sessionIds);
+      // Release any resident engines parked on the sessions being deleted.
+      for (const id of safeToDel) {
+        await evictResidentEngine(id);
+      }
+      const result = await sessionService.deleteSessions(projectSlug, safeToDel);
       res.json(result);
     } catch {
       res.status(SESSION_ERRORS.SESSION_DELETE_ERROR.httpStatus).json({
@@ -272,6 +326,54 @@ export const sessionController = {
         error: {
           code: 'CLEANUP_ERROR',
           message: req.t!('session.error.cleanupError', { defaultValue: 'Failed to clean up phantom sessions' }),
+        },
+      });
+    }
+  },
+
+  /**
+   * GET /api/projects/:projectSlug/sessions/:sessionId/export
+   * Export a full session (all branches) as a Markdown download.
+   */
+  async export(req: Request, res: Response): Promise<void> {
+    const { projectSlug, sessionId } = req.params;
+
+    if (!sessionService.isValidPathParam(projectSlug) || !sessionService.isValidPathParam(sessionId)) {
+      res.status(SESSION_ERRORS.INVALID_PATH.httpStatus).json({
+        error: {
+          code: SESSION_ERRORS.INVALID_PATH.code,
+          message: req.t!('session.error.invalidPath'),
+        },
+      });
+      return;
+    }
+
+    try {
+      const sessionNames = await projectService.readSessionNamesBySlug(projectSlug);
+      const sessionName = sessionNames[sessionId] ?? null;
+
+      const markdown = await exportSessionToMarkdown(projectSlug, sessionId, { sessionName });
+
+      if (markdown === null) {
+        res.status(SESSION_ERRORS.SESSION_NOT_FOUND.httpStatus).json({
+          error: {
+            code: SESSION_ERRORS.SESSION_NOT_FOUND.code,
+            message: req.t!('session.error.notFound', { defaultValue: 'Session not found' }),
+          },
+        });
+        return;
+      }
+
+      const filename = `${sanitizeExportFilename(sessionName || sessionId)}.md`;
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+      res.setHeader('Content-Disposition', buildAttachmentDisposition(filename));
+      res.send(markdown);
+    } catch (err) {
+      log.error(`Session export failed: project=${projectSlug}, session=${sessionId}`, err);
+      res.status(SESSION_ERRORS.SESSION_PARSE_ERROR.httpStatus).json({
+        error: {
+          code: 'SESSION_EXPORT_ERROR',
+          message: req.t!('session.error.exportError', { defaultValue: 'Failed to export session' }),
         },
       });
     }

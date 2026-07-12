@@ -477,6 +477,77 @@ describe('SessionService', () => {
     });
   });
 
+  describe('listSessionsBySlug - active stream override', () => {
+    const staleIndex = {
+      entries: [
+        { sessionId: 'streaming', firstPrompt: 'Old streaming session', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+        { sessionId: 'idle', firstPrompt: 'Recently finished session', messageCount: 2, created: '2026-01-10T00:00:00Z', modified: '2026-01-10T00:00:00Z' },
+      ],
+    };
+
+    const mockStat = (mtime: Date) => ({
+      mtimeMs: mtime.getTime(),
+      mtime,
+      birthtime: mtime,
+    });
+
+    it('fast path: sorts a streaming session first despite a stale index timestamp', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(staleIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(['streaming.jsonl', 'idle.jsonl'] as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockResolvedValue(mockStat(new Date('2026-01-10T00:00:00Z')) as any);
+
+      const before = Date.now();
+      const result = await service.listSessionsBySlug('project-hash', {
+        limit: 10,
+        activeStreamStartTimes: new Map([['streaming', before]]),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['streaming', 'idle']);
+      // Streaming session's displayed timestamp is live, not the stale index value
+      expect(new Date(result!.sessions[0].modified).getTime()).toBeGreaterThanOrEqual(before);
+      // Idle session keeps its on-disk timestamp
+      expect(result!.sessions[1].modified).toBe('2026-01-10T00:00:00.000Z');
+    });
+
+    it('fast path: breaks ties between concurrent streams by most recent turn start', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(staleIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(['streaming.jsonl', 'idle.jsonl'] as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockResolvedValue(mockStat(new Date('2026-01-10T00:00:00Z')) as any);
+
+      const result = await service.listSessionsBySlug('project-hash', {
+        limit: 10,
+        activeStreamStartTimes: new Map([
+          ['streaming', 1000],
+          ['idle', 2000],
+        ]),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['idle', 'streaming']);
+    });
+
+    it('full path: overrides modified and sorts a streaming session first', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(staleIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue([] as any);
+
+      const before = Date.now();
+      const result = await service.listSessionsBySlug('project-hash', {
+        activeStreamStartTimes: new Map([['streaming', before]]),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['streaming', 'idle']);
+      expect(new Date(result!.sessions[0].modified).getTime()).toBeGreaterThanOrEqual(before);
+      expect(result!.sessions[1].modified).toBe('2026-01-10T00:00:00Z');
+    });
+  });
+
   // Story 23.1: Session search tests
   describe('listSessionsBySlug - metadata search', () => {
     const mockIndexWithSearch = {

@@ -150,7 +150,11 @@
   "usage": {
     "ariaLabel": "レート制限の使用状況",
     "resetTooltip": "{{label}}：{{pct}}%（リセット：{{reset}}）",
-    "tooltip": "{{label}}：{{pct}}%"
+    "tooltip": "{{label}}：{{pct}}%",
+    "creditLabel": "クレジット",
+    "creditBalanceTooltip": "クレジット残高：{{balance}}（今月の使用：{{used}}）",
+    "creditTooltip": "追加使用クレジット：{{used}} / {{limit}}（{{pct}}%）",
+    "creditTooltipNoLimit": "追加使用額：{{used}}"
   },
   "time": {
     "daysAgo": "{{count}}日前",
@@ -355,7 +359,8 @@
     "refreshing": "更新中...",
     "refresh": "更新",
     "branchViewer": "ブランチ履歴を表示",
-    "exitBranchViewer": "ブランチビューアーを終了"
+    "exitBranchViewer": "ブランチビューアーを終了",
+    "export": "エクスポート"
   },
   "pullToRefresh": "更新中...",
   "editor": {
@@ -424,7 +429,6 @@
     "stageAllCommit": "すべてステージ＆コミット",
     "commitSuccess": "コミットに成功しました",
     "recentCommits": "最近のコミット",
-    "viewInGitTab": "Gitタブで詳細を表示",
     "unstageAll": "すべてアンステージ",
     "stageAll": "すべてステージ",
     "all": "すべて",
@@ -578,7 +582,8 @@
     "toolbar": "クイックパネル",
     "gitPanel": "Gitパネル",
     "terminalSecurityTooltip": "セキュリティ上の理由から、ローカルネットワーク外ではターミナルを使用できません",
-    "moveToOtherSide": "パネルを反対側に移動"
+    "moveToOtherSide": "パネルを反対側に移動",
+    "openInTab": "タブで開く"
   },
   "cliPtyMirror": {
     "title": "Claude Code CLI Mirror (Read-only)",
@@ -608,7 +613,6 @@
     "newTerminal": "新しいターミナル",
     "emptyMessage": "アクティブなターミナルがありません",
     "emptyHelpText": "新しいターミナルボタンを押してターミナルを起動してください",
-    "openInTab": "ターミナルタブで開く",
     "disabledDescriptionShort": "設定でターミナルを有効にしてください。",
     "securityDescriptionShort": "ローカルネットワークから接続してください。",
     "inputPlaceholder": "コマンドを入力...",
@@ -665,6 +669,24 @@
     "preparingPage": "チャットページを準備中",
     "futureStory": "この機能は今後のストーリーで実装される予定です。"
   },
+  "mermaidViewer": {
+    "title": "図",
+    "close": "閉じる",
+    "zoomIn": "拡大",
+    "zoomOut": "縮小",
+    "resetZoom": "ズームをリセット",
+    "loading": "図を描画中...",
+    "renderFailed": "図の描画に失敗しました。"
+  },
+  "pdfViewer": {
+    "prevPage": "前のページ",
+    "nextPage": "次のページ",
+    "zoomIn": "拡大",
+    "zoomOut": "縮小",
+    "close": "閉じる",
+    "loading": "PDFを読み込み中...",
+    "loadFailed": "PDFの読み込みに失敗しました。"
+  },
   "imageViewer": {
     "close": "ビューアーを閉じる",
     "zoomIn": "ズームイン",
@@ -700,7 +722,8 @@
     "copied": "コピー済み",
     "copyFailed": "コピー失敗",
     "copyCode": "コードをコピー",
-    "blockAria": "{{lang}} コードブロック"
+    "blockAria": "{{lang}} コードブロック",
+    "viewDiagram": "図を表示"
   },
   "onboarding": {
     "statusComplete": "完了",

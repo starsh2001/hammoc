@@ -1,41 +1,42 @@
 /**
- * Session snapshot cache — a browser-local "last seen" snapshot of a chat session, used to
- * paint the screen INSTANTLY on (re)entry / reconnect / mobile sleep-wake, BEFORE the server's
- * authoritative `stream:history` (and, in CLI mode, the `cli:screen-frame`) arrive over the wire.
+ * Session snapshot cache — a browser-local "last seen" CLI screen frame per session, used to
+ * paint the CLI mirror INSTANTLY on (re)entry / reconnect / mobile sleep-wake, BEFORE the
+ * server's authoritative `cli:screen-frame` arrives over the wire.
  *
- * Why this exists: the message store and the CLI mirror are memory-only. A refresh, a new tab, or
- * a phone waking from sleep therefore starts blank and shows a loading skeleton until a full
- * WebSocket round-trip completes — which in CLI mode is the heaviest payload of all (a whole ANSI
- * screen frame). This cache removes that blank gap by pre-painting what this browser last saw.
+ * Why this exists: the CLI mirror is memory-only. A refresh, a new tab, or a phone waking from
+ * sleep therefore starts blank until a full WebSocket round-trip completes — and the CLI screen
+ * frame is the heaviest payload of all (a whole ANSI screen). This cache removes that blank gap
+ * by pre-painting what this browser last saw.
  *
  * Safe under multi-browser sync: it is a pure OPTIMISTIC pre-paint, never a source of truth. The
- * server stays authoritative, and the first `stream:history` / `cli:screen-frame` overwrites
- * whatever we restored (stale-while-revalidate). A snapshot is only ever shown to the same browser
- * that wrote it and is never sent anywhere, so it cannot diverge other clients.
+ * server stays authoritative, and the first `cli:screen-frame` overwrites whatever we restored
+ * (stale-while-revalidate). A snapshot is only ever shown to the same browser that wrote it and
+ * is never sent anywhere, so it cannot diverge other clients.
  *
- * Storage: a single localStorage key holding the most-recent N sessions (LRU). Each session keeps
- * only the tail of its messages, and the whole key is size-capped so it stays well under the
- * ~5MB localStorage budget. Writes are debounced and best-effort (storage disabled / quota
- * exceeded degrades silently to "no pre-paint", never an error).
+ * NOTE: this cache once also held the chat transcript for a message-area pre-paint on session
+ * entry. That was removed on purpose — when the conversation had advanced since the last visit,
+ * the stale transcript painted first and the missing turns popped in a beat later (two-stage
+ * render). The message area now shows its loading skeleton until the server's `stream:history`
+ * arrives, then renders once. The version bump below discards old transcript-bearing entries.
+ *
+ * Storage: a single localStorage key holding the most-recent N sessions (LRU). The whole key is
+ * size-capped so it stays well under the ~5MB localStorage budget. Writes are debounced and
+ * best-effort (storage disabled / quota exceeded degrades silently to "no pre-paint", never an
+ * error).
  */
 
-import type { HistoryMessage } from '@hammoc/shared';
-
 const STORAGE_KEY = 'hammoc-session-snapshot';
-const VERSION = 1;
+const VERSION = 2;
 /** Keep at most this many sessions (LRU by last-write time). */
 const MAX_SESSIONS = 5;
-/** Keep only the tail of each session's transcript — the bottom is what the user sees first. */
-const MAX_MESSAGES_PER_SESSION = 120;
 /** Hard ceiling on the serialized key so we never crowd out other localStorage users. */
 const MAX_TOTAL_BYTES = 1_500_000;
-/** Coalesce bursts of saves (every stream tick calls setMessages) into one write. */
+/** Coalesce bursts of saves (every ~100ms frame refresh calls saveFrameSnapshot). */
 const SAVE_DEBOUNCE_MS = 800;
 
 export interface SessionSnapshot {
-  messages: HistoryMessage[];
-  /** Last CLI mirror screen frame (serialized ANSI), or null for SDK-mode sessions. */
-  frame: string | null;
+  /** Last CLI mirror screen frame (serialized ANSI). */
+  frame: string;
   /** Last-write epoch ms — drives LRU eviction. */
   ts: number;
 }
@@ -47,6 +48,23 @@ interface CacheShape {
 
 function emptyCache(): CacheShape {
   return { version: VERSION, sessions: {} };
+}
+
+// One-time boot cleanup at module load: drop a stale-version or corrupt cache eagerly.
+// readCache() below does this too, but it only runs when the CLI mirror actually touches a
+// snapshot — SDK-only browsers would otherwise carry the dead v1 transcript blob (up to
+// ~1.5MB) in localStorage forever.
+try {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (raw && (JSON.parse(raw) as CacheShape | null)?.version !== VERSION) {
+    localStorage.removeItem(STORAGE_KEY);
+  }
+} catch {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // storage disabled — nothing to clean
+  }
 }
 
 function safeStringify(value: unknown): string | null {
@@ -63,6 +81,10 @@ function readCache(): CacheShape {
     if (!raw) return emptyCache();
     const parsed = JSON.parse(raw) as CacheShape;
     if (!parsed || parsed.version !== VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) {
+      // Stale-version entry (e.g. the v1 transcript-bearing cache, up to ~1.5MB). Delete it
+      // eagerly: SDK-only browsers never write frames, so without this it would sit in
+      // localStorage forever as dead weight.
+      localStorage.removeItem(STORAGE_KEY);
       return emptyCache();
     }
     return parsed;
@@ -95,9 +117,9 @@ function writeCache(cache: CacheShape): void {
 }
 
 // --- Debounced write buffer -------------------------------------------------
-// Pending per-session patches not yet flushed to localStorage. loadSnapshot() merges these so a
+// Pending per-session frames not yet flushed to localStorage. loadSnapshot() merges these so a
 // remount immediately after a save still sees the latest, even before the debounce fires.
-let pending: Record<string, Partial<Pick<SessionSnapshot, 'messages' | 'frame'>>> = {};
+let pending: Record<string, string> = {};
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleFlush(): void {
@@ -116,31 +138,16 @@ export function flushSnapshotsNow(): void {
   if (Object.keys(updates).length === 0) return;
 
   const cache = readCache();
-  for (const [sessionId, patch] of Object.entries(updates)) {
-    const prev = cache.sessions[sessionId];
-    cache.sessions[sessionId] = {
-      messages: patch.messages ?? prev?.messages ?? [],
-      frame: patch.frame !== undefined ? patch.frame : (prev?.frame ?? null),
-      ts: Date.now(),
-    };
+  for (const [sessionId, frame] of Object.entries(updates)) {
+    cache.sessions[sessionId] = { frame, ts: Date.now() };
   }
   writeCache(cache);
-}
-
-/** Cache the latest authoritative transcript for a session (tail only). No-op for empty input. */
-export function saveMessagesSnapshot(sessionId: string, messages: HistoryMessage[]): void {
-  if (!sessionId || messages.length === 0) return;
-  pending[sessionId] = {
-    ...pending[sessionId],
-    messages: messages.slice(-MAX_MESSAGES_PER_SESSION),
-  };
-  scheduleFlush();
 }
 
 /** Cache the latest CLI mirror screen frame for a session. */
 export function saveFrameSnapshot(sessionId: string, frame: string): void {
   if (!sessionId) return;
-  pending[sessionId] = { ...pending[sessionId], frame };
+  pending[sessionId] = frame;
   scheduleFlush();
 }
 
@@ -149,10 +156,9 @@ export function loadSnapshot(sessionId: string): SessionSnapshot | null {
   if (!sessionId) return null;
   const stored = readCache().sessions[sessionId];
   const pend = pending[sessionId];
-  if (!stored && !pend) return null;
+  if (!stored && pend === undefined) return null;
   return {
-    messages: pend?.messages ?? stored?.messages ?? [],
-    frame: pend?.frame !== undefined ? pend.frame : (stored?.frame ?? null),
+    frame: pend !== undefined ? pend : stored.frame,
     ts: stored?.ts ?? Date.now(),
   };
 }

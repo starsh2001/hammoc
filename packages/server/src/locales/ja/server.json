@@ -104,6 +104,7 @@
       "invalidPath": "無効なパスが検出されました。",
       "parseError": "セッションデータの解析でエラーが発生しました。",
       "deleteError": "セッションの削除でエラーが発生しました。",
+      "streamingDelete": "ストリーミング中のセッションは削除できません。",
       "nameError": "セッション名の更新でエラーが発生しました。"
     }
   },
@@ -255,9 +256,12 @@
     "error": {
       "queueSessionLocked": "キュー実行中のセッションにはメッセージを送信できません。",
       "queueAlreadyRunning": "このプロジェクトのキューは既に実行中です",
-      "maxImages": "画像は最大{{value}}枚まで添付できます。",
-      "unsupportedImageFormat": "サポートされていない画像形式: {{value}}",
+      "maxImages": "ファイルは最大{{value}}個まで添付できます。",
+      "unsupportedImageFormat": "サポートされていない添付形式: {{value}}（対応: PNG、JPEG、GIF、WebP、PDF）",
       "imageSizeExceeded": "画像サイズが10MBを超えています: {{value}}",
+      "pdfSizeExceeded": "PDFサイズが20MBを超えています: {{value}}",
+      "attachmentsSizeExceeded": "添付ファイルの合計サイズが20MBを超えています。",
+      "pdfRequiresSdkEngine": "PDF添付はSDKエンジンでのみサポートされています。このセッションはCLIエンジンで実行されています。",
       "projectPathNotFound": "指定されたプロジェクトパスが存在しません。",
       "sessionNotFound": "セッションが見つかりません。新しいセッションを開始してください。",
       "timeout": "応答がタイムアウトしました。もう一度お試しください。",
@@ -273,7 +277,9 @@
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "スニペットファイルが見つかりません: {{name}}",
       "snippetParseError": "スニペット解析エラー: {{message}}",
-      "snippetSizeExceeded": "スニペットファイルが100KB制限を超えています: {{name}}"
+      "snippetSizeExceeded": "スニペットファイルが100KB制限を超えています: {{name}}",
+      "engineTerminated": "エンジンプロセスが応答を完了する前に予期せず終了しました。セッションは保持されています。もう一度送信すると再開されます。",
+      "rewindWhileStreaming": "応答のストリーミング中はファイルを巻き戻せません。先に現在の応答を停止してください。"
     }
   },
   "pathGuard": {

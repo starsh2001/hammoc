@@ -8,7 +8,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import type { HarnessSkillCard } from '@hammoc/shared';
+
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig<typeof import('react-router-dom')>();
+  return {
+    ...actual,
+    useNavigate: () => vi.fn(),
+  };
+});
 
 vi.mock('../../../../services/socket', () => ({
   getSocket: () => ({
@@ -47,7 +56,26 @@ vi.mock('../../../../services/api/harnessSkillsApi', () => ({
   writeBundleFile: vi.fn(),
 }));
 
+vi.mock('../../../../utils/harnessFixNavigation', async (orig) => {
+  const actual = await orig<typeof import('../../../../utils/harnessFixNavigation')>();
+  return {
+    ...actual,
+    navigateToFixSession: vi.fn(),
+  };
+});
+
+vi.mock('../../../../stores/fileStore', async (orig) => {
+  const actual = await orig<typeof import('../../../../stores/fileStore')>();
+  const openFileInEditor = vi.fn().mockResolvedValue(undefined);
+  const store = actual.useFileStore;
+  const origGetState = store.getState.bind(store);
+  store.getState = () => ({ ...origGetState(), openFileInEditor });
+  return { ...actual, useFileStore: store };
+});
+
 import { listSkills, copySkill, readSkill } from '../../../../services/api/harnessSkillsApi';
+import { navigateToFixSession } from '../../../../utils/harnessFixNavigation';
+import { useFileStore } from '../../../../stores/fileStore';
 import { SkillPanel } from '../SkillPanel';
 import { useHarnessSkillStore } from '../../../../stores/harnessSkillStore';
 
@@ -75,7 +103,7 @@ function sampleCard(overrides: Partial<HarnessSkillCard> = {}): HarnessSkillCard
 async function renderPanel() {
   let result: ReturnType<typeof render> | undefined;
   await act(async () => {
-    result = render(<SkillPanel projectSlug="slug" />);
+    result = render(<MemoryRouter><SkillPanel projectSlug="slug" /></MemoryRouter>);
     for (let i = 0; i < 3; i++) await Promise.resolve();
   });
   await waitFor(() => {
@@ -156,5 +184,53 @@ describe('SkillPanel', () => {
     await user.click(card);
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  describe('malformed entries', () => {
+    it('renders Fix and Go to file buttons for each malformed entry', async () => {
+      mockedList.mockResolvedValueOnce({
+        cards: [],
+        malformed: [
+          { scope: 'user' as const, absoluteRoot: '/tmp/broken', reason: 'missing frontmatter' },
+        ],
+      });
+      await renderPanel();
+      expect(screen.getByTestId('malformed-fix-btn')).toBeInTheDocument();
+      expect(screen.getByTestId('malformed-goto-btn')).toBeInTheDocument();
+    });
+
+    it('clicking Fix calls navigateToFixSession with fix-malformed-skill snippet', async () => {
+      const user = userEvent.setup();
+      mockedList.mockResolvedValueOnce({
+        cards: [],
+        malformed: [
+          { scope: 'user' as const, absoluteRoot: '/tmp/broken', reason: 'invalid fields' },
+        ],
+      });
+      await renderPanel();
+      await user.click(screen.getByTestId('malformed-fix-btn'));
+      expect(navigateToFixSession).toHaveBeenCalledWith(
+        expect.any(Function),
+        'slug',
+        'fix-malformed-skill',
+        ['/tmp/broken/SKILL.md', 'invalid fields'],
+      );
+    });
+
+    it('clicking Go to file calls fileStore.openFileInEditor', async () => {
+      const user = userEvent.setup();
+      mockedList.mockResolvedValueOnce({
+        cards: [],
+        malformed: [
+          { scope: 'user' as const, absoluteRoot: '/tmp/broken', reason: 'read error' },
+        ],
+      });
+      await renderPanel();
+      await user.click(screen.getByTestId('malformed-goto-btn'));
+      expect(useFileStore.getState().openFileInEditor).toHaveBeenCalledWith(
+        'slug',
+        '/tmp/broken/SKILL.md',
+      );
+    });
   });
 });

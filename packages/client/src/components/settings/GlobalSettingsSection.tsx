@@ -11,13 +11,13 @@ import { usePreferencesStore } from '../../stores/preferencesStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useTheme, type Theme } from '../../hooks/useTheme';
-import { MODEL_GROUPS } from '../ModelSelector';
+import { getVisibleModelGroups } from '../ModelSelector';
 import { SettingsSyncNotice } from './SettingsSyncNotice';
 import { DeviceLocalBadge } from '../DeviceLocalBadge';
 import { EngineModeBadge } from './EngineModeBadge';
 import { EngineModeDescription } from './EngineModeDescription';
 import type { EngineMode, PermissionMode, PermissionSyncPolicy, SupportedLanguage, ThinkingEffort } from '@hammoc/shared';
-import { SUPPORTED_LANGUAGES } from '@hammoc/shared';
+import { SUPPORTED_LANGUAGES, isCreditOnlyModel } from '@hammoc/shared';
 
 const EFFORT_OPTIONS: { value: ThinkingEffort; labelKey: string }[] = [
   { value: 'low', labelKey: 'advanced.effortOption.low' },
@@ -74,6 +74,16 @@ export function GlobalSettingsSection() {
     toast.success(t('toast.timeoutChanged'));
   }, [updatePreference, t]);
 
+  const handleResidentMaxChange = useCallback((value: number) => {
+    updatePreference('sdkMaxResidentEngines', value);
+    toast.success(t('toast.residentMaxChanged'));
+  }, [updatePreference, t]);
+
+  const handleResidentIdleChange = useCallback((value: number) => {
+    updatePreference('sdkIdleTimeoutMs', value);
+    toast.success(t('toast.residentIdleChanged'));
+  }, [updatePreference, t]);
+
   const handleLanguageChange = useCallback((value: string) => {
     if (!(SUPPORTED_LANGUAGES as readonly string[]).includes(value)) return;
     setLanguage(value as SupportedLanguage);
@@ -81,6 +91,8 @@ export function GlobalSettingsSection() {
   }, [setLanguage, t]);
 
   const currentTimeout = preferences.chatTimeoutMs ?? 300000;
+  const currentResidentMax = preferences.sdkMaxResidentEngines ?? 8;
+  const currentResidentIdle = preferences.sdkIdleTimeoutMs ?? 600000;
 
   return (
     <div className="space-y-8">
@@ -196,16 +208,35 @@ export function GlobalSettingsSection() {
                      bg-white dark:bg-[#263240] text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
-          {MODEL_GROUPS.map((group) => (
+          {getVisibleModelGroups(preferences.allowCreditOnlyModels ?? false, preferences.defaultModel).map((group) => (
             <optgroup key={group.label} label={group.labelKey ? t(group.labelKey) : group.label}>
               {group.models.map((model) => (
                 <option key={model.value} value={model.value}>
-                  {model.label}{model.description ? ` — ${model.description}` : ''}
+                  {model.label}{model.description ? ` — ${model.description}` : ''}{isCreditOnlyModel(model.value) ? ' · Credit' : ''}
                 </option>
               ))}
             </optgroup>
           ))}
         </select>
+      </div>
+
+      {/* Credit-only model gate — expose Mythos-class (Fable/Mythos) models in pickers */}
+      <div>
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={preferences.allowCreditOnlyModels ?? false}
+            onChange={(e) => {
+              updatePreference('allowCreditOnlyModels', e.target.checked);
+              toast.success(t('toast.settingChanged', { label: t('global.allowCreditOnlyModels') }));
+            }}
+            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+          />
+          <div>
+            <span className="text-sm text-gray-900 dark:text-white">{t('global.allowCreditOnlyModels')}</span>
+            <p className="text-xs text-gray-500 dark:text-gray-300">{t('global.allowCreditOnlyModelsDesc')}</p>
+          </div>
+        </label>
       </div>
 
       {/* Default Thinking Effort */}
@@ -617,6 +648,73 @@ export function GlobalSettingsSection() {
         </select>
         <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
           {t('global.chatTimeoutDesc')}
+        </p>
+      </div>
+
+      {/* Resident Engine bounds (Epic 38 — SDK-only process residency). Both settings govern
+          how many / how long warm engine processes are kept BETWEEN turns; they never affect a
+          turn in progress (a live turn is never retired). Ignored in CLI mode. */}
+      <div>
+        <label
+          htmlFor="resident-max"
+          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
+        >
+          {t('global.residentMax')}
+        </label>
+        <select
+          id="resident-max"
+          value={currentResidentMax}
+          onChange={(e) => handleResidentMaxChange(Number(e.target.value))}
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
+                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {([
+            { value: 4, labelKey: 'global.residentMaxOption.n4' },
+            { value: 8, labelKey: 'global.residentMaxOption.n8' },
+            { value: 16, labelKey: 'global.residentMaxOption.n16' },
+            { value: 32, labelKey: 'global.residentMaxOption.n32' },
+            { value: 64, labelKey: 'global.residentMaxOption.n64' },
+          ]).map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {t(opt.labelKey)}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.residentMaxDesc')}
+        </p>
+      </div>
+
+      {/* Resident Engine Idle Timeout */}
+      <div>
+        <label
+          htmlFor="resident-idle"
+          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
+        >
+          {t('global.residentIdle')}
+        </label>
+        <select
+          id="resident-idle"
+          value={currentResidentIdle}
+          onChange={(e) => handleResidentIdleChange(Number(e.target.value))}
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
+                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {([
+            { value: 300000, labelKey: 'global.residentIdleOption.5m' },
+            { value: 600000, labelKey: 'global.residentIdleOption.10mDefault' },
+            { value: 1800000, labelKey: 'global.residentIdleOption.30m' },
+            { value: 3600000, labelKey: 'global.residentIdleOption.60m' },
+          ]).map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {t(opt.labelKey)}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.residentIdleDesc')}
         </p>
       </div>
 
