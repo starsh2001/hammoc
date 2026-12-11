@@ -90,8 +90,8 @@ function NumberPrefField({
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
         }}
-        className="w-32 px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                   bg-white dark:bg-[#263240] text-gray-900 dark:text-white text-sm
+        className="w-32 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                   bg-white dark:bg-surface-raised text-gray-900 dark:text-white text-sm
                    focus:outline-none focus:ring-2 focus:ring-blue-500"
       />
       <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">{desc}</p>
@@ -141,7 +141,7 @@ export function CliModeSettingsPanel() {
 
       <div className="space-y-3">
         {CLI_CHECKBOXES.map(({ key, labelKey, descKey, defaultOn }) => (
-          <label key={key} className="flex items-center gap-3 cursor-pointer">
+          <label key={key} className="flex items-start gap-3 cursor-pointer">
             <input
               type="checkbox"
               checked={preferences[key] ?? defaultOn}
@@ -149,7 +149,7 @@ export function CliModeSettingsPanel() {
                 updatePreference(key, e.target.checked);
                 toast.success(t('toast.settingChanged', { label: t(labelKey) }));
               }}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+              className="mt-1 w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong text-blue-600 focus:ring-blue-500"
             />
             <div>
               <span className="text-sm text-gray-900 dark:text-white">{t(labelKey)}</span>
@@ -201,8 +201,8 @@ export function CliModeSettingsPanel() {
               updatePreference('cliResumeChoice', e.target.value as 'ask' | 'summary' | 'full');
               toast.success(t('toast.settingChanged', { label: t('global.cliResumeChoice') }));
             }}
-            className="w-full max-w-md px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                       bg-white dark:bg-[#263240] text-gray-900 dark:text-white text-sm
+            className="w-full max-w-md px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white text-sm
                        focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="ask">{t('global.cliResumeChoiceAsk')}</option>
@@ -228,8 +228,8 @@ export function CliModeSettingsPanel() {
             value={binaryPath}
             onChange={(e) => handleBinaryPathChange(e.target.value)}
             placeholder={t('global.cliBinaryPathPlaceholder')}
-            className="w-full max-w-md px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                       bg-white dark:bg-[#263240] text-gray-900 dark:text-white font-mono text-sm
+            className="w-full max-w-md px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white font-mono text-sm
                        focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">

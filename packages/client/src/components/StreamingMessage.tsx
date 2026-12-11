@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { Bot } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { MessageActionBar } from './MessageActionBar';
+import { useAssistantName } from '../hooks/useAssistantName';
 
 interface StreamingMessageProps {
   /** Current streaming content */
@@ -29,18 +30,19 @@ export function StreamingMessage({
   onCopy,
 }: StreamingMessageProps) {
   const { t } = useTranslation('chat');
+  const assistantName = useAssistantName();
 
   return (
     <div
       className="flex justify-start"
       role="listitem"
-      aria-label={t('streamingMessage.ariaLabel')}
+      aria-label={t('streamingMessage.ariaLabel', { assistantName })}
     >
-      <div className="relative group max-w-[90%] md:max-w-[80%] bg-gray-50 dark:bg-[#263240] text-gray-900 dark:text-white rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e] p-3 shadow-sm">
-        {/* Claude icon and name */}
+      <div className="relative group max-w-[90%] md:max-w-[80%] bg-gray-50 dark:bg-surface-raised text-gray-900 dark:text-white rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-surface-line p-3 shadow-sm">
+        {/* Assistant icon and provider-aware name */}
         <div className="flex items-center gap-2 mb-2 text-sm text-gray-500 dark:text-gray-300">
           <Bot className="w-4 h-4" aria-hidden="true" />
-          <span>{t('streamingMessage.assistantName')}</span>
+          <span>{assistantName}</span>
         </div>
 
         {/* Streaming markdown content */}

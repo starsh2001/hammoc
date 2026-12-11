@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MarkdownRenderer } from '../MarkdownRenderer';
+import { useImageViewerStore } from '../../stores/imageViewerStore';
 
 // Mock CodeBlock component
 vi.mock('../CodeBlock', () => ({
@@ -195,6 +196,44 @@ describe('MarkdownRenderer', () => {
       expect(screen.getByText('Cell 3')).toBeInTheDocument();
       expect(screen.getByText('Cell 4')).toBeInTheDocument();
     });
+
+    // RU-03.2.3 v2 #17: a cell keeps a floor width, so a long token cannot squeeze a space-less
+    // Korean cell to one syllable. verify7 new-A: only a long unbreakable token may wrap
+    // anywhere — the whole cell wrapping anywhere split ordinary words and identifiers mid-word
+    // in a narrow table. jsdom computes no table layout, so the rules are pinned by class and
+    // markup; the drawn widths are the Z sweep's (Z-05-07, Z-06-01).
+    it('gives every header and body cell a floor width without wrapping the whole cell anywhere', () => {
+      const { container } = render(<MarkdownRenderer content={tableMarkdown} />);
+      const cells = container.querySelectorAll('th, td');
+      expect(cells).toHaveLength(6);
+      for (const cell of cells) {
+        expect(cell.className).toContain('min-w-24');
+        expect(cell.className).not.toContain('wrap-anywhere');
+      }
+    });
+
+    it('lets only a long unbreakable token in a cell wrap anywhere', () => {
+      const token = 'a1b2c3d4e5'.repeat(8);
+      const content = [
+        '| Option | Component | Path |',
+        '|---|---|---|',
+        `| configuration | \`InteractiveResponseCard\` | see ${token} and \`${token}\` |`,
+        '',
+        `Outside a table ${token} stays as is.`,
+      ].join('\n');
+      const { container } = render(<MarkdownRenderer content={content} />);
+
+      const folded = [...container.querySelectorAll('span.wrap-anywhere')];
+      expect(folded.map((s) => s.textContent)).toEqual([token, token]);
+      expect(folded.every((s) => s.closest('td'))).toBe(true);
+      // The words around the token stay plain text in the cell.
+      expect(folded[0].parentElement?.textContent).toBe(`see ${token} and ${token}`);
+
+      // Ordinary words and identifiers are left whole; a code span keeps its own markup.
+      expect(screen.getByText('configuration').tagName).toBe('TD');
+      expect(screen.getByText('InteractiveResponseCard').tagName).toBe('CODE');
+      expect(container.querySelector('p')?.querySelector('.wrap-anywhere')).toBeNull();
+    });
   });
 
   describe('security (XSS prevention)', () => {
@@ -223,6 +262,121 @@ describe('MarkdownRenderer', () => {
       if (img) {
         expect(img).not.toHaveAttribute('onerror');
       }
+    });
+
+    it('should drop javascript: link URLs', () => {
+      render(<MarkdownRenderer content="[x](javascript:alert(1))" />);
+      expect(screen.getByText('x').closest('a')).not.toHaveAttribute('href');
+    });
+
+    // RU-03.2.3 verify12 new-A: a tag that names no HTML element is text someone wrote — the
+    // sanitizer dropped it with its letters. Real elements are still markup.
+    it('keeps a tag-shaped placeholder as text, and real elements as markup', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'Rename <Component> to <my-widget>?\n\n<details><summary>More</summary>body</details>\n\nan <u>underlined</u> word\n\n<img src="x" onerror="alert(1)">'} />
+      );
+      expect(container.textContent).toContain('Rename <Component> to <my-widget>?');
+      expect(container.querySelector('details summary')).toHaveTextContent('More');
+      expect(container.textContent).toContain('an underlined word');
+      expect(container.querySelector('img')).not.toHaveAttribute('onerror');
+      expect(container.querySelector('component, my-widget')).toBeNull();
+    });
+
+    // RU-03.2.3 verify13 new-A: a capitalized name with lowercase letters is a component's even
+    // where an HTML element shares it — `<Script>` took the rest of the question with it.
+    it('keeps a component placeholder that shares an element name as text', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'Replace <Link> with <Button>?\n\nUse <Image> from next/image?\n\nWrap it in <Script> from next/script, or keep it in _document? Pick one.\n\nKeep <Table> or <DataGrid>?'} />
+      );
+      expect(container.textContent).toContain('Replace <Link> with <Button>?');
+      expect(container.textContent).toContain('Use <Image> from next/image?');
+      expect(container.textContent).toContain('Wrap it in <Script> from next/script, or keep it in _document? Pick one.');
+      expect(container.textContent).toContain('Keep <Table> or <DataGrid>?');
+      expect(container.querySelector('a, button, img, table')).toBeNull();
+    });
+
+    it('still reads lowercase and all-caps tags that name an element as markup', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'<details><summary>More</summary>body</details>\n\nan <u>underlined</u> word<BR>next\n\n<IMG SRC="x">'} />
+      );
+      expect(container.querySelector('details summary')).toHaveTextContent('More');
+      expect(container.querySelector('br')).not.toBeNull();
+      expect(container.querySelector('img')).not.toBeNull();
+      expect(container.textContent).not.toContain('<');
+    });
+
+    it('keeps SVG children inside an svg block as markup', () => {
+      const { container } = render(<MarkdownRenderer content={'<svg viewBox="0 0 1 1">\n<path d="M0 0"/>\n</svg>'} />);
+      expect(container.textContent).not.toContain('<path');
+    });
+
+    // RU-03.2.3 verify13 new-D: inline HTML comes one tag per raw node and an HTML block ends at
+    // a blank line, so the svg that holds a `<path>` is often in an earlier node.
+    it('keeps SVG children as markup when the svg is inline or split by a blank line', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'text <svg width="10"><path d="M0 0"/></svg> more\n\n<svg viewBox="0 0 1 1">\n<g>\n\n<path d="M0 0"/>\n</g>\n</svg>'} />
+      );
+      expect(container.textContent).not.toContain('<path');
+      expect(container.textContent).not.toContain('</g');
+      expect(container.textContent).toContain('text  more');
+    });
+
+    it('reads a placeholder after a closed or abandoned svg as text', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'<svg><path d="M0 0"/></svg> then <Component>\n\nShould I draw it with <svg> or canvas?\n\nRename <Widget> later'} />
+      );
+      expect(container.textContent).toContain('then <Component>');
+      expect(container.textContent).toContain('Rename <Widget> later');
+    });
+
+    // RU-03.2.3 verify14 new-F: an `<svg>` or `<math>` that never closes is a mention — read as
+    // markup it took the placeholders after it in the same paragraph as its children.
+    it('reads an svg or math that never closes as text, with the placeholders after it', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'Should the logo be an inline <svg> or the <Logo> component?\n\nUse <math> for <Formula> or <Katex>?\n\ntext <svg><path d="M0 0"/></svg> more'} />
+      );
+      expect(container.textContent).toContain('Should the logo be an inline <svg> or the <Logo> component?');
+      expect(container.textContent).toContain('Use <math> for <Formula> or <Katex>?');
+      expect(container.textContent).toContain('text  more');
+      expect(container.textContent).not.toContain('<path');
+    });
+
+    // RU-03.2.3 verify14 new-E: an unclosed `<style>`, `<iframe>` or `<script>` left the HTML
+    // tokenizer in a raw text state that reads `&lt;` as letters, to the end of the message.
+    it('reads a style, iframe or script that never closes as text, and the placeholders after it', () => {
+      for (const element of ['style', 'iframe', 'script', 'xmp', 'noembed', 'noframes', 'plaintext', 'template']) {
+        const { container, unmount } = render(
+          <MarkdownRenderer content={`Keep it in a <${element}> block, or move it into <Widget>? Pick one.\n\nThen rename <Panel>.`} />
+        );
+        expect(container.textContent).toContain(`Keep it in a <${element}> block, or move it into <Widget>? Pick one.`);
+        expect(container.textContent).toContain('Then rename <Panel>.');
+        expect(container.textContent).not.toContain('&lt;');
+        unmount();
+      }
+    });
+
+    it('keeps a closed style block as markup and reads the placeholder after it', () => {
+      const { container } = render(
+        <MarkdownRenderer content={'<style>\np { color: red }\n</style>\n\nThen rename <Panel>.'} />
+      );
+      expect(container.textContent).not.toContain('<style');
+      expect(container.textContent).toContain('Then rename <Panel>.');
+      expect(container.textContent).not.toContain('&lt;');
+    });
+  });
+
+  describe('keepLineBreaks', () => {
+    it('shows a soft line break only when asked', () => {
+      const { container, rerender } = render(<MarkdownRenderer content={'Line one\nLine two'} />);
+      expect(container.querySelector('p br')).toBeNull();
+      rerender(<MarkdownRenderer content={'Line one\nLine two'} keepLineBreaks />);
+      expect(container.querySelectorAll('p br')).toHaveLength(1);
+      expect(container.querySelector('p')!.textContent).toBe('Line one\nLine two');
+    });
+
+    it('leaves the newlines between blocks alone', () => {
+      const { container } = render(<MarkdownRenderer content={'- first\n  - sub point\n- second'} keepLineBreaks />);
+      expect(container.querySelector('br')).toBeNull();
     });
   });
 
@@ -362,6 +516,185 @@ describe('MarkdownRenderer', () => {
       // react-markdown sanitizes ws: URLs (strips href), but the element is still rendered
       // as an external link with target="_blank"
       expect(el.closest('a')).toHaveAttribute('target', '_blank');
+    });
+
+    // Codex writes URI-style Windows links (/D:/repo/...) with a colon line suffix
+    it('TC-MR-FL12: should strip the leading slash before a Windows drive letter', () => {
+      render(<MarkdownRenderer content="[main.ts](/D:/repo/app/src/main.ts)" />);
+      const link = screen.getByRole('link', { name: 'main.ts' });
+      fireEvent.click(link);
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/src/main.ts', undefined);
+    });
+
+    it('TC-MR-FL13: should parse a trailing colon line suffix as the target line', () => {
+      render(<MarkdownRenderer content="[app.ts](src/app.ts:42)" />);
+      const link = screen.getByRole('link', { name: 'app.ts' });
+      fireEvent.click(link);
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'src/app.ts', 42);
+    });
+
+    it('TC-MR-FL14: should handle drive slash + line:column suffix together', () => {
+      render(<MarkdownRenderer content="[turn.ts](/D:/repo/app/turn.ts:300:5)" />);
+      const link = screen.getByRole('link', { name: 'turn.ts' });
+      fireEvent.click(link);
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/turn.ts', 300);
+    });
+
+    it('TC-MR-FL15: should leave Unix absolute paths untouched', () => {
+      render(<MarkdownRenderer content="[log](/tmp/out.log)" />);
+      const link = screen.getByRole('link', { name: 'log' });
+      fireEvent.click(link);
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', '/tmp/out.log', undefined);
+    });
+
+    // Codex also writes bare drive paths, sometimes in the <...> destination form
+    it('TC-MR-FL16: should open a bare Windows drive path link', () => {
+      render(<MarkdownRenderer content="[main.ts](D:/repo/app/src/main.ts:12)" />);
+      const link = screen.getByRole('link', { name: 'main.ts' });
+      fireEvent.click(link);
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/src/main.ts', 12);
+    });
+
+    it('TC-MR-FL17: should open a bare drive path image link in the image viewer', () => {
+      render(<MarkdownRenderer content="[비교](<D:/repo/out/before after.jpg>)" />);
+      fireEvent.click(screen.getByRole('link', { name: '비교' }));
+      expect(useImageViewerStore.getState().openImage).toEqual({
+        type: 'file',
+        projectSlug: 'test-project',
+        path: 'D:/repo/out/before after.jpg',
+      });
+    });
+
+    it('TC-MR-FL18: should serve a bare drive path inline image via /fs/raw', () => {
+      render(<MarkdownRenderer content="![shot](D:/repo/out/shot.png)" />);
+      expect(screen.getByRole('img', { name: 'shot' })).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent('D:/repo/out/shot.png')}`,
+      );
+    });
+
+    // RU-03.2.3 v2 #3: a link opens in the renderer's project, relative to its base folder
+    it('TC-MR-FL19: should resolve a relative link against the document\'s base folder', () => {
+      render(<MarkdownRenderer content="[guide](./guide.md) [up](../../packages/a.ts#L3)" basePath="docs/code-review" />);
+      fireEvent.click(screen.getByRole('link', { name: 'guide' }));
+      expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', 'docs/code-review/guide.md', undefined);
+      fireEvent.click(screen.getByRole('link', { name: 'up' }));
+      expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', 'packages/a.ts', 3);
+    });
+
+    it('TC-MR-FL20: should resolve the same link the same way on a second click', () => {
+      render(<MarkdownRenderer content="[guide](./guide.md)" basePath="docs" />);
+      const link = screen.getByRole('link', { name: 'guide' });
+      fireEvent.click(link);
+      fireEvent.click(link);
+      expect(mockRequestFileNavigation).toHaveBeenNthCalledWith(2, 'test-project', 'docs/guide.md', undefined);
+    });
+
+    it('TC-MR-FL21: should open a link in the project the renderer was given', () => {
+      render(<MarkdownRenderer content="[config](src/config.ts)" projectSlug="project-a" />);
+      fireEvent.click(screen.getByRole('link', { name: 'config' }));
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('project-a', 'src/config.ts', undefined);
+    });
+
+    it('TC-MR-FL22: should open a link of a project preview with no conversation open', () => {
+      mockGetMessageState.mockReturnValue({ currentProjectSlug: null });
+      render(<MarkdownRenderer content="[config](src/config.ts)" projectSlug="project-a" />);
+      fireEvent.click(screen.getByRole('link', { name: 'config' }));
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('project-a', 'src/config.ts', undefined);
+    });
+
+    // RU-03.2.3 v2 #4: an absolute image path is not joined onto the base folder
+    it.each([
+      ['D:/repo/project/shot.png'],
+      ['/home/u/project/shot.png'],
+    ])('TC-MR-FL23: should leave the absolute image path %s whole under a base folder', (path) => {
+      render(<MarkdownRenderer content={`![shot](${path})`} basePath="docs" />);
+      expect(screen.getByRole('img', { name: 'shot' })).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent(path)}`,
+      );
+    });
+
+    it('TC-MR-FL24: should still resolve a relative image path against the base folder', () => {
+      render(<MarkdownRenderer content="![shot](../img/shot.png)" basePath="docs/guide" />);
+      expect(screen.getByRole('img', { name: 'shot' })).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent('docs/img/shot.png')}`,
+      );
+    });
+
+    // RU-03.2.3 v2 verify #3: a document opened by its absolute path keeps the base folder's root
+    it.each([
+      ['/home/u/proj/docs', '/home/u/proj/docs/guide.md', '/home/u/proj/a.md', '/home/u/proj/docs/pic.png'],
+      ['D:\\repo\\proj\\docs', 'D:/repo/proj/docs/guide.md', 'D:/repo/proj/a.md', 'D:/repo/proj/docs/pic.png'],
+      ['\\\\nas\\share\\docs', '//nas/share/docs/guide.md', '//nas/share/a.md', '//nas/share/docs/pic.png'],
+    ])('TC-MR-FL25: should resolve links and images under the absolute base folder %s to absolute paths', (base, guide, up, pic) => {
+      render(<MarkdownRenderer content="[guide](./guide.md) [up](../a.md) ![pic](./pic.png)" basePath={base} />);
+      fireEvent.click(screen.getByRole('link', { name: 'guide' }));
+      expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', guide, undefined);
+      fireEvent.click(screen.getByRole('link', { name: 'up' }));
+      expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', up, undefined);
+      expect(screen.getByRole('img', { name: 'pic' })).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent(pic)}`,
+      );
+    });
+
+    it('TC-MR-FL26: should not climb above the root of an absolute base folder', () => {
+      render(<MarkdownRenderer content="[x](../../../x.md)" basePath="/home/u" />);
+      fireEvent.click(screen.getByRole('link', { name: 'x' }));
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', '/x.md', undefined);
+    });
+  });
+
+  // RU-03.2.3 v2 #25: an image that cannot load shows a broken-image marker, not a bare alt string
+  describe('image load failure', () => {
+    it('TC-MR-IMG1: should replace a failed external image with a marker carrying its alt text', () => {
+      const { container } = render(<MarkdownRenderer content="![ext](http://10.255.255.1/x.png)" />);
+      fireEvent.error(screen.getByRole('img', { name: 'ext' }));
+      expect(container.querySelector('img')).toBeNull();
+      const marker = screen.getByTestId('markdown-image-failed');
+      expect(marker).toHaveTextContent('ext');
+      expect(marker.querySelector('svg')).not.toBeNull();
+      expect(marker).toHaveAttribute('title', '이미지를 불러오지 못했습니다');
+      expect(marker).toHaveAccessibleName('ext — 이미지를 불러오지 못했습니다');
+    });
+
+    it('TC-MR-IMG2: should say the image failed to load when a failed image has no alt text', () => {
+      const { container } = render(<MarkdownRenderer content="![](http://10.255.255.1/x.png)" />);
+      fireEvent.error(container.querySelector('img')!);
+      expect(container.querySelector('img')).toBeNull();
+      expect(screen.getByTestId('markdown-image-failed')).toHaveTextContent('이미지를 불러오지 못했습니다');
+    });
+
+    it('TC-MR-IMG3: should mark a project-path image the server could not serve', () => {
+      const { container } = render(<MarkdownRenderer content="![chart](out/chart.png)" />);
+      expect(screen.getByRole('img', { name: 'chart' })).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent('out/chart.png')}`,
+      );
+      fireEvent.error(screen.getByRole('img', { name: 'chart' }));
+      expect(container.querySelector('img')).toBeNull();
+      expect(screen.getByTestId('markdown-image-failed')).toHaveTextContent('chart');
+    });
+
+    it('TC-MR-IMG4: should leave an image that loads as an image with no marker', () => {
+      const { container } = render(<MarkdownRenderer content="![ok](out/ok.png)" />);
+      fireEvent.load(screen.getByRole('img', { name: 'ok' }));
+      expect(container.querySelector('img')).toHaveClass('max-w-full', 'h-auto', 'rounded');
+      expect(screen.queryByTestId('markdown-image-failed')).toBeNull();
+    });
+
+    it('TC-MR-IMG5: should try again when the same slot gets a new address', () => {
+      const { container, rerender } = render(<MarkdownRenderer content="![pic](a.png)" />);
+      fireEvent.error(screen.getByRole('img', { name: 'pic' }));
+      expect(screen.getByTestId('markdown-image-failed')).toBeInTheDocument();
+      rerender(<MarkdownRenderer content="![pic](b.png)" />);
+      expect(screen.queryByTestId('markdown-image-failed')).toBeNull();
+      expect(container.querySelector('img')).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent('b.png')}`,
+      );
     });
   });
 

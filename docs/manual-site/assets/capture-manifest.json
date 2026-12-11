@@ -1,0 +1,406 @@
+{
+  "environment": "Docker hammoc-manual-demo",
+  "language": "en",
+  "hostMounts": [],
+  "capturedAt": "2026-10-02T12:45:21.236Z",
+  "screenshots": [
+    {
+      "file": "login.png",
+      "route": "/login",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "projects.png",
+      "route": "/",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T07:58:50.639Z",
+      "recapturedFor": "Story 65.9 - footer shows the 2.0.0 release version (demo container package version set to 2.0.0)"
+    },
+    {
+      "file": "overview.png",
+      "route": "/project/-workspace-aurora-notes",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "board.png",
+      "route": "/project/-workspace-aurora-notes/board",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "issue-form.png",
+      "route": "/project/-workspace-aurora-notes/board",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "files.png",
+      "route": "/project/-workspace-aurora-notes/files",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "editor.png",
+      "route": "/project/-workspace-aurora-notes/files",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "git.png",
+      "route": "/project/-workspace-aurora-notes/git",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "diff.png",
+      "route": "/project/-workspace-aurora-notes/git",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "sessions.png",
+      "route": "/project/-workspace-aurora-notes/sessions",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "chat.png",
+      "route": "/project/-workspace-aurora-notes/session/11111111-1111-4111-8111-111111111111",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "new-session.png",
+      "route": "/project/-workspace-aurora-notes/session/7c5a05dd-14c1-4dcf-ad10-d89db22b5117",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "runner.png",
+      "route": "/project/-workspace-aurora-notes/runner",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "runner-editor.png",
+      "route": "/project/-workspace-aurora-notes/runner",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "runner-detail.png",
+      "route": "/project/-workspace-aurora-notes/runner/1a6cbc9b-f955-4157-9592-20b5dcf37b3b",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "settings.png",
+      "route": "/project/-workspace-aurora-notes/settings",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T07:00:04.266Z",
+      "recapturedFor": "Story 65.9 - RU-13.6 v2 verify35 #49 Terminal tab restored (terminal-enabled demo container)"
+    },
+    {
+      "file": "harness.png",
+      "route": "/project/-workspace-aurora-notes/settings",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "global-settings.png",
+      "route": "/settings",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T06:47:57.826Z",
+      "recapturedFor": "Story 65.9 - RU-13.6 v2 verify34 #48 engine descriptions on one axis"
+    },
+    {
+      "file": "schedules.png",
+      "route": "/settings/schedules",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "backup.png",
+      "route": "/settings/backup",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "capturedAt": "2026-12-11T04:04:29.502Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "mobile.png",
+      "route": "/project/-workspace-aurora-notes",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "mobile-board.png",
+      "route": "/project/-workspace-aurora-notes/board",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker"
+    },
+    {
+      "file": "project-records.png",
+      "route": "/project/-workspace-aurora-notes",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "language": "en",
+      "hostMounts": [],
+      "singleStoryFocus": "2.2",
+      "purpose": "Document status and epic progress with story 2.2 as the only unfinished story",
+      "capturedAt": "2026-10-03T02:06:31.708Z"
+    },
+    {
+      "file": "next-step.png",
+      "route": "/project/-workspace-aurora-notes",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "language": "en",
+      "hostMounts": [],
+      "singleStoryFocus": "2.2",
+      "purpose": "Next actions for the single active story 2.2 and the BMad auto loop",
+      "capturedAt": "2026-10-03T02:06:32.594Z"
+    },
+    {
+      "file": "mobile-next-step.png",
+      "route": "/project/-workspace-aurora-notes",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "language": "en",
+      "hostMounts": [],
+      "singleStoryFocus": "2.2",
+      "purpose": "The same single-story next action controls and auto loop on a phone viewport",
+      "capturedAt": "2026-10-03T02:06:33.532Z"
+    },
+    {
+      "file": "story-review.png",
+      "route": "/project/-workspace-aurora-notes/session/33333333-3333-4333-8333-333333333333",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes fixtures in Docker",
+      "language": "en",
+      "hostMounts": [],
+      "relatedScenario": "Mobile layout review example",
+      "purpose": "Synthetic mobile layout review conversation (illustrative, not an actual QA result)",
+      "capturedAt": "2026-10-03T02:06:41.736Z"
+    },
+    {
+      "file": "grovespec-overview.png",
+      "route": "/project/-workspace-aurora-grovespec",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "grovespec",
+      "focusedTask": "TASK-2",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "Single active TASK-2 with review recommendation, ask/auto loop controls and approved task tree",
+      "capturedAt": "2026-12-11T04:04:08.543Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "grovespec-focus.png",
+      "route": "/project/-workspace-aurora-grovespec",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "grovespec",
+      "focusedTask": "TASK-2",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "Focused TASK-2 Mobile layout contract, completion criteria, change log and review history",
+      "capturedAt": "2026-10-03T03:22:46.255Z"
+    },
+    {
+      "file": "grovespec-review.png",
+      "route": "/project/-workspace-aurora-grovespec",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "grovespec",
+      "focusedTask": "TASK-2",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "The same TASK-2 spec verification and code review cycles, with next review step",
+      "capturedAt": "2026-10-03T03:22:46.748Z"
+    },
+    {
+      "file": "grovespec-mobile-next.png",
+      "route": "/project/-workspace-aurora-grovespec",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "grovespec",
+      "focusedTask": "TASK-2",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "Phone viewport showing the same single TASK-2 next review button and ask/auto controls",
+      "capturedAt": "2026-10-03T03:22:47.751Z"
+    },
+    {
+      "file": "grovespec-mobile-focus.png",
+      "route": "/project/-workspace-aurora-grovespec",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "grovespec",
+      "focusedTask": "TASK-2",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "Phone viewport focused on TASK-2 contract and completion criteria",
+      "capturedAt": "2026-10-03T03:22:48.638Z"
+    },
+    {
+      "file": "weavedoc-overview.png",
+      "route": "/project/-workspace-aurora-weavedoc",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "weavedoc",
+      "focusedTask": "product-guide",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "WeaveDoc verified source facts and next review follow-up (refine) action",
+      "capturedAt": "2026-12-11T04:04:12.419Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    },
+    {
+      "file": "weavedoc-evidence.png",
+      "route": "/project/-workspace-aurora-weavedoc",
+      "viewport": {
+        "width": 1440,
+        "height": 1000
+      },
+      "data": "synthetic Aurora Notes first-party fixtures in Docker",
+      "language": "en",
+      "methodology": "weavedoc",
+      "focusedTask": "product-guide",
+      "sourceSynthetic": true,
+      "hostMounts": [],
+      "purpose": "Source-linked verified fact cards, source materials and document review status",
+      "capturedAt": "2026-12-11T04:04:12.918Z",
+      "recapturedFor": "Story 65.8 - screen meaning changed since the October capture"
+    }
+  ],
+  "browserErrors": [],
+  "additionalCapturedAt": "2026-10-03T02:06:41.737Z",
+  "firstPartyCapturedAt": "2026-10-03T03:22:49.755Z",
+  "firstPartyBrowserErrors": [],
+  "firstPartyNetworkErrors": [],
+  "recapturedAt": "2026-12-11T04:04:29.502Z",
+  "recapturedBrowserErrors": []
+}

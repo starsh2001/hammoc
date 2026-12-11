@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act, waitFor } from '@testing-library/react';
+import { render, screen, act, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HarnessSkillCard, HarnessSkillReadResponse } from '@hammoc/shared';
 
@@ -188,6 +188,22 @@ describe('SkillEditor', () => {
     });
   });
 
+  // RU-15.1 v2 #3: a same-mtime external write (coarse-mtime volume) is only caught by the content version.
+  it('RU-15.1 v2 #3: sends the read skillMdVersion as expectedVersion and carries the saved one forward', async () => {
+    const user = userEvent.setup();
+    mockedRead.mockResolvedValue(readResponse({ skillMdVersion: 'v1' }));
+    mockedUpdate.mockResolvedValueOnce({ success: true, mtime: 'm2', version: 'v2' });
+    mockedUpdate.mockResolvedValueOnce({ success: true, mtime: 'm3', version: 'v3' });
+    await renderEditor();
+    const descInput = screen.getByLabelText(/harness\.skill\.editor\.frontmatter\.description/i);
+    await user.type(descInput, 'X');
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[0][2]).toMatchObject({ expectedMtime: '2026-04-24T00:00:00Z', expectedVersion: 'v1' });
+    await user.type(descInput, 'Y');
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2), { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[1][2]).toMatchObject({ expectedMtime: 'm2', expectedVersion: 'v2' });
+  });
+
   it('renders the markdown preview when the preview toggle is clicked', async () => {
     const user = userEvent.setup();
     mockedRead.mockResolvedValueOnce(
@@ -257,5 +273,18 @@ describe('SkillEditor', () => {
     await new Promise((r) => setTimeout(r, 350));
     const formBtn = screen.getByRole('button', { name: /Form/i });
     expect(formBtn).toBeDisabled();
+  });
+
+  it('RU-11.3 v2 #25: Escape closes the editor like ×', async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      render(<SkillEditor card={sampleCard()} projectSlug="slug" onClose={onClose} />);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText(/harness\.skill\.editor\.frontmatter\.name/i)).toBeInTheDocument();
+    });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

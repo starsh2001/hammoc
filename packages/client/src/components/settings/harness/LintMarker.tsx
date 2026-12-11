@@ -12,9 +12,10 @@
  * editor — the marker itself does not own that state (AC2.b).
  */
 
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LINT_RULE_I18N_KEY, type LintIssue } from '@hammoc/shared';
+import { lintIssueMessage } from './lintIssueMessage';
 
 interface Props {
   issues: LintIssue[];
@@ -22,10 +23,64 @@ interface Props {
   className?: string;
 }
 
+/** Gap kept between the tooltip and the viewport edge when it is pulled back in. */
+const VIEWPORT_MARGIN = 8;
+/** Gap between the marker and the tooltip (`mt-1` / `mb-1`). */
+const TOOLTIP_GAP = 4;
+
+/**
+ * Vertical band in which the tooltip is actually visible: the viewport intersected
+ * with every ancestor that clips its overflow (e.g. the project tab's scrolling body).
+ * The window alone is not enough — a tooltip flipped up inside the window can still
+ * slide under the tab bar above the scroll pane.
+ */
+function visibleBand(el: HTMLElement): { top: number; bottom: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (!/auto|scroll|hidden|clip|overlay/.test(getComputedStyle(node).overflowY)) continue;
+    const r = node.getBoundingClientRect();
+    top = Math.max(top, r.top);
+    bottom = Math.min(bottom, r.bottom);
+  }
+  return { top, bottom };
+}
+
 export function LintMarker({ issues, onActivate, className }: Props) {
   const { t } = useTranslation('settings');
   const tooltipId = useId();
-  const [tooltipVisible, setTooltipVisible] = useState(false);
+  // Hover and keyboard focus are independent triggers (AC3.b): the tooltip shows while
+  // either one is active, and ending one leaves the other in charge.
+  const [hovered, setHovered] = useState(false);
+  const [keyboardFocused, setKeyboardFocused] = useState(false);
+  const tooltipVisible = hovered || keyboardFocused;
+  // The tooltip hangs off the marker's left edge, so a marker in mid-row pushes a wide
+  // tooltip past the right side of a phone screen and widens the page. Measure it once
+  // shown and slide it back inside the viewport. Vertically it opens below the marker;
+  // on a card at the bottom of a scrolled pane that cuts off its tail, so it flips above
+  // the marker when the space there fits it (and stays below when neither side does).
+  const tooltipRef = useRef<HTMLSpanElement>(null);
+  const [tooltipShift, setTooltipShift] = useState(0);
+  const [tooltipAbove, setTooltipAbove] = useState(false);
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    // Drop the shift and the flip once hidden so the next show measures the
+    // untransformed, downward box.
+    if (!tooltipVisible) {
+      setTooltipShift(0);
+      setTooltipAbove(false);
+      return;
+    }
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const overflow = rect.right - (window.innerWidth - VIEWPORT_MARGIN);
+    setTooltipShift(overflow > 0 ? -Math.min(overflow, rect.left - VIEWPORT_MARGIN) : 0);
+    const band = visibleBand(el);
+    if (rect.bottom > band.bottom - VIEWPORT_MARGIN && el.parentElement) {
+      const anchorTop = el.parentElement.getBoundingClientRect().top;
+      setTooltipAbove(anchorTop - TOOLTIP_GAP - rect.height >= band.top + VIEWPORT_MARGIN);
+    }
+  }, [tooltipVisible]);
 
   if (!issues || issues.length === 0) return null;
 
@@ -51,10 +106,7 @@ export function LintMarker({ issues, onActivate, className }: Props) {
   const ruleTitle = t(`harness.tools.lint.rule.${ruleI18nKey}.title`, {
     defaultValue: first.ruleId,
   });
-  const message = t(first.messageI18nKey, {
-    ...(first.messageI18nVars ?? {}),
-    defaultValue: ruleTitle,
-  });
+  const message = lintIssueMessage(t, first, ruleTitle);
   const baseTooltip = `${ruleTitle} — ${message}`;
   // AC3.a: append the server-PATH caveat for the MCP-on-path rule. The notice
   // already includes the "open Lint rules" CTA pointer; the panel's detail
@@ -67,18 +119,26 @@ export function LintMarker({ issues, onActivate, className }: Props) {
     : '';
   const tooltip = pathNotice ? `${baseTooltip}\n\n${pathNotice}` : baseTooltip;
 
-  const showTooltip = () => setTooltipVisible(true);
-  const hideTooltip = () => setTooltipVisible(false);
+  // Only keyboard focus counts as the focus trigger: a mouse click also focuses the
+  // button, and the editor it opens does not take focus, so a click focus would keep
+  // the tooltip up long after the pointer left. Matches the `focus-visible` outline.
+  const isKeyboardFocus = (el: HTMLElement) => {
+    try {
+      return el.matches(':focus-visible');
+    } catch {
+      return true; // no `:focus-visible` support — treat every focus as keyboard focus
+    }
+  };
 
   return (
     <span className={'relative inline-flex' + (className ? ` ${className}` : '')}>
       <button
         type="button"
         onClick={() => onActivate(first)}
-        onMouseEnter={showTooltip}
-        onMouseLeave={hideTooltip}
-        onFocus={showTooltip}
-        onBlur={hideTooltip}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={(e) => setKeyboardFocused(isKeyboardFocus(e.currentTarget))}
+        onBlur={() => setKeyboardFocused(false)}
         data-testid={`lint-marker-${variant}`}
         data-error-count={errorCount}
         data-warn-count={warnCount}
@@ -94,15 +154,19 @@ export function LintMarker({ issues, onActivate, className }: Props) {
         <span>{total}</span>
       </button>
       <span
+        ref={tooltipRef}
         id={tooltipId}
         role="tooltip"
         data-testid={`lint-marker-tooltip-${variant}`}
+        style={tooltipVisible && tooltipShift !== 0 ? { transform: `translateX(${tooltipShift}px)` } : undefined}
         // The tooltip stays in the DOM at all times so screen readers can
         // resolve `aria-describedby` on focus regardless of the visibility
         // state. Hidden visually via Tailwind's `sr-only` when not active.
         className={
           (tooltipVisible
-            ? 'absolute z-30 top-full left-0 mt-1 w-max max-w-xs rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-100 shadow-md whitespace-pre-line'
+            ? 'absolute z-30 ' +
+              (tooltipAbove ? 'bottom-full mb-1' : 'top-full mt-1') +
+              ' left-0 w-max max-w-[min(20rem,calc(100vw-1rem))] rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1 text-xs text-gray-800 dark:text-gray-100 shadow-md whitespace-pre-line'
             : 'sr-only')
         }
       >

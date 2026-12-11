@@ -4,6 +4,12 @@
  *
  * Pure functions that work with RawJSONLMessage to build a tree,
  * extract active branch paths, and compute branch points.
+ *
+ * Every walk here is iterative (an explicit stack, never recursion): a long
+ * session is one parent chain thousands of messages deep, and a call frame per
+ * message overflowed the call stack — a 3,614-deep session failed to load.
+ * Each walk visits nodes in the order the recursive version did, so ties
+ * (equal timestamps, duplicated JSONL lines) still resolve the same way.
  */
 
 import type { RawJSONLMessage } from '@hammoc/shared';
@@ -50,9 +56,18 @@ const CONVERSATION_TYPES = new Set(['user', 'assistant', 'system']);
  * so they don't inflate the root count and cause "viewing a previous branch".
  */
 export function isConversationRoot(node: RawTreeNode): boolean {
-  if (CONVERSATION_TYPES.has(node.message.type)) return true;
-  if (node.children.length === 0) return false;
-  return node.children.some((c) => isConversationRoot(c));
+  return someInSubtree(node, (n) => CONVERSATION_TYPES.has(n.message.type));
+}
+
+/** Whether any node of the subtree, the node itself included, passes `test`. */
+function someInSubtree(node: RawTreeNode, test: (n: RawTreeNode) => boolean): boolean {
+  const stack = [node];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (test(n)) return true;
+    for (const c of n.children) stack.push(c);
+  }
+  return false;
 }
 
 /**
@@ -61,6 +76,20 @@ export function isConversationRoot(node: RawTreeNode): boolean {
  * they should not count as branch-creating user messages since they are
  * system-injected and can arrive concurrently with real user input.
  */
+/**
+ * The newest compact epoch's root (its compact_boundary) — the epoch a compacted
+ * conversation continues in. Null when there is no compact or it is the only
+ * conversation root (nothing before it to tell apart).
+ */
+function findNewestCompactRoot(roots: RawTreeNode[]): RawTreeNode | null {
+  const conversationRoots = roots.filter((r) => isConversationRoot(r));
+  if (conversationRoots.length <= 1) return null;
+  return conversationRoots
+    .filter((r) => r.message.type === 'system' && r.message.subtype === 'compact_boundary')
+    .reduce<RawTreeNode | null>((best, r) =>
+      !best || (r.message.timestamp || '') > (best.message.timestamp || '') ? r : best, null);
+}
+
 function isTaskNotification(node: RawTreeNode): boolean {
   const content = node.message.message?.content;
   if (typeof content === 'string') return content.trimStart().startsWith('<task-notification>');
@@ -83,6 +112,38 @@ function getBaseUuid(uuid: string): string {
 }
 
 /**
+ * How many records deep a walk below a branch may go through the records the
+ * engine writes between an answer and the next prompt (attachments, progress,
+ * hook summaries). Shared by branch counting and branch-carrier lookup so the
+ * two never disagree about what a branch starts with.
+ */
+const INTERMEDIARY_WALK_DEPTH = 10;
+
+/**
+ * The person's message a branch starts with — the message that carries the
+ * branch's pagination (the chat view draws branch controls on user bubbles).
+ *
+ * Level order from the branch's own nodes down through the records between an
+ * answer and the next prompt: the engine can write an attachment (prompt
+ * snapshot) and a system Stop-hook summary there, so the original prompt sits
+ * two levels below the branch point while an edit (resumed at the assistant)
+ * sits right under it. The walk never descends past an assistant or a user
+ * message — below them is a later turn, whose prompt must not be picked.
+ * Task notifications are skipped, as branch counting skips them.
+ */
+function findBranchLeadUser(branch: RawTreeNode[]): RawTreeNode | undefined {
+  let level = branch;
+  for (let depth = 0; depth <= INTERMEDIARY_WALK_DEPTH && level.length > 0; depth++) {
+    const lead = level.find((n) => n.message.type === 'user' && !isTaskNotification(n));
+    if (lead) return lead;
+    level = level
+      .filter((n) => n.message.type !== 'user' && n.message.type !== 'assistant')
+      .flatMap((n) => n.children);
+  }
+  return undefined;
+}
+
+/**
  * Group children into logical branches by UUID prefix.
  * A true branch exists only when there are multiple user-type groups.
  * Mirrors client-side groupChildrenIntoBranches logic.
@@ -100,21 +161,21 @@ export function groupRawChildrenIntoBranches(children: RawTreeNode[]): RawTreeNo
   if (uuidGroups.length <= 1) return uuidGroups;
 
   // Step 2: detect true branches — only user-type groups count.
-  // A group "leads to a user" if it directly contains a user-type node OR
-  // if it contains a non-conversation intermediary (e.g. attachment, progress)
-  // whose subtree contains any conversation node. This handles chains like
-  // user → attachment → attachment → assistant (normal flow through attachments)
-  // and assistant → progress → user (resumeSessionAt asymmetry).
+  // A group "leads to a user" if the person's message it starts with is found
+  // by the same walk that later tags it (findBranchLeadUser — through
+  // attachments, progress and system records such as the Stop-hook summary the
+  // original prompt chains onto, while an edit resumed at the assistant sits
+  // right under it) OR if it contains a non-conversation intermediary whose
+  // subtree contains any conversation node (user → attachment → attachment →
+  // assistant, normal flow through attachments).
   function hasConversationDescendant(n: RawTreeNode, depth: number): boolean {
-    if (depth > 10) return false;
+    if (depth > INTERMEDIARY_WALK_DEPTH) return false;
     if (CONVERSATION_TYPES.has(n.message.type)) return true;
     return n.children.some((c) => hasConversationDescendant(c, depth + 1));
   }
   function groupLeadsToUser(g: RawTreeNode[]): boolean {
-    return g.some((n) =>
-      (n.message.type === 'user' && !isTaskNotification(n)) ||
-      (!CONVERSATION_TYPES.has(n.message.type) && hasConversationDescendant(n, 0)),
-    );
+    return findBranchLeadUser(g) !== undefined ||
+      g.some((n) => !CONVERSATION_TYPES.has(n.message.type) && hasConversationDescendant(n, 0));
   }
   const userGroupCount = uuidGroups.filter(groupLeadsToUser).length;
 
@@ -124,15 +185,19 @@ export function groupRawChildrenIntoBranches(children: RawTreeNode[]): RawTreeNo
   }
 
   // Multiple user groups = true branch point.
-  // Fold non-user groups into the nearest preceding user group.
+  // Fold non-user groups into the nearest preceding user group; groups ahead of
+  // the first user group (a task notification that raced the user's input) fold
+  // into the first one — they are not a branch of their own.
   const branches: RawTreeNode[][] = [];
+  let leading: RawTreeNode[] = [];
   for (const group of uuidGroups) {
     if (groupLeadsToUser(group)) {
-      branches.push([...group]);
+      branches.push([...leading, ...group]);
+      leading = [];
     } else if (branches.length > 0) {
       branches[branches.length - 1].push(...group);
     } else {
-      branches.push([...group]);
+      leading.push(...group);
     }
   }
   return branches;
@@ -153,9 +218,11 @@ export function buildRawMessageTree(messages: RawJSONLMessage[]): RawMessageTree
     nodeMap.set(msg.uuid, { message: msg, children: [] });
   }
 
-  // Phase 2: Link parent→children, detect orphans
-  for (const msg of messages) {
-    const node = nodeMap.get(msg.uuid)!;
+  // Phase 2: Link parent→children, detect orphans — once per NODE, not per line:
+  // a JSONL line written twice (same uuid) is one node, and linking it per line
+  // listed it twice under its parent, replaying everything after it twice.
+  for (const node of nodeMap.values()) {
+    const msg = node.message;
     if (!msg.parentUuid) {
       roots.push(node);
     } else {
@@ -173,23 +240,33 @@ export function buildRawMessageTree(messages: RawJSONLMessage[]): RawMessageTree
   const visited = new Set<string>();
   const inStack = new Set<string>();
 
-  function detectCycle(node: RawTreeNode): boolean {
-    if (inStack.has(node.message.uuid)) return true;
-    if (visited.has(node.message.uuid)) return false;
+  // Depth-first; a child still on the open path closes a cycle — that link is cut.
+  function detectCycle(start: RawTreeNode): void {
+    if (visited.has(start.message.uuid)) return;
+    visited.add(start.message.uuid);
+    inStack.add(start.message.uuid);
 
-    visited.add(node.message.uuid);
-    inStack.add(node.message.uuid);
-
-    for (const child of node.children) {
-      if (detectCycle(child)) {
+    // `children` is the list as it was on entry: a cut replaces node.children,
+    // and the walk carries on over the original list.
+    const stack = [{ node: start, children: start.children, i: 0 }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.i === frame.children.length) {
+        inStack.delete(frame.node.message.uuid);
+        stack.pop();
+        continue;
+      }
+      const child = frame.children[frame.i++];
+      if (inStack.has(child.message.uuid)) {
         log.warn(`Circular reference detected at "${child.message.uuid}", breaking link and treating as root`);
-        node.children = node.children.filter((c) => c !== child);
+        frame.node.children = frame.node.children.filter((c) => c !== child);
         roots.push(child);
+      } else if (!visited.has(child.message.uuid)) {
+        visited.add(child.message.uuid);
+        inStack.add(child.message.uuid);
+        stack.push({ node: child, children: child.children, i: 0 });
       }
     }
-
-    inStack.delete(node.message.uuid);
-    return false;
   }
 
   for (const root of [...roots]) {
@@ -220,40 +297,54 @@ export function getDefaultRawBranchSelections(roots: RawTreeNode[]): Record<stri
   let newestLeaf: RawTreeNode | null = null;
   let newestTime = '';
 
-  function findLeaves(node: RawTreeNode): boolean {
-    const branches = groupRawChildrenIntoBranches(node.children);
-    if (branches.length === 0) {
-      // Only consider conversation-relevant types (user, assistant, system) as
-      // leaf candidates. Metadata types (queue-operation, file-history-snapshot,
-      // progress, last-prompt) are often isolated roots with no children — if
-      // their timestamp is newer than the last conversation message they would
-      // be incorrectly selected, causing getActiveRawBranch to pick an empty root.
-      if (!CONVERSATION_TYPES.has(node.message.type)) return false;
-      const ts = node.message.timestamp || '';
-      if (ts > newestTime || !newestLeaf) {
-        newestTime = ts;
-        newestLeaf = node;
-      }
-      return true;
+  function considerLeaf(node: RawTreeNode): void {
+    const ts = node.message.timestamp || '';
+    if (ts > newestTime || !newestLeaf) {
+      newestTime = ts;
+      newestLeaf = node;
     }
-    let foundConvLeaf = false;
-    for (const branch of branches) {
-      for (const child of branch) {
-        if (findLeaves(child)) foundConvLeaf = true;
+  }
+
+  // Post-order: a node is judged after its subtree, which reports whether it
+  // held a conversation-type leaf.
+  function findLeaves(root: RawTreeNode): void {
+    const stack: { node: RawTreeNode; children: RawTreeNode[]; i: number; foundConvLeaf: boolean }[] = [];
+    // A leaf is judged on arrival and its verdict returned; any other node
+    // opens a frame (undefined).
+    function enter(node: RawTreeNode): boolean | undefined {
+      const branches = groupRawChildrenIntoBranches(node.children);
+      if (branches.length === 0) {
+        // Only consider conversation-relevant types (user, assistant, system) as
+        // leaf candidates. Metadata types (queue-operation, file-history-snapshot,
+        // progress, last-prompt) are often isolated roots with no children — if
+        // their timestamp is newer than the last conversation message they would
+        // be incorrectly selected, causing getActiveRawBranch to pick an empty root.
+        if (!CONVERSATION_TYPES.has(node.message.type)) return false;
+        considerLeaf(node);
+        return true;
+      }
+      stack.push({ node, children: branches.flat(), i: 0, foundConvLeaf: false });
+      return undefined;
+    }
+
+    enter(root);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.i < frame.children.length) {
+        if (enter(frame.children[frame.i++])) frame.foundConvLeaf = true;
+        continue;
+      }
+      stack.pop();
+      const isConversation = CONVERSATION_TYPES.has(frame.node.message.type);
+      // If no conversation-type leaf was found in the subtree but this node
+      // itself is a conversation type, treat it as an effective leaf.
+      // This handles compact epochs where the deepest conversation node
+      // (e.g. user) only has non-conversation children (e.g. attachment).
+      if (!frame.foundConvLeaf && isConversation) considerLeaf(frame.node);
+      if ((frame.foundConvLeaf || isConversation) && stack.length > 0) {
+        stack[stack.length - 1].foundConvLeaf = true;
       }
     }
-    // If no conversation-type leaf was found in the subtree but this node
-    // itself is a conversation type, treat it as an effective leaf.
-    // This handles compact epochs where the deepest conversation node
-    // (e.g. user) only has non-conversation children (e.g. attachment).
-    if (!foundConvLeaf && CONVERSATION_TYPES.has(node.message.type)) {
-      const ts = node.message.timestamp || '';
-      if (ts > newestTime || !newestLeaf) {
-        newestTime = ts;
-        newestLeaf = node;
-      }
-    }
-    return foundConvLeaf || CONVERSATION_TYPES.has(node.message.type);
   }
 
   for (const root of roots) {
@@ -266,34 +357,12 @@ export function getDefaultRawBranchSelections(roots: RawTreeNode[]): Record<stri
   // messages — they never include an assistant response. Real conversation
   // always produces at least one assistant message. If no post-compact
   // assistant exists outside the compact epoch, redirect to the compact epoch.
-  const conversationRoots = roots.filter(
-    (r) => isConversationRoot(r),
-  );
-  const newestCompactRoot = conversationRoots.length > 1
-    ? conversationRoots
-      .filter((r) => r.message.type === 'system' && r.message.subtype === 'compact_boundary')
-      .reduce<RawTreeNode | null>((best, r) =>
-        !best || (r.message.timestamp || '') > (best.message.timestamp || '') ? r : best, null)
-    : null;
+  const newestCompactRoot = findNewestCompactRoot(roots);
 
   if (newestCompactRoot && newestLeaf) {
     const compactTs = newestCompactRoot.message.timestamp || '';
-    let hasPostCompactDialogue = false;
-
-    function scanForPostCompactAssistant(node: RawTreeNode) {
-      if (hasPostCompactDialogue) return;
-      if (node.message.type === 'assistant' && (node.message.timestamp || '') > compactTs) {
-        hasPostCompactDialogue = true;
-        return;
-      }
-      for (const child of node.children) scanForPostCompactAssistant(child);
-    }
-
-    for (const root of roots) {
-      if (root === newestCompactRoot) continue;
-      scanForPostCompactAssistant(root);
-      if (hasPostCompactDialogue) break;
-    }
+    const hasPostCompactDialogue = roots.some((root) => root !== newestCompactRoot
+      && someInSubtree(root, (n) => n.message.type === 'assistant' && (n.message.timestamp || '') > compactTs));
 
     if (!hasPostCompactDialogue) {
       newestLeaf = null;
@@ -304,16 +373,21 @@ export function getDefaultRawBranchSelections(roots: RawTreeNode[]): Record<stri
 
   if (!newestLeaf) return selections;
 
-  // Build parent map for reverse traversal
+  // Build parent map for reverse traversal — each child is recorded on the way
+  // down, so a node listed under two parents keeps the one reached last.
   const parentMap = new Map<string, RawTreeNode>();
-  function buildParentMap(node: RawTreeNode) {
-    for (const child of node.children) {
-      parentMap.set(child.message.uuid, node);
-      buildParentMap(child);
-    }
-  }
   for (const root of roots) {
-    buildParentMap(root);
+    const stack = [{ node: root, i: 0 }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.i === frame.node.children.length) {
+        stack.pop();
+        continue;
+      }
+      const child = frame.node.children[frame.i++];
+      parentMap.set(child.message.uuid, frame.node);
+      stack.push({ node: child, i: 0 });
+    }
   }
 
   // Walk up from leaf
@@ -398,37 +472,30 @@ export function getActiveRawBranch(
     activeRoots = conversationRoots.length > 0 ? conversationRoots : roots;
   }
 
-  function traverse(node: RawTreeNode) {
+  // Pre-order; children are pushed in reverse so they pop in order.
+  const stack = activeRoots.slice().reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
     messages.push(node.message);
 
     const branches = groupRawChildrenIntoBranches(node.children);
-    if (branches.length === 0) return;
+    if (branches.length === 0) continue;
 
+    let next = branches[0];
     if (branches.length > 1) {
       const selectedIdx = branchSelections[node.message.uuid] ?? branches.length - 1;
       const clampedIdx = Math.max(0, Math.min(selectedIdx, branches.length - 1));
 
-      // Tag the first user message in the selected branch with branch info.
-      // If no direct user child exists, check one level deeper (handles
-      // assistant → progress → user pattern where progress is intermediary).
+      // Tag the person's message the selected branch starts with — found by the
+      // same walk through intermediary records that counted it as a branch.
       const selectedBranch = branches[clampedIdx];
-      const firstUserInBranch = selectedBranch.find((n) => n.message.type === 'user')
-        || selectedBranch.flatMap((n) => n.children).find((c) => c.message.type === 'user');
+      const firstUserInBranch = findBranchLeadUser(selectedBranch);
       const branchKey = firstUserInBranch ? firstUserInBranch.message.uuid : node.message.uuid;
       branchPoints[branchKey] = { total: branches.length, current: clampedIdx, selectionKey: node.message.uuid };
 
-      for (const child of selectedBranch) {
-        traverse(child);
-      }
-    } else {
-      for (const child of branches[0]) {
-        traverse(child);
-      }
+      next = selectedBranch;
     }
-  }
-
-  for (const root of activeRoots) {
-    traverse(root);
+    for (let i = next.length - 1; i >= 0; i--) stack.push(next[i]);
   }
 
   return { messages, branchPoints };
@@ -443,31 +510,35 @@ export function findBranchSelectionsForUuid(
   roots: RawTreeNode[],
   targetUuid: string,
 ): Record<string, number> | null {
-  const selections: Record<string, number> = {};
-
-  function containsUuid(node: RawTreeNode): boolean {
-    if (node.message.uuid === targetUuid) return true;
-    return node.children.some(containsUuid);
-  }
-
-  function traverse(node: RawTreeNode): boolean {
-    if (node.message.uuid === targetUuid) return true;
-
-    const branches = groupRawChildrenIntoBranches(node.children);
-    if (branches.length === 0) return false;
-
-    for (let i = 0; i < branches.length; i++) {
-      if (branches[i].some(containsUuid)) {
-        if (branches.length > 1) {
-          selections[node.message.uuid] = i;
-        }
-        for (const child of branches[i]) {
-          if (traverse(child)) return true;
-        }
-        return true;
+  // Depth-first in branch order with the open path on the stack: the first time
+  // the target is reached, the path's forks are the selections — the first
+  // branch, then the first child, whose subtree holds the target, at every level.
+  function selectionsToTarget(root: RawTreeNode): Record<string, number> | null {
+    if (root.message.uuid === targetUuid) return {};
+    const path = [{ node: root, branches: groupRawChildrenIntoBranches(root.children), b: 0, c: 0 }];
+    while (path.length > 0) {
+      const step = path[path.length - 1];
+      if (step.b === step.branches.length) {
+        path.pop();
+        continue;
       }
+      const branch = step.branches[step.b];
+      if (step.c === branch.length) {
+        step.b++;
+        step.c = 0;
+        continue;
+      }
+      const child = branch[step.c++];
+      if (child.message.uuid === targetUuid) {
+        const selections: Record<string, number> = {};
+        for (const { node, branches, b } of path) {
+          if (branches.length > 1) selections[node.message.uuid] = b;
+        }
+        return selections;
+      }
+      path.push({ node: child, branches: groupRawChildrenIntoBranches(child.children), b: 0, c: 0 });
     }
-    return false;
+    return null;
   }
 
   // Handle multi-root: check which root tree contains the target
@@ -476,18 +547,16 @@ export function findBranchSelectionsForUuid(
   );
   if (conversationRoots.length > 1) {
     for (let i = 0; i < conversationRoots.length; i++) {
-      if (containsUuid(conversationRoots[i])) {
-        selections[ROOT_BRANCH_KEY] = i;
-        if (traverse(conversationRoots[i])) return selections;
-        return selections;
-      }
+      const selections = selectionsToTarget(conversationRoots[i]);
+      if (selections) return { [ROOT_BRANCH_KEY]: i, ...selections };
     }
     return null;
   }
 
   const searchRoots = conversationRoots.length > 0 ? conversationRoots : roots;
   for (const root of searchRoots) {
-    if (traverse(root)) return selections;
+    const selections = selectionsToTarget(root);
+    if (selections) return selections;
   }
   return null;
 }
@@ -511,16 +580,8 @@ export function findBranchSelectionsForUuid(
 export function repairPostCompactParenting(tree: RawMessageTree): void {
   const { roots, nodeMap } = tree;
 
-  const conversationRoots = roots.filter(
-    (r) => isConversationRoot(r),
-  );
-
-  const newestCompactRoot = conversationRoots
-    .filter((r) => r.message.type === 'system' && r.message.subtype === 'compact_boundary')
-    .reduce<RawTreeNode | null>((best, r) =>
-      !best || (r.message.timestamp || '') > (best.message.timestamp || '') ? r : best, null);
-
-  if (!newestCompactRoot || conversationRoots.length <= 1) return;
+  const newestCompactRoot = findNewestCompactRoot(roots);
+  if (!newestCompactRoot) return;
 
   const compactTs = newestCompactRoot.message.timestamp || '';
 
@@ -529,36 +590,40 @@ export function repairPostCompactParenting(tree: RawMessageTree): void {
   );
   if (!summaryNode) return;
 
+  // Looks through non-conversation intermediaries only.
   function hasDirectAssistantChild(node: RawTreeNode): boolean {
-    for (const child of node.children) {
-      if (child.message.type === 'assistant' && (child.message.timestamp || '') > compactTs) {
-        return true;
-      }
-      if (!CONVERSATION_TYPES.has(child.message.type)) {
-        if (hasDirectAssistantChild(child)) return true;
+    const stack = [node];
+    while (stack.length > 0) {
+      for (const child of stack.pop()!.children) {
+        if (child.message.type === 'assistant' && (child.message.timestamp || '') > compactTs) {
+          return true;
+        }
+        if (!CONVERSATION_TYPES.has(child.message.type)) stack.push(child);
       }
     }
     return false;
   }
 
-  function findDialogueHeads(node: RawTreeNode): RawTreeNode[] {
-    if (node.message.type === 'user'
-        && (node.message.timestamp || '') > compactTs
-        && hasDirectAssistantChild(node)) {
-      return [node];
+  // Pre-order; a head's own subtree is not searched further.
+  function collectDialogueHeads(root: RawTreeNode, heads: RawTreeNode[]): void {
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.message.type === 'user'
+          && (node.message.timestamp || '') > compactTs
+          && hasDirectAssistantChild(node)) {
+        heads.push(node);
+        continue;
+      }
+      for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
     }
-    const heads: RawTreeNode[] = [];
-    for (const child of node.children) {
-      heads.push(...findDialogueHeads(child));
-    }
-    return heads;
   }
 
   // Collect all misparented dialogue heads across non-compact trees.
   const heads: RawTreeNode[] = [];
   for (const root of roots) {
     if (root === newestCompactRoot) continue;
-    heads.push(...findDialogueHeads(root));
+    collectDialogueHeads(root, heads);
   }
   if (heads.length === 0) return;
 
@@ -574,24 +639,54 @@ export function repairPostCompactParenting(tree: RawMessageTree): void {
     // sibling of the summary instead of at the tail.
     let best: RawTreeNode | null = null;
     let bestTs = '';
-    function walk(n: RawTreeNode) {
+    // Pre-order, so leaves are met in the same order as a recursive walk.
+    const stack = [node];
+    while (stack.length > 0) {
+      const n = stack.pop()!;
       if (n.children.length === 0) {
         const ts = n.message.timestamp || '';
         if (best === null || ts > bestTs) { best = n; bestTs = ts; }
-        return;
+        continue;
       }
-      for (const c of n.children) walk(c);
+      for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]);
     }
-    walk(node);
     return best ?? node;
+  }
+
+  // The assistant a head's turn resumed from — the nearest assistant ancestor.
+  // An edit resumes at the same assistant as the message it replaces, so heads
+  // sharing it are alternatives (an edit branch), not consecutive fragments.
+  function resumedFrom(head: RawTreeNode): string | null {
+    const seen = new Set<string>();
+    let uuid = head.message.parentUuid;
+    while (uuid && !seen.has(uuid)) {
+      seen.add(uuid);
+      const node = nodeMap.get(uuid);
+      if (!node) return null;
+      if (node.message.type === 'assistant') return uuid;
+      uuid = node.message.parentUuid;
+    }
+    return null;
   }
 
   // Attach each fragment to the TAIL of the compact epoch, chaining linearly.
   // Appending directly to the summary's children would make a fragment a sibling
   // of any dialogue already continued inside the epoch, which the branch grouper
-  // would misread as an edit branch (creating a phantom branch point).
-  let attachPoint = newestLeaf(newestCompactRoot);
+  // would misread as an edit branch (creating a phantom branch point). Heads that
+  // resumed from the same assistant attach side by side at one point instead, so
+  // an edit made after the compact stays a branch rather than reading as a
+  // continuation of the message it replaced.
+  const attachPointByResume = new Map<string, RawTreeNode>();
+  let tail = newestCompactRoot;
   for (const head of heads) {
+    const resume = resumedFrom(head);
+    const attachPoint = (resume && attachPointByResume.get(resume)) || newestLeaf(tail);
+    // Never attach a head inside its own subtree: it would become its own
+    // descendant — a cycle no walk in this file ever leaves.
+    if (someInSubtree(head, (n) => n === attachPoint)) {
+      log.warn(`Dialogue head "${head.message.uuid}" already leads to the attach point, leaving it in place`);
+      continue;
+    }
     const parent = head.message.parentUuid ? nodeMap.get(head.message.parentUuid) : null;
     if (parent) {
       parent.children = parent.children.filter((c) => c !== head);
@@ -606,6 +701,36 @@ export function repairPostCompactParenting(tree: RawMessageTree): void {
       if (rootIdx !== -1) roots.splice(rootIdx, 1);
     }
     attachPoint.children.push(head);
-    attachPoint = newestLeaf(head);
+    if (resume) attachPointByResume.set(resume, attachPoint);
+    // The next fragment follows the newest leaf of everything attached here.
+    tail = attachPoint;
   }
+}
+
+/**
+ * SR-D v2 verify5 N-2: the uuids of post-compact records still outside the newest
+ * compact epoch after repairPostCompactParenting — the /compact artifacts and an
+ * unanswered user message the SDK hung on the pre-compact tail. The conversation was
+ * in the compact epoch when they were written, yet the view of it never holds them.
+ * A post-compact answer outside the epoch (dialogue the repair could not move) keeps
+ * that tree a live conversation — the default view goes there — so nothing is stranded.
+ */
+export function strandedPostCompactUuids(tree: RawMessageTree): Set<string> {
+  const stranded = new Set<string>();
+  const newestCompactRoot = findNewestCompactRoot(tree.roots);
+  if (!newestCompactRoot) return stranded;
+  const compactTs = newestCompactRoot.message.timestamp || '';
+  for (const root of tree.roots) {
+    if (root === newestCompactRoot) continue;
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if ((node.message.timestamp || '') > compactTs) {
+        if (node.message.type === 'assistant') return new Set();
+        stranded.add(node.message.uuid);
+      }
+      for (const child of node.children) stack.push(child);
+    }
+  }
+  return stranded;
 }

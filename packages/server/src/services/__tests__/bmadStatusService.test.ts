@@ -9,19 +9,25 @@ import path from 'path';
 const mockReadFile = vi.fn();
 const mockReaddir = vi.fn();
 const mockStat = vi.fn();
-const mockClose = vi.fn().mockResolvedValue(undefined);
-const mockOpen = vi.fn();
+
+// lstat answers from the stat mock (no symbolic links in these fixtures);
+// realpath is the identity (no links, so every path is its own real path).
+const mockLstat = async (...args: unknown[]) => ({ isSymbolicLink: () => false, ...(await mockStat(...args)) });
+const mockRealpath = async (p: string) => p;
 
 vi.mock('fs/promises', () => ({
   default: {
     readFile: (...args: unknown[]) => mockReadFile(...args),
     readdir: (...args: unknown[]) => mockReaddir(...args),
     stat: (...args: unknown[]) => mockStat(...args),
+    lstat: (...args: unknown[]) => mockLstat(...args),
+    realpath: (p: string) => mockRealpath(p),
   },
   readFile: (...args: unknown[]) => mockReadFile(...args),
   readdir: (...args: unknown[]) => mockReaddir(...args),
   stat: (...args: unknown[]) => mockStat(...args),
-  open: (...args: unknown[]) => mockOpen(...args),
+  lstat: (...args: unknown[]) => mockLstat(...args),
+  realpath: (p: string) => mockRealpath(p),
 }));
 
 vi.mock('js-yaml', () => ({
@@ -31,6 +37,7 @@ vi.mock('js-yaml', () => ({
 }));
 
 import { bmadStatusService } from '../bmadStatusService.js';
+import { getMethodologyStatusProvider } from '../methodologyStatusProvider.js';
 import yaml from 'js-yaml';
 
 const PROJECT_ROOT = '/test/project';
@@ -74,18 +81,21 @@ const VALID_CONFIG_PARSED = {
   },
 };
 
-function setupOpenMock(content: string) {
-  mockOpen.mockImplementation(async () => ({
-    readLines: () => {
-      const lines = content.split(/\r?\n/);
-      // Mirror Node's FileHandle.readLines: trailing newline yields no empty last line
-      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-      return (async function* () {
-        for (const line of lines) yield line;
-      })();
-    },
-    close: mockClose,
-  }));
+/**
+ * Serve the given content for any story-file read (files under docs/stories).
+ * Story meta/markers are extracted from a single fs.readFile of the story file,
+ * so this layers on top of the per-test mockReadFile implementation.
+ */
+function setupStoryContentMock(content: string) {
+  const prev = mockReadFile.getMockImplementation();
+  const storiesDir = path.join(PROJECT_ROOT, 'docs/stories');
+  mockReadFile.mockImplementation(async (filePath: string, ...rest: unknown[]) => {
+    if (typeof filePath === 'string' && filePath.startsWith(storiesDir + path.sep)) {
+      return content;
+    }
+    if (prev) return prev(filePath, ...rest);
+    throw makeEnoent();
+  });
 }
 
 describe('bmadStatusService', () => {
@@ -137,6 +147,20 @@ describe('bmadStatusService', () => {
     await expect(bmadStatusService.scanProject(PROJECT_ROOT)).rejects.toMatchObject({
       code: 'CONFIG_PARSE_ERROR',
     });
+  });
+
+  // Empty / comment-only / scalar / sequence YAML parses WITHOUT throwing
+  // (js-yaml returns undefined/null/primitive/array) — those must classify as
+  // CONFIG_PARSE_ERROR too, not escape as a TypeError on the property reads
+  // (which the controller would misreport as a generic SCAN_ERROR).
+  it('throws CONFIG_PARSE_ERROR for non-mapping YAML (empty, null, scalar, sequence)', async () => {
+    mockReadFile.mockResolvedValue('');
+    for (const doc of [undefined, null, 'just a string', ['a', 'b']]) {
+      (yaml.load as ReturnType<typeof vi.fn>).mockReturnValue(doc);
+      await expect(bmadStatusService.scanProject(PROJECT_ROOT)).rejects.toMatchObject({
+        code: 'CONFIG_PARSE_ERROR',
+      });
+    }
   });
 
   // TC-BS-4: PRD 파일 존재 여부를 확인한다 — 존재하는 경우
@@ -289,7 +313,7 @@ describe('bmadStatusService', () => {
     });
 
     // Mock extractStoryStatus via open
-    setupOpenMock('# Story\n\n## Status\n\nDone\n');
+    setupStoryContentMock('# Story\n\n## Status\n\nDone\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -320,7 +344,7 @@ describe('bmadStatusService', () => {
       throw makeEnoent();
     });
 
-    setupOpenMock('# Story 1.1\n\n## Status\n\nApproved\n');
+    setupStoryContentMock('# Story 1.1\n\n## Status\n\nApproved\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -345,7 +369,7 @@ describe('bmadStatusService', () => {
       throw makeEnoent();
     });
 
-    setupOpenMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
+    setupStoryContentMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -370,7 +394,7 @@ describe('bmadStatusService', () => {
       throw makeEnoent();
     });
 
-    setupOpenMock('# Story without status section\nSome content\n');
+    setupStoryContentMock('# Story without status section\nSome content\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -407,7 +431,7 @@ describe('bmadStatusService', () => {
       '# Story 30.3: 하네스 Export/Import 번들\n\n' +
       `> **Status journey** — ${journeyNote}\n\n` +
       '## Status\n\nApproved\n\n## Story\n';
-    setupOpenMock(content);
+    setupStoryContentMock(content);
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -538,7 +562,7 @@ describe('bmadStatusService', () => {
       if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['28.0.5-harness-filesystem.yml'];
       throw makeEnoent();
     });
-    setupOpenMock('# Story 28.0.5\n\n## Status\n\nReady for Review\n');
+    setupStoryContentMock('# Story 28.0.5: Harness filesystem\n\n## Status\n\nReady for Review\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -547,6 +571,8 @@ describe('bmadStatusService', () => {
     expect(epic28!.stories).toHaveLength(1);
     expect(epic28!.stories[0].file).toBe('28.0.5.story.md');
     expect(epic28!.stories[0].status).toBe('Ready for Review');
+    // The title drops the whole three-part number, not just "28.0"
+    expect(epic28!.stories[0].title).toBe('Harness filesystem');
     // Without the patch-segment regex fix, gateResult would be undefined here
     expect(epic28!.stories[0].gateResult).toBe('PASS');
   });
@@ -585,7 +611,7 @@ describe('bmadStatusService', () => {
       if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['1.1-foo.yml'];
       throw makeEnoent();
     });
-    setupOpenMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
+    setupStoryContentMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
 
@@ -626,8 +652,6 @@ describe('bmadStatusService', () => {
       if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['1.1-foo.yml'];
       throw makeEnoent();
     });
-    setupOpenMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
-
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
     const epic1 = result.epics.find((e) => e.number === 1);
     expect(epic1!.stories[0].gateResult).toBe('CONCERNS');
@@ -667,8 +691,6 @@ describe('bmadStatusService', () => {
       if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['1.1-foo.yml'];
       throw makeEnoent();
     });
-    setupOpenMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
-
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
     const epic1 = result.epics.find((e) => e.number === 1);
     expect(epic1!.stories[0].gateResult).toBe('CONCERNS');
@@ -708,8 +730,6 @@ describe('bmadStatusService', () => {
       if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['1.1-foo.yml'];
       throw makeEnoent();
     });
-    setupOpenMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
-
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
     const epic1 = result.epics.find((e) => e.number === 1);
     expect(epic1!.stories[0].gateResult).toBe('CONCERNS');
@@ -747,7 +767,7 @@ describe('bmadStatusService', () => {
       if (dir === path.join(PROJECT_ROOT, 'docs/qa', 'gates')) return ['1.1-foo.yml'];
       throw makeEnoent();
     });
-    setupOpenMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
+    setupStoryContentMock('# Story 1.1\n\n## Status\n\nReady for Review\n');
 
     const result = await bmadStatusService.scanProject(PROJECT_ROOT);
     expect(result.gateParseErrors).toBeDefined();
@@ -782,5 +802,49 @@ describe('bmadStatusService', () => {
 
     expect(result.epics[0].stories).toEqual([]);
     expect(result.epics[1].stories).toEqual([]);
+  });
+});
+
+// Story 43.2: MethodologyStatusProvider conformance + self-registration seam.
+describe('bmadStatusService as a MethodologyStatusProvider (Story 43.2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // TC-BS-43.2a: declares its methodology discriminator.
+  it('declares methodology "bmad"', () => {
+    expect(bmadStatusService.methodology).toBe('bmad');
+  });
+
+  // TC-BS-43.2b: self-registration seam. This is the ONLY test that verifies the
+  // real module-load registration actually fired — the provider unit test uses
+  // fakes and the controller test mocks the dispatch, so neither exercises it.
+  // Without this assertion, a missing registerMethodologyStatusProvider() call
+  // would let the whole suite pass green while the seam silently dies.
+  it('self-registers into the methodology-status registry on module load', () => {
+    expect(getMethodologyStatusProvider('bmad')).toBe(bmadStatusService);
+  });
+
+  // TC-BS-43.2c: scanProject delegates to getStatus in probe mode (no
+  // `.bmad-core` → NOT_BMAD_PROJECT for the board / legacy route) while the
+  // interface method owns the behavior (RU-04.1.verify.v2 #3).
+  it('scanProject delegates to getStatus in probe mode', async () => {
+    const spy = vi
+      .spyOn(bmadStatusService, 'getStatus')
+      .mockResolvedValue({
+        config: {},
+        documents: {
+          prd: { exists: false, path: '' },
+          architecture: { exists: false, path: '' },
+          supplementary: [],
+        },
+        auxiliaryDocuments: [],
+        epics: [],
+      });
+
+    await bmadStatusService.scanProject('/some/project');
+
+    expect(spy).toHaveBeenCalledWith('/some/project', { requireMarker: true });
+    spy.mockRestore();
   });
 });

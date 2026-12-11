@@ -30,33 +30,14 @@ import {
   harnessAgentService,
   resolveAgentSourceLocation,
 } from '../services/harnessAgentService.js';
+import {
+  agentFrontmatterSchema as frontmatterSchema,
+  agentNameSchema,
+  agentToolsStateSchema as toolsStateSchema,
+} from '../utils/harnessRequestSchemas.js';
 
 const agentScopeSchema = z.enum(['project', 'user', 'plugin']);
 const editableScopeSchema = z.enum(['project', 'user']);
-const modelSchema = z.enum(['inherit', 'sonnet', 'opus', 'haiku']);
-const colorSchema = z.enum(['blue', 'cyan', 'green', 'yellow', 'magenta', 'red']);
-const toolsStateSchema = z.enum(['omitted', 'empty', 'populated']);
-
-/**
- * 3-50 chars, lowercase letters / digits / hyphens, must start with a letter
- * and end with letter-or-digit (cannot start or end with a hyphen).
- */
-const agentNameSchema = z
-  .string()
-  .regex(/^[a-z][a-z0-9-]{1,48}[a-z0-9]$/, {
-    message:
-      'name must be 3-50 lowercase letters / digits / hyphens; cannot start or end with a hyphen',
-  });
-
-const frontmatterSchema = z
-  .object({
-    name: agentNameSchema,
-    description: z.string().min(1).max(8192),
-    model: modelSchema,
-    color: colorSchema,
-    tools: z.array(z.string().min(1).max(64)).max(64).optional(),
-  })
-  .strict();
 
 const listQuery = z.object({
   projectSlug: z.string().min(1).optional(),
@@ -85,10 +66,24 @@ const updateBody = z
     body: z.string().optional(),
     raw: z.string().optional(),
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .refine(
-    (v) => [v.frontmatter, v.body, v.raw].filter((x) => x !== undefined).length === 1,
-    { message: 'exactly one of frontmatter / body / raw is required' },
+    (v) => (v.raw !== undefined) !== (v.frontmatter !== undefined || v.body !== undefined),
+    { message: 'either raw alone, or frontmatter and/or body, is required' },
+  );
+
+/** An editor save without its generation — the `edit` of a replace-secret request. */
+const editBody = z
+  .object({
+    frontmatter: frontmatterSchema.optional(),
+    toolsState: toolsStateSchema.optional(),
+    body: z.string().optional(),
+    raw: z.string().optional(),
+  })
+  .refine(
+    (v) => (v.raw !== undefined) !== (v.frontmatter !== undefined || v.body !== undefined),
+    { message: 'edit: either raw alone, or frontmatter and/or body, is required' },
   );
 
 const createBody = z
@@ -132,6 +127,7 @@ const copyBody = z
 const deleteBody = z
   .object({
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .optional();
 
@@ -186,6 +182,7 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
+    currentVersion?: string;
     cause?: string;
     detail?: string;
     details?: Record<string, unknown>;
@@ -201,7 +198,10 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t ? req.t(MESSAGE_KEY[key]) : entry.code,
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       if (key === 'HARNESS_FORBIDDEN' && typeof nodeError.cause === 'string') {
         body.details = { cause: nodeError.cause, ...(nodeError.details ?? {}) };
@@ -367,6 +367,7 @@ export const harnessAgentController = {
         projectSlug: query.data.projectSlug,
         name,
         expectedMtime: body.data?.expectedMtime,
+        expectedVersion: body.data?.expectedVersion,
       } as HarnessAgentDeleteRequest);
       res.json(result);
     } catch (error) {
@@ -386,6 +387,9 @@ export const harnessAgentController = {
       projectSlug: z.string().min(1).optional(),
       name: agentNameSchema,
       expectedMtime: z.string().optional(),
+      expectedVersion: z.string().optional(),
+      // RU-11.3 v2 #3: the refused save — substituted instead of the file on disk.
+      edit: editBody.optional(),
     });
     const body = bodySchema.safeParse(req.body ?? {});
     if (!body.success) {
@@ -400,6 +404,8 @@ export const harnessAgentController = {
         projectSlug: body.data.projectSlug,
         name: body.data.name,
         expectedMtime: body.data.expectedMtime,
+        expectedVersion: body.data.expectedVersion,
+        edit: body.data.edit,
       });
       res.json(result);
     } catch (error) {

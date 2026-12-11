@@ -9,7 +9,9 @@
     "networkError": "Problema de conexión de red. Verifique su conexión a Internet.",
     "invalidPath": "Ruta inválida: {{path}}",
     "serviceUnavailable": "El servicio de Claude no está disponible. Inténtelo de nuevo más tarde.",
-    "aborted": "Operación cancelada."
+    "aborted": "Operación cancelada.",
+    "payloadTooLarge": "La solicitud es demasiado grande ({{size}}). Esta acción acepta hasta {{limit}}.",
+    "payloadTooLargeNoSize": "La solicitud es demasiado grande. Esta acción acepta hasta {{limit}}."
   },
   "auth": {
     "validation": {
@@ -22,7 +24,8 @@
       "success": "Inicio de sesión exitoso",
       "serverError": "Error del servidor durante el inicio de sesión",
       "invalidPassword": "Contraseña inválida.",
-      "rateLimitExceeded": "Demasiados intentos de inicio de sesión. Inténtelo de nuevo más tarde."
+      "rateLimitExceeded": "Demasiados intentos de inicio de sesión. Inténtelo de nuevo más tarde.",
+      "passwordNotConfigured": "Todavía no se ha establecido una contraseña. Complete la configuración inicial para elegir una."
     },
     "password": {
       "alreadySet": "La contraseña ya está configurada.",
@@ -35,17 +38,44 @@
     "logout": {
       "success": "Cierre de sesión exitoso",
       "error": "Error al cerrar sesión"
+    },
+    "setup": {
+      "codeRequired": "Introduzca el código de configuración que se muestra donde se ejecuta el servidor de Hammoc.",
+      "codeInvalid": "El código de configuración no es correcto. Use el código que aparece en la terminal (o el registro) donde se ejecuta el servidor de Hammoc."
+    },
+    "origin": {
+      "notAllowed": "Esta solicitud llegó desde un sitio o puerto distinto al de Hammoc y se bloqueó. Si accede a Hammoc a través de un proxy inverso, inicie el servidor con --cors-origin apuntando a esa dirección."
     }
   },
   "project": {
     "validation": {
       "pathRequired": "La ruta del proyecto es obligatoria.",
       "slugRequired": "El identificador del proyecto es obligatorio.",
+      "invalidSessionId": "ID de conversación no válido.",
       "invalidPermissionMode": "Modo de permiso inválido: {{value}}",
+      "invalidProvider": "Proveedor de motor no válido: {{value}}",
+      "invalidEffort": "Effort de Claude no válido: {{value}}",
+      "invalidEngineFallback": "El cambio de motor debe ser true, false o null.",
+      "invalidCodexApprovalPolicy": "Política de aprobación de Codex no válida: {{value}}",
+      "invalidCodexSandboxPolicy": "Política de sandbox de Codex no válida: {{value}}",
+      "invalidCodexModelOrEffort": "El override de modelo/esfuerzo de Codex debe ser una cadena no vacía (use null para borrar).",
+      "invalidCodexServiceTier": "El override del nivel de servicio de Codex debe ser una cadena no vacía (use null para borrar).",
+      "invalidCodexMaxAgentThreads": "El límite de subagentes simultáneos de Codex debe ser un entero entre {{min}} y {{max}} (use null para borrar).",
       "invalidModelId": "ID de modelo inválido.",
       "invalidPathFormat": "Formato de ruta inválido.",
       "pathIsFile": "La ruta es un archivo, no un directorio.",
-      "pathParameterRequired": "La ruta es obligatoria."
+      "pathSlugCollision": "Esta ruta se codifica en la misma carpeta interna ({{slug}}) que el proyecto existente \"{{path}}\". Elige otra ruta.",
+      "pathNotCreatable": "No se puede crear una carpeta de proyecto en esta ruta ({{code}}).",
+      "pathParameterRequired": "La ruta es obligatoria.",
+      "invalidMethodology": "Metodología no válida o ausente.",
+      "invalidLoopMax": "El límite de iteraciones del bucle debe ser un entero entre {{min}} y {{max}}.",
+      "invalidArchivePaths": "Lista de rutas a archivar no válida.",
+      "invalidOnboardingDismissed": "El indicador de descarte de la incorporación debe ser true, false o null.",
+      "invalidSettingsBody": "El cambio de configuración debe ser un objeto JSON.",
+      "unknownSettingsKey": "Configuración de proyecto desconocida: {{key}}",
+      "invalidProjectFlag": "{{key}} debe ser true, false o null.",
+      "invalidCodexHookNoticeDismissed": "codexHookNoticeDismissed debe ser una cadena de 128 caracteres como máximo o null",
+      "invalidHammocTools": "hammocToolsOverride debe ser una selección de herramientas de Hammoc ({preset: all | standard | off} o {preset: custom, bundles, allowIrreversible}) o null"
     },
     "error": {
       "createFailed": "Error al crear el proyecto.",
@@ -56,6 +86,7 @@
       "validatePathFailed": "Error al validar la ruta.",
       "settingsLoadFailed": "Error al cargar la configuración.",
       "settingsSaveFailed": "Error al guardar la configuración.",
+      "externalChangeStale": "El valor volvió a cambiar después de mostrarse. Revisa el nuevo valor y responde de nuevo.",
       "systemPromptFailed": "Error al obtener el prompt del sistema.",
       "openExplorerLocalOnly": "Abrir el explorador de archivos solo está disponible desde localhost.",
       "openExplorerFailed": "Error al abrir el explorador de archivos.",
@@ -66,7 +97,29 @@
       "pathNotFound": "Ruta no encontrada.",
       "pathNotDirectory": "La ruta no es un directorio.",
       "alreadyBmad": "Ya es un proyecto BMad.",
-      "alreadyExists": "El proyecto ya existe."
+      "alreadyExists": "El proyecto ya existe.",
+      "methodologyBundlesFailed": "Error al obtener los paquetes de metodología.",
+      "alreadyInstalled": "Ya hay una metodología instalada en este proyecto.",
+      "noMethodologyVersion": "No hay ninguna versión de metodología disponible.",
+      "methodologySetupFailed": "Error durante la instalación de la metodología.",
+      "methodologyHomeRefused": "La carpeta del proyecto es tu carpeta personal, así que no se instala ninguna metodología: sus comandos y habilidades se aplicarían a todos los proyectos.",
+      "methodologyTransitionFailed": "Error durante la transición de metodología.",
+      "archiveMoveFailed": "Error al archivar los archivos de la metodología.",
+      "relocationUnfinished": "Hay un traslado de proyecto sin terminar, así que ahora no se puede cambiar; termine de deshacerlo desde el aviso de la lista de proyectos.",
+      "invalidTransitionTarget": "Destino de transición de metodología no válido.",
+      "noActiveMethodology": "No hay una metodología activa para cambiar.",
+      "relocating": "Este proyecto se está moviendo a una carpeta nueva; inténtalo de nuevo cuando termine el traslado.",
+      "runnerActive": "Un ejecutor de scripts todavía se está ejecutando en este proyecto. Detenlo o espera a que termine y luego elimina el proyecto.",
+      "selfProtectedDelete": "La carpeta de este proyecto contiene Hammoc o sus datos ({{path}}), así que sus archivos no se pueden eliminar desde Hammoc. No se eliminó nada: quítalo solo de la lista o elimina la carpeta fuera de Hammoc."
+    },
+    "relocation": {
+      "invalidRequest": "Solicitud de traslado no válida.",
+      "failed": "No se pudo procesar la solicitud de traslado del proyecto.",
+      "forget": {
+        "not-found": "No existe ese registro de traslado.",
+        "not-undoable": "Solo se puede eliminar la copia de seguridad de un traslado terminado.",
+        "blocked": "Ese traslado está en curso ahora mismo."
+      }
     }
   },
   "board": {
@@ -75,6 +128,7 @@
       "internal": "Error interno del servidor",
       "issueNotFound": "Incidencia no encontrada: {{value}}",
       "storyNotFound": "Story no encontrada: {{value}}",
+      "storyStatusConflict": "El estado de la Story {{value}} cambió desde que se mostró en pantalla; no se modificó nada",
       "statusNotFound": "Estado no encontrado para story: {{value}}"
     },
     "validation": {
@@ -99,13 +153,23 @@
     },
     "error": {
       "saveNameFailed": "Error al guardar el nombre de sesión.",
+      "savePinFailed": "Error al guardar el estado de fijado de la sesión.",
+      "invalidOrigin": "El nombre de la acción del panel no es válido.",
+      "saveOriginFailed": "Error al guardar qué acción del panel inició la sesión.",
+      "markAllReadFailed": "Error al marcar las sesiones como leídas.",
       "projectNotFound": "Proyecto no encontrado.",
       "listError": "Error al listar sesiones.",
       "invalidPath": "Se detectó una ruta inválida.",
       "parseError": "Error al analizar datos de sesión.",
       "deleteError": "Error al eliminar sesión.",
-      "streamingDelete": "No se puede eliminar una sesión en transmisión.",
-      "nameError": "Error al actualizar nombre de sesión."
+      "streamingDelete": "No se puede eliminar una conversación mientras genera una respuesta.",
+      "runnerHeldDelete": "No se puede eliminar una sesión que retiene una ejecución de script; detén primero la ejecución.",
+      "awaitingAnswerDelete": "Esta conversación está esperando una respuesta; detenla y luego elimínala.",
+      "stopTimeoutDelete": "La conversación se detuvo, pero no terminó a tiempo, así que no se eliminó. Inténtalo de nuevo.",
+      "nameError": "Error al actualizar nombre de sesión.",
+      "cleanupError": "No se pudieron limpiar las sesiones fantasma",
+      "exportError": "No se pudo exportar la sesión",
+      "notFound": "Sesión no encontrada"
     }
   },
   "systemBrowse": {
@@ -122,6 +186,8 @@
       "permissionDenied": "Permiso denegado.",
       "alreadyExists": "Ya existe una carpeta con ese nombre.",
       "invalidName": "Nombre de carpeta no válido.",
+      "projectFolder": "Esta carpeta es (o contiene) un proyecto registrado: renombrarla aquí dejaría atrás las sesiones del proyecto. Usa «Mover ubicación…» en la tarjeta del proyecto.",
+      "relocating": "Se está reubicando un proyecto aquí; inténtalo de nuevo cuando termine el traslado.",
       "browseError": "Error al explorar el sistema de archivos."
     }
   },
@@ -133,7 +199,8 @@
       "expectedMtimeType": "expectedMtime debe ser una cadena.",
       "typeRequired": "type debe ser \"file\" o \"directory\"",
       "newPathRequired": "El parámetro de consulta newPath es obligatorio",
-      "queryRequired": "El parámetro query es obligatorio"
+      "queryRequired": "El parámetro query es obligatorio",
+      "filesRequired": "Se requieren archivos para subir"
     },
     "error": {
       "pathTraversal": "Se detectó traversal de ruta.",
@@ -146,7 +213,14 @@
       "protectedPath": "Ruta protegida.",
       "renameTargetExists": "El destino del renombrado ya existe.",
       "parentNotFound": "Directorio padre no encontrado.",
-      "staleWrite": "El archivo cambió en el disco después de abrirlo. Recarga para ver los cambios o sobrescribe para conservar los tuyos."
+      "copyTargetExists": "El destino de la copia ya existe.",
+      "copyTooLarge": "El directorio es demasiado grande para copiarlo (máx. 1000 entradas).",
+      "uploadError": "Error al subir el archivo.",
+      "uploadLimitFileSize": "El tamaño del archivo supera el límite de 10 MB.",
+      "uploadLimitFileCount": "Demasiados archivos (máx. 10).",
+      "uploadLimitUnexpectedFile": "Campo de archivo inesperado.",
+      "staleWrite": "El archivo cambió en el disco después de abrirlo. Recarga para ver los cambios o sobrescribe para conservar los tuyos.",
+      "invalidFileName": "Este nombre no se puede usar para un archivo en el sistema de archivos del servidor (caracteres como : * ? \" < > |, un punto o espacio al final del nombre, o nombres de dispositivo como CON y NUL)."
     }
   },
   "git": {
@@ -181,42 +255,6 @@
       "branchExists": "La rama ya existe."
     }
   },
-  "queue": {
-    "validation": {
-      "slugRequired": "projectSlug es obligatorio",
-      "itemsRequired": "El array items no puede estar vacío",
-      "invalidInput": "Entrada de cola inválida: {{value}}"
-    },
-    "error": {
-      "alreadyRunning": "La cola ya está en ejecución para este proyecto",
-      "noRunningQueue": "No hay cola en ejecución para este proyecto",
-      "sdkError": "Error SDK: {{value}}",
-      "pausewordDetected": "Palabra de pausa \"{{value}}\" detectada en la respuesta",
-      "sessionNotFound": "Nombre de sesión \"{{value}}\" no encontrado",
-      "sessionBusy": "La sesión está transmitiendo actualmente — cola pausada para evitar conflictos"
-    },
-    "pause": {
-      "userPaused": "Pausado por el usuario",
-      "waitingForPermission": "Esperando {{value}}: {{toolName}}",
-      "userAnswer": "respuesta del usuario",
-      "permissionApproval": "permiso"
-    }
-  },
-  "queueTemplate": {
-    "error": {
-      "listFailed": "Error al listar plantillas",
-      "createFailed": "Error al crear plantilla",
-      "updateFailed": "Error al actualizar plantilla",
-      "deleteFailed": "Error al eliminar plantilla",
-      "notFound": "Plantilla no encontrada",
-      "projectPathFailed": "Error al resolver ruta del proyecto",
-      "bmadConfigNotFound": "Configuración BMad no encontrada para este proyecto",
-      "prdNotFound": "Archivo PRD no encontrado"
-    },
-    "validation": {
-      "nameTemplateRequired": "name y template son cadenas obligatorias no vacías"
-    }
-  },
   "notification": {
     "permission": {
       "title": "Permiso requerido"
@@ -226,36 +264,234 @@
     },
     "complete": {
       "title": "Completado",
-      "lastMessage": "Última respuesta:",
-      "queueProgress": "Cola: {{current}}/{{total}} ({{pct}}%)"
+      "lastUserMessage": "Última petición:",
+      "lastMessage": "Última respuesta:"
     },
     "error": {
       "title": "Error",
       "configRequired": "Se deben configurar tanto el Bot Token como el Chat ID."
     },
-    "queueStart": {
-      "title": "Cola iniciada",
-      "body": "{{value}} elementos a ejecutar"
+    "confirmation": {
+      "title": "Se necesita confirmar la reanudación",
+      "runnerResume": "Una IA pide reanudar el ejecutor '{{run}}'. Abre la conversación para aprobar o rechazar.",
+      "toolCallTitle": "Se necesita confirmar un cambio de ajustes",
+      "toolCall": "Una IA pide un cambio que solo una conversación Bypass puede hacer ({{tool}}). Abre la conversación para aprobar o rechazar.",
+      "narrowSandbox": "Una IA de una conversación de Codex sin acceso completo pide cambiar algo que no pertenece a ningún proyecto ({{tool}}). Abre la conversación para aprobar o rechazar.",
+      "worktreeTitle": "Se necesita confirmar un cambio en la carpeta de trabajo",
+      "worktree": "Una IA pide cambiar la carpeta de trabajo de un proyecto ({{tool}}) mientras hay otro trabajo en curso. Abre la conversación para ver a qué afecta y aprobar o rechazar.",
+      "runLevelTitle": "Elige el nivel de ejecución",
+      "runLevel": "Una IA pide iniciar '{{launch}}'. Abre la conversación para elegir Auto o Bypass, o rechazar.",
+      "scheduleTitle": "Se necesita confirmar una reserva",
+      "schedule": "Una IA pide reservar un prompt en una conversación de otro proyecto ('{{project}}'). Abre la conversación para ver cuándo y con qué permiso, y aprobar o rechazar."
     },
-    "queueComplete": {
-      "title": "Cola completada",
-      "body": "Todos los elementos procesados"
+    "runnerInterjection": {
+      "title": "Ejecutor detenido",
+      "body": "El ejecutor '{{run}}' se detuvo por {{cause}}. Cuando termines, pulsa Reanudar en esa conversación: el ejecutor vuelve a pedir a la IA el resultado de este paso y continúa.",
+      "conversation": "Conversación: {{title}}"
     },
-    "queuePaused": {
-      "title": "Cola pausada"
+    "interjectionCause": {
+      "person": "un mensaje enviado a la conversación '{{title}}'",
+      "personUntitled": "un mensaje enviado a su conversación",
+      "agent": "un mensaje de la IA de la conversación '{{title}}'",
+      "agentUntitled": "un mensaje de la IA de otra conversación",
+      "schedule": "el envío programado '{{head}}'",
+      "scheduleUntitled": "un envío programado",
+      "unknown": "un mensaje que llegó a su conversación"
     },
-    "inputRequired": {
-      "title": "Entrada requerida",
-      "body": "Esperando respuesta del usuario"
+    "limitAutoResume": {
+      "scheduled": {
+        "title": "Reanudación automática programada",
+        "body": "Un límite de uso detuvo el trabajo. Se reanudará automáticamente a las {{time}}.",
+        "transientBody": "Un error temporal del servidor (p. ej. 529 Overloaded) detuvo el trabajo. Se reintentará automáticamente a las {{time}}."
+      },
+      "skipped": {
+        "title": "Reanudación automática no programada",
+        "body": "Un límite de uso detuvo el trabajo, pero no se pudo programar la reanudación automática: {{reason}}",
+        "reason": {
+          "retry-cap": "se alcanzó el límite de reintentos automáticos consecutivos ({{count}}).",
+          "unresolved": "no se pudo determinar cuándo se restablece el límite.",
+          "refused": {
+            "cap": "ya hay tantas programaciones activas como se permite.",
+            "clamp-rejected": "los permisos vigentes no lo permiten.",
+            "past-fire-time": "la hora de reanudación ya había pasado.",
+            "invalid-recurrence": "la hora de reanudación no era válida.",
+            "relocating": "el proyecto se está moviendo."
+          }
+        }
+      },
+      "held": {
+        "title": "Reanudación automática omitida",
+        "body": "'{{run}}' no se reanudó automáticamente: se detuvo por {{cause}} y espera a que la reanudes tú."
+      },
+      "heldMembers": {
+        "title": "La reanudación automática dejó tareas detenidas",
+        "body": "'{{run}}' se reanudó automáticamente, pero estas tareas siguen detenidas hasta que las reanudes en sus conversaciones: {{members}}",
+        "member": "{{name}} ({{cause}})"
+      }
+    },
+    "diskSpace": {
+      "low": {
+        "title": "Poco espacio en disco",
+        "body": "Solo quedan {{free}} en {{drive}} (umbral de aviso {{threshold}}). Cuando el disco se llena, los registros de las conversaciones dejan de guardarse y el trabajo puede fallar."
+      },
+      "critical": {
+        "title": "Disco casi lleno",
+        "body": "Solo quedan {{free}} en {{drive}}. Es posible que los registros de las conversaciones no se guarden. Las ejecuciones de scripts no empezarán trabajo nuevo hasta que vuelva a superar {{threshold}}."
+      }
     },
     "test": {
       "message": "Esta es una notificación de prueba. ¡Las notificaciones de Telegram funcionan correctamente!"
+    },
+    "backup": {
+      "succeeded": {
+        "title": "Copia de seguridad completada",
+        "body": "El historial de sesiones se ha respaldado correctamente."
+      },
+      "partial": {
+        "title": "Copia de seguridad parcial",
+        "body": "Se creó una instantánea, pero algunos archivos de origen no se pudieron leer."
+      },
+      "failed": {
+        "title": "Copia de seguridad fallida",
+        "body": "La copia de seguridad no se completó."
+      },
+      "detail": {
+        "snapshot": "Instantánea: {{value}}",
+        "files": "Archivos: {{added}} nuevos, {{changed}} modificados",
+        "data": "Datos añadidos: {{value}}",
+        "unreadable": "Archivos ilegibles: {{count}}",
+        "unclassified": "Entradas sin clasificar que requieren revisión: {{count}}",
+        "retryable": "Reintentar puede funcionar.",
+        "notRetryable": "Reintentar no servirá — se requiere una acción."
+      },
+      "reason": {
+        "binary-missing": "Causa: restic no está instalado.",
+        "version-unsupported": "Causa: la versión instalada de restic es demasiado antigua.",
+        "connector-missing": "Causa: el conector de almacenamiento de red no está instalado.",
+        "host-key-mismatch": "Causa: el servidor SFTP no es el que se confirmó al guardar el destino. Si reemplazaste o reinstalaste el NAS, vuelve a guardar el destino para confirmar su nueva identidad; si no, revisa primero la red.",
+        "repository-missing": "Causa: el repositorio de copias que estaba en el destino ya no aparece. Comprueba que el disco o el recurso compartido de red esté conectado y vuelve a intentarlo.",
+        "credentials-rejected": "Causa: se rechazó la contraseña del repositorio o las claves de acceso.",
+        "bucket-missing": "Causa: el bucket de destino no existe.",
+        "network": "Causa: no se pudo contactar con el destino.",
+        "permission-denied": "Causa: se denegó el permiso de escritura en el destino.",
+        "repo-locked": "Causa: el repositorio está bloqueado. Hammoc nunca elimina bloqueos — libéralo tú mismo en el destino.",
+        "redaction-leak": "Causa: quedó un secreto tras la redacción, por lo que no se inició la copia.",
+        "unknown": "Causa: desconocida."
+      },
+      "failureStreak": {
+        "title": "La copia de seguridad sigue fallando",
+        "body": "La copia de seguridad ha fallado {{count}} veces seguidas.",
+        "body_one": "La copia de seguridad ha fallado {{count}} vez seguida.",
+        "action": "Abre la pantalla de ajustes para comprobar la causa."
+      },
+      "recovered": {
+        "title": "Copia de seguridad recuperada",
+        "body": "Tras fallos repetidos, la copia de seguridad ha vuelto a completarse."
+      },
+      "massLoss": {
+        "title": "Pérdida masiva de sesiones detectada",
+        "body": "{{count}} archivos de registro desaparecieron en un solo intervalo de copia.",
+        "body_one": "{{count}} archivo de registro desapareció en un solo intervalo de copia.",
+        "range": "Intervalo: {{from}} → {{to}}",
+        "action": "Si no fue intencional, restaure desde Ajustes → Copia de seguridad → Restaurar."
+      },
+      "lossDetectionFailed": {
+        "title": "No se pudo comprobar la pérdida masiva",
+        "body": "Tras una copia no se pudo ejecutar la comprobación de pérdida masiva de sesiones, así que las pérdidas desde {{since}} no se han comprobado.",
+        "action": "Compara las instantáneas en Ajustes → Copia de seguridad para comprobarlo tú mismo."
+      }
+    },
+    "restore": {
+      "succeeded": {
+        "title": "Restauración completada",
+        "body": "La instantánea se restauró correctamente. Revisa la lista de comprobación posterior en la pantalla de ajustes."
+      },
+      "partial": {
+        "title": "Restauración parcialmente completada",
+        "body": "La restauración terminó, pero algunos elementos no se pudieron escribir."
+      },
+      "failed": {
+        "title": "Restauración fallida",
+        "body": "La restauración no se completó."
+      },
+      "detail": {
+        "files": "Archivos restaurados: {{count}}",
+        "unwritable": "Elementos que no se pudieron escribir: {{count}}"
+      }
+    },
+    "scheduledTurn": "Prompt programado '{{head}}' · {{time}}",
+    "serverTime": "{{time}} (hora del servidor — {{timezone}})",
+    "engineFallback": {
+      "engine": {
+        "claude": "Claude",
+        "codex": "Codex"
+      },
+      "moved": "El mensaje pasó a una conversación de {{engine}}; el enlace la abre.",
+      "skipped": {
+        "tools-ran": "No se pasó a {{engine}}: ya se habían ejecutado herramientas en este turno.",
+        "unavailable": "No se pasó a {{engine}}: no está disponible ahora.",
+        "start-failed": "No se pasó a {{engine}}: la nueva conversación no se inició."
+      }
+    },
+    "runner": {
+      "finished": {
+        "title": "Ejecutor terminado",
+        "body": "'{{run}}' terminó."
+      },
+      "errorPaused": {
+        "title": "Ejecutor detenido por un error",
+        "body": "'{{run}}' se detuvo: {{reason}}. Revísala y reanúdala.",
+        "noReason": "no se registró ningún motivo"
+      },
+      "restoreFailed": {
+        "title": "Ejecutores no restaurados",
+        "body": "No se pudieron restaurar {{count}} ejecutor(es) tras reiniciar el servidor. Seguirán detenidos hasta que los liberes en Ejecutor de scripts."
+      }
+    },
+    "schedule": {
+      "failed": {
+        "title": "El prompt programado no se ejecutó",
+        "body": "'{{head}}' no se ejecutó: {{reason}}",
+        "bodyNoPrompt": "Una reserva no se ejecutó: {{reason}}",
+        "reason": {
+          "project-unregistered": "su proyecto ya no está registrado.",
+          "project-retargeted": "el proyecto para el que se programó fue eliminado y ahora otra carpeta usa su nombre.",
+          "clamp-refused": "los permisos se redujeron después de programarlo, así que no se ejecutó con los más amplios.",
+          "session-gone": "la conversación a la que iba dirigido ya no existe.",
+          "chain-cap": "la conversación ya tiene {{count}} mensajes en espera, el máximo que admite.",
+          "chain-cap_one": "la conversación ya tiene {{count}} mensaje en espera, el máximo que admite.",
+          "chain-content-limit": "el prompt es más largo de lo que admite un mensaje en espera.",
+          "relocating": "su proyecto se está moviendo.",
+          "held-interjection-unrecorded": "la ejecución de script '{{run}}' está usando la conversación y no se pudo pasar el mensaje a su paso.",
+          "session-spawn-failed": "no se pudo iniciar una conversación nueva ({{detail}}).",
+          "runner-not-restored": "la ejecución de script no se restauró tras reiniciar Hammoc, así que no se pudo reanudar.",
+          "runner-resume-refused": "la ejecución de script rechazó reanudarse ({{detail}}).",
+          "unexpected": "se produjo un error inesperado ({{detail}}).",
+          "missed-grace": "Hammoc no estaba en marcha a la hora programada y ya pasaron más de {{count}} horas, así que se omitió.",
+          "missed-grace_one": "Hammoc no estaba en marcha a la hora programada y ya pasó más de {{count}} hora, así que se omitió."
+        }
+      }
+    },
+    "backupSetupInput": {
+      "title": "La configuración de copias te espera",
+      "body": "El asistente de configuración de copias espera que introduzcas un secreto en su tarjeta. Abre la conversación para completarla."
+    },
+    "claudeSession": {
+      "soon": {
+        "title": "Tu sesión de Claude termina pronto",
+        "body": "Tu sesión de Claude termina el {{time}}. Vuelve a iniciar sesión antes o el trabajo automático (ejecuciones, programaciones, reanudación automática) se detendrá."
+      },
+      "expired": {
+        "title": "Tu sesión de Claude terminó",
+        "body": "Tu sesión de Claude terminó el {{time}}. El trabajo automático (ejecuciones, programaciones, reanudación automática) no puede ejecutarse hasta que vuelvas a iniciar sesión."
+      }
     }
   },
   "ws": {
     "error": {
-      "queueSessionLocked": "No se pueden enviar mensajes a una sesión donde hay una cola en ejecución.",
-      "queueAlreadyRunning": "La cola ya está en ejecución para este proyecto",
+      "runnerSessionEditBranch": "La instancia de script \"{{owner}}\" está usando esta conversación — editar un mensaje para crear una rama nueva la dejaría sin sus propios turnos. Envía un mensaje nuevo o edita cuando la instancia termine.",
+      "interjectionUnrecorded": "No se pudo registrar tu mensaje para el ejecutor que trabaja en esta conversación, así que no se envió. Volvió al cuadro de entrada: inténtalo de nuevo.",
+      "turnInProgress": "El turno de esta sesión sigue en ejecución (puede estar esperando tareas en segundo plano), así que tu mensaje no se envió. La vista se restauró al turno en vivo — usa Detener para finalizarlo.",
       "maxImages": "Puede adjuntar hasta {{value}} archivos.",
       "unsupportedImageFormat": "Formato de adjunto no soportado: {{value}} (soportados: PNG, JPEG, GIF, WebP, PDF)",
       "imageSizeExceeded": "El tamaño de la imagen excede 10MB: {{value}}",
@@ -272,20 +508,69 @@
       "terminalNotFound": "Terminal no encontrado",
       "ptySpawnError": "Error al iniciar el proceso del terminal",
       "chainContentTooLong": "El contenido del prompt de la cadena excede la longitud máxima.",
-      "chainMaxExceeded": "Se permiten un máximo de 10 elementos en la cadena.",
+      "chainMaxExceeded": "Se permiten un máximo de {{max}} elementos en la cadena.",
       "rewindMissingParams": "sessionId and messageUuid are required for rewind",
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "Archivo de snippet no encontrado: {{name}}",
       "snippetParseError": "Error al analizar snippet: {{message}}",
       "snippetSizeExceeded": "El archivo de snippet excede el límite de 100KB: {{name}}",
       "engineTerminated": "El proceso del motor terminó inesperadamente antes de completar la respuesta. La sesión se conserva: envía otro mensaje para reanudarla.",
-      "rewindWhileStreaming": "No se pueden revertir archivos mientras se transmite una respuesta. Detén primero la respuesta actual."
+      "steerUnanswered": "El motor recibió tu mensaje intercalado, pero terminó el turno sin responderlo. El mensaje ya está en la conversación; vuelve a preguntar si aún necesitas una respuesta.",
+      "rewindWhileStreaming": "No se pueden revertir archivos mientras se transmite una respuesta. Detén primero la respuesta actual.",
+      "rewindInProgress": "Se están revirtiendo los archivos de esta conversación; inténtalo de nuevo cuando termine la reversión.",
+      "codexPdfNotSupported": "Las sesiones de Codex no admiten archivos PDF adjuntos. Puedes adjuntar imágenes o archivos de texto y código.",
+      "textAttachmentSaveFailed": "No se pudo guardar el archivo de texto adjunto en el proyecto.",
+      "codexBranchNotSupported": "Las sesiones de Codex solo se bifurcan desde el punto más reciente; no se admite ramificar desde un mensaje anterior ni rebobinar.",
+      "codexNotInstalled": "Codex no está instalado. Instálalo en Configuración > Cuenta > Codex.",
+      "codexPreparing": "Codex se está preparando (descargando la versión gestionada por Hammoc). Inténtalo de nuevo en un momento.",
+      "codexNotAuthenticated": "Codex no ha iniciado sesión. Inicia sesión en Configuración > Cuenta > Codex.",
+      "claudeNotAuthenticated": "Claude no está conectado. Inicia sesión o configura una clave de API en Ajustes → Cuenta.",
+      "codexProviderMismatch": "Esta sesión se creó con otro motor ({{provider}}). El motor de la sesión no se puede cambiar.",
+      "codexInvalidPolicy": "Valor de política de Codex no válido en la solicitud.",
+      "codexSummaryNotSupported": "Las sesiones de Codex aún no admiten la generación de resúmenes.",
+      "codexModelRejectedHint": "Selecciona un modelo compatible con tu cuenta en el selector de modelos e inténtalo de nuevo. El valor predeterminado (Codex config) es un modelo fijado en config.toml y puede ser rechazado por esta cuenta.",
+      "restoreInProgress": "Hay una restauración en curso: no se pueden iniciar nuevos turnos hasta que termine.",
+      "projectRelocating": "Este proyecto se está moviendo a una carpeta nueva; inténtalo de nuevo cuando termine el traslado.",
+      "turnSettingsNotApplied": "Este mensaje se ejecuta con el modelo y el modo de permisos anteriores: el motor en ejecución aún está terminando un trabajo anterior en segundo plano y rechazó el cambio ({{reason}}). Tu elección se aplicará a los mensajes que envíes cuando termine.",
+      "turnModelNotApplied": "Este mensaje se ejecuta con el modelo anterior: el motor en ejecución aún está terminando un trabajo anterior en segundo plano y rechazó el cambio ({{reason}}). Tu elección se aplicará a los mensajes que envíes cuando termine.",
+      "turnPermissionModeNotApplied": "Este mensaje se ejecuta con el modo de permisos anterior: el motor en ejecución aún está terminando un trabajo anterior en segundo plano y rechazó el cambio ({{reason}}). Tu elección se aplicará a los mensajes que envíes cuando termine.",
+      "permissionModeNextMessage": "Esta respuesta termina en el modo {{mode}}: el motor en ejecución rechazó el cambio ({{reason}}). Tu elección se aplicará a partir de tu próximo mensaje.",
+      "resumeSessionAtRequiresResume": "resumeSessionAt, rewindToMessageUuid y forkSession requieren resume=true y un sessionId válido"
+    },
+    "summary": {
+      "continuationHeader": "[Resumen de lo que siguió a este punto] Los mensajes que vinieron después de este punto en esta conversación se reemplazaron por el resumen de abajo y no se muestran en esta rama. Trata lo que describe como algo que ya ocurrió y continúa desde ahí."
+    },
+    "codexWriterLock": {
+      "holder": {
+        "codex-app": "la app de Codex",
+        "vscode": "la extensión de Codex en VS Code",
+        "terminal": "Codex en una terminal",
+        "other": "otro programa de Codex"
+      },
+      "held": "Esta conversación está abierta para escritura en {{program}}, así que no se puede enviar. Cerrar su ventana puede no bastar: puede seguir ejecutándose en segundo plano. Cierra ese programa por completo y vuelve a enviar.",
+      "reacquired": "{{program}} volvió a tomar esta conversación justo después de cerrarlo (se reinicia en segundo plano). Cierra ese programa por completo, no solo su ventana, y vuelve a enviar.",
+      "hammoc": "Otra tarea de Hammoc sigue escribiendo en esta conversación. Vuelve a enviar cuando termine.",
+      "unknown": "Otro programa de Codex de este equipo tiene esta conversación abierta para escritura, así que no se puede enviar. Cierra por completo la app de Codex, la extensión de Codex en VS Code y Codex en las terminales (cerrar una ventana puede no bastar) y vuelve a enviar."
+    },
+    "commandResult": {
+      "empty": "El comando informó éxito pero no produjo ninguna salida. Probablemente no se cumplió alguna condición previa de la que depende."
     }
   },
   "pathGuard": {
     "nullByte": "Ruta inválida: se detectó un byte nulo",
     "absolutePath": "Ruta inválida: las rutas absolutas no están permitidas",
     "traversal": "Ruta inválida: se detectó traversal de ruta"
+  },
+  "representative": {
+    "error": {
+      "openFailed": "No se pudo abrir el representante. Inténtalo de nuevo.",
+      "summaryFailed": "No se pudo cargar el resumen del representante.",
+      "newsFailed": "No se pudieron cargar las novedades.",
+      "newsNotFound": "Esta novedad ya no existe.",
+      "newsReadFailed": "No se pudieron marcar las novedades como leídas.",
+      "disabled": "El asistente está desactivado. Actívalo en Ajustes › Configuración global.",
+      "startFailed": "No se pudo entregar el mensaje a Hami. Inténtalo de nuevo."
+    }
   },
   "dashboard": {
     "error": {
@@ -326,12 +611,157 @@
   "preferences": {
     "readError": "Error al leer las preferencias.",
     "writeError": "Error al guardar las preferencias.",
+    "invalidAssistantEnabled": "El interruptor del asistente debe estar activado o desactivado.",
+    "invalidHamiBubbles": "Las burbujas deben indicar activado o desactivado para cada tipo de novedad de Hami.",
+    "invalidServerLogLevel": "El nivel de registro del servidor debe ser ERROR, WARN, INFO, DEBUG o VERBOSE.",
+    "invalidClaudeTurnLimit": "{{key}} debe ser un número entre {{min}} y {{max}}, o null.",
+    "invalidClaudeTurnLimitInteger": "{{key}} debe ser un número entero entre {{min}} y {{max}}, o null.",
+    "invalidNumericPreference": "{{key}} debe ser un número entre {{min}} y {{max}}, o null.",
+    "invalidNumericPreferenceInteger": "{{key}} debe ser un número entero entre {{min}} y {{max}}, o null.",
+    "invalidNumericPreferenceAtLeast": "{{key}} debe ser un número entero igual o mayor que {{min}}, o null.",
+    "invalidNumericPreferenceOffOrAtLeast": "{{key}} debe ser {{off}} (desactivado), un número entero igual o mayor que {{min}}, o null.",
+    "invalidHammocTools": "hammocToolsDefault debe ser una selección de herramientas de Hammoc ({preset: all | standard | off} o {preset: custom, bundles, allowIrreversible}) o null.",
     "telegram": {
       "readError": "Error al cargar la configuración de Telegram.",
       "invalidBotToken": "Bot Token inválido.",
       "invalidChatId": "Chat ID inválido.",
       "writeError": "Error al guardar la configuración de Telegram.",
       "testError": "Error del servidor al enviar la notificación de prueba."
+    }
+  },
+  "promptSchedule": {
+    "error": "Error al procesar la solicitud de programación.",
+    "invalidRequest": "Solicitud de programación no válida.",
+    "projectNotFound": "No se encontró el proyecto de destino.",
+    "createRefused": "El registro rechazó la reserva.",
+    "notFound": "No se encontró la reserva.",
+    "notActive": "La reserva ya no está activa.",
+    "projectRelocating": "El proyecto de destino se está moviendo a una carpeta nueva; inténtalo de nuevo cuando termine el traslado."
+  },
+  "runner": {
+    "error": {
+      "projectNotFound": "Proyecto no encontrado: {{value}}",
+      "instanceNotFound": "Instancia de script no encontrada: {{value}}",
+      "invalidRequest": "Solicitud no válida.",
+      "invalidArgs": "Argumentos del script no válidos.",
+      "invalidState": "La instancia no permite esa acción en su estado actual. Actualiza la lista y vuelve a intentarlo.",
+      "isolationUnavailable": "Este servidor no admite la ejecución de scripts: {{detail}}",
+      "rejected": "El ejecutor de scripts rechazó la solicitud: {{detail}}",
+      "scriptNotFound": "Script no encontrado.",
+      "scriptExists": "Ya existe un script con este nombre.",
+      "invalidScriptName": "Nombre de script no válido. Usa solo letras, dígitos, '-' y '_', y empieza por una letra o un dígito.",
+      "staleWrite": "El script se modificó en el disco después de cargarlo.",
+      "internal": "Error interno del ejecutor de scripts.",
+      "projectRelocating": "El proyecto se está moviendo a una carpeta nueva; no se pueden iniciar ni reanudar ejecuciones hasta que termine el traslado.",
+      "runLevelRequired": "Con el permiso de este proyecto, la ejecución esperaría aprobaciones. Elige Auto o Bypass para iniciarla.",
+      "stopChanged": "La ejecución cambió después de que lo confirmaras. Vuelve a comprobar su estado actual.",
+      "childProjectMismatch": "Esta conversación la retiene una ejecución de otro proyecto, así que no se puede iniciar una ejecución desde ella en este proyecto.",
+      "refusal": {
+        "notRestoreFailure": "Este fallo de restauración ya se resolvió. Actualizando la lista.",
+        "notPausable": "Solo se puede pausar una ejecución en curso. Estado actual: {{state}}",
+        "notResumable": "Solo se puede reanudar una ejecución en pausa o que requiere atención. Estado actual: {{state}}",
+        "editedResumeNotStopped": "Para reanudar con el código editado, la ejecución debe estar en pausa o requerir atención. Estado actual: {{state}}",
+        "sessionNotHeld": "Esta ejecución ya no retiene esa conversación.",
+        "childNotDeletable": "Una subtarea no se puede eliminar por separado. Elimina la ejecución principal.",
+        "treeNotEnded": "Solo se puede eliminar cuando la ejecución y todas sus subtareas han terminado y no retienen ninguna conversación."
+      },
+      "args": {
+        "notObject": "Los argumentos del script deben ser un objeto JSON.",
+        "unknownParameter": "El script no tiene ningún argumento llamado {{name}}.",
+        "missingParameter": "Falta el argumento obligatorio {{name}}.",
+        "parameterType": "El argumento {{name}} debe ser de tipo {{type}}."
+      },
+      "label": {
+        "empty": "El nombre de la ejecución está vacío.",
+        "tooLong": "El nombre de la ejecución puede tener como máximo {{max}} caracteres.",
+        "multiline": "El nombre de la ejecución debe ocupar una sola línea."
+      }
+    },
+    "state": {
+      "created": "Preparando",
+      "running": "En curso",
+      "paused": "En pausa",
+      "error-paused": "Requiere atención",
+      "awaiting-children": "Subtareas en curso",
+      "completed": "Completado",
+      "aborted": "Finalizado"
+    }
+  },
+  "storyCatalog": {
+    "error": {
+      "projectPathFailed": "No se pudo resolver la ruta del proyecto",
+      "bmadConfigNotFound": "No se encontró la configuración de BMad (.bmad-core/core-config.yaml)",
+      "configUnreadable": "No se pudo leer la configuración de BMad (.bmad-core/core-config.yaml): {{reason}}",
+      "prdNotFound": "No se encontró contenido de PRD del que extraer historias"
+    }
+  },
+  "harness": {
+    "error": {
+      "pathDenied": "Se detectó un recorrido de ruta en el harness.",
+      "forbidden": "Esta acción no está permitida.",
+      "fileNotFound": "No se encontró el archivo del harness.",
+      "notAFile": "La ruta del harness no es un archivo.",
+      "rootMissing": "No se encontró el directorio raíz del harness.",
+      "parentNotFound": "No se encontró el directorio padre del harness.",
+      "pluginNotFound": "El plugin no está instalado.",
+      "pluginScopeDenied": "Este plugin pertenece al ámbito de otro proyecto.",
+      "skillNotFound": "No se encontró la skill.",
+      "skillNameConflict": "Ya existe una skill con ese nombre.",
+      "mcpNotFound": "No se encontró el servidor MCP.",
+      "mcpNameConflict": "Ya existe un servidor MCP con ese nombre.",
+      "hookNotFound": "No se encontró el hook.",
+      "hookInvalidEvent": "Evento de hook desconocido.",
+      "commandNotFound": "No se encontró el comando de barra.",
+      "commandNameConflict": "Ya existe un comando de barra con esa ruta.",
+      "agentNotFound": "No se encontró el subagente.",
+      "agentNameConflict": "Ya existe un subagente con ese nombre.",
+      "staleWrite": "El archivo del harness cambió en el disco desde que lo abriste. Recarga para ver los cambios o sobrescríbelo para conservar los tuyos.",
+      "parseError": "No se pudo analizar el origen YAML/JSONC.",
+      "engineUnreadable": "El motor omite este archivo porque tiene comentarios o comas finales, que JSON no admite; no se cambió nada. Primero reescríbalo en el formato del motor desde el banco de trabajo del harness.",
+      "recordHeld": "Un traslado de proyecto sin terminar retiene los elementos locales desactivados de la ubicación de este proyecto; no se cambió nada. Primero deshaga el traslado desde la lista de proyectos.",
+      "recordNotOwned": "No se sabe si los elementos locales desactivados de la ubicación de este proyecto son de este proyecto: su registro de propietario (~/.claude/local-disabled/<slug>/owner.json) no se puede leer o indica otra carpeta. No se cambió nada. Primero repare o restaure ese archivo.",
+      "writeError": "No se pudo procesar el archivo del harness.",
+      "secretOnShared": "Se detectó un token en texto plano en un archivo que git no ignora y que puede confirmarse. Mueve el valor a un archivo hermano *.local.* para que no se confirme.",
+      "codexHookNotFound": "Codex no informa este hook para el proyecto. Actualiza e inténtalo de nuevo.",
+      "codexHookChanged": "El hook de Codex cambió desde que lo revisaste. Revisa el nuevo contenido antes de aprobarlo.",
+      "codexConfigStale": "Otra herramienta cambió la configuración de Codex. Actualiza e inténtalo de nuevo.",
+      "codexUnavailable": "No se pudo contactar con Codex. Comprueba la instalación de Codex CLI e inténtalo de nuevo.",
+      "codexWriteError": "Codex no aplicó el cambio. Nada se muestra como aprobado."
+    },
+    "bundle": {
+      "error": {
+        "notMultipart": "Sube el paquete como archivo ZIP (multipart/form-data, campo \"file\").",
+        "uploadTooLarge": "El paquete supera el límite de subida de {{limit}}.",
+        "uploadUnexpectedField": "Sube el archivo ZIP en el campo \"file\".",
+        "uploadFailed": "No se pudo recibir el paquete subido.",
+        "missingFile": "Elige un archivo ZIP para importar.",
+        "secretAckMissing": "Confirma que se incluirán secretos en texto plano antes de exportarlos.",
+        "projectNotFound": "Proyecto no encontrado.",
+        "exportFailed": "No se pudo exportar el paquete.",
+        "previewFailed": "No se pudo leer el paquete.",
+        "applyFailed": "No se pudo aplicar el paquete.",
+        "pluginDepsFailed": "No se pudieron cargar las dependencias de plugins.",
+        "tokenNotFound": "La vista previa de importación caducó. Vuelve a elegir el mismo archivo ZIP para obtener una nueva vista previa.",
+        "tokenMismatch": "Esta vista previa de importación pertenece a otro proyecto. Vuelve a elegir el archivo ZIP en este proyecto.",
+        "incompatibleFuture": "Este paquete se creó con una versión más reciente de Hammoc y no se puede aplicar. Actualiza Hammoc e inténtalo de nuevo.",
+        "incompatibleInvalid": "El paquete está dañado o su manifiesto no es válido, por lo que no se puede aplicar.",
+        "unsafePath": "El paquete contiene una ruta no segura y se rechazó: {{path}}",
+        "tooLarge": "Al descomprimirse, el paquete supera {{limit}} y no se puede importar.",
+        "stale": "{{path}} cambió después de la vista previa. Vuelve a elegir el mismo archivo ZIP para ver una nueva vista previa.",
+        "settingsParse": "{{file}} no es JSON/JSONC válido. Corrígelo y vuelve a importar."
+      }
+    },
+    "claudeMd": {
+      "error": {
+        "fileExists": "Ya existe un CLAUDE.md en esta ubicación."
+      }
+    },
+    "snippets": {
+      "error": {
+        "fileExists": "Ya existe un fragmento con este nombre en la ubicación de destino.",
+        "bundledReadOnly": "Los fragmentos incluidos son de solo lectura. Clónalos al ámbito del proyecto o global para personalizarlos.",
+        "tooLarge": "Los fragmentos pueden ocupar como máximo 100KB. Acorta el contenido o divídelo en varios fragmentos."
+      }
     }
   }
 }

@@ -10,7 +10,9 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { useOverlayEscape } from '../../../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
+import { X } from 'lucide-react';
 
 export type GuideMode = 'install' | 'uninstall' | 'add';
 
@@ -38,6 +40,9 @@ export function InstallGuideModal({ mode, entryKey, onClose }: Props) {
   }, []);
 
   const command = buildCommand(mode, entryKey, url.trim());
+  // With no URL the block shows the `<url>` placeholder — a command that fails
+  // when pasted, so it is not offered for copying (RU-11.3 v2 #29).
+  const missingUrl = mode === 'add' && url.trim() === '';
   const titleKey =
     mode === 'add'
       ? 'harness.marketplace.modal.addTitle'
@@ -45,15 +50,10 @@ export function InstallGuideModal({ mode, entryKey, onClose }: Props) {
         ? 'harness.marketplace.modal.uninstallTitle'
         : 'harness.marketplace.modal.installTitle';
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useOverlayEscape(true, onClose);
 
   const handleCopy = async () => {
+    if (missingUrl) return;
     try {
       await navigator.clipboard.writeText(command);
       setCopied(true);
@@ -84,9 +84,9 @@ export function InstallGuideModal({ mode, entryKey, onClose }: Props) {
             data-testid="marketplace-modal-close"
             aria-label={t('harness.marketplace.modal.close')}
             onClick={onClose}
-            className="text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+            className="shrink-0 p-1 rounded-md text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            ×
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -95,17 +95,30 @@ export function InstallGuideModal({ mode, entryKey, onClose }: Props) {
         </p>
 
         {mode === 'add' && (
-          <label className="flex flex-col gap-1 text-xs text-gray-700 dark:text-gray-300">
-            {t('harness.marketplace.modal.addUrlLabel')}
-            <input
-              type="url"
-              data-testid="marketplace-modal-url-input"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder={t('harness.marketplace.modal.addUrlPlaceholder')}
-              className="rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2 py-1 text-sm text-gray-800 dark:text-gray-100"
-            />
-          </label>
+          <div className="flex flex-col gap-1 text-xs text-gray-700 dark:text-gray-300">
+            {/* The hint is the input's description, not part of its name — keep it outside the label. */}
+            <label className="flex flex-col gap-1">
+              {t('harness.marketplace.modal.addUrlLabel')}
+              <input
+                type="url"
+                data-testid="marketplace-modal-url-input"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder={t('harness.marketplace.modal.addUrlPlaceholder')}
+                aria-describedby={missingUrl ? 'marketplace-modal-url-required' : undefined}
+                className="rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2 py-1 text-sm text-gray-800 dark:text-gray-100"
+              />
+            </label>
+            {missingUrl && (
+              <span
+                id="marketplace-modal-url-required"
+                data-testid="marketplace-modal-url-required"
+                className="text-[11px] text-gray-500 dark:text-gray-400"
+              >
+                {t('harness.marketplace.modal.addUrlRequired')}
+              </span>
+            )}
+          </div>
         )}
 
         <div className="flex items-stretch gap-2">
@@ -119,7 +132,8 @@ export function InstallGuideModal({ mode, entryKey, onClose }: Props) {
             type="button"
             data-testid="marketplace-modal-copy"
             onClick={handleCopy}
-            className="shrink-0 inline-flex items-center rounded-md bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-medium text-white"
+            disabled={missingUrl}
+            className="shrink-0 inline-flex items-center rounded-md bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-medium text-white disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
           >
             {copied ? t('harness.marketplace.modal.copied') : t('harness.marketplace.modal.copy')}
           </button>

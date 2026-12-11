@@ -32,6 +32,16 @@ export const ERROR_CODES = {
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   // Story 24.1: Prompt chain max items exceeded
   CHAIN_MAX_EXCEEDED: 'CHAIN_MAX_EXCEEDED',
+  /** Story 59.2: a person's send / chain:add into a conversation a script run
+   * holds could not record the interjection — nothing was handed on; the
+   * text goes back to the sender's input box (the payload's restoreContent). */
+  INTERJECTION_UNRECORDED: 'INTERJECTION_UNRECORDED',
+  /** chat:send arrived while the session's turn is still running (stale client state) */
+  TURN_IN_PROGRESS: 'TURN_IN_PROGRESS',
+  /** Story 49.4 (AC6c): a new turn was refused because an in-place restore is rewriting the disk */
+  RESTORE_IN_PROGRESS: 'RESTORE_IN_PROGRESS',
+  /** Story BS-35 (AC10): refused because the project is being relocated (moved to a new folder) */
+  PROJECT_RELOCATING: 'PROJECT_RELOCATING',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

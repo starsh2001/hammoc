@@ -54,7 +54,11 @@ router.get(
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    // `private`: these are auth-gated conversation images. A `public` marker
+    // let a TLS-terminating edge cache (the session middleware's documented
+    // deployment) store them and answer UNauthenticated requests for the
+    // same URL. Browser-side immutability is preserved.
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.sendFile(imagePath);
   },
 );

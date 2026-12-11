@@ -1,5 +1,5 @@
-node_modules
-dist
+**/node_modules
+**/dist
 .git
 .claude
 .hammoc
@@ -8,7 +8,7 @@ dist
 *.pem
 *.log
 ref
-coverage
+**/coverage
 .idea
 .vscode
 screenshots

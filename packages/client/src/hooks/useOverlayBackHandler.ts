@@ -34,6 +34,13 @@ export function useOverlayBackHandler(
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
 
+  const pushEntry = () => {
+    const id = ++_nextOverlayId;
+    myIdRef.current = id;
+    window.history.pushState({ __overlay: true, __overlayId: id }, '');
+    stateRef.current = 'pushed';
+  };
+
   // Persistent popstate listener (survives open/close toggles)
   useEffect(() => {
     const handlePopState = (e: PopStateEvent) => {
@@ -41,15 +48,23 @@ export function useOverlayBackHandler(
       // Skip popstate events triggered by another overlay's programmatic close
       if (_programmaticBack) return;
 
+      const destinationId: unknown = e.state?.__overlayId;
       if (
-        e.state?.__overlayId === myIdRef.current &&
+        destinationId === myIdRef.current &&
         !isOpenRef.current &&
         onReopen
       ) {
         // Forward into THIS overlay's entry while closed → reopen
         stateRef.current = 'pushed';
         onReopen();
-      } else if (isOpenRef.current && stateRef.current === 'pushed') {
+      } else if (
+        isOpenRef.current &&
+        stateRef.current === 'pushed' &&
+        // Entries are pushed in opening order, so ids grow up the stack. Landing on
+        // this overlay's entry or one above it (back from an overlay opened on top
+        // of this one) leaves this one open — only overlays above the destination close.
+        !(typeof destinationId === 'number' && myIdRef.current !== null && destinationId >= myIdRef.current)
+      ) {
         // Back from overlay state → close
         stateRef.current = 'popped';
         onClose();
@@ -59,6 +74,13 @@ export function useOverlayBackHandler(
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, [onClose, onReopen]);
+
+  // Back asked this overlay to close, but it is still open — the editor's
+  // unsaved-changes prompt was cancelled. Back consumed its entry, so put one back:
+  // without it the next back skips the overlay and leaves the page beneath it.
+  useEffect(() => {
+    if (!disabled && isOpen && stateRef.current === 'popped') pushEntry();
+  });
 
   // Push/pop history entry when overlay opens/closes
   useEffect(() => {
@@ -78,15 +100,13 @@ export function useOverlayBackHandler(
     }
 
     if (isOpen) {
-      if (stateRef.current !== 'pushed') {
-        const id = ++_nextOverlayId;
-        myIdRef.current = id;
-        window.history.pushState({ __overlay: true, __overlayId: id }, '');
-        stateRef.current = 'pushed';
-      }
+      if (stateRef.current !== 'pushed') pushEntry();
     } else if (stateRef.current === 'pushed') {
       // Closed normally (X, Escape) — remove the overlay entry
       stateRef.current = 'idle';
+      // Story 63.5: a move made from inside the overlay (a link in Hami's tab) already
+      // left its entry — went past it, or replaced it. Going back now would undo that move.
+      if (window.history.state?.__overlayId !== myIdRef.current) return;
       _programmaticBack = true;
       window.history.back();
       // Reset flag after the popstate event from this back() is processed.

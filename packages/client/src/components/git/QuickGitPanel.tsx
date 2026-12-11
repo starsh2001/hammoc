@@ -7,7 +7,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { GitBranch, GitCommitHorizontal, Loader2, Download, Sparkles, ChevronRight } from 'lucide-react';
+import { GitBranch, GitCommitHorizontal, Loader2, Download, Sparkles, ChevronRight, X } from 'lucide-react';
 import { useGitStatus } from '../../hooks/useGitStatus';
 import { useGitStore } from '../../stores/gitStore';
 import { formatRelativeTime } from '../../utils/formatters';
@@ -34,6 +34,8 @@ export function QuickGitPanel({
   const commits = useGitStore((s) => s.commits);
   const isLoading = useGitStore((s) => s.isLoading);
   const error = useGitStore((s) => s.error);
+  const errorDetails = useGitStore((s) => s.errorDetails);
+  const clearError = useGitStore((s) => s.clearError);
   const stageFiles = useGitStore((s) => s.stageFiles);
   const commit = useGitStore((s) => s.commit);
   const initRepo = useGitStore((s) => s.initRepo);
@@ -54,19 +56,17 @@ export function QuickGitPanel({
     const untracked = status?.untracked ?? [];
     const allFiles = [...unstaged, ...untracked];
 
-    if (allFiles.length > 0) {
-      await stageFiles(projectSlug, allFiles);
-    }
-    await commit(projectSlug, commitMessage.trim());
+    // Each step reports its own outcome: a failed stage must stop here, or the commit
+    // would record only what was already in the index. A leftover error from an earlier
+    // action says nothing about this commit.
+    if (allFiles.length > 0 && !(await stageFiles(projectSlug, allFiles))) return;
+    if (!(await commit(projectSlug, commitMessage.trim()))) return;
 
-    const currentError = useGitStore.getState().error;
-    if (!currentError) {
-      setCommitMessage('');
-      setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 3000);
-      await refresh();
-      await fetchLog(projectSlug, 3);
-    }
+    setCommitMessage('');
+    setShowSuccess(true);
+    setTimeout(() => setShowSuccess(false), 3000);
+    await refresh();
+    await fetchLog(projectSlug, 3);
   }, [commitMessage, changedFileCount, status, stageFiles, commit, projectSlug, refresh, fetchLog]);
 
   const handleInit = useCallback(async () => {
@@ -95,9 +95,22 @@ export function QuickGitPanel({
         {error && (
           <div
             data-testid="git-error-banner"
-            className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-300"
+            className="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-300"
           >
-            {error}
+            <div className="flex-1 min-w-0">
+              {error}
+              {errorDetails && (
+                <pre
+                  data-testid="git-error-details"
+                  className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs"
+                >
+                  {errorDetails}
+                </pre>
+              )}
+            </div>
+            <button type="button" onClick={clearError} aria-label={t('button.close')} className="text-red-500 hover:text-red-700">
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -132,7 +145,7 @@ export function QuickGitPanel({
               {isLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin inline mr-2" aria-hidden="true" />
               ) : null}
-              {t('git.initButton')}
+              <span>{t('git.initButton')}</span>
             </button>
           </div>
         ) : (
@@ -141,7 +154,7 @@ export function QuickGitPanel({
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-sm">
                 <GitBranch className="w-4 h-4 text-gray-500 dark:text-gray-300" aria-hidden="true" />
-                <span className="font-medium text-gray-900 dark:text-white" data-testid="current-branch">
+                <span className="min-w-0 font-medium text-gray-900 dark:text-white" data-testid="current-branch">
                   {status?.branch ?? '—'}
                 </span>
                 {changedFileCount > 0 && (
@@ -184,8 +197,8 @@ export function QuickGitPanel({
                 onChange={(e) => setCommitMessage(e.target.value)}
                 placeholder={t('git.commitMessagePlaceholder')}
                 rows={3}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568]
-                           bg-white dark:bg-[#253040] text-gray-900 dark:text-white
+                className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong
+                           bg-white dark:bg-surface-subtle text-gray-900 dark:text-white
                            rounded-lg text-sm resize-none
                            focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
@@ -203,7 +216,7 @@ export function QuickGitPanel({
                 ) : (
                   <GitCommitHorizontal className="w-4 h-4" aria-hidden="true" />
                 )}
-                {t('git.stageAllCommit')}
+                <span>{t('git.stageAllCommit')}</span>
               </button>
               {showSuccess && (
                 <p data-testid="commit-success" className="text-sm text-green-600 dark:text-green-400 text-center">
@@ -226,7 +239,7 @@ export function QuickGitPanel({
                   {recentCommits.map((c) => (
                     <div
                       key={c.hash}
-                      className="text-sm border border-gray-100 dark:border-[#3a4d5e] rounded-lg p-2"
+                      className="text-sm border border-gray-100 dark:border-surface-line rounded-lg p-2"
                     >
                       <div className="flex items-center gap-2">
                         <code className="text-xs text-gray-500 dark:text-gray-300 font-mono">

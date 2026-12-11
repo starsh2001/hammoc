@@ -25,8 +25,21 @@ export interface PasswordValidationResult {
 
 /**
  * 패스워드 최소 길이 상수
+ *
+ * The password is the only thing between the network and a shell on the host
+ * (a signed-in user can run commands through chat), so it has to survive an
+ * online guessing campaign on its own. Applies when a password is set or
+ * changed; a shorter password chosen under an older minimum still signs in
+ * and is flagged for a change (AuthStatus.passwordBelowPolicy).
  */
-export const MIN_PASSWORD_LENGTH = 4;
+export const MIN_PASSWORD_LENGTH = 12;
+
+/**
+ * Query parameter that carries the first-run setup code. The server prints a
+ * setup URL with it at startup; the onboarding password step reads it back so
+ * the user who can see the server console does not have to retype the code.
+ */
+export const SETUP_CODE_QUERY_PARAM = 'setupCode';
 
 /**
  * 패스워드 관련 에러 코드 상수
@@ -34,7 +47,7 @@ export const MIN_PASSWORD_LENGTH = 4;
 const AUTH_CONFIG_ERRORS = {
   PASSWORD_TOO_SHORT: {
     code: 'PASSWORD_TOO_SHORT',
-    message: '패스워드는 최소 4자 이상이어야 합니다.',
+    message: `패스워드는 최소 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`,
   },
   PASSWORD_EMPTY: {
     code: 'PASSWORD_EMPTY',
@@ -82,6 +95,8 @@ export interface LoginRequest {
 export interface LoginResponse {
   success: boolean;
   message?: string;
+  /** Same meaning as AuthStatus.passwordBelowPolicy, for the session just signed in. */
+  passwordBelowPolicy?: boolean;
 }
 
 /**
@@ -104,6 +119,11 @@ export const LOGIN_ERRORS = {
   RATE_LIMIT_EXCEEDED: {
     code: 'RATE_LIMIT_EXCEEDED',
     message: '로그인 시도 횟수를 초과했습니다. 잠시 후 다시 시도해주세요.',
+  },
+  /** No password is set yet — first-run setup (onboarding) is the way in, not a login. */
+  PASSWORD_NOT_CONFIGURED: {
+    code: 'PASSWORD_NOT_CONFIGURED',
+    message: '아직 비밀번호가 설정되지 않았습니다.',
   },
 } as const;
 
@@ -134,6 +154,12 @@ export interface LogoutResponse {
 export interface AuthStatus {
   authenticated: boolean;
   passwordConfigured: boolean;
+  /**
+   * True when this session signed in with a password shorter than
+   * MIN_PASSWORD_LENGTH (set under an older minimum) — the client asks the
+   * user to change it. Absent when false.
+   */
+  passwordBelowPolicy?: boolean;
 }
 
 /**
@@ -142,6 +168,12 @@ export interface AuthStatus {
 export interface SetupPasswordRequest {
   password: string;
   confirmPassword: string;
+  /**
+   * One-time code the server printed to its console and log at startup. Proves
+   * the person choosing the first password can see the server, so whoever
+   * reaches a fresh install over the network first cannot claim it.
+   */
+  setupCode: string;
 }
 
 /**

@@ -343,4 +343,76 @@ describe('SessionQuickAccessPanel', () => {
     const resultsContainer = screen.getByTestId('empty-state').parentElement;
     expect(resultsContainer).toHaveAttribute('aria-live', 'polite');
   });
+
+  describe('engine badge (Epic 41, Story 41.4)', () => {
+    // RU-09.1.2 v2 verify21 신규-B (#48): an undecided row has no badge; an old record keeps Claude.
+    it('draws no engine badge on a row whose engine is undecided', () => {
+      mockStore({ sessions: [{ ...mockSessions[0], isWaiting: true, providerUnknown: true }, mockSessions[1]] });
+      render(<SessionQuickAccessPanel {...defaultProps} />);
+      const badges = screen.getAllByTestId('quick-session-engine-badge');
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveTextContent('Claude');
+    });
+
+    it('marks each row with its engine badge (codex and claude)', () => {
+      mockStore({
+        sessions: [{ ...mockSessions[0], provider: 'codex' as const }, mockSessions[1]],
+      });
+      render(<SessionQuickAccessPanel {...defaultProps} />);
+
+      const badges = screen.getAllByTestId('quick-session-engine-badge');
+      expect(badges).toHaveLength(2);
+      expect(badges[0]).toHaveTextContent('Codex');
+      expect(badges[1]).toHaveTextContent('Claude');
+    });
+
+    it('marks claude/legacy (absent-provider) rows with the Claude badge', () => {
+      mockStore({ sessions: mockSessions });
+      render(<SessionQuickAccessPanel {...defaultProps} />);
+
+      const badges = screen.getAllByTestId('quick-session-engine-badge');
+      expect(badges).toHaveLength(2);
+      badges.forEach((badge) => expect(badge).toHaveTextContent('Claude'));
+    });
+  });
+
+  describe('runner badge', () => {
+    it('marks a script-held session with the owning instance name', () => {
+      mockStore({
+        sessions: [
+          { ...mockSessions[0], runnerOwner: { instanceId: 'inst-1', displayName: 'nightly #3' } },
+          mockSessions[1],
+        ],
+      });
+      render(<SessionQuickAccessPanel {...defaultProps} />);
+
+      const badges = screen.getAllByTestId('quick-session-runner-badge');
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveTextContent('nightly #3');
+      expect(badges[0]).toHaveAttribute('aria-label');
+    });
+
+    it('falls back to the instance id and renders nothing for unowned rows', () => {
+      mockStore({
+        sessions: [{ ...mockSessions[0], runnerOwner: { instanceId: 'inst-9' } }, mockSessions[1]],
+      });
+      render(<SessionQuickAccessPanel {...defaultProps} />);
+
+      const badges = screen.getAllByTestId('quick-session-runner-badge');
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveTextContent('inst-9');
+    });
+  });
+
+  describe('named session title', () => {
+    it('shows the assigned name with a tag marker instead of firstPrompt', () => {
+      mockStore({ sessions: [{ ...mockSessions[0], name: '릴리즈 준비' }, mockSessions[1]] });
+      render(<SessionQuickAccessPanel {...defaultProps} />);
+
+      expect(screen.getByText('릴리즈 준비')).toBeInTheDocument();
+      expect(screen.getAllByTestId('quick-session-name-tag')).toHaveLength(1);
+      expect(screen.queryByText('First session prompt')).not.toBeInTheDocument();
+      expect(screen.getByText('Second session prompt')).toBeInTheDocument();
+    });
+  });
 });

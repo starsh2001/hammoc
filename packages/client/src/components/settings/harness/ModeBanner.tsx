@@ -66,7 +66,7 @@ export function ModeBanner({ mode, onExportClick, className }: Props) {
       <Icon className="w-4 h-4 shrink-0" aria-hidden />
       <div className="flex-1 min-w-0">
         <span className="font-medium">{t(titleKey)}</span>
-        <span className="hidden sm:inline"> — </span>
+        <span className="hidden sm:inline!"> — </span>
         <span className="block sm:inline opacity-90">{t(detailKey)}</span>
       </div>
       {isB && onExportClick !== null && (

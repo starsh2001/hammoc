@@ -4,9 +4,19 @@ export interface DashboardProjectStatus {
   projectSlug: string;
   activeSessionCount: number;
   totalSessionCount: number;
-  queueStatus: 'idle' | 'running' | 'paused' | 'error';
   terminalCount: number;
   pendingQuestionCount?: number;
+  /**
+   * Sessions whose turn ended with nobody viewing (unread blue-dot marks,
+   * `.hammoc/unread-sessions.json`). Emitted only when > 0.
+   */
+  unreadSessionCount?: number;
+  /**
+   * Story 53.2: script-runner instance TREES (grouped by root identity) with
+   * at least one running/awaiting-children member. Emitted only when > 0 —
+   * with zero instances the field is absent and the card looks like today.
+   */
+  runnerRunningCount?: number;
 }
 
 export interface DashboardStatusResponse {

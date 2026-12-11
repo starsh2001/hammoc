@@ -13,19 +13,28 @@ import { harnessMcpController } from '../controllers/harnessMcpController.js';
 import { harnessHookController } from '../controllers/harnessHookController.js';
 import { harnessCommandController } from '../controllers/harnessCommandController.js';
 import { harnessAgentController } from '../controllers/harnessAgentController.js';
+import { harnessOutputStyleController } from '../controllers/harnessOutputStyleController.js';
+import { harnessTranscriptRetentionController } from '../controllers/harnessTranscriptRetentionController.js';
+import { harnessEngineJsonController } from '../controllers/harnessEngineJsonController.js';
 import { claudeMdController } from '../controllers/claudeMdController.js';
 import { harnessShareScopeController } from '../controllers/harnessShareScopeController.js';
 import { harnessLintController } from '../controllers/harnessLintController.js';
+import { harnessOnboardingController } from '../controllers/harnessOnboardingController.js';
+import { harnessCodexHookController } from '../controllers/harnessCodexHookController.js';
 import { harnessBundleController, handleBundleUpload } from '../controllers/harnessBundleController.js';
 import { bmadCoreConfigController } from '../controllers/bmadCoreConfigController.js';
 import { contextBuilderController } from '../controllers/contextBuilderController.js';
 import { observabilityController } from '../controllers/observabilityController.js';
 import { marketplaceController } from '../controllers/marketplaceController.js';
+import { relocationProcessGuard, relocationWriteGuard } from '../middleware/relocationGuard.js';
 
 const router = Router();
 
 // Same body size as fileSystem routes (JSON envelopes can carry ~1MB source files).
-const largeBodyParser = express.json({ limit: '5mb' });
+// Story BS-35 (AC10): every body parser here is followed by the relocation write guard,
+// so a project-scope write into a project being relocated is refused once its body
+// (which names the project) has been parsed.
+const largeBodyParser = [express.json({ limit: '5mb' }), relocationWriteGuard];
 
 router.get('/list', harnessController.list);
 router.get('/read', harnessController.read);
@@ -34,18 +43,27 @@ router.post('/patch-structured', largeBodyParser, harnessController.patchStructu
 
 // Story 28.1 — plugin list / toggle (user scope only)
 router.get('/plugins', harnessPluginController.list);
-router.post('/plugins/toggle', express.json({ limit: '32kb' }), harnessPluginController.toggle);
+router.post('/plugins/toggle', [express.json({ limit: '32kb' }), relocationWriteGuard], harnessPluginController.toggle);
 
-// Story 28.2 — skill list / read / update / copy + per-skill bundle file edit.
+// Story 28.2 — skill list / read / update / copy + per-skill bundle file edit
+// (+ delete — RU-11.1.1 v2 verify29 신규-A).
 // The bundle routes are mounted *before* `/skills/:name` so the splat segment
 // (`/bundle/*`) is matched first; otherwise Express would treat "bundle" as a
 // `:name` value.
+// Story 40.6 — bundled-skill enable/disable toggle (small body, plugins/toggle
+// discipline). Mounted above the dynamic `:name` routes like the other literals.
+router.post(
+  '/skills/bundled-toggle',
+  [express.json({ limit: '32kb' }), relocationWriteGuard],
+  harnessSkillController.bundledToggle,
+);
 router.post('/skills/copy', largeBodyParser, harnessSkillController.copy);
 router.get('/skills', harnessSkillController.list);
 router.get('/skills/:name/bundle/*', harnessSkillController.readBundle);
 router.put('/skills/:name/bundle/*', largeBodyParser, harnessSkillController.writeBundle);
 router.get('/skills/:name', harnessSkillController.read);
 router.put('/skills/:name', largeBodyParser, harnessSkillController.update);
+router.delete('/skills/:name', largeBodyParser, harnessSkillController.delete);
 
 // Story 28.3 — MCP list / read / update / copy / delete.
 // `copy` lives above `/mcps/:name` so Express prefers the literal segment.
@@ -103,6 +121,17 @@ router.get('/agents/:name', harnessAgentController.read);
 router.put('/agents/:name', largeBodyParser, harnessAgentController.update);
 router.delete('/agents/:name', largeBodyParser, harnessAgentController.delete);
 
+// Story BS-27 — output style list / active-style apply (single `outputStyle` key patch).
+router.get('/output-styles', harnessOutputStyleController.list);
+router.put('/output-styles/active', [express.json({ limit: '32kb' }), relocationWriteGuard], harnessOutputStyleController.apply);
+
+// Transcript retention — the user-scope `cleanupPeriodDays` key (same single-key patch).
+router.get('/transcript-retention', harnessTranscriptRetentionController.get);
+router.put('/transcript-retention', [express.json({ limit: '32kb' }), relocationWriteGuard], harnessTranscriptRetentionController.update);
+
+// RU-10.1.2 v2 #18 — rewrite a file the engine skips (comments / trailing commas) in its format.
+router.post('/engine-json/normalize', [express.json({ limit: '32kb' }), relocationWriteGuard], harnessEngineJsonController.normalize);
+
 // Story 29.1 — CLAUDE.md (free-edit memory layer): two files only
 // (project root + global). POST is a distinct create-empty path that fails
 // with 409 if the file already exists (PUT-with-empty-content overwrite is
@@ -121,7 +150,7 @@ router.get('/share-scope', harnessShareScopeController.evaluate);
 // when the sibling pre-check detects `**/.claude/**/*.local.*` is missing.
 router.post(
   '/share-scope/:projectSlug/append-gitignore',
-  express.json({ limit: '4kb' }),
+  [express.json({ limit: '4kb' }), relocationWriteGuard],
   harnessShareScopeController.appendGitignore,
 );
 
@@ -130,12 +159,27 @@ router.post(
 // effective rule preferences (defaults merged with ~/.hammoc/preferences.json).
 router.get('/lint', harnessLintController.evaluate);
 
+// Story BS-29 — harness onboarding status: four read-only axes (git repository ·
+// root `.gitignore` · root `CLAUDE.md` · project hooks) behind the overview banner.
+// The git axis runs git in the project folder — refused while the project moves (RU-09.1.1 v2 #20).
+router.get('/onboarding-status', relocationProcessGuard, harnessOnboardingController.status);
+
+// Story BS-40 — Codex project hook approval: read Codex's verdict on the
+// project's hooks (always 200 + availability) and record ONE confirmed item per
+// POST through Codex's own config API. Writes pass the relocation guard
+// (body.projectSlug); `smallBodyParser` is declared further down, hence the own array.
+const codexHookBodyParser = [express.json({ limit: '16kb' }), relocationWriteGuard];
+router.get('/codex-hooks', harnessCodexHookController.state);
+router.post('/codex-hooks/approve', codexHookBodyParser, harnessCodexHookController.approve);
+router.post('/codex-hooks/revoke', codexHookBodyParser, harnessCodexHookController.revoke);
+router.post('/codex-hooks/trust-project', codexHookBodyParser, harnessCodexHookController.trustProject);
+
 // Story 30.5 — Harness Export/Import bundle: 4 endpoints providing the
 // server-side single source of truth for serializing a project's harness
 // surface into a ZIP + manifest.json and back. Multipart upload is only
 // required by the import-preview endpoint; the other three use JSON bodies.
 router.post('/bundle/export', largeBodyParser, harnessBundleController.export);
-router.post('/bundle/import/preview', handleBundleUpload, harnessBundleController.importPreview);
+router.post('/bundle/import/preview', handleBundleUpload, relocationWriteGuard, harnessBundleController.importPreview);
 router.post('/bundle/import/apply', largeBodyParser, harnessBundleController.importApply);
 router.get('/bundle/plugin-deps', harnessBundleController.pluginDeps);
 
@@ -155,6 +199,8 @@ router.patch('/bmad-config/:projectSlug', largeBodyParser, bmadCoreConfigControl
 router.get('/context-builder/:projectSlug', contextBuilderController.read);
 router.post('/context-builder/:projectSlug/disable', largeBodyParser, contextBuilderController.disable);
 router.put('/context-builder/:projectSlug', largeBodyParser, contextBuilderController.write);
+// Story 62.2: a person's accept / discard of a manifest changed outside Hammoc.
+router.post('/context-builder/:projectSlug/external-change', largeBodyParser, contextBuilderController.resolveExternalChange);
 
 // Story 31.3 — Observability: MCP call log (read-only aggregates + timeline) +
 // token attribution + count_tokens proxy + global tokenizer preference.
@@ -162,7 +208,7 @@ router.put('/context-builder/:projectSlug', largeBodyParser, contextBuilderContr
 // projectSlug) is mounted ABOVE the `:projectSlug` routes so Express does not
 // treat `tokenizer-pref` as a slug. The MCP log has no write endpoint —
 // records are appended by the streamCallbacks recorder.
-const smallBodyParser = express.json({ limit: '32kb' });
+const smallBodyParser = [express.json({ limit: '32kb' }), relocationWriteGuard];
 router.get('/observability/tokenizer-pref', observabilityController.getTokenizerPref);
 router.put('/observability/tokenizer-pref', smallBodyParser, observabilityController.setTokenizerPref);
 router.get('/observability/:projectSlug/mcp-calls', observabilityController.mcpCalls);

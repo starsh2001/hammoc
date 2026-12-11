@@ -95,7 +95,7 @@ describe('MessageArea permission WebSocket integration (Story 7.1)', () => {
       </MessageArea>
     );
 
-    const rejectBtn = screen.getByLabelText('거절');
+    const rejectBtn = screen.getByLabelText('거부 (턴 중단)');
     fireEvent.click(rejectBtn);
 
     expect(mockSocketEmit).toHaveBeenCalledWith('permission:respond', expect.objectContaining({
@@ -148,5 +148,72 @@ describe('MessageArea permission WebSocket integration (Story 7.1)', () => {
       approved: true,
       interactionType: 'permission',
     }));
+  });
+});
+
+// RU-03.2.3 v2 verify20 #23: an out-of-turn plan approval is an independent card (no tool card to
+// attach to). Picking a mode there answers like the tool card's mode button: the conversation is
+// handed the mode (origin plan-exit) first, then the request is approved — it used to approve with
+// no mode change at all.
+describe('MessageArea independent plan approval (ExitPlanMode)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('hands over the picked mode, then approves the request', () => {
+    const segments: StreamingSegment[] = [
+      {
+        type: 'interactive',
+        id: 'plan-req-1',
+        interactionType: 'permission',
+        toolCall: { id: 'plan-req-1', name: 'ExitPlanMode', input: { plan: '# Plan\n\n- step' } },
+        choices: [],
+        status: 'waiting',
+      },
+    ];
+    useChatStore.setState({ isStreaming: true, streamingSessionId: 'test-session', streamingSegments: segments, permissionMode: 'plan' });
+
+    render(
+      <MessageArea streamingSegments={segments} isStreaming={true}>
+        {null}
+      </MessageArea>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edits 모드로 승인' }));
+
+    const events = mockSocketEmit.mock.calls.map(([event]) => event);
+    expect(events).toEqual(['permission:mode-change', 'permission:respond']);
+    expect(mockSocketEmit).toHaveBeenNthCalledWith(1, 'permission:mode-change', expect.objectContaining({ mode: 'acceptEdits', origin: 'plan-exit' }));
+    expect(mockSocketEmit).toHaveBeenNthCalledWith(2, 'permission:respond', expect.objectContaining({
+      requestId: 'plan-req-1',
+      approved: true,
+      interactionType: 'permission',
+    }));
+    expect(useChatStore.getState().permissionMode).toBe('acceptEdits');
+  });
+
+  it('rejects without touching the mode', () => {
+    const segments: StreamingSegment[] = [
+      {
+        type: 'interactive',
+        id: 'plan-req-2',
+        interactionType: 'permission',
+        toolCall: { id: 'plan-req-2', name: 'ExitPlanMode', input: { plan: '# Plan' } },
+        choices: [],
+        status: 'waiting',
+      },
+    ];
+    useChatStore.setState({ isStreaming: true, streamingSessionId: 'test-session', streamingSegments: segments });
+
+    render(
+      <MessageArea streamingSegments={segments} isStreaming={true}>
+        {null}
+      </MessageArea>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '거절 (계속 플래닝)' }));
+
+    expect(mockSocketEmit.mock.calls.map(([event]) => event)).toEqual(['permission:respond']);
+    expect(mockSocketEmit).toHaveBeenCalledWith('permission:respond', expect.objectContaining({ requestId: 'plan-req-2', approved: false }));
   });
 });

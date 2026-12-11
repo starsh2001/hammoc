@@ -14,7 +14,6 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import {
   HARNESS_ERRORS,
-  type BmadCoreConfigReadResponse,
   type HarnessStructuredPatchOp,
 } from '@hammoc/shared';
 import { bmadCoreConfigService } from '../services/bmadCoreConfigService.js';
@@ -32,11 +31,13 @@ const patchOpSchema = z.object({
 const patchBodySchema = z.object({
   ops: z.array(patchOpSchema).min(1, 'at least one patch op is required'),
   expectedMtime: z.string().optional(),
+  expectedVersion: z.string().optional(),
 });
 
 const rawBodySchema = z.object({
   content: z.string(),
   expectedMtime: z.string().optional(),
+  expectedVersion: z.string().optional(),
 });
 
 const MAPPED_CODES = [
@@ -62,6 +63,7 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
+    currentVersion?: string;
     absolutePath?: string;
   };
   for (const key of MAPPED_CODES) {
@@ -72,7 +74,12 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t!(MESSAGE_KEY[key]),
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        // RU-15.1 v2 #3: the version names the content on disk now — an overwrite
+        // resends both halves so a same-mtime write is still caught.
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       if (key === 'HARNESS_FILE_NOT_FOUND' && nodeError.absolutePath) {
         body.details = { absolutePath: nodeError.absolutePath };
@@ -113,18 +120,7 @@ export const bmadCoreConfigController = {
     const projectSlug = parseSlug(req, res);
     if (!projectSlug) return;
     try {
-      const { content, mtime } = await bmadCoreConfigService.read(projectSlug);
-      let knownKeys: BmadCoreConfigReadResponse['knownKeys'] = {};
-      let unknownKeys: BmadCoreConfigReadResponse['unknownKeys'] = {};
-      try {
-        const partition = bmadCoreConfigService.parseUnknownKeys(content);
-        knownKeys = partition.knownKeys;
-        unknownKeys = partition.unknownKeys;
-      } catch {
-        // Malformed YAML on disk — return raw content with empty partitions so
-        // the panel can still open and the user can fix it in Raw mode.
-      }
-      const response: BmadCoreConfigReadResponse = { content, mtime, knownKeys, unknownKeys };
+      const response = await bmadCoreConfigService.readView(projectSlug);
       res.json(response);
     } catch (error) {
       handleError(req, res, error);
@@ -133,7 +129,7 @@ export const bmadCoreConfigController = {
 
   /**
    * PATCH /api/harness/bmad-config/:projectSlug
-   * body: { ops: HarnessStructuredPatchOp[]; expectedMtime? }
+   * body: { ops: HarnessStructuredPatchOp[]; expectedMtime?; expectedVersion? }
    *
    * AST patch preserving comments/order/quoting; unknown keys round-trip
    * untouched. A malformed on-disk YAML surfaces as HARNESS_PARSE_ERROR (422)
@@ -154,6 +150,7 @@ export const bmadCoreConfigController = {
         projectSlug,
         parsed.data.ops as HarnessStructuredPatchOp[],
         parsed.data.expectedMtime,
+        parsed.data.expectedVersion,
       );
       res.json(result);
     } catch (error) {
@@ -163,7 +160,7 @@ export const bmadCoreConfigController = {
 
   /**
    * PUT /api/harness/bmad-config/:projectSlug/raw
-   * body: { content: string; expectedMtime? }
+   * body: { content: string; expectedMtime?; expectedVersion? }
    *
    * Raw-mode overwrite (bypasses the AST patch). STALE_WRITE guard still
    * applies so a raw save cannot clobber an external edit silently.
@@ -183,6 +180,7 @@ export const bmadCoreConfigController = {
         projectSlug,
         parsed.data.content,
         parsed.data.expectedMtime,
+        parsed.data.expectedVersion,
       );
       res.json(result);
     } catch (error) {

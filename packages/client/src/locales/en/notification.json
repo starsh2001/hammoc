@@ -6,17 +6,25 @@
   "project": {
     "loadError": "An error occurred while loading the project list.",
     "deleteError": "An error occurred while deleting the project.",
+    "deleteFilesLeft": "The project was removed from the list, but its folder could not be fully deleted: {{path}}. Delete what is left outside Hammoc.",
+    "deleteFilesUnresolved": "The project was removed from the list, but its files were not deleted because its folder could not be found.",
     "bmadSetupError": "An error occurred during BMad setup.",
+    "methodologySetupError": "An error occurred during methodology setup.",
     "pathValidationError": "An error occurred during path validation.",
     "createError": "An error occurred while creating the project.",
-    "createCancelled": "Project creation cancelled."
+    "createCancelled": "Project creation cancelled.",
+    "transitionSuccess": "Methodology switched successfully.",
+    "transitionError": "An error occurred during methodology transition."
   },
   "session": {
     "notFound": "Project not found.",
     "serverError": "A server error occurred. Please try again later.",
     "networkError": "Please check your network connection.",
     "loadError": "An error occurred while loading the session list.",
-    "deleteError": "An error occurred while deleting the session."
+    "deleteError": "An error occurred while deleting the session.",
+    "deleteBatchSkipped": "Skipped {{count}} session(s) that are running or held by a script run.",
+    "deleteBatchFailed": "Could not delete {{count}} session(s).",
+    "startNoProject": "Could not read the project, so the work did not start. Please try again."
   },
   "chat": {
     "aborted": "Aborted",
@@ -39,6 +47,7 @@
     "alreadyResponded": "Already responded in another browser.",
     "respondedBeforeReconnect": "(Responded before reconnect)",
     "aborted": "Response was canceled by user.",
+    "interrupted": "Response was interrupted.",
     "abortedInOtherBrowser": "Response was aborted in another browser.",
     "sessionInUseWarning": "This session is being used in another browser. Refresh and try again.",
     "respondedInOtherBrowser": "(Responded in another browser)",
@@ -49,6 +58,9 @@
   },
   "bmadStatus": {
     "loadError": "An error occurred while loading BMad project status."
+  },
+  "methodologyStatus": {
+    "loadError": "An error occurred while loading the project methodology status."
   },
   "cliStatus": {
     "checkFailed": "CLI status check failed"

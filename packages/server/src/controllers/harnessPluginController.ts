@@ -10,17 +10,28 @@
 
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { HARNESS_ERRORS } from '@hammoc/shared';
+import { HARNESS_ERRORS, type HarnessPluginSettingsLayer } from '@hammoc/shared';
 import { harnessPluginService } from '../services/harnessPluginService.js';
 
 const projectSlugQuery = z.object({
   projectSlug: z.string().min(1).optional(),
 });
 
+/**
+ * Every settings layer a card's toggle can name — the shared `HarnessPluginSettingsLayer`, kept
+ * whole by the type check (a layer missing or extra here fails to compile). The local layer was
+ * left out here when the service, the shared type and the panel took it, so a card the local
+ * settings decide answered 400 (RU-10.1.2 v2 verify25 #32).
+ */
+const SETTINGS_LAYERS = { user: true, project: true, local: true } satisfies Record<HarnessPluginSettingsLayer, true>;
+
 const toggleBodySchema = z.object({
   key: z.string().min(1),
   enabled: z.boolean(),
   expectedMtime: z.string().optional(),
+  // RU-15.1 v2 #3: the card's settingsVersion beside its settingsMtime.
+  expectedVersion: z.string().optional(),
+  settingsScope: z.enum(Object.keys(SETTINGS_LAYERS) as [HarnessPluginSettingsLayer, ...HarnessPluginSettingsLayer[]]).optional(),
 });
 
 /**
@@ -38,6 +49,7 @@ const MAPPED_CODES = [
   'HARNESS_PLUGIN_NOT_FOUND',
   'HARNESS_STALE_WRITE',
   'HARNESS_PARSE_ERROR',
+  'HARNESS_ENGINE_UNREADABLE',
 ] as const;
 
 const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
@@ -51,10 +63,11 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
   HARNESS_PLUGIN_NOT_FOUND: 'harness.error.pluginNotFound',
   HARNESS_STALE_WRITE: 'harness.error.staleWrite',
   HARNESS_PARSE_ERROR: 'harness.error.parseError',
+  HARNESS_ENGINE_UNREADABLE: 'harness.error.engineUnreadable',
 };
 
 function handleError(req: Request, res: Response, error: unknown): void {
-  const nodeError = error as NodeJS.ErrnoException & { currentMtime?: string };
+  const nodeError = error as NodeJS.ErrnoException & { currentMtime?: string; currentVersion?: string };
   for (const key of MAPPED_CODES) {
     const entry = HARNESS_ERRORS[key];
     if (nodeError.code === entry.code) {
@@ -63,7 +76,10 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t ? req.t(MESSAGE_KEY[key]) : entry.code,
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       res.status(entry.httpStatus).json({ error: body });
       return;

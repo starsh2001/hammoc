@@ -4,7 +4,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { ScrollProvider, type ScrollContextValue } from '../../contexts/ScrollContext';
 import { ThinkingBlock } from '../ThinkingBlock';
 import { useChatStore } from '../../stores/chatStore';
 
@@ -189,6 +190,40 @@ describe('ThinkingBlock', () => {
     it('renders no ProvisionalBadge by default (history / SDK)', () => {
       render(<ThinkingBlock content={thinkingContent} />);
       expect(screen.queryByTestId('prov-badge')).not.toBeInTheDocument();
+    });
+  });
+
+  // Story 57.4: the global toggle resizes rows of the virtualized list too, and the list
+  // re-measures them in its ResizeObserver callbacks. The clicked button's correction
+  // waits for an observer callback (the newest observer runs last) instead of the next
+  // animation frame, which would fire BEFORE that re-measure.
+  describe('position correction timing (Story 57.4)', () => {
+    it('corrects in the ResizeObserver callback, by the button\'s measured shift', () => {
+      const callbacks: Array<() => void> = [];
+      const original = globalThis.ResizeObserver;
+      globalThis.ResizeObserver = vi.fn((cb: () => void) => {
+        callbacks.push(cb);
+        return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
+      }) as unknown as typeof ResizeObserver;
+      const adjustScrollBy = vi.fn();
+      const ctx: ScrollContextValue = { scrollToElement: vi.fn(async () => null), scrollToBottom: vi.fn(), adjustScrollBy };
+      render(<ScrollProvider value={ctx}><ThinkingBlock content={thinkingContent} /></ScrollProvider>);
+      const button = screen.getByRole('button');
+      let top = 300;
+      vi.spyOn(button, 'getBoundingClientRect').mockImplementation(() => ({ top } as DOMRect));
+
+      fireEvent.click(button);
+      expect(adjustScrollBy).not.toHaveBeenCalled();
+
+      top = 420; // the list re-measured: rows above the button grew by 120px
+      act(() => { callbacks.at(-1)!(); });
+      expect(adjustScrollBy).toHaveBeenCalledTimes(1);
+      expect(adjustScrollBy).toHaveBeenCalledWith(120);
+
+      // A second callback (the observer is disconnected, but be strict) does not correct twice.
+      act(() => { callbacks.at(-1)!(); });
+      expect(adjustScrollBy).toHaveBeenCalledTimes(1);
+      globalThis.ResizeObserver = original;
     });
   });
 });

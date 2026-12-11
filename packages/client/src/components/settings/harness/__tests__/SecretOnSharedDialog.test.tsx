@@ -29,8 +29,8 @@ vi.mock('react-i18next', async (orig) => {
 function renderDialog(overrides: Partial<React.ComponentProps<typeof SecretOnSharedDialog>> = {}) {
   const props: React.ComponentProps<typeof SecretOnSharedDialog> = {
     targetPath: '.claude/settings.json',
-    siblingLocalPath: '.claude/settings.local.json',
-    willAutoCreateSibling: true,
+    bodyKey: 'harness.tools.secretOnShared.body',
+    newFilePath: '.claude/settings.local.json',
     secretLocations: ['env.GITHUB_TOKEN'],
     onMoveToLocal: vi.fn(),
     onMarkNotSecret: vi.fn(),
@@ -68,14 +68,14 @@ describe('SecretOnSharedDialog', () => {
   });
 
   it('shows the auto-create notice with the sibling path interpolated', () => {
-    renderDialog({ willAutoCreateSibling: true, siblingLocalPath: '.claude/foo.local.json' });
+    renderDialog({ newFilePath: '.claude/foo.local.json' });
     expect(
       screen.getByText('harness.tools.secretOnShared.autoCreateSiblingNotice:.claude/foo.local.json'),
     ).toBeInTheDocument();
   });
 
   it('hides the auto-create notice when the sibling already exists', () => {
-    renderDialog({ willAutoCreateSibling: false });
+    renderDialog({ newFilePath: null });
     expect(
       screen.queryByText(/autoCreateSiblingNotice/),
     ).not.toBeInTheDocument();
@@ -107,5 +107,36 @@ describe('SecretOnSharedDialog', () => {
     expect(
       screen.getByTestId('secret-on-shared-move-to-local').textContent,
     ).toContain('harness.tools.secretOnShared.action.routeToLocalMcp');
+  });
+
+  // RU-11.3 v2 #5: a shared hook's move takes it away from teammates — said before the action is picked.
+  it('shows the supplied consequence as a warning, and nothing when none is supplied', () => {
+    renderDialog({ consequenceKey: 'harness.tools.secretOnShared.moveHookConsequence' });
+    expect(screen.getByTestId('secret-on-shared-consequence').textContent).toBe(
+      'harness.tools.secretOnShared.moveHookConsequence',
+    );
+  });
+
+  it('renders no consequence warning without a consequenceKey', () => {
+    renderDialog();
+    expect(screen.queryByTestId('secret-on-shared-consequence')).toBeNull();
+  });
+
+  it('RU-11.3 v2 #25: Escape cancels it like ×', () => {
+    const props = renderDialog();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(props.onCancel).toHaveBeenCalledTimes(1);
+    expect(props.onMoveToLocal).not.toHaveBeenCalled();
+  });
+
+  // jsdom computes no layout, so the row's sizing rules are asserted as classes.
+  it('RU-11.3 v2 #32: the short labels never shrink; the long move label wraps instead', () => {
+    renderDialog();
+    for (const id of ['secret-on-shared-cancel', 'secret-on-shared-mark-not-secret']) {
+      expect(screen.getByTestId(id)).toHaveClass('shrink-0', 'whitespace-nowrap');
+    }
+    const move = screen.getByTestId('secret-on-shared-move-to-local');
+    expect(move).not.toHaveClass('whitespace-nowrap');
+    expect(move.parentElement).toHaveClass('sm:flex-wrap');
   });
 });

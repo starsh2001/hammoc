@@ -5,17 +5,22 @@
  *
  * All functions in this context:
  * - Scroll ONLY the MessageArea container (never ancestor/page)
- * - Set isProgrammaticScrollRef guard to prevent auto-scroll state corruption
+ * - Run as a scroll command (MessageArea useAutoScroll) that judges the pinned state when it ends
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
 
 export interface ScrollContextValue {
-  /** Scroll the message container to make an element visible */
+  /**
+   * Scroll the message container to make an element visible. A string is an element
+   * id (`tool-<toolId>`) or a message id; a loaded-but-unmounted history target is
+   * jumped to first (Story 57.4). Resolves to the element scrolled to, or null when
+   * the target is not in the loaded list.
+   */
   scrollToElement: (
     elementOrId: HTMLElement | string,
     options?: { block?: 'center' | 'start' | 'end' | 'nearest'; smooth?: boolean },
-  ) => void;
+  ) => Promise<HTMLElement | null>;
   /** Scroll the message container to the bottom */
   scrollToBottom: (options?: { smooth?: boolean }) => void;
   /** Adjust scroll by a delta amount (for position-preserving adjustments) */

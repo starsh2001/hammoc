@@ -7,16 +7,20 @@
  *   sit on the marketplace axis, not the share-vs-local axis)
  * - Until the verdict is resolved (initial load + new-card lazy fetch), the
  *   component renders nothing — better than flashing an empty pill
+ * - AC4.e: a `local` / `ignored` file (or a "local (this PC)" card) may keep a
+ *   secret — the save is allowed, and a lock with a tooltip says so
  */
 
+import { useTranslation } from 'react-i18next';
+import { Lock } from 'lucide-react';
 import type { HarnessScope, ShareScope } from '@hammoc/shared';
 import { useShareBadge } from '../../../hooks/useShareBadge';
 import { ShareBadge } from './ShareBadge';
 
 interface Props {
   projectSlug: string;
-  /** Card's source scope. The badge only renders for `'project'`. */
-  scope: HarnessScope | 'plugin';
+  /** Card's source scope. The badge only renders for `'project'`; the lock also for `'local'`. */
+  scope: HarnessScope | 'local' | 'plugin';
   /** Project-relative POSIX path. Pass empty / undefined to suppress rendering. */
   relativePath: string | null | undefined;
   /**
@@ -24,6 +28,8 @@ interface Props {
    * verdict in hand and want to avoid an extra subscription.
    */
   forcedScope?: ShareScope;
+  /** The server's secret heuristic matched this card's entry (list `hasSecret`). */
+  hasSecret?: boolean;
   className?: string;
 }
 
@@ -32,17 +38,35 @@ export function CardShareBadge({
   scope,
   relativePath,
   forcedScope,
+  hasSecret,
   className,
 }: Props) {
+  const { t } = useTranslation('settings');
   // Hook order must be unconditional — call it always, then narrow.
   const lookedUp = useShareBadge(projectSlug, relativePath);
 
-  if (scope !== 'project') return null;
-  if (!relativePath) return null;
+  const verdict = scope === 'project' && relativePath ? forcedScope ?? lookedUp : undefined;
+  const badge = verdict && verdict !== 'shared' ? <ShareBadge scope={verdict} className={className} /> : null;
+  // The lock rides on a file git leaves out — a local card, or a project file whose
+  // verdict is local / ignored. A shared file's secret is blocked at save
+  // (RU-11.3 v2 #21).
+  const locked = !!hasSecret && (scope === 'local' || badge !== null);
 
-  const verdict = forcedScope ?? lookedUp;
-  if (!verdict) return null;
-  if (verdict === 'shared') return null;
-
-  return <ShareBadge scope={verdict} className={className} />;
+  if (!locked) return badge;
+  const tooltip = t('harness.tools.secretOnShared.localBadgeLockTooltip');
+  return (
+    <>
+      {badge}
+      <span
+        role="img"
+        tabIndex={0}
+        aria-label={tooltip}
+        title={tooltip}
+        data-testid="card-secret-lock"
+        className="inline-flex items-center text-amber-600 dark:text-amber-400"
+      >
+        <Lock className="w-3 h-3" aria-hidden="true" />
+      </span>
+    </>
+  );
 }

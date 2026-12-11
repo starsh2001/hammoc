@@ -13,6 +13,7 @@ const mockBranchLocal = vi.fn();
 const mockBranch = vi.fn();
 const mockDiff = vi.fn();
 const mockShow = vi.fn();
+const mockCatFile = vi.fn();
 const mockInit = vi.fn();
 const mockAdd = vi.fn();
 const mockReset = vi.fn();
@@ -20,9 +21,14 @@ const mockCommit = vi.fn();
 const mockPush = vi.fn();
 const mockPull = vi.fn();
 const mockCheckout = vi.fn();
+const mockRevparse = vi.fn();
+const mockGetConfig = vi.fn();
+const mockGetRemotes = vi.fn();
+const mockEnv = vi.fn();
 
 vi.mock('simple-git', () => ({
-  default: vi.fn(() => ({
+  simpleGit: vi.fn(() => {
+    const git = {
     checkIsRepo: mockCheckIsRepo,
     status: mockStatus,
     log: mockLog,
@@ -30,6 +36,7 @@ vi.mock('simple-git', () => ({
     branch: mockBranch,
     diff: mockDiff,
     show: mockShow,
+    catFile: mockCatFile,
     init: mockInit,
     add: mockAdd,
     reset: mockReset,
@@ -37,7 +44,16 @@ vi.mock('simple-git', () => ({
     push: mockPush,
     pull: mockPull,
     checkout: mockCheckout,
-  })),
+    revparse: mockRevparse,
+    getConfig: mockGetConfig,
+    getRemotes: mockGetRemotes,
+    env: (...args: unknown[]) => {
+      mockEnv(...args);
+      return git;
+    },
+    };
+    return git;
+  }),
 }));
 
 // gitService.getDiff reads the working copy via fs.promises.readFile for the
@@ -54,10 +70,44 @@ vi.mock('fs', async (importOriginal) => {
   };
 });
 
+import { simpleGit } from 'simple-git';
 import { gitService } from '../gitService.js';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockRevparse.mockImplementation(async (args: string[]) =>
+    args.includes('--show-toplevel') ? '/fake/path\n' : 'main\n');
+  mockStatus.mockResolvedValue({ files: [] });
+  mockGetConfig.mockResolvedValue({ value: null });
+  mockGetRemotes.mockResolvedValue([{ name: 'origin' }]);
+  mockCommit.mockResolvedValue({ commit: 'abc1234' });
+  mockPush.mockResolvedValue(undefined);
+  mockPull.mockResolvedValue(undefined);
+  mockCheckout.mockResolvedValue(undefined);
+  mockInit.mockResolvedValue(undefined);
+});
+
+// Story 61.7: the judgment getStatus and the Git read MCP tools share.
+describe('gitService.probeRepository', () => {
+  it('answers a repository', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    await expect(gitService.probeRepository('/fake/path')).resolves.toEqual({ gitInstalled: true, initialized: true });
+  });
+
+  it('answers a folder that is not a repository', async () => {
+    mockCheckIsRepo.mockResolvedValue(false);
+    await expect(gitService.probeRepository('/fake/path')).resolves.toEqual({ gitInstalled: true, initialized: false });
+  });
+
+  it('answers Git not installed instead of throwing', async () => {
+    mockCheckIsRepo.mockRejectedValue(new Error('spawn git ENOENT'));
+    await expect(gitService.probeRepository('/fake/path')).resolves.toEqual({ gitInstalled: false, initialized: false });
+  });
+
+  it('throws other failures as a status failure', async () => {
+    mockCheckIsRepo.mockRejectedValue(new Error('fatal: detected dubious ownership'));
+    await expect(gitService.probeRepository('/fake/path')).rejects.toThrow('Git status failed: fatal: detected dubious ownership');
+  });
 });
 
 describe('gitService.getStatus', () => {
@@ -211,7 +261,7 @@ describe('gitService.getDiff', () => {
     expect(result.after).toBe('working-copy content');
     expect(result.file).toBe('file.ts');
     expect(result.staged).toBe(false);
-    expect(mockDiff).toHaveBeenCalledWith(['--', 'file.ts']);
+    expect(mockDiff).toHaveBeenCalledWith(['--', ':(literal)file.ts']);
     expect(mockShow).toHaveBeenCalledWith([':file.ts']);
     expect(result.isBinary).toBe(false);
   });
@@ -229,7 +279,7 @@ describe('gitService.getDiff', () => {
     expect(result.staged).toBe(true);
     expect(result.before).toBe('head-blob content');
     expect(result.after).toBe('index-blob content');
-    expect(mockDiff).toHaveBeenCalledWith(['--cached', '--', 'file.ts']);
+    expect(mockDiff).toHaveBeenCalledWith(['--cached', '--', ':(literal)file.ts']);
     expect(mockShow).toHaveBeenNthCalledWith(1, ['HEAD:file.ts']);
     expect(mockShow).toHaveBeenNthCalledWith(2, [':file.ts']);
   });
@@ -260,6 +310,20 @@ describe('gitService.getDiff', () => {
 
     expect(result.before).toBe('shared content');
     expect(result.after).toBe('shared content');
+  });
+
+  // RU-12.1.2 v2 #9: a side over the file viewer's 1MB limit is measured, never diffed or read.
+  it('RU-12.1.2 v2 #9 — returns tooLarge without diffing or reading a side over the size limit', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockCatFile.mockResolvedValue(`${1024 * 1024 + 1}\n`);
+
+    const result = await gitService.getDiff('/fake/path', 'huge.log', true);
+
+    expect(result).toMatchObject({ initialized: true, tooLarge: true, before: '', after: '' });
+    expect(mockCatFile).toHaveBeenCalledWith(['-s', 'HEAD:huge.log']);
+    expect(mockDiff).not.toHaveBeenCalled();
+    expect(mockShow).not.toHaveBeenCalled();
+    expect(mockReadFile).not.toHaveBeenCalled();
   });
 
   // TC-GIT-10a: Non-git repo returns { initialized: false }
@@ -296,14 +360,14 @@ describe('gitService.init', () => {
 });
 
 describe('gitService.stage', () => {
-  // TC-GIT-W3: stage calls git.add(files) with file array
+  // TC-GIT-W3: stage calls git.add with the files pinned as literal paths
   it('calls git.add(files) with file array', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
     mockAdd.mockResolvedValue(undefined);
 
     await gitService.stage('/fake/path', ['file1.ts', 'file2.ts']);
 
-    expect(mockAdd).toHaveBeenCalledWith(['file1.ts', 'file2.ts']);
+    expect(mockAdd).toHaveBeenCalledWith(['--', ':(literal)file1.ts', ':(literal)file2.ts']);
   });
 
   // TC-GIT-W4: stage throws GIT_NOT_INITIALIZED for non-git repo
@@ -324,7 +388,7 @@ describe('gitService.unstage', () => {
 
     await gitService.unstage('/fake/path', ['file1.ts', 'file2.ts']);
 
-    expect(mockReset).toHaveBeenCalledWith(['--', 'file1.ts', 'file2.ts']);
+    expect(mockReset).toHaveBeenCalledWith(['--', ':(literal)file1.ts', ':(literal)file2.ts']);
   });
 
   // TC-GIT-W6: unstage throws GIT_NOT_INITIALIZED for non-git repo
@@ -340,8 +404,6 @@ describe('gitService.commit', () => {
   // TC-GIT-W7: commit calls git.commit(message) successfully
   it('calls git.commit(message) successfully', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
-    mockCommit.mockResolvedValue(undefined);
-
     await gitService.commit('/fake/path', 'test commit message');
 
     expect(mockCommit).toHaveBeenCalledWith('test commit message');
@@ -366,16 +428,14 @@ describe('gitService.commit', () => {
 });
 
 describe('gitService.push', () => {
-  // TC-GIT-W9: push calls git.push([origin, branch, --set-upstream]) successfully
-  it('calls git.push([origin, branch, --set-upstream]) with current branch', async () => {
+  // TC-GIT-W9: a branch that tracks nothing yet is published to origin and tracked
+  it('calls git.push([--set-upstream, origin, branch]) for a branch with no upstream', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
-    mockBranch.mockResolvedValue({ current: 'main', all: ['main'], branches: {} });
     mockPush.mockResolvedValue(undefined);
 
     await gitService.push('/fake/path');
 
-    expect(mockBranch).toHaveBeenCalled();
-    expect(mockPush).toHaveBeenCalledWith(['origin', 'main', '--set-upstream']);
+    expect(mockPush).toHaveBeenCalledWith(['--set-upstream', 'origin', 'main', '--progress']);
   });
 
   // TC-GIT-W10: push throws GIT_NOT_INITIALIZED for non-git repo
@@ -389,7 +449,6 @@ describe('gitService.push', () => {
   // TC-GIT-W18: push wraps error with descriptive message on failure
   it('wraps error with descriptive message on failure', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
-    mockBranch.mockResolvedValue({ current: 'feature', all: ['feature'], branches: {} });
     mockPush.mockRejectedValue(new Error('push rejected'));
 
     await expect(gitService.push('/fake/path')).rejects.toThrow('Git push failed');
@@ -404,7 +463,7 @@ describe('gitService.pull', () => {
 
     await gitService.pull('/fake/path');
 
-    expect(mockPull).toHaveBeenCalled();
+    expect(mockPull).toHaveBeenCalledWith(['--progress']);
   });
 
   // TC-GIT-W12: pull throws GIT_NOT_INITIALIZED for non-git repo
@@ -425,14 +484,28 @@ describe('gitService.pull', () => {
 });
 
 describe('gitService.checkout', () => {
-  // TC-GIT-W13: checkout calls git.checkout(branch) successfully
+  // TC-GIT-W13: checkout calls git.checkout with the ref pinned by `--`
   it('calls git.checkout(branch) successfully', async () => {
     mockCheckIsRepo.mockResolvedValue(true);
     mockCheckout.mockResolvedValue(undefined);
 
     await gitService.checkout('/fake/path', 'feature-branch');
 
-    expect(mockCheckout).toHaveBeenCalledWith('feature-branch');
+    // The trailing `--` pins the argument as a REF: a branch name that is
+    // also a directory ("docs") must error instead of degrading into a
+    // working-tree file restore.
+    expect(mockCheckout).toHaveBeenCalledWith(['feature-branch', '--']);
+  });
+
+  // RU-13 fix: flag-shaped names are rejected before git is invoked.
+  it('rejects a flag-shaped branch name outright', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockCheckout.mockResolvedValue(undefined);
+
+    await expect(gitService.checkout('/fake/path', '-f')).rejects.toMatchObject({
+      code: 'GIT_INVALID_BRANCH',
+    });
+    expect(mockCheckout).not.toHaveBeenCalled();
   });
 
   // TC-GIT-W14: checkout throws GIT_NOT_INITIALIZED for non-git repo
@@ -479,5 +552,186 @@ describe('gitService.createBranch', () => {
 
     const error = await gitService.createBranch('/fake/path', 'main').catch((e) => e);
     expect(error.code).toBe('GIT_BRANCH_EXISTS');
+  });
+});
+
+// ── RU-12.1.2 v2 verdict regressions (Story 65.4) ──
+
+describe('RU-12.1.2 v2 #3 — git never waits on a prompt', () => {
+  const lastOptions = () => vi.mocked(simpleGit).mock.calls.at(-1)?.[0] as Record<string, unknown>;
+  const lastEnv = () => mockEnv.mock.calls.at(-1)?.[0] as Record<string, string>;
+
+  it('runs every command with prompts and optional locks switched off', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    await gitService.getStatus('/fake/path');
+
+    expect(lastEnv()).toMatchObject({
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_OPTIONAL_LOCKS: '0',
+    });
+  });
+
+  it('drops inherited prompt programs but keeps the operator SSH setup', async () => {
+    const saved = { ...process.env };
+    process.env.GIT_ASKPASS = '/usr/bin/askpass-gui';
+    process.env.EDITOR = 'vim';
+    process.env.GIT_SSH_COMMAND = 'ssh -i key';
+    try {
+      mockCheckIsRepo.mockResolvedValue(true);
+      await gitService.getStatus('/fake/path');
+    } finally {
+      process.env = saved;
+    }
+
+    expect(lastEnv().GIT_ASKPASS).toBeUndefined();
+    expect(lastEnv().EDITOR).toBeUndefined();
+    expect(lastEnv().GIT_SSH_COMMAND).toBe('ssh -i key');
+    expect(lastOptions().unsafe).toMatchObject({ allowUnsafeSshCommand: true });
+  });
+
+  it('allows config keys the operator injects through GIT_CONFIG_KEY_<n> (verify v2 new-B)', async () => {
+    const saved = { ...process.env };
+    process.env.GIT_CONFIG_COUNT = '2';
+    process.env.GIT_CONFIG_KEY_0 = 'credential.helper';
+    process.env.GIT_CONFIG_VALUE_0 = 'store';
+    process.env.GIT_CONFIG_KEY_1 = 'core.sshCommand';
+    process.env.GIT_CONFIG_VALUE_1 = 'ssh -i key';
+    try {
+      mockCheckIsRepo.mockResolvedValue(true);
+      await gitService.getStatus('/fake/path');
+    } finally {
+      process.env = saved;
+    }
+
+    expect(lastOptions().unsafe).toMatchObject({
+      allowUnsafeConfigEnvCount: true,
+      allowUnsafeCredentialHelper: true,
+      allowUnsafeSshCommand: true,
+    });
+  });
+
+  it('treats VISUAL like EDITOR: dropped, and never switches the editor guard off (RU-16 verify6 new-B)', async () => {
+    const saved = { ...process.env };
+    process.env.VISUAL = 'vim';
+    try {
+      mockCheckIsRepo.mockResolvedValue(true);
+      await gitService.getStatus('/fake/path');
+    } finally {
+      process.env = saved;
+    }
+
+    expect(lastEnv().VISUAL).toBeUndefined();
+    expect(lastOptions().unsafe).not.toHaveProperty('allowUnsafeEditor');
+  });
+
+  it('lists every variable it passes in allowEnvironment, so simple-git 4 refuses none (RU-16 verify6 new-B)', async () => {
+    const saved = { ...process.env };
+    process.env.GIT_SSH_COMMAND = 'ssh -i key';
+    process.env.GIT_CONFIG_GLOBAL = '/home/op/.gitconfig';
+    try {
+      mockCheckIsRepo.mockResolvedValue(true);
+      await gitService.getStatus('/fake/path');
+    } finally {
+      process.env = saved;
+    }
+
+    const allowed = lastOptions().allowEnvironment as string[];
+    expect(allowed).toEqual(expect.arrayContaining(Object.keys(lastEnv())));
+    expect(allowed).toEqual(expect.arrayContaining([
+      'GIT_TERMINAL_PROMPT', 'GIT_OPTIONAL_LOCKS', 'GIT_SSH_COMMAND', 'GIT_CONFIG_GLOBAL',
+    ]));
+  });
+
+  it('gives push and pull a stall timeout', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    await gitService.push('/fake/path');
+    expect(lastOptions().timeout).toEqual({ block: expect.any(Number) });
+
+    await gitService.pull('/fake/path');
+    expect(lastOptions().timeout).toEqual({ block: expect.any(Number) });
+  });
+});
+
+describe('RU-12.1.2 v2 #5 — push target', () => {
+  it('leaves the destination of a tracking branch to git push settings, without --set-upstream', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockGetConfig.mockImplementation(async (key: string) => ({
+      value: key === 'branch.main.remote' ? 'work' : key === 'branch.main.merge' ? 'refs/heads/trunk' : null,
+    }));
+
+    await gitService.push('/fake/path');
+
+    expect(mockPush).toHaveBeenCalledWith(['--progress']);
+  });
+
+  it('refuses a detached HEAD instead of pushing a non-branch', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockRevparse.mockResolvedValue('HEAD\n');
+
+    await expect(gitService.push('/fake/path')).rejects.toThrow('detached HEAD');
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('refuses to guess among several remotes when none is origin', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockGetRemotes.mockResolvedValue([{ name: 'a' }, { name: 'b' }]);
+
+    await expect(gitService.push('/fake/path')).rejects.toThrow('Git push failed');
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
+describe('RU-12.1.2 v2 #14 — error classification', () => {
+  it('reads a remote "Repository not found" as a plain push failure, not Git missing', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockPush.mockRejectedValue(new Error("remote: Repository not found.\nfatal: repository 'https://x/y.git/' not found"));
+
+    const error = await gitService.push('/fake/path').catch((e) => e);
+    expect(error.code).toBeUndefined();
+    expect(error.message).toContain('Git push failed');
+  });
+
+  it('reads a hook "command not found" as a commit failure, not Git missing', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockCommit.mockRejectedValue(new Error('.husky/pre-commit: line 4: eslint: command not found'));
+
+    const error = await gitService.commit('/fake/path', 'msg').catch((e) => e);
+    expect(error.code).toBeUndefined();
+    expect(error.message).toContain('Git commit failed');
+  });
+
+  it('reads a local file "Permission denied" as a checkout failure, not an auth failure', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockCheckout.mockRejectedValue(new Error("error: unable to unlink old 'a.dll': Permission denied"));
+
+    const error = await gitService.checkout('/fake/path', 'other').catch((e) => e);
+    expect(error.code).toBeUndefined();
+  });
+
+  it('still reads SSH and forge refusals as auth failures', async () => {
+    mockCheckIsRepo.mockResolvedValue(true);
+    mockPush.mockRejectedValueOnce(new Error('git@github.com: Permission denied (publickey).'));
+    expect((await gitService.push('/fake/path').catch((e) => e)).code).toBe('GIT_AUTH_FAILED');
+
+    mockPush.mockRejectedValueOnce(new Error('remote: Permission to me/repo.git denied to other.'));
+    expect((await gitService.push('/fake/path').catch((e) => e)).code).toBe('GIT_AUTH_FAILED');
+  });
+
+  it('still reads a missing git binary as not installed', async () => {
+    mockInit.mockRejectedValue(new Error('spawn git ENOENT'));
+    expect((await gitService.init('/fake/path').catch((e) => e)).code).toBe('GIT_NOT_INSTALLED');
+  });
+});
+
+describe('RU-12.1.2 v2 #18 — Git missing on log, branches and diff', () => {
+  it.each([
+    ['getLog', () => gitService.getLog('/fake/path')],
+    ['getBranches', () => gitService.getBranches('/fake/path')],
+    ['getDiff', () => gitService.getDiff('/fake/path', 'a.ts')],
+  ])('%s reports GIT_NOT_INSTALLED', async (_name, call) => {
+    mockCheckIsRepo.mockRejectedValue(new Error('spawn git ENOENT'));
+
+    await expect(call()).rejects.toMatchObject({ code: 'GIT_NOT_INSTALLED' });
   });
 });

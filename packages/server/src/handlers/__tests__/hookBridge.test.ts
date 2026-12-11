@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { HookEventBridge, type InternalHookEvent } from '../hookBridge.js';
+import { HookEventBridge, type InternalHookEvent, type StopGuardInput } from '../hookBridge.js';
 import type {
   HookInput,
   StopHookInput,
@@ -16,7 +16,7 @@ import type {
 describe('HookEventBridge (Story 38.1)', () => {
   const invoke = async (
     bridge: HookEventBridge,
-    event: 'TaskCreated' | 'TaskCompleted' | 'Stop' | 'SubagentStop',
+    event: 'TaskCreated' | 'TaskCompleted' | 'Stop' | 'SubagentStop' | 'PreCompact',
     input: unknown,
   ) => {
     const hooks = bridge.buildHooks();
@@ -24,9 +24,33 @@ describe('HookEventBridge (Story 38.1)', () => {
     return matcher.hooks[0](input as HookInput, undefined, { signal: new AbortController().signal });
   };
 
-  it('registers the four Epic 38 hook events', () => {
+  it('registers the Epic 38 hook events plus the PreCompact begin signal', () => {
     const hooks = new HookEventBridge().buildHooks();
-    expect(Object.keys(hooks).sort()).toEqual(['Stop', 'SubagentStop', 'TaskCompleted', 'TaskCreated']);
+    expect(Object.keys(hooks).sort()).toEqual(['PreCompact', 'Stop', 'SubagentStop', 'TaskCompleted', 'TaskCreated']);
+  });
+
+  it('PreCompact forwards its trigger to the compact notifier (accurate "compacting now" signal)', async () => {
+    const triggers: Array<'manual' | 'auto'> = [];
+    const bridge = new HookEventBridge(undefined, undefined, (t) => triggers.push(t));
+
+    const out = await invoke(bridge, 'PreCompact', {
+      hook_event_name: 'PreCompact',
+      trigger: 'auto',
+      custom_instructions: null,
+    });
+
+    expect(out).toEqual({}); // observe-only pass value
+    expect(triggers).toEqual(['auto']);
+  });
+
+  it('PreCompact without a notifier is a safe no-op', async () => {
+    const bridge = new HookEventBridge();
+    const out = await invoke(bridge, 'PreCompact', {
+      hook_event_name: 'PreCompact',
+      trigger: 'manual',
+      custom_instructions: null,
+    });
+    expect(out).toEqual({});
   });
 
   it('converts TaskCreated into an internal event + ledger entry and emits to the listener', async () => {
@@ -221,5 +245,110 @@ describe('HookEventBridge completion cursor (Story 38.2)', () => {
     // Trimmed to MAX_LEDGER (200); the cursor still serves the latest main Stop.
     expect(bridge.stopSnapshots.length).toBeLessThanOrEqual(200);
     expect(bridge.consumeMainStopSnapshot()).toMatchObject({ hadInFlight: false });
+  });
+});
+
+/**
+ * Story 46.3 — the Stop-limited decide stage. An injected guard is consulted on
+ * MAIN Stop only (after observation); a block return rides the SDK contract
+ * `{ decision: 'block', reason }` (runtime honoring probe-verified — §24).
+ * SubagentStop/TaskCreated/TaskCompleted never consult it; a blocked Stop is
+ * still fully observed so the 38.2 completion cursor stays coherent (design
+ * decision 6); a broken or absent guard passes.
+ */
+describe('HookEventBridge Stop guard decide (Story 46.3)', () => {
+  const invoke = async (
+    bridge: HookEventBridge,
+    event: 'TaskCreated' | 'TaskCompleted' | 'Stop' | 'SubagentStop',
+    input: unknown,
+  ) => {
+    const hooks = bridge.buildHooks();
+    return hooks[event]![0].hooks[0](input as HookInput, undefined, { signal: new AbortController().signal });
+  };
+  const mainStop = (overrides: Partial<StopHookInput> = {}) =>
+    ({ hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [], ...overrides } as Partial<StopHookInput>);
+  const subStop = () =>
+    ({ hook_event_name: 'SubagentStop', stop_hook_active: false, agent_id: 'a', agent_type: 'gp', agent_transcript_path: '/x', background_tasks: [] } as Partial<SubagentStopHookInput>);
+
+  it('returns the SDK block contract when the guard blocks a main Stop', async () => {
+    const bridge = new HookEventBridge(undefined, () => ({ block: true, reason: 'register a watch first' }));
+    const out = await invoke(bridge, 'Stop', mainStop());
+    expect(out).toEqual({ decision: 'block', reason: 'register a watch first' });
+  });
+
+  it('passes {} when the guard returns undefined', async () => {
+    const bridge = new HookEventBridge(undefined, () => undefined);
+    expect(await invoke(bridge, 'Stop', mainStop())).toEqual({});
+  });
+
+  it('maps stop_hook_active + background_tasks presence into the guard input', async () => {
+    const seen: StopGuardInput[] = [];
+    const bridge = new HookEventBridge(undefined, (i) => { seen.push(i); return undefined; });
+    await invoke(bridge, 'Stop', mainStop({ background_tasks: [{ id: 'bg', type: 'shell', status: 'running' }] as StopHookInput['background_tasks'] }));
+    await invoke(bridge, 'Stop', mainStop({ stop_hook_active: true }));
+    await invoke(bridge, 'Stop', { hook_event_name: 'Stop', stop_hook_active: false }); // absent tasks
+    expect(seen).toEqual([
+      { stopHookActive: false, hadInFlight: true },
+      { stopHookActive: true, hadInFlight: false },
+      { stopHookActive: false, hadInFlight: false },
+    ]);
+  });
+
+  it('never consults the guard on SubagentStop (always {})', async () => {
+    const guard = vi.fn().mockReturnValue({ block: true, reason: 'x' });
+    const bridge = new HookEventBridge(undefined, guard);
+    expect(await invoke(bridge, 'SubagentStop', subStop())).toEqual({});
+    expect(guard).not.toHaveBeenCalled();
+  });
+
+  it('never consults the guard on TaskCreated/TaskCompleted (observe-only remains)', async () => {
+    const guard = vi.fn().mockReturnValue({ block: true, reason: 'x' });
+    const bridge = new HookEventBridge(undefined, guard);
+    expect(await invoke(bridge, 'TaskCreated', { hook_event_name: 'TaskCreated', task_id: 't', task_subject: 's' })).toEqual({});
+    expect(await invoke(bridge, 'TaskCompleted', { hook_event_name: 'TaskCompleted', task_id: 't', task_subject: 's' })).toEqual({});
+    expect(guard).not.toHaveBeenCalled();
+  });
+
+  it('a throwing guard never breaks the turn (passes {} — observation already recorded)', async () => {
+    const bridge = new HookEventBridge(undefined, () => { throw new Error('guard boom'); });
+    expect(await invoke(bridge, 'Stop', mainStop())).toEqual({});
+    expect(bridge.stopSnapshots).toHaveLength(1);
+  });
+
+  it('blocked Stop is still recorded + advances the cursor; result-time consumption reads the SECOND (post-resume) Stop', async () => {
+    let calls = 0;
+    const bridge = new HookEventBridge(undefined, () => {
+      calls++;
+      return calls === 1 ? { block: true, reason: 'register a watch' } : undefined;
+    });
+
+    // First Stop: blocked — but observed exactly like any Stop (snapshot + cursor).
+    const out1 = await invoke(bridge, 'Stop', mainStop({ background_tasks: [{ id: 'bg', type: 'shell', status: 'running' }] as StopHookInput['background_tasks'] }));
+    expect(out1).toEqual({ decision: 'block', reason: 'register a watch' });
+    expect(bridge.hasUnconsumedMainStop()).toBe(true);
+
+    // Resumed generation ends: second Stop (stop_hook_active=true per probe §24) passes
+    // and OVERWRITES the latest main snapshot.
+    const out2 = await invoke(bridge, 'Stop', mainStop({ stop_hook_active: true }));
+    expect(out2).toEqual({});
+    expect(bridge.stopSnapshots).toHaveLength(2);
+
+    // The result consumes the LATEST snapshot — the post-resume one (38.2 coherence).
+    expect(bridge.consumeMainStopSnapshot()).toMatchObject({ hadInFlight: false, fromSubagent: false });
+    expect(bridge.hasUnconsumedMainStop()).toBe(false);
+  });
+
+  it('per-turn delegator: an emptied slot (queue path / next turn without a guard) passes', async () => {
+    // Mirrors chatService's stable-delegator wiring: the bridge holds ONE
+    // delegator for its lifetime; the per-turn slot behind it is re-assigned
+    // (or cleared) every send.
+    let slot: ((i: StopGuardInput) => { block: true; reason: string } | undefined) | null =
+      () => ({ block: true, reason: 'turn-1 guard' });
+    const bridge = new HookEventBridge(undefined, (i) => slot?.(i));
+
+    expect(await invoke(bridge, 'Stop', mainStop())).toEqual({ decision: 'block', reason: 'turn-1 guard' });
+
+    slot = null; // next turn passes no guard (e.g. the queue runner's send)
+    expect(await invoke(bridge, 'Stop', mainStop())).toEqual({});
   });
 });

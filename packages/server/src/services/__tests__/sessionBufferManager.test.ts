@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SessionBufferManager } from '../sessionBufferManager.js';
 import type { HistoryMessage } from '@hammoc/shared';
 
@@ -6,10 +6,14 @@ import type { HistoryMessage } from '@hammoc/shared';
 vi.mock('../historyParser.js', () => ({
   parseJSONLFile: vi.fn(),
   transformToHistoryMessages: vi.fn(),
+  judgeModelSwitch1M: vi.fn(),
 }));
 vi.mock('../sessionService.js', () => ({
   sessionService: {
     getSessionFilePath: vi.fn(),
+    // Story 41.3: reloadFromJSONL routes by provider first — default claude world
+    getSessionProvider: vi.fn().mockResolvedValue('claude'),
+    getSessionMessages: vi.fn(),
   },
 }));
 vi.mock('../../utils/messageTree.js', () => ({
@@ -19,9 +23,10 @@ vi.mock('../../utils/messageTree.js', () => ({
   // In-place tree repair (no return value consumed) — real behavior is covered
   // by messageTree.test.ts; the buffer tests only need the export to exist.
   repairPostCompactParenting: vi.fn(),
+  strandedPostCompactUuids: vi.fn(() => new Set()),
 }));
 
-import { parseJSONLFile, transformToHistoryMessages } from '../historyParser.js';
+import { parseJSONLFile, transformToHistoryMessages, judgeModelSwitch1M } from '../historyParser.js';
 import { sessionService } from '../sessionService.js';
 import { buildRawMessageTree, getActiveRawBranch, getDefaultRawBranchSelections } from '../../utils/messageTree.js';
 
@@ -47,7 +52,7 @@ describe('SessionBufferManager', () => {
   describe('create()', () => {
     it('should create a new buffer', () => {
       const buffer = manager.create('s1');
-      expect(buffer).toEqual({ sessionId: 's1', messages: [], streaming: false });
+      expect(buffer).toEqual({ sessionId: 's1', messages: [], streaming: false, socketRecords: new Map() });
       expect(manager.size).toBe(1);
     });
 
@@ -128,6 +133,88 @@ describe('SessionBufferManager', () => {
     });
   });
 
+  describe('Story 57.2 — canonical editions', () => {
+    it('stamps a new edition per distinct array and reuses it for the same array', () => {
+      manager.create('s1');
+      const first = [makeMsg('1')];
+      const e1 = manager.stampSend('s1', first, ['sockA']);
+      expect(e1).toEqual(expect.any(Number));
+      // Same array to another socket (a later join of an unchanged buffer) → same edition.
+      expect(manager.stampSend('s1', first, ['sockB'])).toBe(e1);
+      expect(manager.socketEdition('s1', 'sockA')).toBe(e1);
+      expect(manager.socketEdition('s1', 'sockB')).toBe(e1);
+      // A new array — even with equal content — is a new edition and the new last send.
+      const second = [makeMsg('1')];
+      const e2 = manager.stampSend('s1', second, ['sockA']);
+      expect(e2).toBeGreaterThan(e1!);
+      expect(manager.lastSent('s1')).toEqual({ edition: e2, messages: second });
+      expect(manager.lastSent('s1')!.messages).toBe(second);
+      expect(manager.socketEdition('s1', 'sockA')).toBe(e2);
+      expect(manager.socketEdition('s1', 'sockB')).toBe(e1);
+    });
+
+    it('never reuses an edition across a destroyed-and-recreated buffer', () => {
+      manager.create('s1');
+      const e1 = manager.stampSend('s1', [makeMsg('1')], ['sockA']);
+      manager.destroy('s1');
+      manager.create('s1');
+      expect(manager.socketEdition('s1', 'sockA')).toBeUndefined();
+      expect(manager.lastSent('s1')).toBeUndefined();
+      expect(manager.stampSend('s1', [makeMsg('1')], ['sockA'])).toBeGreaterThan(e1!);
+    });
+
+    it('returns no edition without a buffer', () => {
+      expect(manager.stampSend('none', [], ['sockA'])).toBeUndefined();
+      expect(manager.lastSent('none')).toBeUndefined();
+    });
+
+    it('forgetSocket drops only that socket record', () => {
+      manager.create('s1');
+      const e = manager.stampSend('s1', [], ['sockA', 'sockB']);
+      manager.forgetSocket('s1', 'sockA');
+      expect(manager.socketEdition('s1', 'sockA')).toBeUndefined();
+      expect(manager.socketEdition('s1', 'sockB')).toBe(e);
+    });
+
+    it('rekey carries the last send and the socket records with the buffer', () => {
+      manager.create('old-id');
+      const msgs = [makeMsg('1')];
+      const e = manager.stampSend('old-id', msgs, ['sockA']);
+      manager.rekey('old-id', 'new-id');
+      expect(manager.lastSent('new-id')).toEqual({ edition: e, messages: msgs });
+      expect(manager.socketEdition('new-id', 'sockA')).toBe(e);
+    });
+  });
+
+  describe('Story 57.3 — socket records carry the edition array', () => {
+    it('a buffer send records the sent array by reference (no copy)', () => {
+      manager.create('s1');
+      const msgs = [makeMsg('1'), makeMsg('2')];
+      const e = manager.stampSend('s1', msgs, ['sockA']);
+      const record = manager.socketRecord('s1', 'sockA')!;
+      expect(record.edition).toBe(e);
+      expect(record.messages).toBe(msgs);
+    });
+
+    it('stampSocketSend mints a fresh edition for one socket and leaves the last send alone', () => {
+      manager.create('s1');
+      const canonical = [makeMsg('1')];
+      const e1 = manager.stampSend('s1', canonical, ['sockA', 'sockB']);
+      const branch = [makeMsg('b')];
+      const e2 = manager.stampSocketSend('s1', 'sockA', branch);
+      expect(e2).toBeGreaterThan(e1!);
+      expect(manager.socketRecord('s1', 'sockA')).toEqual({ edition: e2, messages: branch });
+      expect(manager.socketRecord('s1', 'sockA')!.messages).toBe(branch);
+      expect(manager.socketEdition('s1', 'sockB')).toBe(e1);
+      expect(manager.lastSent('s1')).toEqual({ edition: e1, messages: canonical });
+    });
+
+    it('stampSocketSend without a buffer records nothing', () => {
+      expect(manager.stampSocketSend('none', 'sockA', [])).toBeUndefined();
+      expect(manager.socketRecord('none', 'sockA')).toBeUndefined();
+    });
+  });
+
   describe('destroy()', () => {
     it('should remove buffer', () => {
       manager.create('s1');
@@ -144,6 +231,26 @@ describe('SessionBufferManager', () => {
   });
 
   describe('reloadFromJSONL()', () => {
+    it('routes codex sessions to provider-routed getSessionMessages (Story 41.3 — no Claude JSONL parse)', async () => {
+      manager.create('codex-1');
+      const codexHistory = [makeMsg('u1', 'user'), makeMsg('a1')];
+      vi.mocked(sessionService.getSessionProvider).mockResolvedValueOnce('codex');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      vi.mocked(sessionService.getSessionMessages).mockResolvedValueOnce({
+        messages: codexHistory,
+        pagination: { total: 2, limit: 100000, offset: 0, hasMore: false },
+        lastAgentCommand: null,
+        branchPoints: {},
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+
+      const result = await manager.reloadFromJSONL('codex-1', 'test-project');
+
+      expect(result).toEqual(codexHistory);
+      expect(manager.get('codex-1')!.messages).toEqual(codexHistory);
+      expect(mockParseJSONLFile).not.toHaveBeenCalled(); // no Claude JSONL touch
+    });
+
     it('should parse JSONL and set messages', async () => {
       manager.create('s1');
       const rawMessages = [{ uuid: '1', type: 'user' }];
@@ -162,6 +269,9 @@ describe('SessionBufferManager', () => {
       const result = await manager.reloadFromJSONL('s1', 'test-project');
 
       expect(mockGetSessionFilePath).toHaveBeenCalledWith('test-project', 's1');
+      // RU-01.1.2 v2 verify13 신규-B: a reloaded model-switch notice carries the server's 1M judgment
+      // for this session's engine, made before the messages are handed out.
+      expect(vi.mocked(judgeModelSwitch1M)).toHaveBeenCalledWith(historyMessages, 'test-project', 's1');
       expect(result).toEqual(historyMessages);
       expect(manager.get('s1')!.messages).toEqual(historyMessages);
     });
@@ -310,8 +420,9 @@ describe('SessionBufferManager', () => {
     it('should attach ROOT_BRANCH_KEY branchInfo to the compact divider, not the hidden summary echo that sorts first', async () => {
       manager.create('s1');
       const rawMessages = [{ uuid: 'b1', type: 'system' }];
-      // Real-world shape: the SDK stamps the summary echo 1-2ms BEFORE the
-      // boundary, so after chronological sort the hidden echo is messages[0].
+      // The SDK stamps the summary echo 1-2ms BEFORE the boundary; with no
+      // parent link to the boundary the hidden echo sorts to messages[0]
+      // (the linked real shape is covered by the verify32 신규-A tests below).
       const boundary: HistoryMessage = {
         id: 'b1', type: 'system', subtype: 'compact_boundary',
         content: 'Conversation compacted', timestamp: '2026-07-10T13:32:20.736Z',
@@ -343,12 +454,85 @@ describe('SessionBufferManager', () => {
 
       const result = await manager.reloadFromJSONL('s1', 'test-project');
 
-      // Chronological sort puts the hidden echo first…
+      // Chronological sort puts the unlinked hidden echo first…
       expect(result[0].id).toBe('sum1');
       // …but the branch info must land on the rendered divider, not the echo.
       expect(result[0].branchInfo).toBeUndefined();
       expect(result.find((m) => m.id === 'b1')!.branchInfo)
         .toEqual({ total: 2, current: 1, selectionKey: '__root__' });
+    });
+
+    // RU-03.1 v2 verify32 신규-A: the SDK's real manual-compact shape — the summary
+    // hangs from the boundary and the /compact echo from the summary, yet both are
+    // stamped EARLIER than the boundary. The chat view hides the echo only when a
+    // boundary precedes it in the list, so the sort must not lift a child above
+    // the message it hangs from.
+    it('keeps a manual /compact echo and its summary below the boundary they hang from', async () => {
+      manager.create('s1');
+      const rawMessages = [{ uuid: 'b1', type: 'system' }];
+      const boundary: HistoryMessage = {
+        id: 'b1', type: 'system', subtype: 'compact_boundary',
+        content: 'Conversation compacted', timestamp: '2026-12-10T01:00:10.500Z',
+      };
+      const summaryEcho: HistoryMessage = {
+        id: 'sum1', type: 'user', parentId: 'b1',
+        content: 'This session is being continued from a previous conversation that ran out of context.',
+        timestamp: '2026-12-10T01:00:10.499Z',
+      };
+      const commandEcho: HistoryMessage = {
+        id: 'cmd1', type: 'user', parentId: 'sum1', content: '/compact', timestamp: '2026-12-10T01:00:10.483Z',
+      };
+      const nextPrompt: HistoryMessage = {
+        id: 'u4', type: 'user', parentId: 'cmd1', content: 'Say "FOUR" only', timestamp: '2026-12-10T01:00:20.000Z',
+      };
+      const reply: HistoryMessage = {
+        id: 'a4', type: 'assistant', parentId: 'u4', content: 'FOUR', timestamp: '2026-12-10T01:00:21.000Z',
+      };
+
+      mockGetSessionFilePath.mockReturnValue('/path/to/s1.jsonl');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockParseJSONLFile.mockResolvedValue(rawMessages as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockBuildRawMessageTree.mockReturnValue({ roots: [], nodeMap: new Map() } as any);
+      mockGetDefaultRawBranchSelections.mockReturnValue({});
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockGetActiveRawBranch.mockReturnValue({ messages: rawMessages, branchPoints: {} } as any);
+      // Tree order (what the transform emits)
+      mockTransformToHistoryMessages.mockReturnValue([boundary, summaryEcho, commandEcho, nextPrompt, reply]);
+
+      const result = await manager.reloadFromJSONL('s1', 'test-project');
+
+      expect(result.map((m) => m.id)).toEqual(['b1', 'sum1', 'cmd1', 'u4', 'a4']);
+    });
+
+    it('still interleaves separate flows by time (main dialogue vs background task notifications)', async () => {
+      manager.create('s1');
+      const rawMessages = [{ uuid: 'u1', type: 'user' }];
+      const ts = (s: number) => `2026-12-10T01:00:${String(s).padStart(2, '0')}.000Z`;
+      // Tree-walk order: the main flow's whole subtree first, then the sibling
+      // notification subtree that hangs from the same prompt but happened between.
+      const messages: HistoryMessage[] = [
+        { id: 'u1', type: 'user', content: 'start a background job', timestamp: ts(1) },
+        { id: 'a1', type: 'assistant', parentId: 'u1', content: 'started', timestamp: ts(2) },
+        { id: 'u2', type: 'user', parentId: 'a1', content: 'next', timestamp: ts(5) },
+        { id: 'a2', type: 'assistant', parentId: 'u2', content: 'ok', timestamp: ts(6) },
+        { id: 'n1', type: 'task_notification', parentId: 'u1', content: 'job done', timestamp: ts(3) },
+        { id: 'na1', type: 'assistant', parentId: 'n1', content: 'job finished', timestamp: ts(4) },
+      ];
+
+      mockGetSessionFilePath.mockReturnValue('/path/to/s1.jsonl');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockParseJSONLFile.mockResolvedValue(rawMessages as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockBuildRawMessageTree.mockReturnValue({ roots: [], nodeMap: new Map() } as any);
+      mockGetDefaultRawBranchSelections.mockReturnValue({});
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockGetActiveRawBranch.mockReturnValue({ messages: rawMessages, branchPoints: {} } as any);
+      mockTransformToHistoryMessages.mockReturnValue(messages);
+
+      const result = await manager.reloadFromJSONL('s1', 'test-project');
+
+      expect(result.map((m) => m.id)).toEqual(['u1', 'a1', 'n1', 'na1', 'u2', 'a2']);
     });
 
     it('should skip hidden compact echoes when picking a user-message carrier without a divider', async () => {
@@ -402,6 +586,81 @@ describe('SessionBufferManager', () => {
       expect(result).toEqual([]);
       // Buffer should remain unchanged
       expect(manager.get('s1')!.messages).toEqual(originalMessages);
+    });
+  });
+
+  describe('RU-01.2.1 v2 #59 — loadOnce: one first load per session', () => {
+    // Each transcript read waits until the test releases it (with messages, or an error).
+    let reads: Array<(result: HistoryMessage[] | Error) => void>;
+
+    beforeEach(() => {
+      reads = [];
+      vi.mocked(sessionService.getSessionProvider).mockResolvedValue('codex');
+      vi.mocked(sessionService.getSessionMessages).mockImplementation(() => new Promise((resolve, reject) => {
+        reads.push((result) => (result instanceof Error
+          ? reject(result)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          : resolve({ messages: result, pagination: { total: result.length, limit: 100000, offset: 0, hasMore: false }, lastAgentCommand: null, branchPoints: {} } as any)));
+      }));
+    });
+
+    afterEach(() => {
+      vi.mocked(sessionService.getSessionProvider).mockResolvedValue('claude');
+      vi.mocked(sessionService.getSessionMessages).mockReset();
+    });
+
+    it('a caller that comes while the first reads gets the same load — one read, both see the history', async () => {
+      const first = manager.loadOnce('c1', 'p')!;
+      expect(first.started).toBe(true);
+      // Registered and still empty while it reads — not an empty conversation.
+      expect(manager.get('c1')!.messages).toEqual([]);
+      const second = manager.loadOnce('c1', 'p');
+      expect(second).toEqual({ done: first.done, started: false });
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      const history = [makeMsg('u1', 'user'), makeMsg('a1')];
+      reads[0](history);
+      await Promise.all([first.done, second!.done]);
+      expect(sessionService.getSessionMessages).toHaveBeenCalledTimes(1);
+      expect(manager.get('c1')!.messages).toEqual(history);
+      // Filled: no load any more — the buffer answers.
+      expect(manager.loadOnce('c1', 'p')).toBeUndefined();
+    });
+
+    it('a failure reaches every caller and destroys the buffer; the next call reads again', async () => {
+      const first = manager.loadOnce('c1', 'p')!;
+      const second = manager.loadOnce('c1', 'p')!;
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      reads[0](new Error('EIO'));
+      await expect(first.done).rejects.toThrow('EIO');
+      await expect(second.done).rejects.toThrow('EIO');
+      expect(manager.get('c1')).toBeUndefined();
+      const again = manager.loadOnce('c1', 'p')!;
+      expect(again.started).toBe(true);
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      reads[1]([makeMsg('a1')]);
+      await again.done;
+      expect(manager.get('c1')!.messages.map((m) => m.id)).toEqual(['a1']);
+    });
+
+    it('destroy drops the load: the next call reads again, and the older read never overwrites the newer buffer', async () => {
+      const old = manager.loadOnce('c1', 'p')!;
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      manager.destroy('c1');
+      const fresh = manager.loadOnce('c1', 'p')!;
+      expect(fresh.started).toBe(true);
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      const newer = [makeMsg('new')];
+      reads[1](newer);
+      await fresh.done;
+      reads[0]([makeMsg('old')]);
+      await old.done;
+      expect(manager.get('c1')!.messages).toEqual(newer);
+    });
+
+    it('a session that already has a buffer starts no load', () => {
+      manager.create('c2');
+      expect(manager.loadOnce('c2', 'p')).toBeUndefined();
+      expect(sessionService.getSessionProvider).not.toHaveBeenCalled();
     });
   });
 

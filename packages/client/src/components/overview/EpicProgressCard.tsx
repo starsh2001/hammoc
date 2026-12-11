@@ -4,7 +4,7 @@ import { BarChart3, ChevronDown, FileText } from 'lucide-react';
 import type { BmadEpicStatus } from '@hammoc/shared';
 
 import { useFileStore } from '../../stores/fileStore.js';
-import { statusMatches } from '../../utils/statusMatch.js';
+import { statusMatches, statusName } from '../../utils/statusMatch.js';
 
 interface EpicProgressCardProps {
   epics: BmadEpicStatus[];
@@ -14,7 +14,7 @@ interface EpicProgressCardProps {
 
 const STATUS_STYLES: Record<string, string> = {
   Done: 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300',
-  Draft: 'bg-gray-100 dark:bg-[#253040] text-gray-600 dark:text-gray-200',
+  Draft: 'bg-gray-100 dark:bg-surface-subtle text-gray-600 dark:text-gray-200',
   Approved: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300',
   'In Progress': 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300',
   Blocked: 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300',
@@ -28,9 +28,16 @@ function getBarColor(pct: number): string {
   return 'bg-gray-300 dark:bg-gray-600';
 }
 
-function getStatusStyle(status: string): string {
+/**
+ * A story's Status line may carry a free-form note after the status
+ * ("Blocked — waiting on ..."), so the badge shows only the status name the
+ * line starts with.
+ */
+function getStatusBadge(status: string): { label: string; style: string } {
   const key = Object.keys(STATUS_STYLES).find((k) => statusMatches(status, k));
-  return key ? STATUS_STYLES[key] : 'bg-gray-100 dark:bg-[#253040] text-gray-600 dark:text-gray-200';
+  return key
+    ? { label: key, style: STATUS_STYLES[key] }
+    : { label: statusName(status), style: 'bg-gray-100 dark:bg-surface-subtle text-gray-600 dark:text-gray-200' };
 }
 
 export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProgressCardProps) {
@@ -59,7 +66,7 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
     <div
       role="region"
       aria-label={t('epic.progressTitle')}
-      className="bg-gray-50 dark:bg-[#263240] rounded-xl border border-gray-300 dark:border-[#3a4d5e] p-5"
+      className="bg-gray-50 dark:bg-surface-raised rounded-xl border border-gray-300 dark:border-surface-line p-5"
     >
       <div className="flex items-center gap-2 mb-4">
         <BarChart3 className="w-5 h-5 text-gray-600 dark:text-gray-300" />
@@ -80,13 +87,21 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
               {/* Epic row */}
               {hasContent ? (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
                   onClick={() => toggleEpic(epic.number)}
-                  className="flex items-center justify-between hover:bg-gray-100 dark:hover:bg-[#253040]/50 rounded-md transition-colors cursor-pointer px-2 py-1.5 -mx-2"
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleEpic(epic.number);
+                    }
+                  }}
+                  className="flex items-center justify-between hover:bg-gray-100 dark:hover:bg-surface-subtle/50 rounded-md transition-colors cursor-pointer px-2 py-1.5 -mx-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                 >
                   <span className="text-gray-700 dark:text-gray-200 truncate mr-2">
-                    {typeof epic.number === 'string'
-                      ? epic.name
-                      : <>{epic.number}. {epic.name}</>}
+                    {typeof epic.number === 'string' ? epic.name : `${epic.number}. ${epic.name}`}
                   </span>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <span className={`text-xs font-medium ${
@@ -94,7 +109,7 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
                         ? 'text-green-600 dark:text-green-400'
                         : 'text-gray-500 dark:text-gray-300'
                     }`}>
-                      {doneCount}/{planned}
+                      {doneCount}/{barTotal}
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
@@ -104,9 +119,7 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
               ) : (
                 <div className="flex items-center justify-between px-2 py-1.5 -mx-2">
                   <span className="text-gray-700 dark:text-gray-200 truncate mr-2">
-                    {typeof epic.number === 'string'
-                      ? epic.name
-                      : <>{epic.number}. {epic.name}</>}
+                    {typeof epic.number === 'string' ? epic.name : `${epic.number}. ${epic.name}`}
                   </span>
                   <span className="text-xs text-gray-500 dark:text-gray-400">{t('epic.storiesUndefined')}</span>
                 </div>
@@ -114,7 +127,7 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
 
               {/* Progress bar - thicker with color coding */}
               {barTotal > 0 && (
-                <div className="h-2 bg-gray-200 dark:bg-[#253040] rounded-full overflow-hidden mt-1 mx-0">
+                <div className="h-2 bg-gray-200 dark:bg-surface-subtle rounded-full overflow-hidden mt-1 mx-0">
                   <div
                     className={`h-full rounded-full transition-all ${getBarColor(pct)}`}
                     style={{ width: `${pct}%` }}
@@ -134,6 +147,7 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
                       const displayName = story.title
                         ? `${storyPrefix}${storyNum ?? ''}${storyNum ? '. ' : ''}${story.title}`
                         : story.file;
+                      const badge = getStatusBadge(story.status);
                       return (
                       <div key={story.file} className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -148,8 +162,11 @@ export function EpicProgressCard({ epics, projectSlug, storyBasePath }: EpicProg
                             </button>
                           )}
                         </div>
-                        <span className={`text-xs px-2 py-0.5 rounded-full ${getStatusStyle(story.status)}`}>
-                          {story.status}
+                        <span
+                          className={`flex-shrink-0 max-w-[50%] truncate text-xs px-2 py-0.5 rounded-full ${badge.style}`}
+                          title={story.status}
+                        >
+                          {badge.label}
                         </span>
                       </div>
                       );

@@ -244,4 +244,45 @@ describe('Board Routes', () => {
       expect(response.body.error.code).toBe('INVALID_ISSUE_ID');
     });
   });
+
+  // RU-16 verify6 new-A (A3) — multer 2.5 decodes the `%0A`·`%0D`·`%22` a browser writes into a
+  // multipart filename back into a real line break, CR and `"`.
+  describe('attachment named with a quote and a line break', () => {
+    function multipart(filename: string): { body: Buffer; type: string } {
+      const boundary = 'ru16boundary';
+      const body = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\n`
+          + 'Content-Type: image/png\r\n\r\n',
+        ),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      return { body, type: `multipart/form-data; boundary=${boundary}` };
+    }
+
+    it('keeps the attachment on one line of the issue file and lists it under its name', async () => {
+      const createRes = await request(app)
+        .post('/api/projects/test-project/board/issues')
+        .send({ title: 'With attachment' });
+      const issueId = createRes.body.id;
+
+      const { body, type } = multipart('shot%0D%0A## Not a heading %22q%22.png');
+      const upload = await request(app)
+        .post(`/api/projects/test-project/board/issues/${issueId}/attachments`)
+        .set('Content-Type', type)
+        .send(body);
+      expect(upload.status).toBe(201);
+
+      const list = await request(app)
+        .get(`/api/projects/test-project/board/issues/${issueId}/attachments`);
+      expect(list.body.attachments).toHaveLength(1);
+      expect(list.body.attachments[0].originalName).toBe('shot ## Not a heading "q".png');
+
+      const issueFile = await fs.readFile(path.join(TEST_PROJECT_ROOT, 'docs', 'issues', `${issueId}.md`), 'utf-8');
+      const lines = issueFile.split(/\r?\n/);
+      expect(lines.filter((l) => l.startsWith('- [shot'))).toHaveLength(1);
+      expect(lines).not.toContain('## Not a heading "q".png](attachments');
+    });
+  });
 });

@@ -17,6 +17,7 @@
 import { create } from 'zustand';
 import {
   BUNDLE_SECTIONS,
+  type BundleItemDomain,
   type BundlePluginRef,
   type BundleSection,
   type ImportApplySummary,
@@ -31,6 +32,14 @@ import {
   importPreview,
 } from '../services/api/harnessBundleApi';
 import { triggerBlobDownload } from '../utils/downloadFile';
+import { useHarnessSkillStore } from './harnessSkillStore';
+import { useHarnessCommandStore } from './harnessCommandStore';
+import { useHarnessAgentStore } from './harnessAgentStore';
+import { useHarnessHookStore } from './harnessHookStore';
+import { useHarnessMcpStore } from './harnessMcpStore';
+import { useClaudeMdStore } from './claudeMdStore';
+import { useBmadCoreConfigStore } from './bmadCoreConfigStore';
+import { useHarnessShareScopeStore } from './harnessShareScopeStore';
 
 /**
  * Wizard cursor for the Import dialog. Matches the 4-step flow in AC3.a:
@@ -85,7 +94,11 @@ interface HarnessBundleStoreState {
   toggleSection(section: BundleSection, included: boolean): void;
   setSecretsPolicy(policy: SecretsPolicy): void;
   setAcknowledgedSecretInclusion(v: boolean): void;
-  executeExport(projectSlug: string): Promise<void>;
+  /**
+   * `includes`: the sections the dialog shows checked — a section it hides is
+   * never sent, though the default selection holds every section (RU-11.3 v2 #8).
+   */
+  executeExport(projectSlug: string, includes?: BundleSection[]): Promise<void>;
   clearExportSuccess(): void;
 
   openImport(): void;
@@ -114,10 +127,40 @@ function buildItemActionsFromPreview(
   return out;
 }
 
+/**
+ * The apply is this tab's own write, so the server's watcher tells every tab but
+ * this one (`017f8f78`) — the workbench's open lists would keep the old cards.
+ * Like an editor save, the apply re-reads what it wrote: each domain that got a
+ * file, and the share scope (the new files' badges) (RU-11.3 v2 #26). The lint
+ * follows the re-read lists (RU-11.3 v2 #2).
+ */
+function reloadAppliedLists(projectSlug: string, summary: ImportApplySummary): void {
+  const written = new Set<BundleItemDomain>();
+  for (const r of summary.results) if (r.status !== 'skipped') written.add(r.domain);
+  if (written.size === 0) return;
+  if (written.has('skill')) void useHarnessSkillStore.getState().load(projectSlug);
+  if (written.has('command')) void useHarnessCommandStore.getState().load(projectSlug);
+  if (written.has('agent')) void useHarnessAgentStore.getState().load(projectSlug);
+  if (written.has('hook')) void useHarnessHookStore.getState().load(projectSlug);
+  if (written.has('mcp')) void useHarnessMcpStore.getState().load(projectSlug);
+  if (written.has('claude-md')) void useClaudeMdStore.getState().load('project', projectSlug);
+  if (written.has('bmad') && useBmadCoreConfigStore.getState().projectSlug === projectSlug) {
+    void useBmadCoreConfigStore.getState().load(projectSlug);
+  }
+  void useHarnessShareScopeStore.getState().reloadAll(projectSlug);
+}
+
 function extractErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
 }
+
+// Each opening of a dialog (and each bundle scanned) is a generation; an answer
+// for an older one is dropped. A scan that finished after another file was chosen
+// put that other bundle's preview and token under the file shown (RU-11.3 v2 #7),
+// and an export answered after Cancel still downloaded the ZIP (#9).
+let importGeneration = 0;
+let exportGeneration = 0;
 
 export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) => ({
   exportDialogOpen: false,
@@ -137,6 +180,7 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
   error: null,
 
   async openExport(projectSlug) {
+    const generation = ++exportGeneration;
     set({
       exportDialogOpen: true,
       exportConfig: { ...DEFAULT_EXPORT_CONFIG, includes: [...DEFAULT_EXPORT_CONFIG.includes] },
@@ -146,8 +190,10 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
     });
     try {
       const result = await fetchPluginDeps(projectSlug);
+      if (generation !== exportGeneration) return;
       set({ exportPluginDeps: result.pluginDependencies });
     } catch (err) {
+      if (generation !== exportGeneration) return;
       // Plugin deps prefetch failing should not block the dialog — surface
       // as a non-blocking error so the export can still proceed.
       set({ error: extractErrorMessage(err) });
@@ -177,19 +223,22 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
     set({ exportConfig: { ...current, acknowledgedSecretInclusion: v } });
   },
 
-  async executeExport(projectSlug) {
+  async executeExport(projectSlug, includes) {
     const config = get().exportConfig;
+    const generation = exportGeneration;
     set({ isExporting: true, error: null, lastExportSuccess: null });
     try {
       const result = await exportBundle({
         projectSlug,
-        includes: config.includes,
+        includes: includes ?? config.includes,
         secretsPolicy: config.secretsPolicy,
         acknowledgedSecretInclusion:
           config.secretsPolicy === 'included-explicit'
             ? config.acknowledgedSecretInclusion
             : undefined,
       });
+      // Cancelled (or closed) while it ran — nothing is saved.
+      if (generation !== exportGeneration) return;
       triggerBlobDownload(result.blob, result.filename);
       set({
         isExporting: false,
@@ -199,6 +248,7 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
         },
       });
     } catch (err) {
+      if (generation !== exportGeneration) return;
       set({ isExporting: false, error: extractErrorMessage(err) });
       throw err;
     }
@@ -209,6 +259,7 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
   },
 
   openImport() {
+    importGeneration += 1;
     set({
       importDialogOpen: true,
       importStep: 'select',
@@ -221,9 +272,11 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
   },
 
   async loadImportPreview(projectSlug, file) {
+    const generation = ++importGeneration;
     set({ importStep: 'scanning', error: null });
     try {
       const response = await importPreview(projectSlug, file);
+      if (generation !== importGeneration) return;
       // Reset the acknowledge flag every time a new bundle is scanned —
       // a previous bundle's acknowledgement cannot carry over (AC3.g).
       set({
@@ -233,6 +286,7 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
         importAcknowledged: false,
       });
     } catch (err) {
+      if (generation !== importGeneration) return;
       set({ importStep: 'select', error: extractErrorMessage(err) });
       throw err;
     }
@@ -278,8 +332,19 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
         itemActions: get().importItemActions,
       });
       set({ isImporting: false, lastImportSummary: summary });
+      reloadAppliedLists(projectSlug, summary);
     } catch (err) {
-      set({ isImporting: false, importStep: 'preview', error: extractErrorMessage(err) });
+      // The server spends the bundle token on the apply request, so this preview
+      // cannot be applied again — back to choosing the file, with the cause shown
+      // there (RU-11.3 v2 #6).
+      set({
+        isImporting: false,
+        importStep: 'select',
+        importPreviewResponse: null,
+        importItemActions: {},
+        importAcknowledged: false,
+        error: extractErrorMessage(err),
+      });
       throw err;
     }
   },
@@ -289,6 +354,8 @@ export const useHarnessBundleStore = create<HarnessBundleStoreState>((set, get) 
   },
 
   close() {
+    importGeneration += 1;
+    exportGeneration += 1;
     set({
       exportDialogOpen: false,
       exportConfig: {

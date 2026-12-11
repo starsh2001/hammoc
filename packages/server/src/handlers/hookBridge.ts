@@ -3,10 +3,20 @@
  * control channel that the persistent stream keeps open, Epic 38) into
  * server-internal events plus a small in-memory ledger.
  *
- * Story 38.1 is OBSERVE-ONLY. These callbacks make NO decisions — the completion
- * verdict (Stop `background_tasks[]` as the single source of truth) is Story 38.2.
- * Here we only record + log, and each callback returns a side-effect-free pass
- * value so the engine proceeds exactly as before (regression-0, no wire change).
+ * Story 38.1 is OBSERVE-ONLY, plus Story 46.3's Stop-limited decide stage: every
+ * callback still records + logs and returns a side-effect-free pass value, and
+ * ONLY the main-thread Stop matcher — and only when a guard evaluator was
+ * injected — may return the SDK's `{ decision: 'block', reason }` instead
+ * (runtime honoring probe-verified: tests/integration/sdk-upstream-issues.md
+ * §24). No guard injected ⇒ byte-identical observe-only behavior. The
+ * completion verdict (Stop `background_tasks[]` as the single source of truth)
+ * remains Story 38.2 and is untouched by the guard.
+ *
+ * Known limit (Story 46.3, GO path): the CLI engine also receives the hammocMcp
+ * injection and can spawn sessions, but has no SDK hook channel — the
+ * spawn-without-watch guard does not cover CLI-engine parents (the watches and
+ * completion notes themselves are engine-agnostic and still work; only the
+ * turn-end warning is absent there).
  *
  * Placed next to `streamCallbacks.ts` — the SDK-facing seam of the streaming
  * engine — and kept server-side because it depends on the SDK's hook types.
@@ -17,6 +27,7 @@ import type {
   HookCallbackMatcher,
   HookInput,
   HookJSONOutput,
+  PreCompactHookInput,
   StopHookInput,
   SubagentStopHookInput,
   TaskCreatedHookInput,
@@ -61,6 +72,26 @@ export type InternalHookEvent =
   | { kind: 'task-completed'; taskId: string; subject: string; description?: string }
   | { kind: 'stop'; snapshot: StopSnapshot };
 
+/**
+ * Story 46.3 — the Stop guard's decide-stage input: the two `StopHookInput`
+ * fields the guard consumes, promoted to a server-local shape so the evaluator
+ * (websocket.ts) stays SDK-type-free. `stopHookActive` is the SDK's first-class
+ * resume-loop signal (`true` on the Stop that follows a block — probe §24);
+ * `hadInFlight` marks a Stop that is a 38.x background HOLD, not a turn end.
+ * `session_crons` is deliberately NOT promoted: a scheduled wakeup does not
+ * deliver spawn results, so the guard's premise is unaffected by it.
+ */
+export interface StopGuardInput {
+  stopHookActive: boolean;
+  hadInFlight: boolean;
+}
+
+/** `undefined` = pass (the overwhelmingly common case); block carries the model-facing reason. */
+export type StopGuardDecision = { block: true; reason: string } | undefined;
+
+/** Per-turn guard evaluator injected by chatService's stable delegator. */
+export type StopGuardEvaluator = (input: StopGuardInput) => StopGuardDecision;
+
 export class HookEventBridge {
   /**
    * Bounded-ledger capacity (Story 38.5 Task 6c). Both observation ledgers are
@@ -80,6 +111,8 @@ export class HookEventBridge {
   private readonly _taskEvents = new BoundedRing<InternalHookEvent>(HookEventBridge.MAX_LEDGER);
   private readonly _stopSnapshots = new BoundedRing<StopSnapshot>(HookEventBridge.MAX_LEDGER);
   private readonly listener?: (event: InternalHookEvent) => void;
+  private readonly stopGuard?: StopGuardEvaluator;
+  private readonly compactNotify?: (trigger: 'manual' | 'auto') => void;
 
   /**
    * Turn-completion cursor (Story 38.2). `_mainStopCount` counts MAIN-thread Stop
@@ -97,9 +130,23 @@ export class HookEventBridge {
   /**
    * @param listener optional in-process sink for converted events. Story 38.1
    *   wires none in production (log + ledger only); tests and 38.2 use it.
+   * @param stopGuard optional Story 46.3 guard consulted ONLY on main-thread
+   *   Stop, after observation. chatService passes a stable delegator that reads
+   *   its per-turn slot (refreshed every send), so a turn without a guard
+   *   evaluates to pass — absent entirely ⇒ observe-only, byte-identical.
+   * @param compactNotify optional PreCompact begin signal. Same stable-delegator
+   *   shape as stopGuard: chatService reads its per-turn slot, so the notification
+   *   reaches the CURRENT turn's stream callbacks (→ `system:compact` phase 'start',
+   *   the accurate "compacting now" indicator that replaces the client-side guess).
    */
-  constructor(listener?: (event: InternalHookEvent) => void) {
+  constructor(
+    listener?: (event: InternalHookEvent) => void,
+    stopGuard?: StopGuardEvaluator,
+    compactNotify?: (trigger: 'manual' | 'auto') => void,
+  ) {
     this.listener = listener;
+    this.stopGuard = stopGuard;
+    this.compactNotify = compactNotify;
   }
 
   /** Latest Stop snapshot — includes SubagentStop. For completion judgment use
@@ -172,15 +219,43 @@ export class HookEventBridge {
         this.record({ kind: 'task-completed', taskId: i.task_id, subject: i.task_subject, description: i.task_description });
         log.debug(`hook TaskCompleted: id=${i.task_id} subject="${i.task_subject}"`);
       })],
-      Stop: [this.matcher((input) => this.handleStop(input as StopHookInput, false))],
+      // Story 46.3: main Stop is the ONLY matcher with a decide stage. A blocked
+      // Stop is still fully observed first (snapshot recorded, `_mainStopCount`
+      // advanced, `_latestMainStop` set) — after the model resumes, the SECOND
+      // Stop overwrites `_latestMainStop`, and the result-time
+      // `consumeMainStopSnapshot` reads that latest one, so the 38.2 completion
+      // judgment stays coherent without suppressing anything (probe §24 observed
+      // exactly this order: blocked Stop → resumed generation → second Stop → result).
+      Stop: [this.matcher(
+        (input) => this.handleStop(input as StopHookInput, false),
+        (input) => this.decideStop(input as StopHookInput),
+      )],
       // SubagentStop carries its own background_tasks[] + agent_type — the fallback
       // signal if Stop omits subagents from background_tasks[] (Task 4 NO-GO branch).
+      // No decide stage: a subagent finishing is never the main turn ending (AC5).
       SubagentStop: [this.matcher((input) => this.handleStop(input as SubagentStopHookInput, true))],
+      // PreCompact fires the moment compaction BEGINS (auto = context limit hit
+      // mid-turn, manual = /compact) — the summarization work follows, and the
+      // compact_boundary stream message only lands after it completes. Notifying
+      // here is what lets the UI say "compacting" while it is actually happening
+      // instead of guessing from silence.
+      PreCompact: [this.matcher((input) => {
+        const i = input as PreCompactHookInput;
+        log.debug(`hook PreCompact: trigger=${i.trigger}`);
+        this.compactNotify?.(i.trigger);
+      })],
     };
   }
 
-  /** Wrap an observer into a HookCallbackMatcher whose callback returns a pass value. */
-  private matcher(observe: (input: HookInput) => void): HookCallbackMatcher {
+  /**
+   * Wrap an observer into a HookCallbackMatcher whose callback returns a pass
+   * value — plus, for the main Stop matcher only, a Story 46.3 decide stage that
+   * runs AFTER observation and may return the SDK block contract instead.
+   */
+  private matcher(
+    observe: (input: HookInput) => void,
+    decide?: (input: HookInput) => StopGuardDecision,
+  ): HookCallbackMatcher {
     return {
       hooks: [async (input: HookInput): Promise<HookJSONOutput> => {
         try {
@@ -189,10 +264,31 @@ export class HookEventBridge {
           // Observation must never break the turn — swallow and log.
           log.warn(`hook observation error: ${err instanceof Error ? err.message : String(err)}`);
         }
+        if (decide) {
+          try {
+            const decision = decide(input);
+            if (decision?.block) {
+              log.info(`Stop guard BLOCK: ${decision.reason.slice(0, 160)}`);
+              return { decision: 'block', reason: decision.reason };
+            }
+          } catch (err) {
+            // The guard must never break the turn either — a broken guard passes.
+            log.warn(`stop guard error: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
         // Side-effect-free pass: no decision, no message, engine continues.
         return {};
       }],
     };
+  }
+
+  /** Story 46.3: promote the SDK Stop input to the guard's server-local shape and consult it. */
+  private decideStop(input: StopHookInput): StopGuardDecision {
+    if (!this.stopGuard) return undefined;
+    return this.stopGuard({
+      stopHookActive: input.stop_hook_active === true,
+      hadInFlight: (input.background_tasks ?? []).length > 0,
+    });
   }
 
   private handleStop(input: StopHookInput | SubagentStopHookInput, fromSubagent: boolean): void {

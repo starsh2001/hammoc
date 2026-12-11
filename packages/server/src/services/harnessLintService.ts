@@ -13,11 +13,13 @@
  */
 
 import * as serverPathResolver from '../utils/serverPathResolver.js';
+import { pluginNamespace } from '../utils/commandSlashName.js';
 import { harnessSkillService } from './harnessSkillService.js';
 import { harnessMcpService } from './harnessMcpService.js';
 import { harnessHookService } from './harnessHookService.js';
 import { harnessCommandService } from './harnessCommandService.js';
 import { harnessAgentService } from './harnessAgentService.js';
+import { preferencesService } from './preferencesService.js';
 import {
   LINT_RULE_DEFAULTS,
   type HarnessAgentCard,
@@ -46,9 +48,18 @@ export interface EvaluateLintRequest {
 }
 
 /**
- * Standard tool names known to Claude Code as of spike #1 (2026-05-11). Any
- * agent `tools` entry that is not in this list — and not undefined (which
- * means "all tools allowed" per the 3-state model) — generates a warn.
+ * Built-in tool names of the bundled Claude engine. Any agent `tools` entry
+ * that is not in this list — and not undefined (which means "all tools
+ * allowed" per the 3-state model) — generates a warn.
+ *
+ * Source (RU-10.2.1 #16): the `tools` list of the engine's `system/init`
+ * message, measured with `scripts/probe-engine-tools.mjs` (engine 2.1.310 /
+ * Agent SDK 0.3.310, 2026-10-26), plus the built-ins that only appear in
+ * some sessions (plan mode, interactive questions, MCP resources, LSP — the
+ * tool names the SDK bundle itself refers to), plus the older names agent
+ * files still carry from spike #1 (2026-05-11). The SDK update checklist
+ * (tests/integration/TEST_PLAN.md §6) re-runs the probe so the list follows
+ * the engine instead of going stale again.
  *
  * MCP tool references (`mcp__<server>__<tool>`) are intentionally **not** in
  * the list — spike #1 settled the (b) "uncertain" branch (no official
@@ -56,20 +67,48 @@ export interface EvaluateLintRequest {
  * still notice, but never block as error.
  */
 const STANDARD_AGENT_TOOLS = new Set<string>([
-  'Read',
-  'Write',
-  'Edit',
-  'Grep',
-  'Glob',
-  'Bash',
-  'BashOutput',
-  'KillShell',
+  // system/init of engine 2.1.310
   'Task',
-  'Agent',
+  'Bash',
+  'CronCreate',
+  'CronDelete',
+  'CronList',
+  'DesignSync',
+  'Edit',
+  'EnterWorktree',
+  'ExitWorktree',
+  'Glob',
+  'Grep',
+  'ListAgents',
+  'Monitor',
+  'NotebookEdit',
+  'PowerShell',
+  'PushNotification',
+  'Read',
+  'RemoteTrigger',
+  'ReportFindings',
+  'ScheduleWakeup',
+  'SendMessage',
+  'Skill',
+  'TaskStop',
+  'ToolSearch',
   'WebFetch',
   'WebSearch',
+  'Workflow',
+  'Write',
+  // session-dependent built-ins
+  'Agent',
+  'AskUserQuestion',
+  'EnterPlanMode',
+  'ExitPlanMode',
+  'ListMcpResourcesTool',
+  'LSP',
+  'MultiEdit',
+  'ReadMcpResourceTool',
   'TodoWrite',
-  'NotebookEdit',
+  // older names still found in agent files
+  'BashOutput',
+  'KillShell',
   'SlashCommand',
 ]);
 
@@ -145,7 +184,7 @@ class HarnessLintService {
       issues.push(...evaluateParseErrors({ skills, mcps, hooks, commands, agents }));
     }
     if (req.rulePreferences['mcp/command-not-on-path']) {
-      issues.push(...evaluateMcpCommandOnPath(mcps));
+      issues.push(...(await evaluateMcpCommandOnPath(mcps)));
     }
     if (req.rulePreferences['mcp/url-invalid']) {
       issues.push(...evaluateMcpUrl(mcps));
@@ -179,8 +218,16 @@ interface DomainBundle {
 
 interface NamingEntry {
   name: string;
-  scope: 'project' | 'user' | 'plugin';
+  scope: 'project' | 'user' | 'local' | 'plugin';
   domain: LintCardDomain;
+  /**
+   * Plugin-scope entries only: the `<plugin>@<marketplace>` key of the plugin
+   * that declares the item. The engine namespaces plugin agents / skills as
+   * `<plugin>:<name>` and plugin MCP servers as `plugin:<plugin>:<server>`, so
+   * two different plugins never shadow each other — only declarations inside
+   * the same plugin namespace can collide.
+   */
+  pluginKey?: string;
 }
 
 export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
@@ -191,6 +238,7 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
       name: card.name,
       scope: src.scope,
       domain: 'skill' as const,
+      pluginKey: src.pluginKey,
     })),
   );
   issues.push(...findDuplicates(skillEntries, 'skill'));
@@ -200,15 +248,21 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
       name: card.name,
       scope: src.scope,
       domain: 'mcp' as const,
+      pluginKey: src.pluginKey,
     })),
   );
   issues.push(...findDuplicates(mcpEntries, 'mcp'));
 
-  // Commands — every card is itself one source (no per-card sources[]).
+  // Commands — every card is itself one source (no per-card sources[]). The
+  // plugin namespace is already part of `slashName` (`/<plugin>:<name>`); the
+  // plugin key still rides along so each issue names its own card — the same
+  // plugin installed from two marketplaces is one namespace with two cards
+  // (RU-10.2.1 v2 verify13 new-A).
   const commandEntries = bundle.commands.cards.map<NamingEntry>((card) => ({
     name: card.slashName,
     scope: card.scope,
     domain: 'command' as const,
+    pluginKey: card.pluginKey,
   }));
   issues.push(...findDuplicates(commandEntries, 'command'));
 
@@ -217,6 +271,7 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
     name: card.name,
     scope: card.scope,
     domain: 'agent' as const,
+    pluginKey: card.pluginKey,
   }));
   issues.push(...findDuplicates(agentEntries, 'agent'));
 
@@ -229,8 +284,14 @@ export function evaluateNamingDuplicates(bundle: DomainBundle): LintIssue[] {
 
 /**
  * Same-scope duplicates ONLY — the same name declared twice within one scope
- * (e.g. an MCP server present in both `.mcp.json` and `.claude/.mcp.json` of
- * the same project), where one copy silently wins with no visible signal.
+ * (e.g. one plugin declaring the same MCP server in both its `.mcp.json` and
+ * the `mcpServers` of its `plugin.json`), where one copy silently wins with no
+ * visible signal.
+ *
+ * For the plugin scope, "one scope" means one plugin namespace: the engine
+ * addresses plugin items as `<plugin>:<name>` (MCP: `plugin:<plugin>:<server>`),
+ * so the same name from two different plugins is two distinct items and is
+ * not flagged.
  *
  * The same name across DIFFERENT scopes is deliberately not an issue: scope
  * precedence (project > user > plugin) is Claude Code's designed
@@ -251,9 +312,13 @@ function findDuplicates(entries: NamingEntry[], domain: LintCardDomain): LintIss
     if (group.length < 2) continue;
     const sameScope = new Map<string, NamingEntry[]>();
     for (const e of group) {
-      const list = sameScope.get(e.scope);
+      const key =
+        e.scope === 'plugin' && e.pluginKey !== undefined
+          ? `plugin:${pluginNamespace(e.pluginKey)}`
+          : e.scope;
+      const list = sameScope.get(key);
       if (list) list.push(e);
-      else sameScope.set(e.scope, [e]);
+      else sameScope.set(key, [e]);
     }
     for (const [, sg] of sameScope) {
       if (sg.length >= 2) {
@@ -262,6 +327,7 @@ function findDuplicates(entries: NamingEntry[], domain: LintCardDomain): LintIss
             ruleId: 'naming/duplicate-across-sources',
             severity: 'warn',
             cardScope: dup.scope,
+            ...withPluginKey(dup.pluginKey),
             cardName: name,
             cardDomain: domain,
             location: { kind: 'path', path: ['name'] },
@@ -293,6 +359,7 @@ export function evaluateHookMatcherRegex(hooks: HarnessHookListResponse): LintIs
           ruleId: 'hook/matcher-regex-invalid',
           severity: 'error',
           cardScope: card.scope,
+          ...withPluginKey(card.pluginKey),
           cardName: hookCardName(card),
           cardDomain: 'hook',
           hookEvent: event,
@@ -318,6 +385,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
+      ...withPluginKey(m.pluginKey),
       cardName: malformedCardName(m.absoluteRoot),
       cardDomain: 'skill',
       location: { kind: 'line', line: 1 },
@@ -330,6 +398,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
+      ...withPluginKey(m.pluginKey),
       cardName: m.serverName,
       cardDomain: 'mcp',
       location: { kind: 'line', line: 1 },
@@ -338,16 +407,30 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
     });
   }
   for (const m of bundle.hooks.malformed) {
+    // A hook record names a whole settings file, never a card: the issue carries
+    // that file so each row opens its own, and shows the file's name the way the
+    // other domains show theirs. A folder in the file's place has nothing to open
+    // or fix — the issue says so instead of carrying the server's English reason
+    // (RU-11.3 v2 verify21 신규-A).
     issues.push({
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
-      cardName: m.event ?? '',
+      ...withPluginKey(m.pluginKey),
+      cardName: malformedCardName(m.absoluteFile),
       cardDomain: 'hook',
       hookEvent: m.event,
+      file: m.absoluteFile,
       location: { kind: 'line', line: 1 },
-      messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.message',
-      messageI18nVars: { reason: m.reason },
+      ...(m.notAFile
+        ? {
+            notAFile: true,
+            messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.notAFile',
+          }
+        : {
+            messageI18nKey: 'harness.tools.lint.rule.parseYamlJsonError.message',
+            messageI18nVars: { reason: m.reason },
+          }),
     });
   }
   for (const m of bundle.commands.malformed) {
@@ -355,6 +438,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
+      ...withPluginKey(m.pluginKey),
       cardName: malformedCardName(m.absoluteFile),
       cardDomain: 'command',
       location: { kind: 'line', line: 1 },
@@ -367,6 +451,7 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
       ruleId: 'parse/yaml-json-error',
       severity: 'error',
       cardScope: m.scope,
+      ...withPluginKey(m.pluginKey),
       cardName: malformedCardName(m.absoluteFile),
       cardDomain: 'agent',
       location: { kind: 'line', line: 1 },
@@ -382,8 +467,13 @@ export function evaluateParseErrors(bundle: DomainBundle): LintIssue[] {
 // Rule 4 — mcp/command-not-on-path (warn, opt-in)
 // ---------------------------------------------------------------------------
 
-export function evaluateMcpCommandOnPath(mcps: HarnessMcpListResponse): LintIssue[] {
-  const issues: LintIssue[] = [];
+/**
+ * Async PATH lookups, each distinct command resolved once and all of them in
+ * parallel — the synchronous `where`/`which` per card stalled the whole
+ * server for the length of the lint (RU-10.2.1 #15).
+ */
+export async function evaluateMcpCommandOnPath(mcps: HarnessMcpListResponse): Promise<LintIssue[]> {
+  const targets: Array<{ card: HarnessMcpCard; scope: LintIssue['cardScope']; pluginKey?: string; cmd: string }> = [];
   for (const card of mcps.cards) {
     const active = card.sources.find((s) => s.scope === card.activeScope);
     if (!active) continue;
@@ -392,12 +482,21 @@ export function evaluateMcpCommandOnPath(mcps: HarnessMcpListResponse): LintIssu
     if (type !== 'stdio') continue;
     const cmd = cfg.command;
     if (!cmd) continue;
-    const result = serverPathResolver.resolveCommandOnServerPath(cmd);
+    targets.push({ card, scope: active.scope, pluginKey: active.pluginKey, cmd });
+  }
+  const lookups = new Map<string, Promise<serverPathResolver.ResolveCommandResult>>();
+  for (const { cmd } of targets) {
+    if (!lookups.has(cmd)) lookups.set(cmd, serverPathResolver.resolveCommandOnServerPathAsync(cmd));
+  }
+  const issues: LintIssue[] = [];
+  for (const { card, scope, pluginKey, cmd } of targets) {
+    const result = await lookups.get(cmd)!;
     if (result.resolved) continue;
     issues.push({
       ruleId: 'mcp/command-not-on-path',
       severity: 'warn',
-      cardScope: active.scope,
+      cardScope: scope,
+      ...withPluginKey(pluginKey),
       cardName: card.name,
       cardDomain: 'mcp',
       location: { kind: 'path', path: ['mcpServers', card.name, 'command'] },
@@ -425,6 +524,7 @@ export function evaluateMcpUrl(mcps: HarnessMcpListResponse): LintIssue[] {
         ruleId: 'mcp/url-invalid',
         severity: 'error',
         cardScope: active.scope,
+        ...withPluginKey(active.pluginKey),
         cardName: card.name,
         cardDomain: 'mcp',
         location: { kind: 'path', path: ['mcpServers', card.name, 'url'] },
@@ -441,6 +541,7 @@ export function evaluateMcpUrl(mcps: HarnessMcpListResponse): LintIssue[] {
         ruleId: 'mcp/url-invalid',
         severity: 'error',
         cardScope: active.scope,
+        ...withPluginKey(active.pluginKey),
         cardName: card.name,
         cardDomain: 'mcp',
         location: { kind: 'path', path: ['mcpServers', card.name, 'url'] },
@@ -454,6 +555,7 @@ export function evaluateMcpUrl(mcps: HarnessMcpListResponse): LintIssue[] {
         ruleId: 'mcp/url-invalid',
         severity: 'error',
         cardScope: active.scope,
+        ...withPluginKey(active.pluginKey),
         cardName: card.name,
         cardDomain: 'mcp',
         location: { kind: 'path', path: ['mcpServers', card.name, 'url'] },
@@ -480,6 +582,7 @@ export function evaluateAgentToolsStandard(agents: HarnessAgentListResponse): Li
         ruleId: 'agent/tools-non-standard',
         severity: 'warn',
         cardScope: card.scope,
+        ...withPluginKey(card.pluginKey),
         cardName: card.name,
         cardDomain: 'agent',
         location: { kind: 'path', path: ['tools', String(i)] },
@@ -517,6 +620,7 @@ export function evaluateHookEnvVars(hooks: HarnessHookListResponse): LintIssue[]
           ruleId: 'hook/env-var-undefined',
           severity: 'warn',
           cardScope: card.scope,
+          ...withPluginKey(card.pluginKey),
           cardName: hookCardName(card),
           cardDomain: 'hook',
           hookEvent: event,
@@ -536,6 +640,15 @@ export function evaluateHookEnvVars(hooks: HarnessHookListResponse): LintIssue[]
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * The plugin identity of an issue's item — set for plugin-scope items only, so
+ * the screen can tell apart same-name cards of different plugins
+ * (RU-10.2.1 v2 #20). Absent otherwise, keeping non-plugin issues unchanged.
+ */
+function withPluginKey(pluginKey: string | undefined): { pluginKey?: string } {
+  return pluginKey === undefined ? {} : { pluginKey };
+}
 
 function hookCardName(card: HarnessHookCard): string {
   if (card.config.type === 'command') {
@@ -605,3 +718,24 @@ function emptyAgentResponse(): HarnessAgentListResponse {
 export type { HarnessAgentCard, HarnessCommandCard, HarnessHookCard, HarnessMcpCard, HarnessSkillCard };
 
 export const harnessLintService = new HarnessLintService();
+
+/**
+ * Story 61.10: the lint route's whole read — the stored rule toggles merged on the defaults,
+ * then the evaluation — shared by GET /api/harness/lint and the Hammoc MCP lint tool.
+ */
+export async function evaluateHarnessLint(req: { scope: 'user' | 'project'; projectSlug?: string }): Promise<HarnessLintResponse> {
+  const prefs = await preferencesService.readPreferences();
+  const rulePreferences = resolveRulePreferences(prefs.harnessLintRules);
+  return harnessLintService.evaluate({ scope: req.scope, projectSlug: req.projectSlug, rulePreferences });
+}
+
+/**
+ * Story 61.10: the value a rule toggle saves — the effective toggles with the changed rules on
+ * top (the screen's `harnessLintStore.toggleRule` merge), so every rule is stored explicitly.
+ */
+export function mergeLintRulePreferences(
+  stored: Partial<Record<LintRuleId, boolean>> | undefined,
+  changes: Partial<Record<LintRuleId, boolean>>,
+): Record<LintRuleId, boolean> {
+  return { ...resolveRulePreferences(stored), ...changes } as Record<LintRuleId, boolean>;
+}

@@ -4,9 +4,9 @@
  * [Source: Story 4.1 - Task 3, Story 4.5 - Task 7, Story 4.8 - Task 3]
  */
 
-import { useRef, useEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
+import { memo, useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, FileText, XOctagon, Database, Info } from 'lucide-react';
+import { ChevronDown, FileText, XOctagon, Database, Info, Loader2 } from 'lucide-react';
 import { MessageBubble } from './MessageBubble';
 import { StreamingErrorBoundary } from './StreamingErrorBoundary';
 import { MessageListSkeleton } from './MessageListSkeleton';
@@ -15,16 +15,30 @@ import { CliScreenStallNotice } from './CliScreenStallNotice';
 import { BackgroundWaitNotice } from './BackgroundWaitNotice';
 import { ToolCard } from './ToolCard';
 import { InteractiveResponseCard } from './InteractiveResponseCard';
+import { isPlanExitMode } from './PlanApproval';
+import { CodexAsyncQuestionCard } from './CodexAsyncQuestionCard';
+import { codexQuestionAsHistory } from '../utils/codexAsyncQuestion';
 import { ThinkingBlock } from './ThinkingBlock';
 import { TaskNotificationCard } from './TaskNotificationCard';
-import { getContextUsagePercent, isInterruptFillerText } from '@hammoc/shared';
-import type { StreamingSegment } from '../stores/chatStore';
-import { isTextSegment, isToolSegment, isInteractiveSegment, isThinkingSegment, isSystemSegment, isTaskNotificationSegment, isToolSummarySegment, isResultErrorSegment, useChatStore } from '../stores/chatStore';
+import { EngineNoticeLine } from './EngineNoticeLine';
+import { AutoResumeBanner } from './AutoResumeBanner';
+import { CodexWriterLockActions } from './CodexWriterLockActions';
+import { joinServerSentence } from '../utils/koreanParticleJoin';
+import i18n from '../i18n';
+import { findCodexCardPicks, getContextRingPercent, isInterruptFillerText, resolveEngineMode } from '@hammoc/shared';
+import type { CodexCardPick, HistoryMessage } from '@hammoc/shared';
+import type { StreamingSegment, CompactionPhase } from '../stores/chatStore';
+import { isTextSegment, isToolSegment, isInteractiveSegment, isThinkingSegment, isSystemSegment, isUserSegment, isTaskNotificationSegment, isToolSummarySegment, isNoticeSegment, isResultErrorSegment, useChatStore } from '../stores/chatStore';
 import { usePreferencesStore } from '../stores/preferencesStore';
+import { useTaskChecklistSnapshots } from '../hooks/useTaskChecklist';
+import { streamingTaskKey, findSupersededTaskCards, taskCardSlotsFromSegments } from '../utils/taskChecklist';
 import { debugLogger } from '../utils/debugLogger';
-import { scrollElementIntoContainer } from '../utils/scrollUtils';
+import { isIntermediateSegment } from '../utils/intermediateSteps';
+import { containerScrollTarget, nearestEdge, scrollElementIntoContainer } from '../utils/scrollUtils';
 import { formatElapsed, formatTokensK } from '../utils/formatStreamingProgress';
 import { ScrollProvider } from '../contexts/ScrollContext';
+import { HistoryListContext, type HistoryListJump, type HistoryListContextValue } from '../contexts/HistoryListContext';
+import { FLOATING_STACK_SPACE_CLASS, useScrollActivity } from './representative/HamiFloatingButton';
 
 /**
  * Progress label with animated trailing dots (CLI sparkle mode). The i18n string's own trailing
@@ -45,6 +59,23 @@ function GeneratingLabel({ text, dots }: { text: string; dots: number }) {
 }
 
 
+/**
+ * A streaming-area bubble built from primitives. Story 57.4: the message object is
+ * created here (memoized) instead of inline per render, so a chunk re-renders only
+ * the segment that grew — finished segments keep equal props and are skipped.
+ */
+const StreamingBubble = memo(function StreamingBubble({ id, type, content, timestamp, isStreaming, provisional }: {
+  id: string;
+  type: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  isStreaming?: boolean;
+  provisional?: boolean;
+}) {
+  const message = useMemo(() => ({ id, type, content, timestamp }), [id, type, content, timestamp]);
+  return <MessageBubble message={message} isStreaming={isStreaming} provisional={provisional} />;
+});
+
 interface UseAutoScrollOptions {
   /** Threshold in pixels - auto-scroll when within this distance from bottom */
   threshold?: number;
@@ -54,6 +85,8 @@ interface UseAutoScrollOptions {
   isLoadingMore?: boolean;
   /** Whether currently streaming (disables smooth scroll to prevent race conditions) */
   isStreaming?: boolean;
+  /** Intermediate steps are hidden (a change re-renders the list — see holdReadingPosition) */
+  hideIntermediateSteps?: boolean;
 }
 
 interface MessageAreaProps {
@@ -65,26 +98,75 @@ interface MessageAreaProps {
   emptyState?: ReactNode;
   /** Auto-scroll options */
   autoScrollOptions?: UseAutoScrollOptions;
-  /** Streaming segments (ordered text/tool segments) */
+  /** Streaming segments (ordered text/tool segments). Omitted = read from the chat store
+   *  (Story 57.4: the page no longer subscribes to chunks, so the list reads them itself). */
   streamingSegments?: StreamingSegment[];
   /** Whether currently streaming (for waiting indicator before first segment) */
   isStreaming?: boolean;
-  /** Whether context compaction is in progress */
-  isCompacting?: boolean;
+  /** Where a context compaction stands — running, done (reply being rebuilt) or none */
+  compactionPhase?: CompactionPhase | null;
   /** Whether a fork operation is in progress */
   isForking?: boolean;
   /** Whether currently loading older messages (for scroll position preservation) */
   isLoadingMore?: boolean;
+  /** Story 57.3: earlier messages exist before the loaded history window */
+  hasEarlierMessages?: boolean;
+  /** Story 57.3: load the page before the window (top reach / top button) */
+  onLoadEarlier?: () => void;
+  /** Codex async questions left unanswered in the transcript — pinned at the bottom. */
+  openCodexQuestions?: HistoryMessage[];
+  /** Leave tool calls, thinking and task notices out of the streaming area (the header toggle). */
+  hideIntermediateSteps?: boolean;
+  /**
+   * The text of the settled list's last bubble, when it is an assistant message. The
+   * result-error card right under it leaves out a body that only repeats it — a failed API
+   * call's message is both the turn's bubble and its error card's text (RU-03.2.1 v2 verify23 #27).
+   */
+  lastAssistantText?: string;
+  /**
+   * BS-47: a button that floats in the bottom-right group under "scroll to bottom"
+   * (the Hami button). The list then ends with room for the group, so the last card
+   * is never under it while the bottom is in view.
+   */
+  floatingAction?: ReactNode;
 }
+
+/**
+ * A Codex async question: it never blocks later output (Codex keeps working after
+ * asking) and never renders where Codex asked — pinned at the bottom until its answer
+ * enters the turn, then once, at that answer.
+ */
+function isCodexQuestionSegment(seg: Extract<StreamingSegment, { type: 'interactive' }>): boolean {
+  return seg.toolCall?.input?.codexAsync === true;
+}
+
+/** A live user segment's id while pairing Codex answers with their questions. */
+const CODEX_ANSWER_KEY = 'live-answer-';
+function codexAnswerKey(segmentIndex: number): string {
+  return `${CODEX_ANSWER_KEY}${segmentIndex}`;
+}
+
+/** Story 57.3: within this distance of the top, a user scroll asks for the earlier page. */
+const LOAD_EARLIER_THRESHOLD = 120;
 
 /**
  * Hook for managing auto-scroll behavior
  */
 function useAutoScroll(
   depSignature: string,
-  options: UseAutoScrollOptions = {}
+  options: UseAutoScrollOptions = {},
+  /** The element holding the history rows (scroll-position anchors). */
+  listRef?: RefObject<HTMLElement>,
+  /** Story 57.4: the virtualized history list's index jump (null until it registers). */
+  historyJumpRef?: RefObject<HistoryListJump | null>,
+  /**
+   * The mounted scroll container (state, not the ref): the resize observers below
+   * re-attach when it mounts — the empty state renders no container, so a list that
+   * starts empty (session entry, new session) would otherwise never be observed.
+   */
+  containerEl?: HTMLElement | null,
 ) {
-  const { threshold = 100, smooth = true, isLoadingMore = false, isStreaming = false } = options;
+  const { threshold = 100, smooth = true, isLoadingMore = false, isStreaming = false, hideIntermediateSteps = false } = options;
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
@@ -92,168 +174,429 @@ function useAutoScroll(
   // Track initial mount to skip smooth scroll on first render
   const isInitialMountRef = useRef(true);
 
-  // Track scroll state before loading more messages
-  const prevScrollHeightRef = useRef<number>(0);
+  // Story 57.3: the row the reader is looking at while older messages load, and its
+  // offset from the container top. Restoring THAT offset after the prepend (instead of
+  // adding the height difference) is correct whether or not the browser's own scroll
+  // anchoring already kept the row in place — adding the height on top of an anchored
+  // position threw the reader thousands of pixels down.
+  const loadAnchorRef = useRef<{ el: Element; offset: number } | null>(null);
   const wasLoadingMoreRef = useRef<boolean>(false);
+  // Set when a load just finished and restored the position — the auto-scroll effect
+  // that runs for the same commit must not move it again.
+  const restoredAfterLoadRef = useRef(false);
 
-  // Track programmatic scroll to avoid false "scrolled up" detection.
-  // Uses a counter instead of a boolean to handle overlapping smooth scrolls correctly:
-  // each scroll increments the counter, and only resets when its own epoch matches.
-  const isProgrammaticScrollRef = useRef(false);
-  const scrollEpochRef = useRef(0);
+  const captureLoadAnchor = useCallback((): { el: Element; offset: number } | null => {
+    const container = containerRef.current;
+    const list = listRef?.current;
+    if (!container || !list) return null;
+    const top = container.getBoundingClientRect().top;
+    // Story 57.4: message rows, not the list's direct children — under virtualization the
+    // direct child is the sizer; the rows are the mounted message wrappers inside it.
+    for (const el of Array.from(list.querySelectorAll('[data-message-id]'))) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > top) return { el, offset: rect.top - top };
+    }
+    return null;
+  }, [listRef]);
 
-  // Track "at bottom" state via ref for visualViewport resize handler.
-  // The state variable isUserScrolledUp can't be used directly in the resize handler
-  // because the handler closure would capture a stale value.
+  // The card held last time (hide-intermediate-steps toggle) — taken again when the reader
+  // toggles back without scrolling.
+  const lastReadingAnchorRef = useRef<ReadingAnchor | null>(null);
+
+  // "Pinned to the bottom", one value: the ref is read at once (observers, handlers), the
+  // state renders (the bottom button) — setPinned is the only writer of both.
   const isAtBottomRef = useRef(true);
-
-  // Track guard-reset timers for cleanup on unmount
-  const guardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setPinned = useCallback((pinned: boolean) => {
+    isAtBottomRef.current = pinned;
+    setIsUserScrolledUp(!pinned);
+    // The last hold's "took the view to the bottom" fact holds only while the view stays
+    // there: once it lets go of the bottom — by any scroll, marked as the reader's or not (a
+    // find-in-page jump, a Tab focus scroll) — toggling back judges by the card's place
+    // again (RU-03.2.1 v2 verify43 신규-A). The bottom-keeping never lets go.
+    if (!pinned && lastReadingAnchorRef.current) lastReadingAnchorRef.current.pinnedByHold = undefined;
+  }, []);
 
   // Track whether the user is physically touching/dragging the scroll area.
   // Used to distinguish genuine user scroll from trackpad inertia events.
   const userTouchActiveRef = useRef(false);
+  // The reader's input the next scroll event belongs to: a press held inside the list (a
+  // scrollbar drag, a text selection), and a wheel notch or a key until its first scroll
+  // event (or its scroll's end).
+  const pressActiveRef = useRef(false);
+  const pendingInputRef = useRef(false);
+  // The middle button's autoscroll (Windows browsers): the reader scrolls with no wheel, key
+  // or held main button to mark it. Held — dragged with the button down, over at its release;
+  // sticky — released without dragging or scrolling, it runs on until the next press, key or
+  // the window losing focus (RU-03.2.1 v2 verify20 신규-가운데단추자동스크롤). `x`/`y`: where
+  // it was pressed — a move past the browser's dead zone makes it a drag.
+  const autoscrollRef = useRef<{ held: boolean; moved: boolean; x: number; y: number } | null>(null);
 
-  // Detect genuine user scroll interaction (wheel with meaningful delta, or
-  // active touch) to immediately override the programmatic scroll guard.
-  // Without this, user scroll attempts during the guard window (up to 600ms
-  // for smooth scroll) are silently ignored, making scroll seem "stuck".
+  // Hide-intermediate-steps toggle: the card the reader keeps their place by, held while
+  // the list settles (see holdReadingPosition). Set only while the hold is the command.
+  const readingAnchorRef = useRef<ReadingAnchor | null>(null);
+  const readingHoldUntilRef = useRef(0);
+  // Pinned to the bottom, the toggle holds the end of the list instead of a card
+  // (RU-03.2.1 v2 #43). Set only while that hold is the command.
+  const holdingBottomRef = useRef(false);
+
+  // Judge "pinned to the bottom" from where the view actually is — the end of a command
+  // that did not head for the bottom.
+  const syncPinnedState = useCallback(() => {
+    const c = containerRef.current;
+    if (c) setPinned(c.scrollHeight - c.scrollTop - c.clientHeight < threshold);
+  }, [threshold, setPinned]);
+
+  // The scroll command slot. Everything the app does to move the view (following the
+  // bottom, the bottom button, a jump to an element, the reading hold, a position-keeping
+  // correction, an earlier page's restore) starts a command; a new one replaces the last
+  // (whose remaining writes and end judgment are void). While a command runs its scroll
+  // events are not judged — they are not the reader's; the command judges once when it ends:
+  // one heading for the bottom pins, any other judges from where the view landed. A scroll
+  // event that follows the reader's input is the reader's: it drops the command and is
+  // judged itself (handleScroll). Nothing is judged by counting frames or waiting out a window.
+  const commandRef = useRef<ScrollCommand | null>(null);
+  const dropCommand = useCallback(() => {
+    const cmd = commandRef.current;
+    if (!cmd) return;
+    commandRef.current = null;
+    cmd.dispose();
+  }, []);
+  const endCommand = useCallback((cmd: ScrollCommand) => {
+    if (commandRef.current !== cmd) return;
+    commandRef.current = null;
+    cmd.dispose();
+    if (cmd.heading === 'bottom') setPinned(true);
+    else syncPinnedState();
+  }, [setPinned, syncPinnedState]);
+  /**
+   * `ends`: 'frame' — an instant write, done the next frame; 'smooth' — on `scrollend`, or
+   * 600ms for browsers without it; a number — after that many ms; 'open' — its caller ends it.
+   */
+  const startCommand = useCallback((
+    heading: ScrollCommand['heading'],
+    ends: 'frame' | 'smooth' | 'open' | number,
+    onDispose?: () => void,
+  ): ScrollCommand => {
+    dropCommand();
+    // Taken elsewhere (a jump, a restore), the view is no longer where the last hold's pin
+    // left it: toggling back judges by the card's place again.
+    if (heading === 'elsewhere' && lastReadingAnchorRef.current) lastReadingAnchorRef.current.pinnedByHold = undefined;
+    const cmd: ScrollCommand = { heading, dispose: () => onDispose?.() };
+    commandRef.current = cmd;
+    const end = () => endCommand(cmd);
+    if (ends === 'frame') {
+      const frame = requestAnimationFrame(end);
+      cmd.dispose = () => { cancelAnimationFrame(frame); onDispose?.(); };
+    } else if (ends === 'smooth' || typeof ends === 'number') {
+      const container = containerRef.current;
+      const timer = setTimeout(end, ends === 'smooth' ? 600 : ends);
+      if (ends === 'smooth') container?.addEventListener('scrollend', end, { once: true });
+      cmd.dispose = () => {
+        clearTimeout(timer);
+        container?.removeEventListener('scrollend', end);
+        onDispose?.();
+      };
+    }
+    return cmd;
+  }, [dropCommand, endCommand]);
+
+  // The bottom-keeping corrections (content and container resizes, the keyboard, returning
+  // to the tab, a position-keeping correction) stick to the bottom only while pinned, with
+  // no command taking the view elsewhere, and never mid-touch.
+  const keepsBottom = useCallback(() => (
+    isAtBottomRef.current && !userTouchActiveRef.current && commandRef.current?.heading !== 'elsewhere'
+  ), []);
+
+  // Set while the reading hold writes and tells the list of it (writeHeld) — the layout
+  // pass that telling may start must not write again inside it.
+  const applyingReadingAnchorRef = useRef(false);
+
+  // Write a hold's target and tell the list at once: the virtualizer keeps its own copy of
+  // the scroll position, updated from scroll events a frame later, and corrects the
+  // position from that copy when it re-measures rows — a stale copy undid the write and
+  // threw the reader thousands of px away.
+  const writeHeld = useCallback((container: HTMLElement, hold: ScrollCommand, target: number) => {
+    if (Math.abs(target - container.scrollTop) < 1) return;
+    applyingReadingAnchorRef.current = true;
+    try {
+      container.scrollTop = target;
+      hold.wrote = container.scrollTop;
+      container.dispatchEvent(new Event('scroll'));
+    } finally {
+      applyingReadingAnchorRef.current = false;
+    }
+  }, []);
+
+  // While the bottom hold is the command (RU-03.2.1 v2 #43), the bottom-keeping corrections
+  // (new content, the content and container resizes, the keyboard, returning to the tab)
+  // do not stand aside as they do for a command headed elsewhere: the hold's aim is the
+  // end, so an end that moves — a reply streaming in, the input box growing — is followed.
+  // The write goes through the hold (writeHeld tells the list), so the list's copy of the
+  // position stays the end (RU-03.2.1 v2 verify40 신규-A). True when the hold took the
+  // correction — the caller then does nothing of its own; never mid-touch.
+  const followHeldBottom = useCallback((): boolean => {
+    const container = containerRef.current;
+    const hold = commandRef.current;
+    if (!holdingBottomRef.current || !hold || !container) return false;
+    if (!userTouchActiveRef.current && !applyingReadingAnchorRef.current) {
+      writeHeld(container, hold, container.scrollHeight - container.clientHeight);
+    }
+    return true;
+  }, [writeHeld]);
+
+  // The reader's input marks the scroll events after it as the reader's (handleScroll).
+  // The input itself judges nothing: one that does not scroll (a click, a copy) changes
+  // nothing, and a click that starts a jump hands the slot to that jump.
+  // Re-attaches when the container mounts, like the resize observers below
+  // (RU-03.2.1 v2 #3: a conversation that started on the empty state had none).
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const cancelGuardOnUserInput = () => {
-      if (isProgrammaticScrollRef.current) {
-        isProgrammaticScrollRef.current = false;
-        // Bump epoch so any pending guard-reset callbacks become no-ops
-        scrollEpochRef.current++;
-      }
-    };
-
+    // Only an input that scrolls this list marks (RU-03.2.1 v2 verify14 신규-남은입력표지):
+    // the mark stays until a scroll event of the list takes it, so one left by an input
+    // that scrolled nothing here would take the app's next scroll as the reader's.
+    const markInput = () => { pendingInputRef.current = true; };
     // For wheel: require meaningful deltaY to filter out trackpad inertia.
     // Normalize deltaMode: 0=pixels, 1=lines (~16px), 2=pages (~800px)
     const handleWheel = (e: WheelEvent) => {
+      // A pinch (ctrl + wheel) zooms; a wheel a handler took scrolls nothing.
+      if (e.ctrlKey || e.defaultPrevented) return;
       const multiplier = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1;
-      if (Math.abs(e.deltaY) * multiplier > 2) {
-        cancelGuardOnUserInput();
-      }
+      const dy = e.deltaY * multiplier;
+      if (Math.abs(dy) > 2 && scrollsContainer(container, e.target, dy < 0)) markInput();
     };
-
-    // For touch: only cancel guard while finger is actively on screen
+    const handleKey = (e: KeyboardEvent) => {
+      const way = SCROLL_KEYS[e.key];
+      if (!way || e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      // Typing moves the caret, and Space presses the control it is on: neither scrolls the list.
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (e.key === ' ' && target?.closest('button, summary, [role="button"]')) return;
+      if (scrollsContainer(container, target, way === 'up' || (e.key === ' ' && e.shiftKey))) markInput();
+    };
     const handleTouchStart = () => { userTouchActiveRef.current = true; };
     const handleTouchEnd = () => { userTouchActiveRef.current = false; };
-    const handleTouchMove = () => {
-      if (userTouchActiveRef.current) {
-        cancelGuardOnUserInput();
+    // The main button marks while held — another one drags no scrollbar and selects no text.
+    const handlePress = (e: PointerEvent) => {
+      if (!(e.button > 0)) pressActiveRef.current = true;
+    };
+    // The autoscroll mark is the window's to end, as the autoscroll is: any press anywhere
+    // ends one running — the bottom button, the header, the input box all sit outside the
+    // list, and a mark they left up took the app's scrolls for the reader's (RU-03.2.1 v2
+    // verify21 신규-자동스크롤표지잔류). A middle press in the list starts one, except on a
+    // link (it opens the link instead).
+    // Only where the browser starts one for this list does the press mark (RU-03.2.1 v2
+    // verify22 #24, owner Q32 ⓑ): a mark left by a press that started none took the
+    // layout's small moves for the reader's and let go of the bottom.
+    const autoscrolls = browserMiddleAutoscrolls();
+    const handleWindowPress = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      const starts = autoscrolls && e.button === 1 && target !== null && container.contains(target)
+        && !target.closest('a[href]') && autoscrollTakesContainer(container, target);
+      autoscrollRef.current = starts ? { held: true, moved: false, x: e.clientX, y: e.clientY } : null;
+    };
+    // Held past the browser's dead zone, the press is a drag — its release ends the
+    // autoscroll even when the list did not move (dragged down at the bottom).
+    const handleMove = (e: PointerEvent) => {
+      const autoscroll = autoscrollRef.current;
+      if (!autoscroll?.held || autoscroll.moved) return;
+      if (Math.abs(e.clientX - autoscroll.x) > AUTOSCROLL_DEAD_ZONE || Math.abs(e.clientY - autoscroll.y) > AUTOSCROLL_DEAD_ZONE) {
+        autoscroll.moved = true;
       }
     };
+    // The press is over at its release — or when it opened the context menu, which takes
+    // the release away from the page.
+    const handlePressEnd = () => { pressActiveRef.current = false; };
+    const handleRelease = (e: PointerEvent) => {
+      handlePressEnd();
+      const autoscroll = autoscrollRef.current;
+      if (!autoscroll) return;
+      // Only the release of the middle press that started it, neither dragged nor scrolled,
+      // leaves it running (sticky). Any other release ends it — a drag's, and that of the
+      // press that ends a sticky one (Chromium keeps that press itself from the page).
+      if (e.button === 1 && autoscroll.held && !autoscroll.moved) autoscroll.held = false;
+      else autoscrollRef.current = null;
+    };
+    const endAutoscroll = () => { autoscrollRef.current = null; };
+    // A wheel or key whose scroll ended without a scroll event reaching us is done too.
+    const handleScrollEnd = () => { pendingInputRef.current = false; };
 
     container.addEventListener('wheel', handleWheel, { passive: true });
     container.addEventListener('touchstart', handleTouchStart, { passive: true });
-    container.addEventListener('touchmove', handleTouchMove, { passive: true });
     container.addEventListener('touchend', handleTouchEnd, { passive: true });
     container.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+    container.addEventListener('keydown', handleKey);
+    container.addEventListener('pointerdown', handlePress);
+    container.addEventListener('contextmenu', handlePressEnd);
+    container.addEventListener('scrollend', handleScrollEnd);
+    // The press may end outside the list.
+    window.addEventListener('pointerdown', handleWindowPress, true);
+    window.addEventListener('pointermove', handleMove, { capture: true, passive: true });
+    window.addEventListener('pointerup', handleRelease, true);
+    window.addEventListener('pointercancel', handlePressEnd, true);
+    window.addEventListener('pointercancel', endAutoscroll, true);
+    window.addEventListener('keydown', endAutoscroll, true);
+    window.addEventListener('blur', endAutoscroll);
     return () => {
       container.removeEventListener('wheel', handleWheel);
       container.removeEventListener('touchstart', handleTouchStart);
-      container.removeEventListener('touchmove', handleTouchMove);
       container.removeEventListener('touchend', handleTouchEnd);
       container.removeEventListener('touchcancel', handleTouchEnd);
+      container.removeEventListener('keydown', handleKey);
+      container.removeEventListener('pointerdown', handlePress);
+      container.removeEventListener('contextmenu', handlePressEnd);
+      container.removeEventListener('scrollend', handleScrollEnd);
+      window.removeEventListener('pointerdown', handleWindowPress, true);
+      window.removeEventListener('pointermove', handleMove, true);
+      window.removeEventListener('pointerup', handleRelease, true);
+      window.removeEventListener('pointercancel', handlePressEnd, true);
+      window.removeEventListener('pointercancel', endAutoscroll, true);
+      window.removeEventListener('keydown', endAutoscroll, true);
+      window.removeEventListener('blur', endAutoscroll);
+      autoscrollRef.current = null;
     };
-  }, []);
+  }, [containerEl]);
 
-  // Helper: schedule guard reset after a programmatic scroll completes.
-  // Uses epoch counter so that overlapping scrolls don't clear each other's guard.
-  // Also tries `scrollend` event for accurate timing, with setTimeout fallback.
-  const scheduleGuardReset = useCallback((smooth: boolean, onReset?: () => void) => {
-    const epoch = ++scrollEpochRef.current;
-    isProgrammaticScrollRef.current = true;
+  // No command outlives the list.
+  useEffect(() => dropCommand, [dropCommand]);
 
-    const doReset = () => {
-      // Only reset if no newer scroll has started since this one
-      if (scrollEpochRef.current === epoch) {
-        isProgrammaticScrollRef.current = false;
-        onReset?.();
-      }
-    };
-
-    if (!smooth) {
-      requestAnimationFrame(doReset);
+  // Story 57.3: load start → remember the anchor row; load end (the same commit that
+  // prepended the rows) → put that row back at its offset. A layout effect, so the
+  // correction lands before paint (no one-frame jump).
+  useLayoutEffect(() => {
+    const was = wasLoadingMoreRef.current;
+    wasLoadingMoreRef.current = isLoadingMore;
+    if (isLoadingMore && !was) {
+      loadAnchorRef.current = captureLoadAnchor();
       return;
     }
-
-    // For smooth scrolls: prefer `scrollend` event for accurate timing,
-    // with a 600ms fallback for browsers that don't support it.
-    const container = containerRef.current;
-    let settled = false;
-    const localTimer = { id: null as ReturnType<typeof setTimeout> | null };
-
-    const settle = () => {
-      if (settled) return;
-      settled = true;
-      // Only clear this call's own timer — avoid clearing a newer call's timer
-      if (localTimer.id !== null) { clearTimeout(localTimer.id); localTimer.id = null; }
-      container?.removeEventListener('scrollend', onScrollEnd);
-      doReset();
-    };
-
-    const onScrollEnd = () => settle();
-
-    if (container) {
-      container.addEventListener('scrollend', onScrollEnd, { once: true });
+    if (!isLoadingMore && was) {
+      const anchor = loadAnchorRef.current;
+      loadAnchorRef.current = null;
+      const container = containerRef.current;
+      if (anchor && container && anchor.el.isConnected) {
+        const delta = (anchor.el.getBoundingClientRect().top - container.getBoundingClientRect().top) - anchor.offset;
+        if (delta !== 0) {
+          startCommand('elsewhere', 'frame');
+          container.scrollTop += delta;
+        }
+      }
+      restoredAfterLoadRef.current = true;
     }
-    localTimer.id = setTimeout(settle, 600);
-    // Store latest timer for cleanup on unmount
-    guardTimerRef.current = localTimer.id;
-  }, []);
+  }, [isLoadingMore, captureLoadAnchor, startCommand]);
 
-  // Cleanup guard timer on unmount
-  useEffect(() => {
-    return () => {
-      if (guardTimerRef.current) clearTimeout(guardTimerRef.current);
-    };
-  }, []);
-
-  // Capture scroll height when starting to load more
-  useEffect(() => {
-    if (isLoadingMore && !wasLoadingMoreRef.current && containerRef.current) {
-      prevScrollHeightRef.current = containerRef.current.scrollHeight;
-    }
-    wasLoadingMoreRef.current = isLoadingMore;
-  }, [isLoadingMore]);
+  // Track last scrollTop to derive scroll direction. Updated on every scroll
+  // event (even unjudged ones) so direction comparisons never use a stale value.
+  const lastScrollTopRef = useRef(0);
+  // Set while the history list sends the scroll event that makes its own copy of the
+  // position read the real one (rereadListPosition). That event is the app's, sent from
+  // inside a commit — nobody scrolled; whatever moved, the layout moved.
+  const listRereadingRef = useRef(false);
 
   // Detect when user scrolls up
   const handleScroll = useCallback(() => {
-    // Skip scroll detection during programmatic scroll
-    if (isProgrammaticScrollRef.current) return;
-
     const container = containerRef.current;
     if (!container) return;
 
     const { scrollTop, scrollHeight, clientHeight } = container;
-    const isNearBottom = scrollHeight - scrollTop - clientHeight < threshold;
+    const prevScrollTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = scrollTop;
 
-    isAtBottomRef.current = isNearBottom;
-    setIsUserScrolledUp(!isNearBottom);
-  }, [threshold]);
+    // Story 57.3: the reader moved while older messages load — follow the row they now see.
+    if (wasLoadingMoreRef.current) loadAnchorRef.current = captureLoadAnchor();
 
-  // Handle scroll position preservation after loading older messages
+    // A scroll event right where the command last wrote is that write heard back — at once
+    // (applyReadingAnchor tells the list) or a frame later from the browser — not the
+    // reader's input, whatever mark is up (RU-03.2.1 v2 verify14 신규-남은입력표지).
+    const wrote = commandRef.current?.wrote;
+    const byList = listRereadingRef.current;
+    const autoscroll = autoscrollRef.current;
+    const byReader = !byList
+      && (pressActiveRef.current || userTouchActiveRef.current || pendingInputRef.current || autoscroll !== null)
+      && !(wrote !== undefined && Math.abs(scrollTop - wrote) < 1);
+    if (byReader) {
+      if (autoscroll) autoscroll.moved = true;
+      // The reader's scroll: whatever the app was doing to the view gives way, unjudged.
+      pendingInputRef.current = false;
+      dropCommand();
+      // …and the next toggle is not "toggled back without scrolling", even when the reader
+      // comes back to exactly where the last hold left the view — the ends of the list
+      // (Home, End, the bottom button) are such places (RU-03.2.1 v2 verify37 신규-A).
+      lastReadingAnchorRef.current = null;
+    } else if (commandRef.current) {
+      // The command's own scroll (or the list settling under it): the command judges at its end.
+      return;
+    }
+
+    const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
+    const isNearBottom = distanceFromBottom < threshold;
+    const movedUp = scrollTop < prevScrollTop;
+
+    if (byReader) {
+      // Upward movement by the reader is explicit intent to leave the bottom — honor
+      // it immediately instead of waiting for the threshold distance. During
+      // streaming, chunks arrive faster than a mobile drag can cover the
+      // threshold, so a position-only check keeps snapping the user back down
+      // before they ever "count" as scrolled up. The distance > 1 guard keeps
+      // iOS rubber-band bounce at the bottom (scrollTop briefly decreasing while
+      // still at the bottom edge) from being mistaken for an upward scroll.
+      setPinned(!(movedUp && distanceFromBottom > 1) && isNearBottom);
+      return;
+    }
+
+    // No input mark and no command: nobody asked for this scroll — or the list's own
+    // re-read of the position (byList, any distance: it is sent mid-commit, while the live
+    // reply has been taken out and the history rows that replace it are not sized yet, so
+    // it reads a short list — measured 202px up, 140px from the bottom; RU-03.2.1 v2
+    // verify19 #24). A small move up is the
+    // layout's doing — the content under the view shrank (a notice at the bottom hiding
+    // itself) and the browser clipped the position, a row re-measured, scroll anchoring —
+    // not the reader's intent, so it does not let go of the bottom: the pinned state
+    // stays, and a pinned view is put back on the bottom (as the resize watch would).
+    // Turns nobody sent (a task-done notice, a chain item) were left below the view
+    // when this took the 1px reader rule (RU-03.2.1 v2 verify19 #24). A far move up (a
+    // find-in-page jump) still lets go; momentum after a drag that already let go stays
+    // let go (the state does not change), it is not pulled back down.
+    if (byList || (movedUp && isNearBottom)) {
+      if (keepsBottom() && distanceFromBottom > 1) {
+        startCommand('bottom', 'frame');
+        container.scrollTop = container.scrollHeight;
+      }
+      return;
+    }
+    setPinned(isNearBottom);
+  }, [threshold, captureLoadAnchor, dropCommand, setPinned, keepsBottom, startCommand]);
+
+  // The content signal the auto-scroll effect last ran on — it also runs when the pinned
+  // state changes, which is no new output.
+  const lastDepSignatureRef = useRef(depSignature);
+
+  // Auto-scroll to the bottom on new content (skipped right after an older-messages load)
   useEffect(() => {
+    // New output: the view follows it along the bottom, which moves the card the last hold
+    // left — that is the app's new content, not the hide (RU-03.2.1 v2 verify42 신규-A).
+    if (lastDepSignatureRef.current !== depSignature) {
+      lastDepSignatureRef.current = depSignature;
+      if (lastReadingAnchorRef.current) lastReadingAnchorRef.current.pinnedByHold = undefined;
+    }
     const container = containerRef.current;
     if (!container) return;
 
-    // If we just finished loading more, preserve scroll position
-    if (!isLoadingMore && prevScrollHeightRef.current > 0) {
-      const newScrollHeight = container.scrollHeight;
-      const heightDiff = newScrollHeight - prevScrollHeightRef.current;
-
-      if (heightDiff > 0) {
-        // Adjust scroll position to keep user at the same visual position
-        container.scrollTop += heightDiff;
-      }
-      prevScrollHeightRef.current = 0;
+    // A load just finished and its layout effect already restored the position.
+    if (restoredAfterLoadRef.current) {
+      restoredAfterLoadRef.current = false;
       return;
     }
+
+    // Never fight an active touch gesture: writing scrollTop mid-drag aborts
+    // the native gesture on mobile browsers and yanks the user back down.
+    // Auto-scroll resumes on the next content update after the finger lifts.
+    if (userTouchActiveRef.current) return;
+    // The bottom hold follows the new content to the end itself.
+    if (followHeldBottom()) return;
+    // A command is taking the view elsewhere (a jump, the reading hold): its end judges.
+    if (commandRef.current?.heading === 'elsewhere') return;
 
     // Normal auto-scroll behavior (for new messages at bottom)
     if (!isUserScrolledUp && !isLoadingMore) {
@@ -265,19 +608,18 @@ function useAutoScroll(
       if (!useSmooth && container) {
         // Instant scroll: use scrollTop instead of scrollIntoView to prevent
         // mobile browsers from scrolling the entire page (pushing InputArea off-screen)
-        scheduleGuardReset(false);
+        startCommand('bottom', 'frame');
         container.scrollTop = container.scrollHeight;
       } else if (container) {
         // Smooth scroll: use container.scrollTo instead of scrollIntoView to prevent
         // mobile browsers from scrolling ancestor containers / the entire page
-        scheduleGuardReset(true);
+        startCommand('bottom', 'smooth');
         container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
       }
 
-      isAtBottomRef.current = true;
       isInitialMountRef.current = false;
     }
-  }, [depSignature, isUserScrolledUp, smooth, isLoadingMore, isStreaming]);
+  }, [depSignature, isUserScrolledUp, smooth, isLoadingMore, isStreaming, startCommand, followHeldBottom]);
 
   // Force scroll to bottom (for "new messages" button and ScrollContext)
   const scrollToBottom = useCallback((options?: { smooth?: boolean }) => {
@@ -285,7 +627,7 @@ function useAutoScroll(
     if (!container) return;
 
     const useSmooth = options?.smooth ?? true;
-    scheduleGuardReset(useSmooth);
+    startCommand('bottom', useSmooth ? 'smooth' : 'frame');
 
     if (useSmooth) {
       container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
@@ -293,48 +635,285 @@ function useAutoScroll(
       container.scrollTop = container.scrollHeight;
     }
 
-    isAtBottomRef.current = true;
-    setIsUserScrolledUp(false);
-  }, [scheduleGuardReset]);
+    setPinned(true);
+  }, [startCommand, setPinned]);
 
-  // Scroll to a specific element within the container (for ScrollContext)
-  const scrollToElement = useCallback((
+  // A smooth jump to an element keeps hold of the view until it reaches its target
+  // (RU-03.2.3 v2 verify22 #24). Rows above the target taking their real height move it,
+  // and the list's correction for that — an instant write — stopped the smooth scroll where
+  // it was; the command then judged that stopping point (one inside the pin threshold pinned,
+  // and the view was pulled to the bottom). So while it runs the list's size correction
+  // stands aside, the target is measured again whenever the list places or re-measures rows
+  // (reaimJump, from onLayoutChange) and when the scroll ends, and the jump is aimed again
+  // until the view is there — its end judges from the target, or after JUMP_MAX_RETRIES
+  // scroll ends that missed it. An instant jump is at its target at once, and the list's
+  // correction keeps it there: it ends the next frame, as before.
+  const jumpRef = useRef<{ cmd: ScrollCommand; reaim: () => void } | null>(null);
+  const startJump = useCallback((
+    container: HTMLElement,
+    element: HTMLElement,
+    id: string | null,
+    options: { block?: 'center' | 'start' | 'end' | 'nearest'; smooth?: boolean },
+  ) => {
+    const block = options.block ?? 'center';
+    if (!options.smooth) {
+      // Its end judges the pinned state from where the jump lands (the bottom pins again).
+      startCommand('elsewhere', 'frame');
+      scrollElementIntoContainer(container, element, { block });
+      return;
+    }
+    // 'nearest' picks its edge from where the target is now, and is kept to that edge for
+    // the whole jump: measured again after aligning one edge, a target taller than the view
+    // answers the other, and the jump went back and forth between them (RU-03.2.3 v2
+    // verify23 신규-nearest왕복). null: already in view, nowhere to go.
+    const edge = block === 'nearest' ? nearestEdge(container, element) : block;
+    // The row may be mounted again as a new element; the id finds the one in the list now.
+    const targetTop = () => {
+      const el = (id ? findScrollTarget(container, id) : null) ?? (element.isConnected ? element : null);
+      return el && edge ? containerScrollTarget(container, el, edge) : null;
+    };
+    const list = historyJumpRef?.current ?? null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+    let aimed = NaN;
+    const cmd = startCommand('elsewhere', 'open', () => {
+      if (jumpRef.current?.cmd === cmd) jumpRef.current = null;
+      clearTimeout(timer);
+      container.removeEventListener('scrollend', settle);
+      list?.holdSizeCorrections(false);
+    });
+    const aim = (top: number) => {
+      aimed = top;
+      // 600ms: the end for browsers without `scrollend`.
+      clearTimeout(timer);
+      timer = setTimeout(settle, 600);
+      container.scrollTo({ top, behavior: 'smooth' });
+    };
+    // The scroll ended: done if the view is at the target, else aimed again.
+    function settle() {
+      if (commandRef.current !== cmd) return;
+      const top = targetTop();
+      if (top === null || Math.abs(top - container.scrollTop) < 1 || retries >= JUMP_MAX_RETRIES) {
+        endCommand(cmd);
+        return;
+      }
+      retries++;
+      aim(top);
+    }
+    const reaim = () => {
+      if (commandRef.current !== cmd) return;
+      const top = targetTop();
+      if (top !== null && Math.abs(top - aimed) >= 1) aim(top);
+    };
+    const top = targetTop();
+    if (top === null) {
+      // 'nearest' and already in view: nowhere to go — judged from here.
+      endCommand(cmd);
+      return;
+    }
+    jumpRef.current = { cmd, reaim };
+    list?.holdSizeCorrections(true);
+    container.addEventListener('scrollend', settle);
+    aim(top);
+  }, [startCommand, endCommand, historyJumpRef]);
+
+  const reaimJump = useCallback(() => { jumpRef.current?.reaim(); }, []);
+
+  // Scroll to a specific element within the container (for ScrollContext).
+  // Story 57.4: a string is an element id or a message id; a target that is loaded but
+  // not mounted (virtualized out) is reached through the history list's index jump
+  // first. Resolves to the element it scrolled to, or null when the target is not in
+  // the loaded list — callers highlight the resolved element and treat null as "not
+  // loaded" (57.3: ask for the earlier page).
+  const scrollToElement = useCallback(async (
     elementOrId: HTMLElement | string,
     options: { block?: 'center' | 'start' | 'end' | 'nearest'; smooth?: boolean } = {},
-  ) => {
+  ): Promise<HTMLElement | null> => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container) return null;
 
-    const element = typeof elementOrId === 'string'
-      ? document.getElementById(elementOrId)
-      : elementOrId;
-    if (!element) return;
-
-    // After programmatic scroll completes, sync position state so auto-scroll
-    // correctly knows whether we're at bottom. Without this, isUserScrolledUp
-    // remains false after scrolling to a mid-page element, causing auto-scroll
-    // to immediately yank the user back to bottom on the next content update.
-    const syncState = () => {
-      const c = containerRef.current;
-      if (c) {
-        const isNearBottom = c.scrollHeight - c.scrollTop - c.clientHeight < threshold;
-        isAtBottomRef.current = isNearBottom;
-        setIsUserScrolledUp(!isNearBottom);
+    let element = typeof elementOrId === 'string' ? findScrollTarget(container, elementOrId) : elementOrId;
+    if (!element && typeof elementOrId === 'string') {
+      const jump = historyJumpRef?.current;
+      const index = jump ? jump.indexOf(elementOrId) : -1;
+      if (!jump || index < 0) return null;
+      // Heading for an element, not the bottom: the command holds the slot (the bottom
+      // corrections stand aside) until the element mounts and its own scroll takes over.
+      const indexJump = startCommand('elsewhere', 'open');
+      jump.scrollToIndex(index, options.block === 'nearest' || !options.block ? 'auto' : options.block);
+      element = await waitForElement(() => findScrollTarget(container, elementOrId));
+      if (!element) {
+        endCommand(indexJump);
+        return null;
       }
-    };
+    }
+    if (!element) return null;
+    startJump(container, element, typeof elementOrId === 'string' ? elementOrId : null, options);
+    return element;
+  }, [startCommand, endCommand, historyJumpRef, startJump]);
 
-    scheduleGuardReset(options.smooth ?? false, syncState);
-    scrollElementIntoContainer(container, element, options);
-  }, [threshold, scheduleGuardReset]);
-
-  // Adjust scroll by a delta amount (for position-preserving adjustments like ThinkingBlock toggle)
+  // Adjust scroll by a delta amount (for position-preserving adjustments like ThinkingBlock toggle).
+  // Story 57.4: while pinned to the bottom, the bottom IS the position being preserved —
+  // stay there instead of holding the toggled row in place.
   const adjustScrollBy = useCallback((deltaY: number) => {
     const container = containerRef.current;
     if (!container || deltaY === 0) return;
 
-    scheduleGuardReset(false);
+    if (keepsBottom()) {
+      startCommand('bottom', 'frame');
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+    startCommand('elsewhere', 'frame');
     container.scrollTop += deltaY;
-  }, [scheduleGuardReset]);
+  }, [keepsBottom, startCommand]);
+
+  // The bottom hold's end: one last write to the end, then the pinned state is judged from
+  // where the view is — a hold that ended on "it headed for the bottom" pinned a view the
+  // list had moved away meanwhile.
+  const endBottomHold = useCallback((hold: ScrollCommand) => {
+    if (commandRef.current !== hold) return;
+    const container = containerRef.current;
+    if (container) writeHeld(container, hold, container.scrollHeight - container.clientHeight);
+    endCommand(hold);
+  }, [writeHeld, endCommand]);
+
+  // The card hold's end (its time, or the first layout pass past it): judged pinned, the
+  // hold is what took the view to the bottom — recorded on the card as a fact, since the
+  // bottom-keeping the pin wakes moves the card off where the hold left it (RU-03.2.1 v2
+  // verify42 신규-A).
+  const endCardHold = useCallback((hold: ScrollCommand) => {
+    if (commandRef.current !== hold) return;
+    const anchor = readingAnchorRef.current;
+    endCommand(hold);
+    if (anchor && isAtBottomRef.current && lastReadingAnchorRef.current === anchor) anchor.pinnedByHold = true;
+  }, [endCommand]);
+
+  // Hide-intermediate-steps toggle: rows appear or vanish all around the reader. Right
+  // before the change the card the reader keeps their place by is picked
+  // (holdReadingPosition — pickReadingAnchor says which); the change and the
+  // re-measuring after it then move everything else, never that card. Pinned to the
+  // bottom, the bottom is what stays — the end of the list is held instead of a card —
+  // unless the last hold took the view there and nothing has moved since.
+  // The hold is a command: it ends after READING_HOLD_MS (or at the first layout pass past
+  // that) and judges the pinned state then; the reader's scroll or a new command ends it sooner.
+  const holdReadingPosition = useCallback(() => {
+    // A new toggle: the hold it starts (or the pinned state it keeps) replaces the last one's.
+    if (readingAnchorRef.current || holdingBottomRef.current) dropCommand();
+    const container = containerRef.current;
+    const list = listRef?.current;
+    if (!container || !list) {
+      lastReadingAnchorRef.current = null;
+      return;
+    }
+    const hiding = !hideIntermediateSteps;
+    // Toggled back without scrolling in between: the same card again, so going there and
+    // back ends where it began. A fresh pick would take whatever slid into view meanwhile.
+    // "Without scrolling": the reader has not scrolled since (their scroll forgets the last
+    // hold — handleScroll), and the card is where the last hold left it — not where it
+    // asked, which an end of the list may have cut short (RU-03.2.1 v2 verify36 #42); the
+    // place tells apart what the app moved meanwhile (new output followed along the bottom).
+    // A hold whose end pinned the view needs no place: the bottom-keeping that pin woke
+    // moves the card while nobody scrolled, and the fact is on the card (verify42 신규-A).
+    const last = lastReadingAnchorRef.current;
+    const lastEl = last ? findScrollTarget(container, last.id) : null;
+    const unmoved = !!last && !!lastEl
+      && (!!last.pinnedByHold || Math.abs(edgeOffset(container, lastEl, last.edge) - (last.landed ?? last.offset)) < 1)
+      && !(hiding && lastEl.hasAttribute('data-intermediate-step'));
+    // Pinned to the bottom, the bottom stays — unless the last hold is what took the view
+    // there (its end judged the view pinned) and nobody has moved it elsewhere since: the
+    // reader never went to the bottom. New output followed there clears that.
+    // The bottom is held like a card (RU-03.2.1 v2 #43): left to the resize watch, its
+    // write went untold to the list, whose corrections for the rows coming back — first
+    // measured, in a list loaded from history — wrote from the old position and let go of
+    // the bottom thousands of px up.
+    if (isAtBottomRef.current && !unmoved) {
+      lastReadingAnchorRef.current = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const hold = startCommand('elsewhere', 'open', () => {
+        clearTimeout(timer);
+        holdingBottomRef.current = false;
+      });
+      holdingBottomRef.current = true;
+      timer = setTimeout(() => endBottomHold(hold), READING_HOLD_MS);
+      readingHoldUntilRef.current = performance.now() + READING_HOLD_MS;
+      return;
+    }
+    // Back from a steps-only collapse, the held card's place was made up: return to the
+    // step card the reader had in view instead (RU-03.2.1 v2 #42). Held from then on, it is
+    // a step — the next hide picks afresh and collapses to the same place again.
+    const reused = unmoved ? (hiding ? last : last?.back ?? last) : null;
+    const anchor = reused
+      ? { ...reused, landed: undefined, pinnedByHold: undefined }
+      : pickReadingAnchor(container, list, hiding, historyJumpRef?.current ?? null);
+    lastReadingAnchorRef.current = anchor;
+    if (!anchor) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hold = startCommand('elsewhere', 'open', () => {
+      clearTimeout(timer);
+      readingAnchorRef.current = null;
+    });
+    timer = setTimeout(() => endCardHold(hold), READING_HOLD_MS);
+    readingAnchorRef.current = anchor;
+    readingHoldUntilRef.current = performance.now() + READING_HOLD_MS;
+  }, [listRef, hideIntermediateSteps, historyJumpRef, dropCommand, startCommand, endBottomHold, endCardHold]);
+
+  // Put the held card (or the held end) back where the reader had it. Runs when the toggle
+  // commits and again whenever the list places or re-measures its rows (onLayoutChange) —
+  // rows get their real height a frame or two later and would otherwise push the card away.
+  // Each write is told to the list at once (writeHeld).
+  const applyReadingAnchor = useCallback(() => {
+    const anchor = readingAnchorRef.current;
+    const container = containerRef.current;
+    const hold = commandRef.current;
+    if (!container || !hold || applyingReadingAnchorRef.current) return;
+    if (holdingBottomRef.current) {
+      if (performance.now() > readingHoldUntilRef.current) endBottomHold(hold);
+      else writeHeld(container, hold, container.scrollHeight - container.clientHeight);
+      return;
+    }
+    if (!anchor) return;
+    if (performance.now() > readingHoldUntilRef.current) {
+      endCardHold(hold);
+      return;
+    }
+    // Where the held edge is in the scroll content.
+    let at: number;
+    const el = findScrollTarget(container, anchor.id);
+    if (el) {
+      at = container.scrollTop + edgeOffset(container, el, anchor.edge);
+    } else {
+      // Moved out of the mounted range by the change: place it from the list's layout;
+      // the pass after it mounts makes that exact.
+      const span = historyJumpRef?.current?.spanOf(anchor.id);
+      if (!span) return;
+      at = anchor.edge === 'bottom' ? span.end : span.start;
+    }
+    const target = Math.max(0, Math.min(at - anchor.offset, container.scrollHeight - container.clientHeight));
+    writeHeld(container, hold, target);
+    // Cut short by an end of the list, the card is not where the hold asked: toggling back
+    // without scrolling is judged against where it is (RU-03.2.1 v2 verify36 #42).
+    anchor.landed = at - container.scrollTop;
+  }, [endCardHold, endBottomHold, writeHeld, historyJumpRef]);
+
+  // The history list's virtualizer keeps its own copy of the scroll position, updated from
+  // scroll events; when that copy is past the reachable end the list sends one to have it
+  // read the real position. Sent through here, the pinned-state judgment knows it for the
+  // app's event (handleScroll's byList).
+  const rereadListPosition = useCallback(() => {
+    const container = containerRef.current;
+    if (!container || listRereadingRef.current) return;
+    listRereadingRef.current = true;
+    try {
+      container.dispatchEvent(new Event('scroll'));
+    } finally {
+      listRereadingRef.current = false;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    applyReadingAnchor();
+  }, [hideIntermediateSteps, applyReadingAnchor]);
 
   // Keep scroll at bottom when the container height changes (e.g., textarea grows
   // from multiline input, keyboard opens/closes). Without this, the container's
@@ -344,15 +923,39 @@ function useAutoScroll(
     if (!container) return;
 
     const observer = new ResizeObserver(() => {
-      if (isAtBottomRef.current && containerRef.current) {
-        scheduleGuardReset(false);
+      if (followHeldBottom()) return;
+      // Skip while the user is touch-dragging: mobile URL bar collapse/expand
+      // resizes the container mid-gesture, and snapping here would abort it.
+      if (keepsBottom() && containerRef.current) {
+        startCommand('bottom', 'frame');
         containerRef.current.scrollTop = containerRef.current.scrollHeight;
       }
     });
 
     observer.observe(container);
     return () => observer.disconnect();
-  }, [scheduleGuardReset]);
+  }, [keepsBottom, startCommand, followHeldBottom, containerEl]);
+
+  // Story 57.4: keep the bottom while pinned when the CONTENT changes height without a
+  // content signal — virtualized rows replacing their estimated height with the measured
+  // one, late-rendering markdown/code blocks. Not while a command runs (a smooth scroll is
+  // already headed for the bottom), and never mid-touch.
+  useEffect(() => {
+    const content = containerRef.current?.firstElementChild;
+    if (!content) return;
+
+    const observer = new ResizeObserver(() => {
+      const container = containerRef.current;
+      if (followHeldBottom()) return;
+      if (!container || !keepsBottom() || commandRef.current) return;
+      if (container.scrollHeight - container.scrollTop - container.clientHeight <= 1) return;
+      startCommand('bottom', 'frame');
+      container.scrollTop = container.scrollHeight;
+    });
+
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [keepsBottom, startCommand, followHeldBottom, containerEl]);
 
   // Handle mobile keyboard show/hide (visualViewport resize)
   // When keyboard opens/closes and user is near bottom, scroll to bottom.
@@ -375,10 +978,13 @@ function useAutoScroll(
         // We can't recalculate isNearBottom here because the container has already
         // resized (keyboard opened → clientHeight shrunk → distanceFromBottom
         // jumped by keyboard height, exceeding threshold even though user was at bottom).
-        if (isAtBottomRef.current) {
-          scheduleGuardReset(false);
+        // Skip while the user is touch-dragging: URL bar show/hide fires this
+        // during scroll gestures, and snapping would abort the gesture.
+        if (followHeldBottom()) return;
+        if (keepsBottom()) {
+          startCommand('bottom', 'frame');
           container.scrollTop = container.scrollHeight;
-          setIsUserScrolledUp(false);
+          setPinned(true);
         }
       }, 100);
     };
@@ -389,23 +995,25 @@ function useAutoScroll(
       vv.removeEventListener('resize', handleViewportResize);
       if (debounceTimer) clearTimeout(debounceTimer);
     };
-  }, [threshold, scheduleGuardReset]);
+  }, [keepsBottom, startCommand, setPinned, followHeldBottom]);
 
   // On mobile sleep/wake the browser suspends JS. When the page becomes visible again,
   // the scroll position can land mid-content (the container resized or content reflowed
-  // while suspended). Reset to the bottom so the user sees the latest messages.
+  // while suspended). Back to the bottom — when the reader was at the bottom, like every
+  // other correction here; one reading further up keeps their place (RU-03.2.1 v2 #6).
   useEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') return;
       const container = containerRef.current;
-      if (!container) return;
-      scheduleGuardReset(false);
+      if (followHeldBottom()) return;
+      if (!container || !keepsBottom()) return;
+      startCommand('bottom', 'frame');
       container.scrollTop = container.scrollHeight;
-      setIsUserScrolledUp(false);
+      setPinned(true);
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [scheduleGuardReset]);
+  }, [keepsBottom, startCommand, setPinned, followHeldBottom]);
 
   return {
     containerRef,
@@ -414,18 +1022,201 @@ function useAutoScroll(
     scrollToBottom,
     scrollToElement,
     adjustScrollBy,
+    holdReadingPosition,
+    applyReadingAnchor,
+    reaimJump,
+    rereadListPosition,
     handleScroll,
   };
 }
 
+/**
+ * A card the reader is looking at is mostly in view (this share of it) or fills this
+ * share of the view — not a sliver at an edge.
+ */
+const READING_CARD_SHARE = 0.75;
+const READING_VIEW_SHARE = 0.25;
+/** How long the reading anchor is held while the list settles after the hide toggle. */
+const READING_HOLD_MS = 1000;
+/** How many more times a smooth jump is aimed when its scroll ended short of the target. */
+const JUMP_MAX_RETRIES = 2;
+
+interface ReadingAnchor {
+  /** Message id of the held row. */
+  id: string;
+  /** The edge held in place. The bottom keeps the message itself still when its own thinking goes or comes back above it. */
+  edge: 'top' | 'bottom';
+  /** Where that edge sits, in px from the top of the scroll view. */
+  offset: number;
+  /**
+   * Where the hold actually left that edge (applyReadingAnchor). The same as `offset`
+   * unless the list ended before it: the view cannot go above the top nor below the end.
+   */
+  landed?: number;
+  /**
+   * The hold ended judging the view pinned to the bottom: the hold took the view there, not
+   * the reader. Kept while only the bottom-keeping corrections move the view (following
+   * the bottom the pin woke, the resize watches, the keyboard) — those move the card off
+   * `landed` without the reader going anywhere (RU-03.2.1 v2 verify42 신규-A). New output,
+   * a command headed elsewhere and the view letting go of the bottom (verify43 신규-A) clear
+   * it; the reader's scroll forgets the whole hold.
+   */
+  pinnedByHold?: boolean;
+  /**
+   * Hiding with nothing but steps in view: `offset` is a made-up place (mid-view), not
+   * where the row was. This is the step card the reader saw the most of, at its real
+   * place — what toggling back without scrolling returns to.
+   */
+  back?: ReadingAnchor;
+}
+
+/** What the app is doing to the view (useAutoScroll's command slot). */
+interface ScrollCommand {
+  /** The bottom: its end pins. Elsewhere: its end judges the pinned state from where the view landed. */
+  heading: 'bottom' | 'elsewhere';
+  /** Drops the command's end listeners and timers. */
+  dispose: () => void;
+  /** Where the command's last write left the view (the reading hold, which writes again and again). */
+  wrote?: number;
+}
+
+/** How far (px, each axis) a held middle press moves before the browser takes it for a drag
+ *  — Chromium's no-autoscroll radius: inside it the release leaves the autoscroll running. */
+const AUTOSCROLL_DEAD_ZONE = 15;
+
+/** The keys that scroll the view the focus is in, and which way. */
+const SCROLL_KEYS: Record<string, 'up' | 'down' | undefined> = {
+  ArrowUp: 'up', PageUp: 'up', Home: 'up', ArrowDown: 'down', PageDown: 'down', End: 'down', ' ': 'down',
+};
+
+/**
+ * Whether a wheel or key from `target` scrolls `container` (`up` or down): the browser
+ * scrolls the innermost element that can still go that way — a scrollable element inside
+ * the list (an open thinking block, a task's output) takes it first, and one that keeps
+ * its overscroll passes nothing on; at its end in that direction the list moves nowhere.
+ */
+function scrollsContainer(container: HTMLElement, target: EventTarget | null, up: boolean): boolean {
+  const canGo = (el: Element) => (up ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+  for (let el = target instanceof Element ? target : null; el && el !== container; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight) continue;
+    const style = getComputedStyle(el);
+    if (!/auto|scroll|overlay/.test(style.overflowY)) continue;
+    if (canGo(el)) return false;
+    if (style.overscrollBehaviorY && style.overscrollBehaviorY !== 'auto') return false;
+  }
+  return canGo(container);
+}
+
+/**
+ * Whether this browser starts an autoscroll on a middle press: Chromium-based browsers and
+ * Firefox on Windows, by default (owner Q32 ⓑ). macOS has none, and Linux browsers paste on a
+ * middle press instead. Only a reader who changed the browser's setting is misjudged.
+ */
+function browserMiddleAutoscrolls(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return /Windows/.test(ua) && /Chrome\/|Chromium\/|Firefox\//.test(ua);
+}
+
+/**
+ * Whether a middle press on `target` autoscrolls `container`: the browser takes the nearest
+ * box that scrolls — a scrollable box inside the list (an open thinking block, a task's
+ * output) takes it instead — and a list with nothing to scroll starts none.
+ */
+function autoscrollTakesContainer(container: HTMLElement, target: Element): boolean {
+  for (let el: Element | null = target; el && el !== container; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) return false;
+  }
+  return container.scrollHeight > container.clientHeight;
+}
+
+/** Where `edge` of `el` sits, in px from the top of the scroll view. */
+function edgeOffset(container: HTMLElement, el: HTMLElement, edge: ReadingAnchor['edge']): number {
+  const rect = el.getBoundingClientRect();
+  return (edge === 'bottom' ? rect.bottom : rect.top) - container.getBoundingClientRect().top;
+}
+
+/**
+ * The row the reader keeps their place by across the hide toggle: the last row that
+ * stays and is mostly in view (or fills a good part of it) — a chat reads toward the
+ * bottom, and pinned to the bottom the bottom stays too. A card only peeking in at an
+ * edge does not count: holding a sliver while everything else moves reads as a jump.
+ * Failing that, the staying row we see the most of; with nothing but steps in view
+ * (about to hide them), the place they collapse to goes mid-view — the row before them
+ * ends there — and the step card seen the most is kept as the place to come back to.
+ */
+function pickReadingAnchor(container: HTMLElement, list: HTMLElement, hiding: boolean, jump: HistoryListJump | null): ReadingAnchor | null {
+  const viewTop = container.getBoundingClientRect().top;
+  const viewHeight = container.clientHeight;
+  let last: DOMRect | null = null;
+  let lastId = '';
+  let most: { rect: DOMRect; id: string; visible: number } | null = null;
+  let firstStepId: string | null = null;
+  let mostStep: { rect: DOMRect; id: string; visible: number } | null = null;
+  for (const el of Array.from(list.querySelectorAll<HTMLElement>('[data-message-id]'))) {
+    const id = el.dataset.messageId ?? '';
+    const rect = el.getBoundingClientRect();
+    const visible = Math.min(rect.bottom - viewTop, viewHeight) - Math.max(rect.top - viewTop, 0);
+    if (visible <= 0) continue;
+    if (hiding && el.hasAttribute('data-intermediate-step')) {
+      firstStepId ??= id;
+      if (!mostStep || visible > mostStep.visible) mostStep = { rect, id, visible };
+      continue;
+    }
+    if (visible >= Math.min(rect.height * READING_CARD_SHARE, viewHeight * READING_VIEW_SHARE) - 1) {
+      last = rect;
+      lastId = id;
+    }
+    if (!most || visible >= most.visible) most = { rect, id, visible };
+  }
+  if (last) return { id: lastId, edge: 'bottom', offset: last.bottom - viewTop };
+  if (most) return { id: most.id, edge: 'bottom', offset: most.rect.bottom - viewTop };
+  const kept = firstStepId ? jump?.nearestKept(firstStepId) : null;
+  if (!kept) return null;
+  const back: ReadingAnchor | undefined = mostStep
+    ? { id: mostStep.id, edge: 'top', offset: mostStep.rect.top - viewTop }
+    : undefined;
+  return { id: kept.id, edge: kept.before ? 'bottom' : 'top', offset: viewHeight / 2, back };
+}
+
+/**
+ * Story 57.4: an id names an element (`tool-<toolId>`) or a message (`data-message-id`).
+ * The document lookup keeps element ids working as before; message ids are matched
+ * inside the scroll container.
+ */
+function findScrollTarget(container: HTMLElement, id: string): HTMLElement | null {
+  const byId = document.getElementById(id);
+  if (byId) return byId;
+  for (const el of Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'))) {
+    if (el.dataset.messageId === id) return el;
+  }
+  return null;
+}
+
+/** Poll a few frames for an element the virtualized list is about to mount. */
+function waitForElement(find: () => HTMLElement | null, maxFrames = 30): Promise<HTMLElement | null> {
+  return new Promise((resolve) => {
+    let frames = 0;
+    const tick = () => {
+      const el = find();
+      if (el || frames++ >= maxFrames) { resolve(el); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 /** Imperative handle exposed to parent components via ref */
 export interface MessageAreaHandle {
+  /** Resolves to the element scrolled to, or null when the target is not in the loaded list (Story 57.4). */
   scrollToElement: (
     elementOrId: HTMLElement | string,
     options?: { block?: 'center' | 'start' | 'end' | 'nearest'; smooth?: boolean },
-  ) => void;
+  ) => Promise<HTMLElement | null>;
   scrollToBottom: (options?: { smooth?: boolean }) => void;
   adjustScrollBy: (deltaY: number) => void;
+  /** Call right before toggling hideIntermediateSteps: keeps the row the reader is looking at in place. */
+  holdReadingPosition: () => void;
 }
 
 /**
@@ -438,6 +1229,10 @@ export interface MessageAreaHandle {
  * snapped a scrolled-up reader back to the bottom — on every spinner tick.) Streaming text uses
  * total LENGTH (grows as it streams) instead of the joined string, and tool *statuses* are
  * included so a pending→done transition, which appends result content, still scrolls.
+ *
+ * Story 57.3: an array dependency contributes its TAIL (the last element's id), not its
+ * length — earlier history pages are prepended, and a prepend must not read as "new content
+ * at the bottom" and drag the reader down. Appends change the tail, so they still scroll.
  */
 export function computeScrollSignature(
   scrollDependencies: unknown[],
@@ -454,9 +1249,16 @@ export function computeScrollSignature(
     .map((s) => s.status)
     .join(',');
   const depPart = scrollDependencies
-    .map((d) => (Array.isArray(d) ? d.length : d == null ? '' : typeof d === 'object' ? '·' : String(d)))
+    .map((d) => (Array.isArray(d) ? arrayTail(d) : d == null ? '' : typeof d === 'object' ? '·' : String(d)))
     .join(',');
   return [depPart, streamingTextLength, streamingSegments.length, thinkingContentLength, toolStatuses].join('|');
+}
+
+/** Identity of an array's last element: its `id` when it has one, else the length. */
+function arrayTail(arr: unknown[]): string {
+  if (arr.length === 0) return '∅';
+  const last = arr[arr.length - 1] as { id?: unknown } | null;
+  return last && typeof last === 'object' && last.id != null ? `#${String(last.id)}` : String(arr.length);
 }
 
 export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(function MessageArea({
@@ -464,26 +1266,77 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   scrollDependencies = [],
   emptyState,
   autoScrollOptions,
-  streamingSegments = [],
+  streamingSegments: streamingSegmentsProp,
   isStreaming = false,
-  isCompacting = false,
+  compactionPhase = null,
   isForking = false,
   isLoadingMore = false,
+  hasEarlierMessages = false,
+  onLoadEarlier,
+  openCodexQuestions,
+  hideIntermediateSteps = false,
+  lastAssistantText,
+  floatingAction,
 }, ref) {
   const { t } = useTranslation('chat');
+  // Card text is the server's sentence — joined like the app's own Korean (RU-13.2 v2 verify23 #29).
+  const serverText = (text: string) => joinServerSentence(text, i18n.language);
+  const { scrolling, onScroll: noteScrollActivity } = useScrollActivity();
+  const storeSegments = useChatStore((s) => s.streamingSegments);
+  const streamingSegments = streamingSegmentsProp ?? storeSegments;
   // Value-comparable content signature (see computeScrollSignature) so auto-scroll fires only on
   // genuine content change — never on a cosmetic CLI spinner / elapsed-clock / token-counter tick.
   const scrollSignature = computeScrollSignature(scrollDependencies, streamingSegments);
+  const historyListRef = useRef<HTMLDivElement>(null);
+  // Story 57.4: the virtualized history list registers its index jump here.
+  const historyJumpRef = useRef<HistoryListJump | null>(null);
 
-  const { containerRef, bottomRef, isUserScrolledUp, scrollToBottom, scrollToElement, adjustScrollBy, handleScroll } =
-    useAutoScroll(scrollSignature, { ...autoScrollOptions, isLoadingMore, isStreaming });
+  // The container also as state, so the history list (and the auto-scroll hook's
+  // resize observers) pick it up once it exists.
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+
+  const { containerRef, bottomRef, isUserScrolledUp, scrollToBottom, scrollToElement, adjustScrollBy, holdReadingPosition, applyReadingAnchor, reaimJump, rereadListPosition, handleScroll } =
+    useAutoScroll(scrollSignature, { ...autoScrollOptions, isLoadingMore, isStreaming, hideIntermediateSteps }, historyListRef, historyJumpRef, scrollElement);
+
+  const setContainer = useCallback((el: HTMLDivElement | null) => {
+    (containerRef as MutableRefObject<HTMLDivElement | null>).current = el;
+    setScrollElement(el);
+  }, [containerRef]);
+  const historyListContextValue = useMemo<HistoryListContextValue>(() => ({
+    scrollElement,
+    registerJump: (jump) => { historyJumpRef.current = jump; },
+    // The rows moved: the reading hold puts its card back, a smooth jump re-aims at its target.
+    onLayoutChange: () => { applyReadingAnchor(); reaimJump(); },
+    rereadPosition: rereadListPosition,
+  }), [scrollElement, applyReadingAnchor, reaimJump, rereadListPosition]);
+
+  // Story 57.3: reaching the top asks for the earlier page — once per request (the
+  // store shares an in-flight one). Read through a ref so the scroll handler stays stable.
+  const loadEarlierRef = useRef({ hasEarlierMessages, isLoadingMore, onLoadEarlier });
+  loadEarlierRef.current = { hasEarlierMessages, isLoadingMore, onLoadEarlier };
+  const handleContainerScroll = useCallback(() => {
+    handleScroll();
+    noteScrollActivity();
+    const container = containerRef.current;
+    const { hasEarlierMessages: hasEarlier, isLoadingMore: loading, onLoadEarlier: load } = loadEarlierRef.current;
+    if (container && hasEarlier && !loading && load && container.scrollTop <= LOAD_EARLIER_THRESHOLD) load();
+  }, [handleScroll, containerRef, noteScrollActivity]);
+
+  // Story 57.3: a window shorter than the viewport cannot be scrolled to the top,
+  // so it keeps asking until the content fills the view or nothing earlier is left.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !hasEarlierMessages || isLoadingMore || !onLoadEarlier) return;
+    if (container.scrollHeight - container.clientHeight <= LOAD_EARLIER_THRESHOLD) onLoadEarlier();
+  }, [hasEarlierMessages, isLoadingMore, onLoadEarlier, containerRef]);
 
   // Expose scroll functions to parent via ref
   useImperativeHandle(ref, () => ({
     scrollToElement,
     scrollToBottom,
     adjustScrollBy,
-  }), [scrollToElement, scrollToBottom, adjustScrollBy]);
+    holdReadingPosition,
+  }), [scrollToElement, scrollToBottom, adjustScrollBy, holdReadingPosition]);
 
   // Provide scroll functions to children via context
   const scrollContextValue = useMemo(() => ({
@@ -507,10 +1360,20 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   // so the ~3s boot/inject window reads as "working" instead of a frozen spinner.
   const cliPhase = useChatStore((s) => s.cliPhase);
 
+  // The answer is done and the turn only stays open for background tasks — the main line
+  // writes nothing meanwhile, so the wait card below speaks for this stretch, not the
+  // "generating" line (RU-03.2.1 v2 #39). The server lowers the flag the moment a
+  // follow-up starts writing, which brings the line back.
+  const backgroundWaiting = useChatStore((s) => s.backgroundWaiting);
+
   // Card entrance animation (Advanced toggle, default ON): streaming cards bubble in
   // (fade + slide up) one by one as they mount, instead of popping in all at once.
   // Applies to BOTH engines, streaming segments only — history/reload is left static.
   const cardEntranceAnimation = usePreferencesStore((s) => s.preferences.cardEntranceAnimation ?? true);
+
+  // Replayed task list over history + this turn, so a task created in an earlier
+  // turn still carries its subject when updated here.
+  const taskChecklistSnapshots = useTaskChecklistSnapshots(streamingSegments);
 
   // Elapsed seconds SCRAPED from claude's spinner (generationProgress.elapsedSeconds) — the user opted
   // for the parsed value over a client-side wall-clock so the counter matches the claude/mirror screen
@@ -537,13 +1400,15 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   // CLI sparkle spinner + the "생성 중…" dots share ONE timer so they advance together. Gated on
   // CLI mode (project override > global pref > sdk) and isStreaming — NOT on a progress/phase
   // signal having arrived — so the sparkle shows from the very first frame instead of flashing the
-  // SDK pulse dots at send time or across the phase→generation gap. The 100ms tick is held for 2
+  // SDK wave dots at send time or across the phase→generation gap. The 100ms tick is held for 2
   // ticks per glyph (≈200ms, half speed), and the dot count cycles 1 → 2 → 3 once per full spin of
   // the star (one turn of SPARKLE_FRAMES). frame is handed to StreamingIndicator so the two never
-  // drift. (SDK mode keeps the static i18n label + its own CSS-pulse dots.)
+  // drift. (SDK mode keeps the static i18n label + its own CSS wave dots.)
   const engineModeOverride = useChatStore((s) => s.projectSettings?.engineModeOverride);
   const globalEngineMode = usePreferencesStore((s) => s.preferences.engineMode);
-  const isCliMode = (engineModeOverride ?? globalEngineMode ?? 'sdk') === 'cli';
+  // ISSUE-132: same resolver the server spawns from — while CLI mode is blocked this
+  // reads a stored 'cli' back as 'sdk', so the UI never claims an engine the turn is not on.
+  const isCliMode = resolveEngineMode(engineModeOverride, globalEngineMode) === 'cli';
   const sparkleActive = isStreaming && isCliMode;
   const [spinnerTick, setSpinnerTick] = useState(0);
   useEffect(() => {
@@ -558,21 +1423,27 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
   const dotCount = Math.floor(((spinnerFrame % SPARKLE_FRAMES.length) * 3) / SPARKLE_FRAMES.length) + 1;
 
   // Show compaction hint when waiting too long with high context usage
-  const isWaitingWithNoContent = isStreaming && !isCompacting && !isRestoringStream && streamingSegments.length === 0;
+  const isWaitingWithNoContent = isStreaming && compactionPhase === null && !isRestoringStream && streamingSegments.length === 0;
+  // Followed, not read once: usage often lands after the wait began (session entry),
+  // and the hint never came then (RU-03.2.1 v2 #16).
+  const contextNearlyFull = useChatStore((s) =>
+    !!s.contextUsage && s.contextUsage.contextWindow > 0
+      && getContextRingPercent(s.contextUsage, s.currentSessionProvider) >= 95);
   const [showCompactionHint, setShowCompactionHint] = useState(false);
+  // When this wait began — the hint comes 10s into the wait, whenever usage arrived.
+  const waitStartedAtRef = useRef(0);
+  useEffect(() => {
+    if (isWaitingWithNoContent) waitStartedAtRef.current = Date.now();
+  }, [isWaitingWithNoContent]);
   useEffect(() => {
     if (!isWaitingWithNoContent) {
       setShowCompactionHint(false);
       return;
     }
-    const ctx = useChatStore.getState().contextUsage;
-    const usagePct = ctx && ctx.contextWindow > 0
-      ? getContextUsagePercent(ctx.inputTokens + ctx.cacheCreationInputTokens + ctx.cacheReadInputTokens, ctx.contextWindow)
-      : 0;
-    if (usagePct < 95) return;
-    const timer = setTimeout(() => setShowCompactionHint(true), 10000);
+    if (!contextNearlyFull) return;
+    const timer = setTimeout(() => setShowCompactionHint(true), Math.max(0, 10000 - (Date.now() - waitStartedAtRef.current)));
     return () => clearTimeout(timer);
-  }, [isWaitingWithNoContent]);
+  }, [isWaitingWithNoContent, contextNearlyFull]);
 
   // Render streaming segments during active streaming or while awaiting confirmation (abort)
   const shouldRenderSegments = isStreaming || streamingSegments.length > 0;
@@ -582,32 +1453,183 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
     : children !== null && children !== undefined;
   const hasContent = hasChildren || streamingSegments.length > 0;
 
-  // Show empty state if no children and no streaming
-  if (!hasContent && emptyState) {
+  // Persisted result-error card (shared by the normal list and the empty state).
+  // Story 44.4: a pre-block error on an UNBORN session (e.g. chat:send rejected
+  // before any user:message broadcast) leaves messages empty — without this the
+  // empty-state early return below would silently swallow the only error surface.
+  // `above`: the text of the bubble the card sits right under (none in the empty state). A
+  // body that only repeats it is left out — the title says it failed, the bubble says why.
+  const renderLastResultError = (above?: string) => {
+    const err = useChatStore.getState().lastResultError;
+    if (isStreaming || !err) return null;
+    const errorLabel = err.subtype.replace(/^error_/, '').replace(/_/g, ' ');
+    const body = err.result && err.result.trim() !== above?.trim() ? err.result : undefined;
     return (
+      <div className="flex min-w-0 justify-start" data-testid="last-result-error">
+        <div className="max-w-[90%] bg-red-50 dark:bg-red-900/20 rounded-lg p-4 border border-red-200 dark:border-red-800">
+          <div className="flex items-center gap-2">
+            <XOctagon className="w-5 h-5 text-red-500" aria-hidden="true" />
+            <span className="text-sm font-bold text-red-700 dark:text-red-400">
+              {errorLabel === 'error' ? t('message.errorGeneric') : t('message.error', { label: errorLabel })}
+            </span>
+          </div>
+          {body && (
+            <p className="mt-2 text-sm text-red-600 dark:text-red-400">{serverText(body)}</p>
+          )}
+          {err.errors && err.errors.length > 0 && (
+            <ul className="mt-2 space-y-1 text-xs text-red-500">
+              {err.errors.map((e, i) => (
+                <li key={i}>{serverText(e)}</li>
+              ))}
+            </ul>
+          )}
+          {err.codexWriterLock && <CodexWriterLockActions info={err.codexWriterLock} />}
+          <div className="mt-2 flex gap-4 text-xs text-gray-500 dark:text-gray-300">
+            {err.totalCostUSD != null && <span>{t('message.cost', { amount: err.totalCostUSD.toFixed(4) })}</span>}
+            {err.numTurns != null && <span>{t('message.turns', { count: err.numTurns })}</span>}
+          </div>
+          {/* Story 50.4: the same turn's card in its persisted (post-stream) lifetime.
+              The banner's own freshness judgment (future fireAt) keeps a stale
+              re-render bannerless — see AutoResumeBanner. 'error_api_overloaded'
+              (529 family) rides the same strip: its death books a 5-min retry. */}
+          {(err.subtype === 'error_api_rate_limit' || err.subtype === 'error_api_overloaded') && <AutoResumeBanner />}
+        </div>
+      </div>
+    );
+  };
+
+  // BS-47: the bottom-right button group ("scroll to bottom" over the floating
+  // action) sits at the right edge of the conversation column (.content-container),
+  // so it follows Narrow/Wide; the layer itself lets clicks through.
+  const renderFloatingStack = (scrollButton: ReactNode) => (scrollButton || floatingAction) ? (
+    <div className="pointer-events-none absolute inset-0">
+      <div className="content-container relative h-full">
+        <div
+          className={`absolute bottom-4 right-4 flex flex-col items-center gap-2 transition-opacity duration-200 ${scrolling ? 'opacity-40' : ''}`}
+          data-testid="floating-stack"
+        >
+          {scrollButton}
+          {floatingAction}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  // Show empty state if no children and no streaming.
+  // No items-center/justify-center here: the content centers itself with
+  // m-auto, which degrades to top-aligned scrolling (instead of clipping)
+  // when the content is taller than the viewport on small screens.
+  if (!hasContent && emptyState) {
+    const emptyStateError = renderLastResultError();
+    const emptySection = (
       <section
         role="log"
         aria-label={t('messageArea.ariaLabel')}
         aria-live="polite"
         data-testid="message-area"
-        className="flex-1 flex items-center justify-center overflow-y-auto bg-white dark:bg-[#1c2129]"
+        className={`flex-1 flex overflow-y-auto bg-white dark:bg-surface-page ${floatingAction ? FLOATING_STACK_SPACE_CLASS : ''}`}
       >
-        {emptyState}
+        {emptyStateError ? (
+          // Error present: column-wrap so the card lands under the welcome
+          // content. The error-free path below stays byte-identical.
+          <div className="m-auto w-full">
+            {emptyState}
+            <div className="mx-auto mt-4 flex max-w-3xl justify-center px-4 pb-8">
+              {emptyStateError}
+            </div>
+          </div>
+        ) : (
+          emptyState
+        )}
       </section>
+    );
+    if (!floatingAction) return emptySection;
+    return (
+      <div className="relative flex-1 flex min-h-0">
+        {emptySection}
+        {renderFloatingStack(null)}
+      </div>
     );
   }
 
   // Hide segments after a pending permission/interactive to prevent content
   // from appearing below unanswered approval buttons (parallel tool execution).
-  const visibleSegments = (() => {
-    const blockIdx = streamingSegments.findIndex((seg) =>
-      (seg.type === 'tool' && seg.permissionStatus === 'waiting') ||
-      (seg.type === 'interactive' && seg.status === 'waiting')
-    );
-    return blockIdx === -1 ? streamingSegments : streamingSegments.slice(0, blockIdx + 1);
-  })();
+  // A Codex async question does not block (Codex keeps working) — it is pinned
+  // at the bottom instead, below whatever arrives after it.
+  const blockIdx = streamingSegments.findIndex((seg) =>
+    (seg.type === 'tool' && seg.permissionStatus === 'waiting') ||
+    (seg.type === 'interactive' && seg.status === 'waiting' && !isCodexQuestionSegment(seg))
+  );
+  const visibleSegments = blockIdx === -1 ? streamingSegments : streamingSegments.slice(0, blockIdx + 1);
+  // The engine is stopped on the person's answer — nothing is being generated meanwhile
+  // (RU-03.2.1 v2 #15: the "generating" indicator kept spinning under the card).
+  const awaitingAnswer = blockIdx !== -1;
+
+  // Codex question cards (live, and left open in the transcript): an answer reaches
+  // Codex as a user message — steered into this turn — and the card renders once, at
+  // that message; until then it stays pinned at the bottom (the history list follows
+  // the same rule after the turn-end reload).
+  // Paired in turn order, as the settled list pairs them: an answer goes to the earliest
+  // question still open BEFORE it, and one answer to one question (RU-03.2.1 v2 #8 —
+  // two same-titled questions both took the first one's card, the second stayed open).
+  const openBefore = openCodexQuestions ?? [];
+  const openBeforeIds = new Set(openBefore.map((q) => q.id));
+  const turnOrder: HistoryMessage[] = [];
+  streamingSegments.forEach((seg, i) => {
+    if (isInteractiveSegment(seg) && isCodexQuestionSegment(seg)) {
+      const q = codexQuestionAsHistory(seg, '');
+      if (q && !openBeforeIds.has(q.id)) turnOrder.push(q);
+    } else if (isUserSegment(seg) && !seg.dropped) {
+      turnOrder.push({ id: codexAnswerKey(i), type: 'user', content: seg.content, timestamp: '' });
+    }
+  });
+  /** Streaming segment index of a user message that is a card's pick → the pick. */
+  const codexPicks = new Map<number, CodexCardPick>();
+  const answeredCodexQuestions = new Set<string>();
+  for (const [key, pick] of findCodexCardPicks(turnOrder, openBefore)) {
+    codexPicks.set(Number(key.slice(CODEX_ANSWER_KEY.length)), pick);
+    answeredCodexQuestions.add(pick.question.id);
+  }
 
   const isLastSegmentIndex = (index: number) => index === visibleSegments.length - 1;
+
+  const renderInteractive = (seg: Extract<StreamingSegment, { type: 'interactive' }>) => (
+    <InteractiveResponseCard
+      type={seg.interactionType}
+      toolName={seg.toolCall?.name}
+      toolInput={seg.toolCall?.input}
+      choices={seg.choices}
+      questions={seg.questions}
+      multiSelect={seg.multiSelect}
+      runLevelChoice={seg.runLevelChoice}
+      status={seg.status}
+      response={seg.response}
+      approved={seg.approved}
+      errorMessage={seg.errorMessage}
+      onRespond={(approved, value) => {
+        // A plan approval raised outside a turn (RU-03.2.3 v2 verify20 #23) answers the way
+        // the tool card's does: hand the conversation the picked mode, then approve.
+        if (seg.toolCall?.name === 'ExitPlanMode' && approved && isPlanExitMode(value)) {
+          debugLogger.info('PERM-TRACE plan-exit click', { mode: value, standalone: true });
+          useChatStore.getState().setPermissionMode(value, 'plan-exit');
+          useChatStore.getState().respondToInteractive(seg.id, { approved: true });
+          return;
+        }
+        useChatStore.getState().respondToInteractive(seg.id, { approved, value });
+      }}
+    />
+  );
+
+  // Back-to-back checklist cards collapse to the newest one. Computed over the
+  // VISIBLE segments so a card hidden behind a pending permission can never
+  // supersede — and thus erase — the last card the user can actually see.
+  const supersededTaskCards = findSupersededTaskCards(
+    taskCardSlotsFromSegments(
+      visibleSegments,
+      taskChecklistSnapshots,
+      (content) => !content.trim() || isInterruptFillerText(content)
+    )
+  );
 
   return (
     <ScrollProvider value={scrollContextValue}>
@@ -616,18 +1638,33 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
       aria-label={t('messageArea.ariaLabel')}
       aria-live="polite"
       data-testid="message-area"
-      className="flex-1 overflow-hidden bg-white dark:bg-[#1c2129] relative"
+      className="flex-1 overflow-hidden bg-white dark:bg-surface-page relative"
     >
       <div
-        ref={containerRef}
-        onScroll={handleScroll}
+        ref={setContainer}
+        onScroll={handleContainerScroll}
         className="h-full overflow-y-auto overscroll-contain"
         tabIndex={0}
       >
-      <div className="content-container px-4 pt-4 pb-4 space-y-4">
-        {/* History messages - kept mounted to preserve scroll/local state */}
-        <div className={`space-y-4${isRestoringStream ? ' invisible' : ''}`}>
-          {children}
+      <div className={`content-container px-4 pt-4 ${floatingAction ? FLOATING_STACK_SPACE_CLASS : 'pb-4'} space-y-4`}>
+        {/* Story 57.3: earlier history exists — fallback for the top-reach auto load */}
+        {hasEarlierMessages && onLoadEarlier && (
+          <button
+            type="button"
+            onClick={onLoadEarlier}
+            disabled={isLoadingMore}
+            className="w-full py-3 text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-gray-50 dark:hover:bg-surface-raised/50 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            data-testid="load-more-messages"
+          >
+            {isLoadingMore && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+            <span>{isLoadingMore ? t('chatPage.loadingMore') : t('chatPage.loadMore')}</span>
+          </button>
+        )}
+        {/* History messages — virtualized by the list itself (Story 57.4), scrolling this container */}
+        <div ref={historyListRef} className={`space-y-4${isRestoringStream ? ' invisible' : ''}`}>
+          <HistoryListContext.Provider value={historyListContextValue}>
+            {children}
+          </HistoryListContext.Provider>
         </div>
 
         {/* Stream restoring overlay — skeleton shown briefly while buffer replay is being processed */}
@@ -637,6 +1674,8 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
 
         {/* Streaming segments - rendered in order (hidden after pending permission, hidden during restore) */}
         {!isRestoringStream && shouldRenderSegments && visibleSegments.map((seg, index) => {
+          // Skipped here, not filtered out of the list: indexes (last-segment streaming) stay put.
+          if (hideIntermediateSteps && isIntermediateSegment(seg)) return null;
           // Story 37.11/37.12: a PROVISIONAL segment is a CLI screen scrape (live estimate). The card is
           // dimmed (wrapper below) AND a "preview" chip sits beside that card's OWN title (tool name /
           // "Claude" / thinking header) — passed into each card component here.
@@ -673,6 +1712,40 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
             );
           }
 
+          if (isUserSegment(seg)) {
+            // Mid-turn steered user message — a real user bubble at the position
+            // it was injected into the running turn (the turn-end reload then
+            // re-renders it from the transcript). A Codex card's answer is the card.
+            const pick = codexPicks.get(index);
+            if (pick) {
+              return (
+                <div key={`seg-user-${index}`}>
+                  <CodexAsyncQuestionCard toolInput={pick.question.toolInput} answerMessage={seg.content} />
+                </div>
+              );
+            }
+            const bubble = (
+              <StreamingBubble
+                key={`seg-user-${index}`}
+                id={`steered-user-${index}`}
+                type="user"
+                content={seg.content}
+                timestamp={seg.timestamp ?? new Date().toISOString()}
+              />
+            );
+            // Story BS-32: the turn dropped this steer unexecuted — dimmed and
+            // labelled until the turn-end reload (where it is absent) replaces it.
+            if (!seg.dropped) return bubble;
+            return (
+              <div key={`seg-user-${index}`} data-testid="steer-dropped-bubble">
+                <div className="opacity-50">{bubble}</div>
+                <div className="flex justify-end px-1 mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {t('steerDropped.label')}
+                </div>
+              </div>
+            );
+          }
+
           if (isTextSegment(seg)) {
             // Skip empty/whitespace-only text segments (e.g., before thinking blocks)
             if (!seg.content.trim()) return null;
@@ -683,13 +1756,11 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
             const segTimestamp = seg.createdAt ?? useChatStore.getState().streamingStartedAt?.toISOString() ?? new Date().toISOString();
             return (
               <StreamingErrorBoundary key={`seg-text-${index}`}>
-                <MessageBubble
-                  message={{
-                    id: `streaming-text-${index}`,
-                    type: 'assistant',
-                    content: seg.content,
-                    timestamp: segTimestamp,
-                  }}
+                <StreamingBubble
+                  id={`streaming-text-${index}`}
+                  type="assistant"
+                  content={seg.content}
+                  timestamp={segTimestamp}
                   isStreaming={isStillStreaming}
                   provisional={segProvisional}
                 />
@@ -698,27 +1769,14 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
           }
 
           if (isInteractiveSegment(seg)) {
-            return (
-              <div key={`seg-interactive-${seg.id}`}>
-                <InteractiveResponseCard
-                  type={seg.interactionType}
-                  toolName={seg.toolCall?.name}
-                  toolInput={seg.toolCall?.input}
-                  choices={seg.choices}
-                  questions={seg.questions}
-                  multiSelect={seg.multiSelect}
-                  status={seg.status}
-                  response={seg.response}
-                  errorMessage={seg.errorMessage}
-                  onRespond={(approved, value) => {
-                    useChatStore.getState().respondToInteractive(seg.id, { approved, value });
-                  }}
-                />
-              </div>
-            );
+            // Codex async question — pinned below, or rendered at its answer.
+            if (isCodexQuestionSegment(seg)) return null;
+            return <div key={`seg-interactive-${seg.id}`}>{renderInteractive(seg)}</div>;
           }
 
           if (isToolSegment(seg)) {
+            // Superseded by the next checklist card — drop it entirely.
+            if (supersededTaskCards.has(streamingTaskKey(seg.toolCall.id))) return null;
             return (
               <div key={seg.toolCall.id} id={`tool-${seg.toolCall.id}`}>
                 <ToolCard
@@ -728,15 +1786,18 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
                   startedAt={seg.toolCall.startedAt}
                   duration={seg.toolCall.duration}
                   output={seg.toolCall.output}
+                  images={seg.toolCall.images}
                   permissionStatus={seg.permissionStatus}
                   onPermissionRespond={seg.permissionStatus === 'waiting' ? (approved) => {
                     useChatStore.getState().respondToolPermission(seg.toolCall.id, approved);
                   } : undefined}
                   onPlanModeExit={seg.toolCall.name === 'ExitPlanMode' && seg.permissionStatus === 'waiting' ? (mode) => {
-                    useChatStore.getState().setPermissionMode(mode);
+                    debugLogger.info('PERM-TRACE plan-exit click', { mode });
+                    useChatStore.getState().setPermissionMode(mode, 'plan-exit');
                     useChatStore.getState().respondToolPermission(seg.toolCall.id, true);
                   } : undefined}
                   provisional={segProvisional}
+                  taskChecklist={taskChecklistSnapshots.get(streamingTaskKey(seg.toolCall.id))}
                 />
               </div>
             );
@@ -772,31 +1833,50 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
             );
           }
 
+          if (isNoticeSegment(seg)) {
+            return <EngineNoticeLine key={`seg-notice-${index}`} notice={seg.notice} />;
+          }
+
           if (isResultErrorSegment(seg)) {
+            // Generic subtype 'error' carries no information — "오류: error" reads
+            // as a bug. Show the plain title; real subtypes keep the labeled form.
+            // 'error_api_rate_limit' (synthetic usage-limit turn) gets a dedicated
+            // label — the body carries the engine's reset time.
             const errorLabel = seg.subtype.replace(/^error_/, '').replace(/_/g, ' ');
+            const isUsageLimit = seg.subtype === 'error_api_rate_limit';
+            // 529-family card: no dedicated label, but it hosts the auto-resume
+            // strip too (its death books a 5-minute retry reservation).
+            const hasAutoResumeStrip = isUsageLimit || seg.subtype === 'error_api_overloaded';
             return (
               <div key={`seg-error-${index}`} className="flex justify-start">
                 <div className="max-w-[90%] bg-red-50 dark:bg-red-900/20 rounded-lg p-4 border border-red-200 dark:border-red-800">
                   <div className="flex items-center gap-2">
                     <XOctagon className="w-5 h-5 text-red-500" aria-hidden="true" />
                     <span className="text-sm font-bold text-red-700 dark:text-red-400">
-                      {t('message.error', { label: errorLabel })}
+                      {isUsageLimit
+                        ? t('message.usageLimitReached')
+                        : errorLabel === 'error' ? t('message.errorGeneric') : t('message.error', { label: errorLabel })}
                     </span>
                   </div>
                   {seg.result && (
-                    <p className="mt-2 text-sm text-red-600 dark:text-red-400">{seg.result}</p>
+                    <p className="mt-2 text-sm text-red-600 dark:text-red-400">{serverText(seg.result)}</p>
                   )}
                   {seg.errors && seg.errors.length > 0 && (
                     <ul className="mt-2 space-y-1 text-xs text-red-500">
                       {seg.errors.map((err, i) => (
-                        <li key={i}>{err}</li>
+                        <li key={i}>{serverText(err)}</li>
                       ))}
                     </ul>
                   )}
+                  {seg.codexWriterLock && <CodexWriterLockActions info={seg.codexWriterLock} />}
                   <div className="mt-2 flex gap-4 text-xs text-gray-500 dark:text-gray-300">
                     {seg.totalCostUSD != null && <span>{t('message.cost', { amount: seg.totalCostUSD.toFixed(4) })}</span>}
                     {seg.numTurns != null && <span>{t('message.turns', { count: seg.numTurns })}</span>}
                   </div>
+                  {/* Story 50.4: auto-resume judgment strip. Only the usage-limit and
+                      overloaded cards query — every other error subtype renders exactly
+                      as before. */}
+                  {hasAutoResumeStrip && <AutoResumeBanner />}
                 </div>
               </div>
             );
@@ -829,51 +1909,32 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
           return <div key={`seg-anim-${index}`} className="animate-fadeInUp">{card}</div>;
         })}
 
-        {/* Last result error (persisted after streaming completes) */}
-        {!isStreaming && useChatStore.getState().lastResultError && (() => {
-          const err = useChatStore.getState().lastResultError!;
-          const errorLabel = err.subtype.replace(/^error_/, '').replace(/_/g, ' ');
-          return (
-            <div className="flex justify-start">
-              <div className="max-w-[90%] bg-red-50 dark:bg-red-900/20 rounded-lg p-4 border border-red-200 dark:border-red-800">
-                <div className="flex items-center gap-2">
-                  <XOctagon className="w-5 h-5 text-red-500" aria-hidden="true" />
-                  <span className="text-sm font-bold text-red-700 dark:text-red-400">
-                    {t('message.error', { label: errorLabel })}
-                  </span>
-                </div>
-                {err.result && (
-                  <p className="mt-2 text-sm text-red-600 dark:text-red-400">{err.result}</p>
-                )}
-                {err.errors && err.errors.length > 0 && (
-                  <ul className="mt-2 space-y-1 text-xs text-red-500">
-                    {err.errors.map((e, i) => (
-                      <li key={i}>{e}</li>
-                    ))}
-                  </ul>
-                )}
-                <div className="mt-2 flex gap-4 text-xs text-gray-500 dark:text-gray-300">
-                  {err.totalCostUSD != null && <span>{t('message.cost', { amount: err.totalCostUSD.toFixed(4) })}</span>}
-                  {err.numTurns != null && <span>{t('message.turns', { count: err.numTurns })}</span>}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {/* Last result error (persisted after streaming completes) — under the last bubble
+            shown: a streaming segment left on screen, else the settled list's last message */}
+        {renderLastResultError((() => {
+          if (isRestoringStream || !shouldRenderSegments) return lastAssistantText;
+          const shown = visibleSegments.filter((seg) => !(hideIntermediateSteps && isIntermediateSegment(seg)));
+          if (shown.length === 0) return lastAssistantText;
+          const last = shown[shown.length - 1];
+          return isTextSegment(last) ? last.content : undefined;
+        })())}
 
         {/* Compaction in progress: show amber indicator (highest priority, persists even when text arrives) */}
-        {isStreaming && isCompacting && (() => {
-          const ctx = useChatStore.getState().contextUsage;
+        {isStreaming && compactionPhase !== null && (() => {
+          const chatState = useChatStore.getState();
+          const ctx = chatState.contextUsage;
           const usagePct = ctx && ctx.contextWindow > 0
-            ? getContextUsagePercent(ctx.inputTokens + ctx.cacheCreationInputTokens + ctx.cacheReadInputTokens, ctx.contextWindow)
+            ? getContextRingPercent(ctx, chatState.currentSessionProvider)
             : null;
-          const hasResponse = streamingSegments.length > 0 && !streamingSegments.every(s => s.type === 'system');
+          // The words follow the stage the engine announced — not whether this turn already
+          // shows content (a compaction started after a tool card is still running; one that
+          // ended before any reply is done) (RU-03.2.1 v2 verify45 신규-A).
           return (
             <div className="flex justify-center animate-fadeInUp">
               <div className="flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 rounded-lg text-sm border border-amber-200 dark:border-amber-800">
                 <Database className="w-4 h-4 animate-pulse" aria-hidden="true" />
                 <span>
-                  {hasResponse
+                  {compactionPhase === 'done'
                     ? t('compaction.complete')
                     : usagePct !== null
                       ? t('compaction.inProgress', { percent: usagePct })
@@ -886,9 +1947,9 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         })()}
 
         {/* Normal streaming indicator: text is being generated (not compacting) */}
-        {isStreaming && !isCompacting && streamingSegments.length > 0 && (
+        {isStreaming && compactionPhase === null && streamingSegments.length > 0 && !awaitingAnswer && !backgroundWaiting && (
           <div className="flex justify-start">
-            <div className="max-w-[80%] bg-gray-50 dark:bg-[#263240] rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e] p-3 shadow-sm">
+            <div className="max-w-[80%] bg-gray-50 dark:bg-surface-raised rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-surface-line p-3 shadow-sm">
               <div className="flex items-center gap-2.5">
                 <StreamingIndicator variant={sparkleActive ? 'sparkle' : 'default'} frame={sparkleActive ? spinnerFrame : undefined} />
                 <span className="text-sm text-gray-500 dark:text-gray-300">
@@ -908,7 +1969,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         {/* Waiting indicator: streaming started but no content yet (not compacting) */}
         {isWaitingWithNoContent && (
           <div className="flex justify-start">
-            <div className="max-w-[80%] bg-gray-50 dark:bg-[#263240] rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e] p-3 shadow-sm">
+            <div className="max-w-[80%] bg-gray-50 dark:bg-surface-raised rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-surface-line p-3 shadow-sm">
               <div className="flex items-center gap-2.5">
                 <StreamingIndicator variant={sparkleActive ? 'sparkle' : 'default'} frame={sparkleActive ? spinnerFrame : undefined} />
                 <span className="text-sm text-gray-500 dark:text-gray-300">
@@ -916,7 +1977,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
                     const label = thinkingActive
                       ? t('streaming.thinking')
                       : (cliPhaseLabel ?? (isForking ? t('streaming.forking') : t('streaming.waiting')));
-                    return sparkleActive ? <GeneratingLabel text={label} dots={dotCount} /> : label;
+                    return sparkleActive ? <GeneratingLabel text={label} dots={dotCount} /> : <span>{label}</span>;
                   })()}
                   {!isForking && !cliPhaseLabel && showCompactionHint && (
                     <span className="text-amber-600 dark:text-amber-400"> ({t('streaming.compactionHint')})</span>
@@ -935,15 +1996,30 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         {/* Background task wait card — self-gates on backgroundWaiting + streaming. */}
         <BackgroundWaitNotice />
 
+        {/* Codex questions whose answer has not entered the turn yet — always last, whatever
+            Codex outputs after asking: the live ones (parked on the question seam, picked
+            ones included until their answer lands) and any left open in the transcript. */}
+        {!isRestoringStream && streamingSegments.filter(isInteractiveSegment).filter(isCodexQuestionSegment)
+          .filter((seg) => !answeredCodexQuestions.has(seg.toolCall?.id || seg.id)).map((seg) => (
+          <div key={`seg-interactive-${seg.id}`}>{renderInteractive(seg)}</div>
+        ))}
+        {!isRestoringStream && openCodexQuestions
+          ?.filter((q) => !answeredCodexQuestions.has(q.id) && !streamingSegments.some((seg) => isInteractiveSegment(seg) && seg.id === q.id))
+          .map((q) => (
+            <div key={`codex-question-${q.id}`} data-message-id={q.id}>
+              <CodexAsyncQuestionCard toolInput={q.toolInput} answerMessage={null} />
+            </div>
+          ))}
+
         <div ref={bottomRef} aria-hidden="true" />
       </div>
       </div>
 
-      {/* "Scroll to bottom" button when user scrolled up */}
-      {isUserScrolledUp && (
+      {/* "Scroll to bottom" button when user scrolled up — stacked over the floating action */}
+      {renderFloatingStack(isUserScrolledUp ? (
         <button
           onClick={() => scrollToBottom()}
-          className="absolute bottom-4 right-4 p-2 bg-blue-100 hover:bg-blue-200
+          className="pointer-events-auto p-2 bg-blue-100 hover:bg-blue-200
                      dark:bg-blue-500 dark:hover:bg-blue-600 text-gray-900 dark:text-white rounded-full
                      shadow-lg transition-colors focus:outline-none focus:ring-2
                      focus:ring-blue-500 focus:ring-offset-2"
@@ -951,7 +2027,7 @@ export const MessageArea = forwardRef<MessageAreaHandle, MessageAreaProps>(funct
         >
           <ChevronDown className="w-5 h-5" />
         </button>
-      )}
+      ) : null)}
     </section>
     </ScrollProvider>
   );

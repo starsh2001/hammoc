@@ -27,7 +27,7 @@ export function CompletionStep() {
       <h1 className="text-2xl font-bold text-gray-900 dark:text-white" style={{ animationDelay: '200ms' }}>
         {t('wizard.done.title')}
       </h1>
-      <p className="text-gray-600 dark:text-gray-300">
+      <p className="text-balance text-gray-600 dark:text-gray-300">
         {t('wizard.done.description')}
       </p>
     </div>

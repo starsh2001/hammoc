@@ -20,16 +20,28 @@ export interface UseTerminalReturn {
   status: 'connecting' | 'connected' | 'disconnected' | 'exited' | null;
   terminals: Map<string, TerminalSession>;
   terminalAccess: TerminalAccessInfo | null;
-  create: () => void;
+  /** `size`: the screen the new shell will be shown in (see measureTerminalSize). */
+  create: (size?: { cols: number; rows: number }) => void;
   close: () => void;
   closeById: (terminalId: string) => void;
   switchTerminal: (terminalId: string) => void;
   listTerminals: () => void;
 }
 
+const NO_TERMINALS: Map<string, TerminalSession> = new Map();
+
 export function useTerminal(projectSlug: string): UseTerminalReturn {
-  const activeTerminalId = useTerminalStore((s) => s.activeTerminalId);
-  const terminals = useTerminalStore((s) => s.terminals);
+  // The store is app-wide and moves to another project only when a terminal screen's
+  // effect asks for that project's list — after the screen's first render. Until then
+  // it still holds the previous project's terminals; a screen showing them would build
+  // and at once dispose an emulator, and send a reattach to the previous project's
+  // shell (RU-12.2 v2 verify16 #34). A screen shows the store's terminals only when
+  // they are its own project's.
+  const ownsStore = useTerminalStore((s) => s.currentProjectSlug === projectSlug);
+  const storeActiveTerminalId = useTerminalStore((s) => s.activeTerminalId);
+  const storeTerminals = useTerminalStore((s) => s.terminals);
+  const activeTerminalId = ownsStore ? storeActiveTerminalId : null;
+  const terminals = ownsStore ? storeTerminals : NO_TERMINALS;
   const terminalAccess = useTerminalStore((s) => s.terminalAccess);
   const setupTerminalListeners = useTerminalStore((s) => s.setupTerminalListeners);
   const cleanupTerminalListeners = useTerminalStore((s) => s.cleanupTerminalListeners);
@@ -49,8 +61,8 @@ export function useTerminal(projectSlug: string): UseTerminalReturn {
     };
   }, [setupTerminalListeners, cleanupTerminalListeners]);
 
-  const create = useCallback(() => {
-    createTerminal(projectSlug);
+  const create = useCallback((size?: { cols: number; rows: number }) => {
+    createTerminal(projectSlug, size);
   }, [createTerminal, projectSlug]);
 
   const close = useCallback(() => {

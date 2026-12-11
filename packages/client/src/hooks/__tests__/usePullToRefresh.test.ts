@@ -7,7 +7,7 @@
  * Full interaction tests are covered in E2E tests.
  */
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { usePullToRefresh } from '../usePullToRefresh';
 
@@ -84,5 +84,85 @@ describe('usePullToRefresh', () => {
 
     expect(result.current.isPulling).toBe(false);
     expect(result.current.pullDistance).toBe(0);
+  });
+});
+
+describe('usePullToRefresh gestures', () => {
+  const touch = (type: string, y?: number): Event => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'touches', { value: y === undefined ? [] : [{ clientY: y }] });
+    return event;
+  };
+
+  /** A container whose scroll metrics the test controls (jsdom has no layout). */
+  function mountContainer() {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const metrics = { scrollHeight: 300, clientHeight: 300, scrollTop: 0 };
+    Object.defineProperty(el, 'scrollHeight', { get: () => metrics.scrollHeight });
+    Object.defineProperty(el, 'clientHeight', { get: () => metrics.clientHeight });
+    Object.defineProperty(el, 'scrollTop', { get: () => metrics.scrollTop });
+    return { el, metrics };
+  }
+
+  function setup(el: HTMLDivElement) {
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+    const hook = renderHook(() => {
+      const r = usePullToRefresh({ onRefresh, threshold: 80 });
+      // Attach during render so the effect (which runs after commit) sees the element.
+      (r.containerRef as { current: HTMLDivElement | null }).current = el;
+      return r;
+    });
+    return { onRefresh, hook };
+  }
+
+  const pull = async (el: HTMLElement, from: number, to: number, end = 'touchend') => {
+    await act(async () => {
+      el.dispatchEvent(touch('touchstart', from));
+      el.dispatchEvent(touch('touchmove', to));
+      el.dispatchEvent(touch(end));
+    });
+  };
+
+  // RU-13.6 v2 #2: the scroll target was fixed at mount; a list that grew afterwards kept
+  // being judged by the document root's scrollTop of 0, so pulling mid-list refreshed.
+  it('judges "at the top" by the list that became scrollable after mount', async () => {
+    const { el, metrics } = mountContainer();
+    const { onRefresh } = setup(el);
+
+    // Content loaded: the container now scrolls and the user is mid-list.
+    metrics.scrollHeight = 2000;
+    metrics.scrollTop = 600;
+    await pull(el, 100, 400);
+
+    expect(onRefresh).not.toHaveBeenCalled();
+    el.remove();
+  });
+
+  it('still refreshes on a pull from the top', async () => {
+    const { el } = mountContainer();
+    const { onRefresh } = setup(el);
+
+    await pull(el, 100, 400);
+
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    el.remove();
+  });
+
+  // RU-13.6 v2 #4: a cancelled pull left its distance behind, and the next plain tap refreshed.
+  it('drops a pull the OS cancelled, so a later tap does not refresh', async () => {
+    const { el } = mountContainer();
+    const { onRefresh, hook } = setup(el);
+
+    await pull(el, 100, 400, 'touchcancel');
+    expect(hook.result.current.pullDistance).toBe(0);
+
+    await act(async () => {
+      el.dispatchEvent(touch('touchstart', 100));
+      el.dispatchEvent(touch('touchend'));
+    });
+
+    expect(onRefresh).not.toHaveBeenCalled();
+    el.remove();
   });
 });

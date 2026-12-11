@@ -107,7 +107,8 @@ describe('harnessShareScopeStore.handleExternalChange', () => {
     const event: HarnessExternalChangeEvent = {
       scope: 'project',
       projectSlug: 'slug',
-      path: '.claude/agents/dev.md',
+      // The watcher reports `.claude/` entries relative to `.claude/`.
+      path: 'agents/dev.md',
       type: 'created',
     };
     useHarnessShareScopeStore.getState().handleExternalChange(event, 'slug');

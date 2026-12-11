@@ -13,9 +13,12 @@
  * without re-running the lookup.
  */
 
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 export interface ResolveCommandResult {
   resolved: string | null;
@@ -61,6 +64,39 @@ export function resolveCommandOnServerPath(cmd: string): ResolveCommandResult {
     return { resolved: first ? first : null };
   } catch {
     // Non-zero exit (not found) or timeout — both surface as "unresolved".
+    return { resolved: null };
+  }
+}
+
+/**
+ * `resolveCommandOnServerPath` without blocking the event loop: the PATH
+ * lookup runs as an async child process, so a request path that resolves
+ * many commands (the `mcp/command-not-on-path` lint rule) no longer freezes
+ * chat sockets and every other API for up to 5s per command (RU-10.2.1 #15).
+ */
+export async function resolveCommandOnServerPathAsync(cmd: string): Promise<ResolveCommandResult> {
+  if (!cmd || typeof cmd !== 'string') return { resolved: null };
+  const trimmed = cmd.trim();
+  if (!trimmed) return { resolved: null };
+  if (path.isAbsolute(trimmed) || trimmed.includes('/') || trimmed.includes('\\')) {
+    const abs = path.isAbsolute(trimmed) ? trimmed : path.resolve(process.cwd(), trimmed);
+    try {
+      await fs.promises.access(abs);
+      return { resolved: abs };
+    } catch {
+      return { resolved: null };
+    }
+  }
+  const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+  try {
+    const { stdout } = await execFileAsync(finder, [trimmed], {
+      encoding: 'utf-8',
+      timeout: RESOLVE_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    const first = stdout.trim().split(/\r?\n/)[0]?.trim();
+    return { resolved: first ? first : null };
+  } catch {
     return { resolved: null };
   }
 }

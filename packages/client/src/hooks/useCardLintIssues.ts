@@ -8,16 +8,29 @@
  * only edits one file.
  */
 
-import { useHarnessLintStore } from '../stores/harnessLintStore';
+import { issueMatchesCard, useHarnessLintStore } from '../stores/harnessLintStore';
 import type { LintCardDomain, LintIssue } from '@hammoc/shared';
 
-export function useCardLintIssues(domain: LintCardDomain, cardName: string): LintIssue[] {
+/**
+ * `cardScope`: pass it for the domains whose cards are one per scope (agent /
+ * command / hook) — a same-name card of another scope is another file whose
+ * diagnostics are not this card's (RU-11.3 v2 #20). Skill and MCP cards merge
+ * every scope's source under one name, so they omit it. `cardPluginKey`: a
+ * plugin card's own plugin key — another plugin's same-name card has its own
+ * diagnostics (RU-10.2.1 v2 #20).
+ */
+export function useCardLintIssues(
+  domain: LintCardDomain,
+  cardName: string,
+  cardScope?: LintIssue['cardScope'],
+  cardPluginKey?: string,
+): LintIssue[] {
   // Subscribe only to the array reference — zustand re-renders the consumer
   // when `issues` is replaced. Running `.filter` *outside* the selector keeps
   // the new-array-per-render from being treated as state churn (which would
   // loop forever in React strict mode).
   const issues = useHarnessLintStore((s) => s.issues);
-  return issues.filter((i) => i.cardDomain === domain && i.cardName === cardName);
+  return issues.filter((i) => issueMatchesCard(i, domain, cardName, cardScope, cardPluginKey));
 }
 
 /**

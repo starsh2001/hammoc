@@ -4,6 +4,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
 import { X, Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import type { BoardConfig, BoardColumnConfig } from '@hammoc/shared';
@@ -49,14 +50,7 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
     if (!saving) onClose();
   }, [saving, onClose]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [open, handleClose]);
+  useOverlayEscape(open, handleClose);
 
   if (!open) return null;
 
@@ -160,9 +154,9 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
       <div className="absolute inset-0 bg-black/50" onClick={handleClose} aria-hidden="true" />
 
       {/* Dialog */}
-      <div className="relative w-full max-w-xl bg-white dark:bg-[#263240] rounded-lg shadow-xl max-h-[90vh] flex flex-col">
+      <div className="relative w-full max-w-xl bg-white dark:bg-surface-raised rounded-lg shadow-xl max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-surface-line flex-shrink-0">
           <h2 className="text-base font-semibold text-gray-900 dark:text-white">{t('config.title')}</h2>
           <button
             onClick={handleClose}
@@ -200,16 +194,16 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
 
             <div className="space-y-2">
               {columns.map((col, index) => (
-                <div key={col.id} className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-[#1c2129] rounded-lg">
+                <div key={col.id} className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-surface-page rounded-lg">
                   {/* Color swatch selector */}
                   <div className="relative">
                     <button
                       onClick={() => setOpenColorPicker(openColorPicker === index ? null : index)}
-                      className={`w-6 h-6 rounded border-2 border-gray-300 dark:border-[#455568] ${colorSwatchClass(col.colorClass)}`}
+                      className={`w-6 h-6 rounded border-2 border-gray-300 dark:border-surface-line-strong ${colorSwatchClass(col.colorClass)}`}
                       aria-label={t('config.selectColor')}
                     />
                     {openColorPicker === index && (
-                      <div className="absolute left-0 top-8 flex flex-wrap gap-1 p-2 bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg z-10 w-32">
+                      <div className="absolute left-0 top-8 flex flex-wrap gap-1 p-2 bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded-lg shadow-lg z-10 w-32">
                         {COLUMN_COLOR_PALETTE.map((color) => (
                           <button
                             key={color}
@@ -233,7 +227,7 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
                     value={col.label}
                     onChange={(e) => handleLabelChange(index, e.target.value)}
                     placeholder={t('config.columnNamePlaceholder')}
-                    className="flex-1 px-2 py-1 text-sm bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded focus:outline-none focus:ring-1 focus:ring-blue-500 text-gray-900 dark:text-white"
+                    className="flex-1 min-w-0 px-2 py-1 text-sm bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded focus:outline-none focus:ring-1 focus:ring-blue-500 text-gray-900 dark:text-white"
                   />
 
                   {/* ID display */}
@@ -295,7 +289,7 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
                     <select
                       value={currentColumn}
                       onChange={(e) => handleBadgeMapChange(badgeId, e.target.value)}
-                      className="flex-1 px-2 py-1.5 text-sm bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded focus:outline-none focus:ring-1 focus:ring-blue-500 text-gray-900 dark:text-white"
+                      className="flex-1 min-w-0 px-2 py-1.5 text-sm bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded focus:outline-none focus:ring-1 focus:ring-blue-500 text-gray-900 dark:text-white"
                     >
                       {columns.map((col) => (
                         <option key={col.id} value={col.id}>
@@ -311,7 +305,7 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex items-center justify-between px-4 py-3 border-t border-gray-300 dark:border-surface-line flex-shrink-0">
           <button
             onClick={handleReset}
             disabled={saving}
@@ -323,7 +317,7 @@ export function BoardConfigDialog({ open, config, onClose, onSave, onReset }: Bo
             <button
               onClick={handleClose}
               disabled={saving}
-              className="px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040] rounded transition-colors disabled:opacity-50"
+              className="px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded transition-colors disabled:opacity-50"
             >
               {t('common:button.cancel')}
             </button>

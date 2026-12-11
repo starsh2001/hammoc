@@ -12,6 +12,9 @@ import {
   getActiveRawBranch,
   groupRawChildrenIntoBranches,
   repairPostCompactParenting,
+  findBranchSelectionsForUuid,
+  isConversationRoot,
+  strandedPostCompactUuids,
 } from '../messageTree.js';
 
 // Mock logger to suppress warnings in tests
@@ -678,5 +681,131 @@ describe('repairPostCompactParenting', () => {
     expect(summaryNode.children.map(c => c.message.uuid)).toContain('orphan-u');
     // ...and gone from the root list — the node is reachable exactly once.
     expect(tree.roots.map(r => r.message.uuid)).not.toContain('orphan-u');
+  });
+
+  it('re-parents a dialogue head whose JSONL line was written twice only once', () => {
+    // The duplicated line lists the head twice under its parent, so it is
+    // collected twice. The second time the epoch tail is inside the head's own
+    // subtree: attaching it there would make it its own descendant — a cycle
+    // the tree walks never leave.
+    const head = makeRawMsg('dup-u', 'a1', 'user', '2026-07-05T12:00:00Z');
+    const msgs = [
+      makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+      makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+      makeRawMsg('cb', null, 'system', '2026-07-05T10:00:00Z', { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', '2026-07-05T10:00:00Z'),
+      head,
+      makeRawMsg('dup-a', 'dup-u', 'assistant', '2026-07-05T12:01:00Z'),
+      { ...head },
+    ];
+    const tree = buildRawMessageTree(msgs);
+    repairPostCompactParenting(tree);
+
+    expect(tree.nodeMap.get('summary')!.children.map(c => c.message.uuid)).toEqual(['dup-u']);
+    expect(tree.nodeMap.get('dup-a')!.children).toHaveLength(0);
+    const { messages } = getActiveRawBranch(tree.roots, getDefaultRawBranchSelections(tree.roots));
+    expect(messages.map(m => m.uuid)).toEqual(['cb', 'summary', 'dup-u', 'dup-a']);
+  });
+});
+
+// --- Long sessions ---
+
+describe('long sessions (deep parent chains)', () => {
+  // A long session is one parent chain thousands deep. Recursive walks used a
+  // call frame per message and overflowed from about 8,000 even once optimized
+  // (a real 3,614-deep session already failed cold) — 50,000 fails any of them.
+  const DEPTH = 50_000;
+  const at = (i: number) => new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString();
+
+  function chain(prefix: string, length: number, parentUuid: string | null, startAt = 0): RawJSONLMessage[] {
+    const msgs: RawJSONLMessage[] = [];
+    for (let i = 0; i < length; i++) {
+      const parent = i === 0 ? parentUuid : `${prefix}${i - 1}`;
+      msgs.push(makeRawMsg(`${prefix}${i}`, parent, i % 2 === 0 ? 'user' : 'assistant', at(startAt + i)));
+    }
+    return msgs;
+  }
+
+  it('builds, selects and extracts the active branch of a 50,000-message chain', () => {
+    const tree = buildRawMessageTree(chain('m', DEPTH, null));
+    repairPostCompactParenting(tree);
+    const selections = getDefaultRawBranchSelections(tree.roots);
+    expect(selections).toEqual({});
+    const { messages } = getActiveRawBranch(tree.roots, selections);
+    expect(messages).toHaveLength(DEPTH);
+    expect(messages[DEPTH - 1].uuid).toBe(`m${DEPTH - 1}`);
+  });
+
+  it('finds the branch path to a message at the bottom of a 50,000-message fork', () => {
+    // An edit at the top forks the chain: the long original and a short retry.
+    const tree = buildRawMessageTree([
+      makeRawMsg('root', null, 'assistant', at(0)),
+      ...chain('m', DEPTH, 'root', 1),
+      makeRawMsg('retry', 'root', 'user', at(DEPTH + 1)),
+    ]);
+    expect(findBranchSelectionsForUuid(tree.roots, `m${DEPTH - 1}`)).toEqual({ root: 0 });
+    expect(findBranchSelectionsForUuid(tree.roots, 'retry')).toEqual({ root: 1 });
+    expect(findBranchSelectionsForUuid(tree.roots, 'missing')).toBeNull();
+  });
+
+  it('moves post-compact dialogue off the end of a 25,000-message pre-compact chain', () => {
+    const msgs = [
+      ...chain('p', 25_000, null),
+      makeRawMsg('cb', null, 'system', at(30_000), { subtype: 'compact_boundary' }),
+      makeRawMsg('summary', 'cb', 'user', at(30_000)),
+      // The SDK resumed from the pre-compact tail
+      makeRawMsg('post-u', 'p24999', 'user', at(30_001)),
+      makeRawMsg('post-a', 'post-u', 'assistant', at(30_002)),
+    ];
+    const tree = buildRawMessageTree(msgs);
+    repairPostCompactParenting(tree);
+    const selections = getDefaultRawBranchSelections(tree.roots);
+    expect(selections[ROOT_BRANCH_KEY]).toBe(1);
+    const { messages } = getActiveRawBranch(tree.roots, selections);
+    expect(messages.map(m => m.uuid)).toEqual(['cb', 'summary', 'post-u', 'post-a']);
+  });
+
+  it('looks through a 50,000-deep metadata chain to classify a root', () => {
+    const msgs: RawJSONLMessage[] = [];
+    for (let i = 0; i < DEPTH; i++) {
+      msgs.push({ uuid: `x${i}`, parentUuid: i === 0 ? undefined : `x${i - 1}`,
+        type: 'progress' as 'user', timestamp: at(i) } as RawJSONLMessage);
+    }
+    expect(isConversationRoot(buildRawMessageTree(msgs).roots[0])).toBe(false);
+    const withUser = buildRawMessageTree([...msgs, makeRawMsg('u', `x${DEPTH - 1}`, 'user', at(DEPTH))]);
+    expect(isConversationRoot(withUser.roots[0])).toBe(true);
+  });
+});
+
+// --- strandedPostCompactUuids (SR-D v2 verify5 N-2) ---
+
+describe('strandedPostCompactUuids', () => {
+  const compacted = () => [
+    makeRawMsg('r1', null, 'user', '2026-07-04T11:00:00Z'),
+    makeRawMsg('a1', 'r1', 'assistant', '2026-07-04T11:01:00Z'),
+    makeRawMsg('cmd-compact', 'a1', 'user', '2026-07-04T23:20:22Z'),
+    makeRawMsg('cmd-stdout', 'cmd-compact', 'user', '2026-07-04T23:22:58Z'),
+    makeRawMsg('cb', null, 'system', '2026-07-04T23:22:57Z', { subtype: 'compact_boundary' }),
+    makeRawMsg('summary', 'cb', 'user', '2026-07-04T23:22:57Z'),
+  ];
+
+  it('names the post-compact records the repair left in the pre-compact tree', () => {
+    const tree = buildRawMessageTree([...compacted(), makeRawMsg('M', 'cmd-stdout', 'user', '2026-07-04T23:24:00Z')]);
+    repairPostCompactParenting(tree);
+    expect([...strandedPostCompactUuids(tree)].sort()).toEqual(['M', 'cmd-stdout']);
+  });
+
+  it('names nothing while a post-compact answer outside the epoch keeps that tree live', () => {
+    // Unrepaired: the default view still goes to the pre-compact tree for this dialogue.
+    const tree = buildRawMessageTree([
+      ...compacted(),
+      makeRawMsg('M', 'cmd-stdout', 'user', '2026-07-04T23:24:00Z'),
+      makeRawMsg('E', 'M', 'assistant', '2026-07-04T23:24:30Z'),
+    ]);
+    expect(strandedPostCompactUuids(tree).size).toBe(0);
+  });
+
+  it('names nothing without a compact', () => {
+    expect(strandedPostCompactUuids(buildRawMessageTree(compacted().slice(0, 4))).size).toBe(0);
   });
 });

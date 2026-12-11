@@ -12,17 +12,20 @@
  * scope already contains an identical hook.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useClickOutside } from '../../../hooks/useClickOutside';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   HarnessHookCard,
   HarnessHookCopyRequest,
   HarnessHookEvent,
   HarnessHookSourceScope,
 } from '@hammoc/shared';
-import { HARNESS_HOOK_EVENTS, CONTEXT_BUILDER_SCRIPT_MARKER } from '@hammoc/shared';
+import { HARNESS_HOOK_EVENTS, isContextBuilderManagedCommand } from '@hammoc/shared';
 import { useHarnessHookStore } from '../../../stores/harnessHookStore';
 import { useFileStore } from '../../../stores/fileStore';
 import { getSocket } from '../../../services/socket';
@@ -35,6 +38,8 @@ import { HookCopyConflictDialog } from './HookCopyConflictDialog';
 import { CardShareBadge } from './CardShareBadge';
 import { LintMarker } from './LintMarker';
 import { LintIssueList } from './LintIssueList';
+import { EngineSkippedNotice } from './EngineSkippedNotice';
+import { LocalBackupNotOwnedNotice } from './LocalBackupNotOwnedNotice';
 import { useCardLintIssues, useDomainLintIssues } from '../../../hooks/useCardLintIssues';
 import type { LintIssue } from '@hammoc/shared';
 
@@ -52,8 +57,8 @@ import type { LintIssue } from '@hammoc/shared';
  */
 function isContextBuilderManaged(card: HarnessHookCard): boolean {
   if (card.event !== 'SessionStart') return false;
-  const command = card.config.command ?? '';
-  return command.replace(/\\/g, '/').includes(CONTEXT_BUILDER_SCRIPT_MARKER);
+  // Story 62.2: the shared-runner entry, or the legacy project-script entry.
+  return isContextBuilderManagedCommand(card.config.command ?? '');
 }
 
 function hookLintName(card: HarnessHookCard): string {
@@ -66,12 +71,18 @@ function hookLintName(card: HarnessHookCard): string {
 
 function HookLintMarker({
   name,
+  scope,
+  pluginKey,
   onActivate,
 }: {
   name: string;
+  /** The card's scope — a same-name card of another scope has its own diagnostics (RU-11.3 v2 #20). */
+  scope: LintIssue['cardScope'];
+  /** A plugin card's plugin key — another plugin's same-name card has its own diagnostics (RU-10.2.1 v2 #20). */
+  pluginKey?: string;
   onActivate: (issue: LintIssue) => void;
 }) {
-  const issues = useCardLintIssues('hook', name);
+  const issues = useCardLintIssues('hook', name, scope, pluginKey);
   return <LintMarker issues={issues} onActivate={onActivate} />;
 }
 
@@ -110,7 +121,7 @@ function detectSecretsClient(value: string | undefined): string[] {
   return [];
 }
 
-function buildCopyActions(card: HarnessHookCard, projectSlug: string): CopyMenuAction[] {
+export function buildCopyActions(card: HarnessHookCard, projectSlug: string): CopyMenuAction[] {
   const actions: CopyMenuAction[] = [];
   const body = card.config.command ?? card.config.prompt ?? '';
   const hookType = card.config.type;
@@ -119,6 +130,8 @@ function buildCopyActions(card: HarnessHookCard, projectSlug: string): CopyMenuA
     sourceEvent: card.event,
     sourceGroupIndex: card.groupIndex,
     sourceHookIndex: card.hookIndex,
+    // An off card's coordinates index the backup file, not settings.json (RU-05.4 #7).
+    ...(card.disabledByBackup ? { sourceDisabledByBackup: true } : {}),
   };
   if (card.scope === 'project') {
     actions.push({
@@ -133,6 +146,8 @@ function buildCopyActions(card: HarnessHookCard, projectSlug: string): CopyMenuA
       hookType,
       secretPaths,
     });
+  } else if (card.scope === 'local') {
+    // A local hook stays on this PC — it is not offered to the shared or global settings.
   } else if (card.scope === 'user') {
     actions.push({
       key: 'toProject',
@@ -151,6 +166,9 @@ function buildCopyActions(card: HarnessHookCard, projectSlug: string): CopyMenuA
       key: 'overrideToProject',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: card.projectSlug ?? projectSlug,
         sourcePluginKey: card.pluginKey,
         ...baseRequest,
         targetScope: 'project',
@@ -164,6 +182,9 @@ function buildCopyActions(card: HarnessHookCard, projectSlug: string): CopyMenuA
       key: 'overrideToUser',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: card.projectSlug ?? projectSlug,
         sourcePluginKey: card.pluginKey,
         ...baseRequest,
         targetScope: 'user',
@@ -182,19 +203,30 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
 
   const cardsByEvent = useHarnessHookStore((s) => s.cardsByEvent);
   const malformed = useHarnessHookStore((s) => s.malformed);
+  const engineSkipped = useHarnessHookStore((s) => s.engineSkipped);
+  const localBackupNotOwned = useHarnessHookStore((s) => s.localBackupNotOwned);
   const isLoading = useHarnessHookStore((s) => s.isLoading);
   const error = useHarnessHookStore((s) => s.error);
+  const actionError = useHarnessHookStore((s) => s.actionError);
   const bannerVisible = useHarnessHookStore((s) => s.bannerVisible);
   const load = useHarnessHookStore((s) => s.load);
   const copy = useHarnessHookStore((s) => s.copy);
   const toggleEnabled = useHarnessHookStore((s) => s.toggleEnabled);
   const dismissBanner = useHarnessHookStore((s) => s.dismissBanner);
+  const clearEngineUnreadableNotice = useHarnessHookStore((s) => s.clearEngineUnreadableNotice);
   const handleExternalChange = useHarnessHookStore((s) => s.handleExternalChange);
 
   const lintIssues = useDomainLintIssues('hook');
 
   const [openCard, setOpenCard] = useState<HarnessHookCard | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  // The copy menu closes like the app's other menus: Escape (the shared overlay stack)
+  // and a press outside the open card's ⋮ wrapper (which holds the button, so pressing
+  // the same ⋮ again stays a toggle).
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+  useOverlayEscape(openMenu !== null, closeMenu);
+  useClickOutside(menuWrapRef, closeMenu);
   const [pendingAction, setPendingAction] = useState<CopyMenuAction | null>(null);
   const [conflictAction, setConflictAction] = useState<CopyMenuAction | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -246,12 +278,22 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
     [cardsByEvent],
   );
 
-  // Malformed hook groups never produce a card — their lint cardName is the
-  // event name (or '' when the event itself failed to parse).
-  const findMalformedFile = (cardName: string): string | undefined =>
-    malformed.find((m) => (m.event ?? '') === cardName)?.absoluteFile;
+  // An unreadable settings file never produces a card — its lint issue carries the
+  // file it is about, so each row reaches its own file even when several fail at once.
+  // A folder in the file's place has no file to open and no parse error to fix
+  // (RU-11.3 v2 verify21 신규-A).
+  const findMalformedFile = (issue: LintIssue): string | undefined => {
+    if (issue.notAFile) return undefined;
+    const record = malformed.find((m) => m.absoluteFile === issue.file);
+    return record && !record.notAFile ? record.absoluteFile : undefined;
+  };
 
   const handleActivateLintIssue = (issue: LintIssue) => {
+    if (issue.file !== undefined) {
+      const malformedFile = findMalformedFile(issue);
+      if (malformedFile) useFileStore.getState().openFileInEditor(projectSlug, malformedFile);
+      return;
+    }
     // Hook lint cardName is the truncated body of card.config.command/prompt
     // (server-side `hookCardName`). Scan all events to find a match — there
     // is no separate map keyed by name.
@@ -271,15 +313,21 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         return;
       }
     }
-    // No card to open — show the raw settings file in the global editor overlay.
-    const malformedFile = findMalformedFile(issue.cardName);
-    if (malformedFile) {
-      useFileStore.getState().openFileInEditor(projectSlug, malformedFile);
-    }
   };
 
   const handleFixLintIssue = (issue: LintIssue) => {
     if (issue.cardScope === 'plugin') return;
+    if (issue.file !== undefined) {
+      const malformedFile = findMalformedFile(issue);
+      if (malformedFile) {
+        const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
+        const errorDetail = issue.messageI18nVars
+          ? Object.values(issue.messageI18nVars).join(' ')
+          : issue.ruleId;
+        navigateToFixSession(navigate, projectSlug, snippetName, [malformedFile, errorDetail]);
+      }
+      return;
+    }
     for (const event of HARNESS_HOOK_EVENTS) {
       const list = cardsByEvent[event] ?? [];
       const target = list.find((c) => hookLintName(c) === issue.cardName);
@@ -292,14 +340,6 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         navigateToFixSession(navigate, projectSlug, snippetName, [filePath, errorDetail]);
         return;
       }
-    }
-    const malformedFile = findMalformedFile(issue.cardName);
-    if (malformedFile) {
-      const snippetName = LINT_RULE_SNIPPET[issue.ruleId];
-      const errorDetail = issue.messageI18nVars
-        ? Object.values(issue.messageI18nVars).join(' ')
-        : issue.ruleId;
-      navigateToFixSession(navigate, projectSlug, snippetName, [malformedFile, errorDetail]);
     }
   };
 
@@ -317,34 +357,63 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
     setPendingAction(action);
   };
 
+  // The conflict dialog asks about an identical hook at the target, so it opens only when the
+  // server finds one: the first try skips on conflict, and only a skipped answer opens it
+  // (Story 28.4 AC2, RU-11.1.2 #24 — the CommandPanel way).
   const handleWarningConfirm = () => {
     if (!pendingAction) return;
-    setConflictAction(pendingAction);
+    const action = pendingAction;
     setPendingAction(null);
-    setCopyError(null);
+    void runCopy(action, 'skip', true);
   };
 
-  const handleConflictSubmit = async (resolution: 'overwrite' | 'skip' | 'duplicate') => {
-    if (!conflictAction) return;
+  const runCopy = async (
+    action: CopyMenuAction,
+    resolution: 'overwrite' | 'skip' | 'duplicate',
+    probe = false,
+  ) => {
     setCopyError(null);
     setPluginRootWarning(null);
     try {
       const result = await copy({
-        ...conflictAction.request,
+        ...action.request,
         onConflict: resolution,
         acknowledgedWarning: true,
       } as HarnessHookCopyRequest);
+      if (probe && result.skipped) {
+        setConflictAction(action);
+        return;
+      }
+      setConflictAction(null);
+      if (result.skipped) return;
       if (result.warnings?.includes('plugin-root-reference')) {
         setPluginRootWarning(t('harness.hook.copy.conflict.pluginRootWarning'));
       }
-      setConflictAction(null);
+      // Say the copy happened — and, for a duplicate, that both hooks now run (RU-11.1.2 #26).
+      toast.success(
+        resolution === 'duplicate'
+          ? t('harness.hook.copy.conflict.duplicateInfo')
+          : t('harness.hook.copy.conflict.success', {
+              event: action.request.sourceEvent,
+              targetScope: t(`harness.hook.scopeBadge.${action.request.targetScope}`),
+            }),
+      );
     } catch (err) {
-      if (err instanceof ApiError) {
-        setCopyError(err.message);
-        return;
-      }
-      setCopyError((err as Error).message);
+      // A failed first try shows in the panel's error box (the store holds it); a failed
+      // retry from the dialog shows in the dialog.
+      setCopyError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleConflictSubmit = (resolution: 'overwrite' | 'skip' | 'duplicate') => {
+    if (!conflictAction) return;
+    // "Skip" keeps what the target has — the first try already skipped, nothing to send.
+    if (resolution === 'skip') {
+      setConflictAction(null);
+      setCopyError(null);
+      return;
+    }
+    void runCopy(conflictAction, resolution);
   };
 
   const handleToggleHook = async (card: HarnessHookCard) => {
@@ -366,6 +435,8 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
   };
 
   const isForbidden = error?.code === 'HARNESS_FORBIDDEN';
+  // A failed read comes first; a toggle's or copy's notice stays until the next one (RU-11.1.2 #31).
+  const shownError = error && !isForbidden ? error : actionError;
 
   return (
     <div className="flex flex-col gap-4">
@@ -411,13 +482,24 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
+      <EngineSkippedNotice
+        files={engineSkipped}
+        onNormalized={(rewritten) => {
+          if (rewritten) clearEngineUnreadableNotice();
+          return load(projectSlug);
+        }}
+      />
+
+      <LocalBackupNotOwnedNotice notOwned={localBackupNotOwned} />
+
       {malformed.length > 0 && (
         <div className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
           <p className="font-medium">{t('harness.hook.malformed.title')}</p>
           <ul className="mt-1 list-disc ml-5">
             {malformed.map((m, idx) => (
               <li key={`${m.absoluteFile}#${idx}`} className="text-xs">
-                <code className="font-mono">{m.absoluteFile}</code> — {m.reason}
+                <code className="font-mono">{m.absoluteFile}</code> —{' '}
+                {m.notAFile ? t('harness.tools.lint.rule.parseYamlJsonError.notAFile') : m.reason}
               </li>
             ))}
           </ul>
@@ -433,6 +515,17 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         />
       )}
 
+      {/* A failed read or toggle shows its reason — a failed read is not an empty list (RU-11.1.2 #21). */}
+      {shownError && (
+        <div
+          role="alert"
+          data-testid="hook-panel-error"
+          className="rounded-md border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-900/30 px-3 py-2 text-sm text-red-900 dark:text-red-100"
+        >
+          {shownError.message}
+        </div>
+      )}
+
       {isLoading && totalHooks === 0 && (
         <div className="flex flex-col gap-2">
           {[0, 1, 2].map((n) => (
@@ -444,7 +537,7 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
-      {!isLoading && !isForbidden && totalHooks === 0 && (
+      {!isLoading && !error && totalHooks === 0 && (
         <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-600 dark:text-gray-400">
           <p className="font-medium text-gray-800 dark:text-gray-200">
             {t('harness.hook.empty.title')}
@@ -456,7 +549,6 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
       {HARNESS_HOOK_EVENTS.map((event) => {
         const cards = cardsByEvent[event] ?? [];
         const isCollapsed = collapsedEvents.has(event);
-        const otherSourceCount = countOtherSourceHooks(cards);
         return (
           <section key={event} className="rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900">
             <header
@@ -500,10 +592,14 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                     {cards.map((card) => {
-                      const cardKey = `${card.scope}#${card.event}#${card.groupIndex}#${card.hookIndex}#${
+                      // The key names the card's source too: plugin hooks all share the
+                      // `plugin` scope but each plugin has its own hooks file, so two plugins'
+                      // hooks at the same position must not collide (RU-11.1.2 v2 #40).
+                      const cardKey = `${hookSourceKey(card)}#${card.event}#${card.groupIndex}#${card.hookIndex}#${
                         card.disabledByBackup ? 'bk' : 'ok'
                       }`;
                       const actions = buildCopyActions(card, projectSlug);
+                      const otherSourceCount = countOtherSourceHooks(card, cards);
                       const showParallelBadge = otherSourceCount > 0;
                       return (
                         <div
@@ -531,8 +627,13 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
                               onClick={(e) => e.stopPropagation()}
                             >
                               {card.scope !== 'plugin' ? (
+                                // A switch: assistive tech hears whether the hook is on — the
+                                // visible word alone did not say (RU-11.1.2 v2 #35).
                                 <button
                                   type="button"
+                                  role="switch"
+                                  aria-checked={card.enabled}
+                                  aria-label={t('harness.hook.toggle.switchLabel')}
                                   onClick={() => handleToggleHook(card)}
                                   className={
                                     'px-2 py-1 text-xs rounded font-medium '
@@ -546,20 +647,33 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
                                     : t('harness.hook.toggle.off')}
                                 </button>
                               ) : (
-                                <span
-                                  className="px-2 py-1 text-xs rounded font-medium bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-200"
-                                  title={t('harness.hook.toggle.readOnly')}
-                                >
-                                  🔒 {t('harness.hook.toggle.readOnly')}
-                                </span>
+                                <>
+                                  {/* A turned-off plugin's hook does not run — say so on its card (RU-11.1.2 #29). */}
+                                  {!card.enabled && (
+                                    <span
+                                      data-testid="hook-plugin-disabled"
+                                      className="px-2 py-1 text-xs rounded font-medium bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                                      title={t('harness.hook.toggle.pluginDisabledHint')}
+                                    >
+                                      {t('harness.hook.toggle.pluginDisabled')}
+                                    </span>
+                                  )}
+                                  <span
+                                    className="px-2 py-1 text-xs rounded font-medium bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-200"
+                                    title={t('harness.hook.toggle.readOnly')}
+                                  >
+                                    🔒 {t('harness.hook.toggle.readOnly')}
+                                  </span>
+                                </>
                               )}
                               {actions.length > 0 && (
-                                <div className="relative">
+                                <div ref={openMenu === cardKey ? menuWrapRef : undefined} className="relative">
                                   <button
                                     type="button"
                                     aria-label={t('harness.hook.copy.menuLabel', {
                                       defaultValue: 'Copy actions',
                                     })}
+                                    aria-expanded={openMenu === cardKey}
                                     onClick={() =>
                                       setOpenMenu((curr) => (curr === cardKey ? null : cardKey))
                                     }
@@ -592,8 +706,9 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
                               projectSlug={projectSlug}
                               scope={card.scope}
                               relativePath={card.scope === 'project' ? '.claude/settings.json' : null}
+                              hasSecret={card.hasSecret}
                             />
-                            <HookLintMarker name={hookLintName(card)} onActivate={handleActivateLintIssue} />
+                            <HookLintMarker name={hookLintName(card)} scope={card.scope} pluginKey={card.pluginKey}onActivate={handleActivateLintIssue} />
                             <TypeBadge type={card.config.type} />
                             {isContextBuilderManaged(card) && (
                               <span
@@ -690,17 +805,28 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
   );
 }
 
-function countOtherSourceHooks(cards: HarnessHookCard[]): number {
-  // Number of cards minus 1 — because the panel renders all sources for the
-  // same event side-by-side, the parallel badge tells the user that this
-  // entry will fire alongside the others.
-  return Math.max(0, cards.length - 1);
+/** Where a hook comes from — its settings scope, or the plugin that ships it. */
+function hookSourceKey(card: HarnessHookCard): string {
+  return card.scope === 'plugin' ? `plugin:${card.pluginKey ?? ''}` : card.scope;
+}
+
+/**
+ * Story 28.4 AC1(d): the engine runs every source's hooks for an event in parallel — the
+ * badge counts, for this card, the hooks of the same event from *other* sources that do run
+ * (turned off or from a turned-off plugin: they do not). A hook that does not run itself runs
+ * alongside nothing (RU-11.1.2 v2 #34).
+ */
+function countOtherSourceHooks(card: HarnessHookCard, cards: HarnessHookCard[]): number {
+  if (!card.enabled) return 0;
+  const source = hookSourceKey(card);
+  return cards.filter((c) => c.enabled && hookSourceKey(c) !== source).length;
 }
 
 function ScopeBadge({ card }: { card: HarnessHookCard }) {
   const { t } = useTranslation('settings');
   const colorByScope: Record<HarnessHookSourceScope, string> = {
     project: 'bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-200',
+    local: 'bg-teal-100 dark:bg-teal-900/40 text-teal-800 dark:text-teal-200',
     user: 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200',
     plugin: 'bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-200',
   };

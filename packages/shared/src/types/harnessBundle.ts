@@ -7,6 +7,7 @@
 // JSON envelope and only need the TypeScript surface.
 
 import type { HarnessHookEvent } from './harness.js';
+import type { Methodology } from './project.js';
 
 export const HARNESS_BUNDLE_VERSION = 1 as const;
 export type HarnessBundleVersion = typeof HARNESS_BUNDLE_VERSION;
@@ -126,14 +127,20 @@ export type ImportItemStatus = 'new' | 'overwrite' | 'same' | 'conflict';
  * Action the user picks per item (or in bulk). `appendSection` is only valid
  * for the `claude-md` domain — every other item falls back to `skip` if the
  * UI ever issues `appendSection` against them (guarded server-side).
+ *
+ * `rename` keeps whatever exists and writes the bundle item under a new name
+ * the server picks — `<name>-bundle`, then `-bundle-2`, … the first one free:
+ * an agent or skill gets a new file / folder name and the same new frontmatter
+ * `name`, a command a new file name, an MCP server a new server key, CLAUDE.md
+ * and the BMad config a file beside the original. A hook has no name, so the
+ * UI offers no `rename` for it and the server treats one as `skip`.
  */
 export type ImportItemAction = 'overwrite' | 'skip' | 'rename' | 'appendSection';
 
 /**
  * Server-side preview row for one bundle item. The `targetPath` is the path
- * the item would land at after import; for `rename` actions the server picks
- * a deterministic suffix (`<basename>.bundle-<ts><ext>`) and echoes it here
- * so the UI can show what the apply step will actually create.
+ * the item lands at under its own name; a `rename` picks its new name at
+ * apply time and reports it as the result's `finalPath`.
  */
 export interface ImportPreviewItem {
   domain: BundleItemDomain;
@@ -161,6 +168,21 @@ export interface ImportPreview {
   missingPlugins: ImportMissingPlugin[];
   /** Sections in the manifest the current Hammoc version does not recognise. */
   unknownSections: string[];
+  /**
+   * Items that land in a path a methodology installs and manages (BMad's
+   * command mirror, GroveSpec / WeaveDoc skills) — left out of `items` and never
+   * written by the apply; the methodology's own install provides them
+   * (RU-10.2.1 v2 verify7). Optional so an older server's preview still reads.
+   */
+  methodologyOwned?: ImportMethodologyOwnedItem[];
+}
+
+/** One bundle item the import leaves to the methodology that owns its path. */
+export interface ImportMethodologyOwnedItem {
+  domain: BundleItemDomain;
+  identity: string;
+  /** The registered methodology that owns the item's target path. */
+  methodology: Exclude<Methodology, 'none'>;
 }
 
 /**
@@ -179,7 +201,7 @@ export interface ImportApplyItemResult {
   identity: string;
   action: ImportItemAction;
   status: 'applied' | 'skipped' | 'renamed';
-  /** Final path written when `status === 'applied' | 'renamed'`. */
+  /** Final path written when `status === 'applied' | 'renamed'` (an MCP server, renamed or not: `.mcp.json`). */
   finalPath?: string;
 }
 

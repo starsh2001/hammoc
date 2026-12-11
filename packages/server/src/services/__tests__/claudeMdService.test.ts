@@ -168,4 +168,44 @@ describe('claudeMdService', () => {
       claudeMdService.read({ scope: 'project', projectSlug: '../escape' }),
     ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_PATH_DENIED.code });
   });
+
+  // RU-15.1 v2 #3 hole 2: on a coarse-mtime volume (FAT32 / exFAT 2 s, some SMB)
+  // an external write in the same tick keeps the mtime, and the mtime-only check
+  // let the save overwrite it.
+  describe('RU-15.1 v2 #3 — content version beside the mtime', () => {
+    it('RU-15.1 v2 #3: a same-mtime external write is refused by the version the editor read', async () => {
+      const ref = { scope: 'project' as const, projectSlug: 'any' };
+      const abs = path.join(tmpProject, 'CLAUDE.md');
+      await fs.writeFile(abs, '# mine\n');
+      const read = await claudeMdService.read(ref);
+      expect(read.version).toMatch(/^\d+:[0-9a-f]{32}$/);
+      const before = await fs.stat(abs);
+
+      await fs.writeFile(abs, '# external edit\n');
+      await fs.utimes(abs, before.atime, new Date(read.mtime)); // the coarse clock shows the same tick
+      const now = await claudeMdService.read(ref);
+      expect(now.mtime).toBe(read.mtime);
+
+      await expect(
+        claudeMdService.write(ref, { content: '# editor save\n', expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject({
+        code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code,
+        currentMtime: read.mtime,
+        currentVersion: now.version,
+      });
+      expect(await fs.readFile(abs, 'utf-8')).toBe('# external edit\n');
+    });
+
+    it('RU-15.1 v2 #3: writes and creates return the version the next save carries; a save on it goes through', async () => {
+      const ref = { scope: 'user' as const };
+      const created = await claudeMdService.create(ref);
+      expect((await claudeMdService.read(ref)).version).toBe(created.version);
+      const saved = await claudeMdService.write(ref, { content: 'one', expectedMtime: created.mtime, expectedVersion: created.version });
+      expect((await claudeMdService.read(ref)).version).toBe(saved.version);
+      expect(saved.version).not.toBe(created.version);
+      // Without a version (an older caller) only the mtime guards, as before.
+      const next = await claudeMdService.write(ref, { content: 'two', expectedMtime: saved.mtime });
+      expect(next.success).toBe(true);
+    });
+  });
 });

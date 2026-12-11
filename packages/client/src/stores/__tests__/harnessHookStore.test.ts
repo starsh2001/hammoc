@@ -133,6 +133,29 @@ describe('harnessHookStore', () => {
     expect(mockedList).toHaveBeenCalledTimes(3);
   });
 
+  // SR-C v2 #8: the local scope's settings file and its turned-off hooks' backup.
+  it('handleExternalChange: refetches on the local scope files', async () => {
+    mockedList.mockResolvedValue(sampleResponse());
+    await useHarnessHookStore.getState().load('slug');
+
+    useHarnessHookStore.getState().handleExternalChange({
+      scope: 'project',
+      projectSlug: 'slug',
+      path: 'settings.local.json',
+      type: 'modified',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockedList).toHaveBeenCalledTimes(2);
+
+    useHarnessHookStore.getState().handleExternalChange({
+      scope: 'user',
+      path: 'local-disabled/slug/hooks.disabled.json',
+      type: 'created',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockedList).toHaveBeenCalledTimes(3);
+  });
+
   it('handleExternalChange: ignores non-tracked paths', async () => {
     mockedList.mockResolvedValue(sampleResponse());
     await useHarnessHookStore.getState().load();
@@ -186,5 +209,33 @@ describe('harnessHookStore', () => {
     );
     // freshSpawn banner is shown.
     expect(useHarnessHookStore.getState().bannerVisible).toBe(true);
+  });
+
+  it('RU-15.1 v2 #3: toggleEnabled sends the card version and the backup version, and keeps the new backup version', async () => {
+    const list = sampleResponse();
+    list.backupVersionByScope = { project: 'bv1' };
+    mockedList.mockResolvedValueOnce(list);
+    await useHarnessHookStore.getState().load('slug');
+    expect(useHarnessHookStore.getState().backupVersionByScope.project).toBe('bv1');
+
+    // The follow-up load fails so the store keeps what the toggle answered.
+    mockedList.mockRejectedValueOnce(new Error('offline'));
+    mockedUpdate.mockResolvedValueOnce({
+      success: true,
+      mtime: 'm2',
+      version: 'v2',
+      backupMtime: 'bm2',
+      backupVersion: 'bv2',
+    });
+    const card = { ...sampleCard(), version: 'v1' };
+    await useHarnessHookStore.getState().toggleEnabled(card, false);
+    expect(mockedUpdate.mock.calls[0][1]).toEqual({
+      enabled: false,
+      expectedMtime: card.mtime,
+      expectedVersion: 'v1',
+      expectedBackupMtime: '2026-04-25T00:00:00Z',
+      expectedBackupVersion: 'bv1',
+    });
+    expect(useHarnessHookStore.getState().backupVersionByScope.project).toBe('bv2');
   });
 });

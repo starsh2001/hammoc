@@ -16,6 +16,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
 import { X } from 'lucide-react';
 import { splitMarkdownByH2, type MarkdownH2Section } from '@hammoc/shared';
 import { useClaudeMdStore } from '../../../stores/claudeMdStore';
@@ -40,6 +41,8 @@ export function ClaudeMdCopyDialog({
   onClose,
 }: Props) {
   const { t } = useTranslation('settings');
+  // Escape closes it like × and Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const copyAppendSections = useClaudeMdStore((s) => s.copyAppendSections);
   const copyOverwrite = useClaudeMdStore((s) => s.copyOverwrite);
 
@@ -132,7 +135,7 @@ export function ClaudeMdCopyDialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('common.close', { defaultValue: 'Close' })}
+            aria-label={t('button.close', { ns: 'common' })}
             className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
           >
             <X className="w-4 h-4" />
@@ -226,24 +229,29 @@ export function ClaudeMdCopyDialog({
                     data-already-exists={isDuplicate ? 'true' : 'false'}
                     className="flex items-start gap-2 px-3 py-2"
                   >
-                    <input
-                      type="checkbox"
-                      checked={selected.has(idx)}
-                      onChange={() => toggleSelected(idx)}
-                      className="mt-1"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <span className="font-mono text-xs text-gray-900 dark:text-gray-100">
-                        {section.heading}
-                      </span>
-                      {isDuplicate && (
-                        <span className="ml-2 inline-flex rounded px-1 py-0.5 text-[10px] font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200">
-                          {t('harness.claudeMd.copy.alreadyExists', {
-                            defaultValue: 'already exists',
-                          })}
+                    {/* The label ties the checkbox to its heading (and badge): clicking the
+                        heading toggles it, and assistive tech reads the heading as its name —
+                        same shape as the mode radios above. */}
+                    <label className="flex items-start gap-2 flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(idx)}
+                        onChange={() => toggleSelected(idx)}
+                        className="mt-1"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <span className="font-mono text-xs text-gray-900 dark:text-gray-100">
+                          {section.heading}
                         </span>
-                      )}
-                    </div>
+                        {isDuplicate && (
+                          <span className="ml-2 inline-flex rounded px-1 py-0.5 text-[10px] font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200">
+                            {t('harness.claudeMd.copy.alreadyExists', {
+                              defaultValue: 'already exists',
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    </label>
                   </li>
                 );
               })}
@@ -288,7 +296,7 @@ export function ClaudeMdCopyDialog({
             onClick={onClose}
             className="px-3 py-1.5 text-sm rounded-md text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            {t('common.button.cancel', { defaultValue: 'Cancel' })}
+            {t('button.cancel', { ns: 'common' })}
           </button>
           <button
             type="button"

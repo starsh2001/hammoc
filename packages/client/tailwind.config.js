@@ -39,6 +39,11 @@ export default {
         bottomSheetUp: 'bottomSheetUp 0.3s ease-out forwards',
         bottomSheetDown: 'bottomSheetDown 0.2s ease-in forwards',
         'bounce-dot': 'bounce-dot 1.2s ease-in-out infinite',
+        // `both` holds the resting frame through each dot's stagger delay, so the later dots
+        // don't flash at full size and opacity before their first wave.
+        'typing-dot': 'typing-dot 1.3s ease-in-out infinite both',
+        // Reduced-motion stand-in: the same wave as a brightness change only, no lift or scale.
+        'typing-dot-fade': 'typing-dot-fade 1.3s ease-in-out infinite both',
       },
       keyframes: {
         fadeIn: {
@@ -75,6 +80,14 @@ export default {
         'bounce-dot': {
           '0%, 80%, 100%': { transform: 'translateY(0)' },
           '40%': { transform: 'translateY(-6px)' },
+        },
+        'typing-dot': {
+          '0%, 60%, 100%': { transform: 'translateY(0) scale(0.85)', opacity: '0.5' },
+          '30%': { transform: 'translateY(-3px) scale(1)', opacity: '1' },
+        },
+        'typing-dot-fade': {
+          '0%, 60%, 100%': { opacity: '0.5' },
+          '30%': { opacity: '1' },
         },
       },
     },

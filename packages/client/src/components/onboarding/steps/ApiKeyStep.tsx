@@ -28,6 +28,9 @@ export function ApiKeyStep({ onNext, onSkip }: Props) {
   };
 
   const handleSubmit = async () => {
+    // One save at a time: Enter reaches here as well as the (disabled) button, and two saves in
+    // flight finish in the server's order — the key typed first could end up the stored one.
+    if (saving) return;
     const trimmed = apiKey.trim();
     if (!trimmed) {
       setError(t('wizard.apiKey.errorEmpty'));
@@ -53,7 +56,7 @@ export function ApiKeyStep({ onNext, onSkip }: Props) {
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
           {t('wizard.apiKey.title')}
         </h1>
-        <p className="mt-2 text-gray-600 dark:text-gray-300">
+        <p className="mt-2 text-balance text-gray-600 dark:text-gray-300">
           {t('wizard.apiKey.description')}
         </p>
       </div>
@@ -65,11 +68,12 @@ export function ApiKeyStep({ onNext, onSkip }: Props) {
           value={apiKey}
           onChange={(e) => handleChange(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
+          disabled={saving}
           placeholder="sk-ant-..."
-          className="w-full px-4 py-3 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#1c2129] text-gray-900 dark:text-white font-mono text-sm
+          className="w-full px-4 py-3 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                     bg-white dark:bg-surface-page text-gray-900 dark:text-white font-mono text-sm
                      focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
-                     min-h-[44px]"
+                     disabled:opacity-50 min-h-[44px]"
           aria-describedby={error ? 'api-key-error' : formatWarning ? 'api-key-warning' : undefined}
           aria-invalid={!!error}
         />
@@ -98,7 +102,7 @@ export function ApiKeyStep({ onNext, onSkip }: Props) {
                      disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
         >
           {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-          {saving ? t('wizard.apiKey.saving') : t('wizard.next')}
+          <span>{saving ? t('wizard.apiKey.saving') : t('wizard.next')}</span>
         </button>
         <button
           type="button"

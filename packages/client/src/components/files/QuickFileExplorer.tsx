@@ -6,10 +6,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
-import { Search, X, File, Folder, Loader2, Clock, ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { Search, X, File, Folder, Loader2, Clock, ExternalLink, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import type { FileSearchResult } from '@hammoc/shared';
 
-import { FileTree } from './FileTree.js';
+import { FileTree, HIDDEN_PATTERNS } from './FileTree.js';
 import { useFileStore } from '../../stores/fileStore.js';
 import { usePdfViewerStore } from '../../stores/pdfViewerStore.js';
 import { openImageWithSiblings } from '../../utils/fileOpenUtils.js';
@@ -35,6 +35,13 @@ export function QuickFileExplorer({
   const [searchLoading, setSearchLoading] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [showHidden, setShowHidden] = useState(false);
+  // The tree has no change feed (the server watches open files only), so a person
+  // re-reads it here — files a conversation, git or a transition made or removed
+  // would otherwise show only after the panel is closed and reopened (SR-C v2 #10).
+  const [treeRefresh, setTreeRefresh] = useState(0);
+  // Search results take the tree's place; the folders it had open survive that and
+  // reset only when the panel closes (RU-12.1.1 v2 verify4 new-24Q).
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
 
   // Recent files from store
   const recentFiles = useFileStore((state) => state.recentFiles[sessionId ?? ''] ?? EMPTY_RECENT_FILES);
@@ -55,19 +62,29 @@ export function QuickFileExplorer({
     }
 
     setSearchLoading(true);
+    // Same contract as the explorer tab: a superseded search is cancelled and its
+    // late answer dropped, and the hidden-files toggle applies to results too.
+    const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const response = await fileSystemApi.searchFiles(projectSlug, searchText.trim(), false);
-        setSearchResults(response.results);
+        const response = await fileSystemApi.searchFiles(projectSlug, searchText.trim(), showHidden, abort.signal);
+        if (abort.signal.aborted) return;
+        setSearchResults(showHidden
+          ? response.results
+          : response.results.filter((r) => !r.path.split('/').some((part) => HIDDEN_PATTERNS.includes(part))));
       } catch {
+        if (abort.signal.aborted) return;
         setSearchResults([]);
       } finally {
-        setSearchLoading(false);
+        if (!abort.signal.aborted) setSearchLoading(false);
       }
     }, 300);
 
-    return () => clearTimeout(timer);
-  }, [searchText, projectSlug]);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [searchText, projectSlug, showHidden]);
 
   const handleFileSelect = useCallback(
     (path: string) => {
@@ -122,7 +139,7 @@ export function QuickFileExplorer({
   return (
     <div className="flex flex-col h-full">
       {/* Search input + action icons */}
-      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-gray-300 dark:border-[#3a4d5e]">
+      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-gray-300 dark:border-surface-line">
         <div className="relative flex items-center flex-1 min-w-0">
           <Search className="absolute left-3 w-4 h-4 text-gray-400" aria-hidden="true" />
           <input
@@ -131,8 +148,8 @@ export function QuickFileExplorer({
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             placeholder={t('files.fileSearchPlaceholder')}
-            className="w-full pl-9 pr-8 py-1.5 text-sm bg-gray-100 dark:bg-[#263240]
-                       dark:text-white border border-gray-300 dark:border-[#3a4d5e]
+            className="w-full pl-9 pr-8 py-1.5 text-sm bg-gray-100 dark:bg-surface-raised
+                       dark:text-white border border-gray-300 dark:border-surface-line
                        rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500
                        dark:placeholder-gray-400"
           />
@@ -155,11 +172,23 @@ export function QuickFileExplorer({
           className={`inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors flex-shrink-0 ${
             showHidden
               ? 'bg-blue-100 dark:bg-blue-600 text-blue-700 dark:text-white'
-              : 'text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-[#253040]'
+              : 'text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle'
           }`}
           aria-label={showHidden ? t('files.hideHidden') : t('files.showHidden')}
         >
           {showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+        </button>
+
+        {/* Re-read the tree (SR-C v2 #10) */}
+        <button
+          onClick={() => setTreeRefresh((n) => n + 1)}
+          title={t('files.refreshTree')}
+          className="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors flex-shrink-0
+                     text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle"
+          aria-label={t('files.refreshTree')}
+          data-testid="quick-file-tree-refresh"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
         </button>
 
         {/* Open in OS explorer (localhost only) */}
@@ -168,7 +197,7 @@ export function QuickFileExplorer({
             onClick={handleOpenExplorer}
             title={t('files.openInExplorer')}
             className="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors flex-shrink-0
-                       text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-[#253040]"
+                       text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle"
             aria-label={t('files.openInExplorer')}
           >
             <ExternalLink className="w-3.5 h-3.5" />
@@ -201,7 +230,7 @@ export function QuickFileExplorer({
                                transition-colors ${
                                  isDir
                                    ? 'opacity-50 cursor-default'
-                                   : 'cursor-pointer hover:bg-gray-100 dark:hover:bg-[#253040]/50'
+                                   : 'cursor-pointer hover:bg-gray-100 dark:hover:bg-surface-subtle/50'
                                }`}
                     onClick={() => !isDir && handleSearchResultClick(result)}
                     onKeyDown={(e) => {
@@ -217,7 +246,7 @@ export function QuickFileExplorer({
                       <File className="w-4 h-4 text-gray-500 dark:text-gray-300 flex-shrink-0" />
                     )}
                     <div className="min-w-0 flex-1 overflow-hidden">
-                      <span className="text-sm text-gray-900 dark:text-white">{result.name}</span>
+                      <span className="block truncate text-sm text-gray-900 dark:text-white">{result.name}</span>
                       {result.path !== result.name && (
                         <span className="text-xs text-gray-500 dark:text-gray-400 ml-2 truncate block">
                           {result.path.substring(0, result.path.length - result.name.length - 1)}
@@ -233,7 +262,7 @@ export function QuickFileExplorer({
           <>
             {/* Recent files section */}
             {recentFiles.length > 0 && (
-              <div className="px-2 py-2 border-b border-gray-300 dark:border-[#3a4d5e]">
+              <div className="px-2 py-2 border-b border-gray-300 dark:border-surface-line">
                 <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium
                                 text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -248,12 +277,12 @@ export function QuickFileExplorer({
                     <button
                       key={filePath}
                       className="flex items-center gap-2 w-full px-2 py-1.5 rounded cursor-pointer
-                                 transition-colors hover:bg-gray-100 dark:hover:bg-[#253040]/50 text-left"
+                                 transition-colors hover:bg-gray-100 dark:hover:bg-surface-subtle/50 text-left"
                       onClick={() => handleFileSelect(filePath)}
                     >
                       <File className="w-4 h-4 text-gray-500 dark:text-gray-300 flex-shrink-0" />
                       <div className="min-w-0 flex-1 overflow-hidden">
-                        <span className="text-sm text-gray-900 dark:text-white">{fileName}</span>
+                        <span className="block truncate text-sm text-gray-900 dark:text-white">{fileName}</span>
                         {dirPath && (
                           <span className="text-xs text-gray-500 dark:text-gray-400 ml-2 truncate block">
                             {dirPath}
@@ -273,6 +302,9 @@ export function QuickFileExplorer({
               onFileSelect={handleFileSelect}
               showHidden={showHidden}
               enableContextMenu={false}
+              refreshTrigger={treeRefresh}
+              expandedDirs={expandedDirs}
+              onExpandedDirsChange={setExpandedDirs}
             />
           </>
         )}

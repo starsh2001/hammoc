@@ -54,6 +54,22 @@ describe('OnboardingErrorBoundary', () => {
     expect(screen.getByText('Test error message')).toBeInTheDocument();
   });
 
+  it('folds the raw error message under a closed "error details" disclosure (RU-06.2 v2 verify9 #23)', () => {
+    render(
+      <OnboardingErrorBoundary>
+        <ErrorComponent shouldThrow={true} />
+      </OnboardingErrorBoundary>
+    );
+
+    const details = screen.getByText('Test error message').closest('details');
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    expect(details!.querySelector('summary')).toHaveTextContent('오류 상세');
+
+    fireEvent.click(details!.querySelector('summary')!);
+    expect(details!.open).toBe(true);
+  });
+
   it('should have alert role for accessibility', () => {
     render(
       <OnboardingErrorBoundary>

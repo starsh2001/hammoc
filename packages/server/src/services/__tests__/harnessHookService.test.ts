@@ -536,6 +536,32 @@ describe('harnessHookService', () => {
       });
       expect(res.skipped).toBe(true);
     });
+
+    it('RU-05.4 #7: an off card copies the backup hook its coordinates name, not the main hook at the same position', async () => {
+      await writeProjectSettings(projectRoot, {
+        hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'main-B' }] }] },
+      });
+      await fs.writeFile(
+        path.join(projectRoot, '.claude', 'hooks.disabled.json'),
+        JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'backup-A' }] }] } }),
+        'utf-8',
+      );
+      const off = (await harnessHookService.listCards('slug')).cardsByEvent.PreToolUse.find((c) => c.disabledByBackup)!;
+      expect(off.config.command).toBe('backup-A');
+      await harnessHookService.copyHook({
+        sourceScope: 'project',
+        sourceProjectSlug: 'slug',
+        sourceEvent: 'PreToolUse',
+        sourceGroupIndex: off.groupIndex,
+        sourceHookIndex: off.hookIndex,
+        sourceDisabledByBackup: true,
+        targetScope: 'user',
+        onConflict: 'duplicate',
+        acknowledgedWarning: true,
+      });
+      const userOnDisk = JSON.parse(await fs.readFile(path.join(userRoot, 'settings.json'), 'utf-8'));
+      expect(userOnDisk.hooks.PreToolUse[0].hooks[0].command).toBe('backup-A');
+    });
   });
 
   describe('deleteHook', () => {

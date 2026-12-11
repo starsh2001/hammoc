@@ -69,37 +69,37 @@ describe('useActiveAgent', () => {
     expect(result.current.activeAgent).toEqual(mockCommands[1]); // dev, not pm
   });
 
-  it('falls back to serverLastAgentCommand when no agent in loaded messages', () => {
+  it('falls back to the earlier-history agent candidates when no agent in loaded messages (Story 57.3)', () => {
     const messages: HistoryMessage[] = [
       makeMessage('assistant', 'Continuing from earlier...'),
       makeMessage('user', 'What was I doing?'),
     ];
 
     const { result } = renderHook(() =>
-      useActiveAgent(messages, mockCommands, '/BMad:agents:pm')
+      useActiveAgent(messages, mockCommands, ['/compact', '/BMad:agents:pm', '/BMad:agents:dev'])
     );
-    expect(result.current.activeAgent).toEqual(mockCommands[0]); // pm from server
+    expect(result.current.activeAgent).toEqual(mockCommands[0]); // newest matching candidate
   });
 
-  it('prefers loaded message agent over serverLastAgentCommand', () => {
+  it('prefers loaded message agent over earlier-history candidates', () => {
     const messages: HistoryMessage[] = [
       makeMessage('user', '/BMad:agents:dev'),
       makeMessage('assistant', 'Dev mode'),
     ];
 
     const { result } = renderHook(() =>
-      useActiveAgent(messages, mockCommands, '/BMad:agents:pm')
+      useActiveAgent(messages, mockCommands, ['/compact', '/BMad:agents:pm', '/BMad:agents:dev'])
     );
-    expect(result.current.activeAgent).toEqual(mockCommands[1]); // dev from messages, not pm from server
+    expect(result.current.activeAgent).toEqual(mockCommands[1]); // dev from messages, not pm from the prefix
   });
 
-  it('returns null when serverLastAgentCommand does not match any command', () => {
+  it('returns null when no earlier-history candidate matches any command', () => {
     const messages: HistoryMessage[] = [
       makeMessage('user', 'Hello'),
     ];
 
     const { result } = renderHook(() =>
-      useActiveAgent(messages, mockCommands, '/some-unknown-command')
+      useActiveAgent(messages, mockCommands, ['/some-unknown-command'])
     );
     expect(result.current.activeAgent).toBeNull();
   });

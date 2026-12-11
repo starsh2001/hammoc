@@ -7,6 +7,10 @@ import { useTranslation } from 'react-i18next';
 import type { BoardItem } from '@hammoc/shared';
 import { CardContextMenu } from './CardContextMenu';
 import { resolveBadge } from './constants';
+import type { IssueLinkStatus } from '../../utils/grovespecIssueLink';
+
+/** Linked-node chips shown on a card before collapsing into "+N". */
+const MAX_LINK_CHIPS = 3;
 
 export interface CardActionCallbacks {
   onQuickFix?: (item: BoardItem) => void;
@@ -23,6 +27,10 @@ export interface CardActionCallbacks {
   onRequestQAReview?: (item: BoardItem) => void;
   onIssueStatusChange?: (item: BoardItem, status: string) => void;
   onCommitAndComplete?: (item: BoardItem) => void;
+  /** GroveSpec projects only — open the link-and-route session (Story BS-42). */
+  onGrovespecIssue?: (item: BoardItem) => void;
+  /** Linked GroveSpec node state for an issue; undefined when it has no links. */
+  getGrovespecLinks?: (item: BoardItem) => IssueLinkStatus | undefined;
   onCardClick?: (item: BoardItem) => void;
 }
 
@@ -50,7 +58,7 @@ const SEVERITY_BADGE: Record<string, string> = {
   critical: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
   high: 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400',
   medium: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
-  low: 'bg-gray-100 text-gray-800 dark:bg-[#253040] dark:text-gray-200',
+  low: 'bg-gray-100 text-gray-800 dark:bg-surface-subtle dark:text-gray-200',
 };
 
 export function BoardCard({
@@ -69,16 +77,20 @@ export function BoardCard({
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
+  onGrovespecIssue,
+  getGrovespecLinks,
   onCardClick,
 }: BoardCardProps) {
-  const { t: _t } = useTranslation('board');
+  const { t } = useTranslation('board');
   const typeBadge = TYPE_BADGE[item.type];
   const badge = resolveBadge(item);
+  const linkStatus = item.type === 'issue' ? getGrovespecLinks?.(item) : undefined;
+  const linkIds = item.linkedGrovespecNodes ?? [];
   const isClickable = item.type === 'issue' || item.type === 'epic' || (item.type === 'story' && !!item.filePath);
 
   return (
     <div
-      className={`p-3 min-w-0 bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-sm relative ${
+      className={`p-3 min-w-0 bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded-lg shadow-sm relative ${
         isClickable
           ? 'cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-md transition-all'
           : 'cursor-default'
@@ -94,7 +106,7 @@ export function BoardCard({
             {typeBadge.label}
           </span>
         )}
-        <span className="text-sm font-medium text-gray-900 dark:text-white leading-tight flex-1">
+        <span className="text-sm font-medium text-gray-900 dark:text-white leading-tight flex-1 min-w-0">
           {(item.type === 'story' || item.type === 'epic') && (
             <span className="text-gray-500 dark:text-gray-300 mr-1.5 font-mono">
               {item.type === 'epic'
@@ -109,7 +121,7 @@ export function BoardCard({
           )}
           {item.type === 'epic' && /^Epic\s+\d+$/.test(item.title)
             ? null
-            : item.title}
+            : <span>{item.title}</span>}
         </span>
         <CardContextMenu
           item={item}
@@ -127,6 +139,8 @@ export function BoardCard({
           onRequestQAReview={onRequestQAReview}
           onIssueStatusChange={onIssueStatusChange}
           onCommitAndComplete={onCommitAndComplete}
+          onGrovespecIssue={onGrovespecIssue}
+          linkStatus={linkStatus}
         />
       </div>
 
@@ -152,6 +166,23 @@ export function BoardCard({
               </span>
             )}
           </div>
+          {linkIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1" data-testid="grovespec-link-chips">
+              {linkIds.slice(0, MAX_LINK_CHIPS).map((id) => (
+                <span
+                  key={id}
+                  className="max-w-full truncate text-xs font-mono px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+                >
+                  {id}
+                </span>
+              ))}
+              {linkIds.length > MAX_LINK_CHIPS && (
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  {t('issue.grovespecLinks.more', { count: linkIds.length - MAX_LINK_CHIPS })}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -166,7 +197,7 @@ export function BoardCard({
       {item.type === 'epic' && item.storyProgress && (
         <div className="mt-2">
           <div className="flex items-center gap-2">
-            <div className="flex-1 h-1.5 bg-gray-200 dark:bg-[#253040] rounded-full overflow-hidden">
+            <div className="flex-1 h-1.5 bg-gray-200 dark:bg-surface-subtle rounded-full overflow-hidden">
               <div
                 className="h-full bg-blue-500 rounded-full transition-all"
                 style={{
@@ -185,9 +216,17 @@ export function BoardCard({
 
       {/* Resolved badge */}
       <div className="mt-2 flex items-center gap-1.5">
-        <span className={`text-xs px-1.5 py-0.5 rounded-full ${badge.colorClass}`}>
+        <span
+          className={`max-w-full truncate text-xs px-1.5 py-0.5 rounded-full ${badge.colorClass}`}
+          title={item.status}
+        >
           {badge.label}
         </span>
+        {badge.id === 'in-progress' && linkStatus?.complete && (
+          <span className="max-w-full truncate text-xs px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
+            {t('issue.grovespecLinks.complete')}
+          </span>
+        )}
       </div>
     </div>
   );

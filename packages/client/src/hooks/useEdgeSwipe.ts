@@ -25,16 +25,30 @@ const EDGE_THRESHOLD = 24;
 const MIN_SWIPE_DISTANCE = 50;
 /** Maximum vertical distance — beyond this it's a scroll, not a swipe (px) */
 const MAX_VERTICAL_DRIFT = 80;
+
+/** Whether the touch began on content that scrolls sideways (code, diff, table) — that drag is a scroll, not a swipe. */
+function startsOnHorizontalScroll(target: EventTarget | null): boolean {
+  let el = target instanceof Element ? target : null;
+  while (el && el !== document.documentElement) {
+    const { overflowX } = getComputedStyle(el);
+    if ((overflowX === 'auto' || overflowX === 'scroll') && el.scrollWidth > el.clientWidth) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
 export function useEdgeSwipe({ isOpen, enabled, onOpen, onClose }: EdgeSwipeOptions) {
   const touchState = useRef<{
     x: number;
     y: number;
     fromEdge: 'left' | 'right' | null;
+    onHorizontalScroll: boolean;
     identifier: number | null;
   }>({
     x: 0,
     y: 0,
     fromEdge: null,
+    onHorizontalScroll: false,
     identifier: null,
   });
 
@@ -65,6 +79,8 @@ export function useEdgeSwipe({ isOpen, enabled, onOpen, onClose }: EdgeSwipeOpti
         x,
         y: touch.clientY,
         fromEdge,
+        // Only the close gesture needs it (it is not tied to an edge start)
+        onHorizontalScroll: isOpen && startsOnHorizontalScroll(e.target),
         identifier: touch.identifier,
       };
     };
@@ -104,13 +120,15 @@ export function useEdgeSwipe({ isOpen, enabled, onOpen, onClose }: EdgeSwipeOpti
           onOpen('right');
         }
       } else {
-        // Close gesture: swipe must end near an edge
+        // Close gesture: a swipe toward an edge that ends near it. A drag that began on
+        // sideways-scrolling content is that content's scroll, wherever it ends.
+        if (touchState.current.onHorizontalScroll) return;
         const endX = touch.clientX;
         const screenWidth = window.innerWidth;
         const CLOSE_EDGE = 60;
-        if (endX <= CLOSE_EDGE) {
+        if (endX <= CLOSE_EDGE && dx < 0) {
           onClose('left');
-        } else if (endX >= screenWidth - CLOSE_EDGE) {
+        } else if (endX >= screenWidth - CLOSE_EDGE && dx > 0) {
           onClose('right');
         }
       }

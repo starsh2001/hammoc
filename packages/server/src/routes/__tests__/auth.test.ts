@@ -16,6 +16,7 @@ const { mockVerifyPassword, mockIsPasswordConfigured } = vi.hoisted(() => ({
 
 // Mock authConfigService before importing routes
 vi.mock('../../services/authConfigService', () => ({
+  getCurrentSecretVersion: () => 1,
   AuthConfigService: vi.fn().mockImplementation(() => ({
     verifyPassword: mockVerifyPassword,
     isPasswordConfigured: mockIsPasswordConfigured,
@@ -26,6 +27,7 @@ vi.mock('../../services/authConfigService', () => ({
 vi.mock('../../services/rateLimiter', () => ({
   rateLimiter: {
     canAttempt: vi.fn().mockReturnValue({ allowed: true }),
+    recordAttempt: vi.fn(),
     recordFailure: vi.fn(),
     reset: vi.fn(),
   },

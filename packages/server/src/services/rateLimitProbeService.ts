@@ -1,16 +1,16 @@
 /**
  * Rate Limit Probe Service
- * Reads OAuth credentials from ~/.claude/.credentials.json and calls
+ * Reads OAuth credentials from the live credential store (utils/claudeCredentialStore) and calls
  * the Anthropic OAuth usage API to retrieve subscription rate limit data.
  * Supports periodic polling with broadcast callback for real-time updates.
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
+import { USAGE_FRESHNESS_MS } from '@hammoc/shared';
 import type { SubscriptionRateLimit, ScopedRateLimitWindow, ExtraUsageCredit, ApiHealthStatus } from '@hammoc/shared';
 import { accountStorageService } from './accountStorageService.js';
+import { oauthRequestInit } from '../utils/anthropicOAuth.js';
 import { createLogger } from '../utils/logger.js';
+import { liveClaudeCredentialStamp, readLiveClaudeAccessToken } from '../utils/claudeCredentialStore.js';
 
 const log = createLogger('rateLimitProbe');
 
@@ -34,16 +34,30 @@ type RawExtraUsage = {
 } | null | undefined;
 
 const USAGE_API_URL = 'https://api.anthropic.com/api/oauth/usage';
-const CREDENTIALS_PATH = path.join(os.homedir(), '.claude', '.credentials.json');
 const POLL_INTERVAL_MS = 120_000; // 2min polling interval
 const MAX_BACKOFF_MS = 1_800_000; // 30min max backoff on 429
 const TOKEN_CACHE_TTL_MS = 300_000; // 5min token file cache
 // Cross-check window for a screen-scraped usage-limit notice (see isLimitCorroborated).
 const LIMIT_CORROBORATION_TTL_MS = 360_000; // 6min — tolerate one missed/backed-off poll
-const LIMIT_CORROBORATION_THRESHOLD = 0.9; // a genuine "hit" sits at ~100%; 0.9 leaves cache-lag margin
+
+/**
+ * One probe attempt, as the REST usage reads need it: `failed` says the usage API could not be
+ * read THIS time (throttle window, 429 backoff, an HTTP error, the network, the credential
+ * switching mid-flight) — as opposed to there being no credential to read with, or the API
+ * answering with nothing to show. Both look the same as a bare `null`, and a screen that clears
+ * its bars on "no value" must not do so on a transient failure (RU-06.2 verify11 new-A).
+ */
+export interface ProbeOutcome {
+  result: SubscriptionRateLimit | null;
+  failed: boolean;
+}
+// Exported (Story 50.3): the limit-auto-resume "blocked window" judgment must use the SAME
+// threshold as corroboration — two mirrored values would let the two judgments disagree.
+export const LIMIT_CORROBORATION_THRESHOLD = 0.9; // a genuine "hit" sits at ~100%; 0.9 leaves cache-lag margin
 
 class RateLimitProbeService {
   private cachedToken: string | null = null;
+  private cachedTokenStamp: string | null = null;
   private tokenCachedAt = 0;
   // Org UUID for the prepaid-credits endpoint — cached like the token (see readOrganizationUuid).
   private cachedOrgUuid: string | null = null;
@@ -54,6 +68,8 @@ class RateLimitProbeService {
   private broadcastFn: ((data: SubscriptionRateLimit) => void) | null = null;
   private healthBroadcastFn: ((data: ApiHealthStatus) => void) | null = null;
   private throttleBroadcastFn: ((throttledUntil: number) => void) | null = null;
+  /** Per-tick subscriber, independent of whether this tick actually probes — see startPolling. */
+  private tickFn: (() => void) | null = null;
   private apiHealthy = true;
   private healthLastCheckedAt = 0;
   private healthLastError: string | null = null;
@@ -69,7 +85,7 @@ class RateLimitProbeService {
   // endpoint throttles small bursts (measured 2026-07-03: ~5 rapid calls → 429 with
   // retry-after=300s), and one switch alone triggers two callers at once (controller broadcast
   // probe + the client's usage fetch) — deduping keeps a switch at ONE API call.
-  private inflightProbe: { gen: number; promise: Promise<SubscriptionRateLimit | null> } | null = null;
+  private inflightProbe: { gen: number; promise: Promise<ProbeOutcome> } | null = null;
   // Server-declared throttle window (epoch ms) parsed from a 429 Retry-After header. Probing
   // inside the window predictably 429s (and may extend it), so probes short-circuit to null
   // until it passes; a one-shot recovery poll fires right at expiry to refill + broadcast.
@@ -110,47 +126,38 @@ class RateLimitProbeService {
   }
 
   /**
-   * Read OAuth access token from ~/.claude/.credentials.json
+   * Read OAuth access token from the live credential (~/.claude/.credentials.json, or the macOS
+   * keychain when there is no file)
+   *
+   * The cached token is reused only while the credential is unchanged (its stamp). Kept on a TTL
+   * alone, a credential replaced OUTSIDE this server's own switch/login/logout paths — a terminal
+   * `claude /login`, an engine that outlived a switch writing its token back — went on being
+   * queried for up to the TTL, and the previous account's usage was stored and broadcast as the
+   * current account's. A token that differs from the cached one is treated like those paths
+   * treat a change: everything obtained with the old one is dropped.
    */
   private readAccessToken(): string | null {
     const now = Date.now();
-    if (this.cachedToken && (now - this.tokenCachedAt) < TOKEN_CACHE_TTL_MS) {
+    const stamp = liveClaudeCredentialStamp();
+    if (this.cachedToken && this.cachedTokenStamp === stamp && (now - this.tokenCachedAt) < TOKEN_CACHE_TTL_MS) {
       return this.cachedToken;
     }
 
-    try {
-      if (!fs.existsSync(CREDENTIALS_PATH)) {
-        log.debug('Credentials file not found: %s', CREDENTIALS_PATH);
-        return null;
-      }
-      const raw = fs.readFileSync(CREDENTIALS_PATH, 'utf-8');
-      const data = JSON.parse(raw);
-      const token = data?.claudeAiOauth?.accessToken;
-      if (typeof token === 'string' && token.length > 0) {
-        this.cachedToken = token;
-        this.tokenCachedAt = now;
-        log.debug('OAuth token loaded (length: %d)', token.length);
-        return token;
-      }
-      log.debug('No claudeAiOauth.accessToken in credentials file');
-      return null;
-    } catch (err) {
-      log.debug('Failed to read credentials: %s', err instanceof Error ? err.message : String(err));
-      return null;
-    }
-  }
+    // The file, or the macOS keychain when there is no file (RU-06.1 v2 #5).
+    const token = readLiveClaudeAccessToken();
+    if (!token) log.debug('No live Claude credential with an access token');
 
-  /** Shared request options for the OAuth surface (usage + prepaid-credits endpoints). */
-  private oauthRequestInit(token: string): RequestInit {
-    return {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'anthropic-beta': 'oauth-2025-04-20',
-        'User-Agent': 'hammoc/1.0',
-      },
-      signal: AbortSignal.timeout(5000),
-    };
+    if (this.cachedToken !== null && token !== this.cachedToken) {
+      log.debug('Credential changed outside a switch/login — dropping results of the previous token');
+      this.invalidateTokenCache();
+    }
+    if (token) {
+      this.cachedToken = token;
+      this.cachedTokenStamp = stamp;
+      this.tokenCachedAt = now;
+      log.debug('OAuth token loaded (length: %d)', token.length);
+    }
+    return token;
   }
 
   /**
@@ -192,7 +199,7 @@ class RateLimitProbeService {
     try {
       const response = await fetch(
         `https://api.anthropic.com/api/oauth/organizations/${orgUuid}/prepaid/credits`,
-        this.oauthRequestInit(token),
+        oauthRequestInit(token),
       );
       if (!response.ok) {
         log.debug('Prepaid balance fetch failed (status: %d)', response.status);
@@ -215,6 +222,15 @@ class RateLimitProbeService {
    * Returns null on failure (graceful degradation).
    */
   async probe(): Promise<SubscriptionRateLimit | null> {
+    return (await this.probeWithOutcome()).result;
+  }
+
+  /** {@link probe}, also saying whether the attempt failed (see {@link ProbeOutcome}). */
+  async probeWithOutcome(): Promise<ProbeOutcome> {
+    // Look at the credential file BEFORE taking the generation: a credential replaced from
+    // outside bumps the generation inside this read, so neither the join below nor the probe
+    // started here can belong to the previous token.
+    this.readAccessToken();
     // Join an in-flight probe of the same credential generation instead of firing a second API
     // call (see {@link inflightProbe} — the endpoint throttles small bursts hard).
     if (this.inflightProbe && this.inflightProbe.gen === this.generation) {
@@ -228,24 +244,30 @@ class RateLimitProbeService {
     return promise;
   }
 
-  private async probeOnce(gen: number): Promise<SubscriptionRateLimit | null> {
+  private async probeOnce(gen: number): Promise<ProbeOutcome> {
+    const failed: ProbeOutcome = { result: null, failed: true };
     // Inside a server-declared throttle window every call predictably 429s — don't burn it.
-    // Callers get null (UI shows the "checking" state); the scheduled recovery poll refills.
-    if (Date.now() < this.throttledUntil) return null;
+    // Callers get null (UI shows the throttle notice); the scheduled recovery poll refills.
+    if (Date.now() < this.throttledUntil) return failed;
+    // The 429 backoff binds every caller, not only the poller (RU-06.2 verify11 new-A): a REST
+    // read (a screen opening, a reconnect catch-up, a refresh, hammoc_usage_status) that probed
+    // through it drew another 429, which raised the count and pushed the backoff's base time
+    // back — a self-reinforcing loop that kept usage unreadable for up to 30 minutes at a time.
+    if (Date.now() < this.backoffUntil()) return failed;
     // Every shared-state mutation below is guarded on the generation stamp still being
     // current — a probe that straddles an invalidation resolves to null and touches nothing.
     const token = this.readAccessToken();
-    if (!token) return null;
+    if (!token) return { result: null, failed: false };
 
     try {
-      const response = await fetch(USAGE_API_URL, this.oauthRequestInit(token));
+      const response = await fetch(USAGE_API_URL, oauthRequestInit(token));
       // A declared Retry-After window is endpoint/IP-scoped, not credential-scoped (the same
       // reason invalidateTokenCache preserves throttledUntil) — record it BEFORE the staleness
       // check. During rapid account switching every probe but the last straddles a switch;
       // discarding their 429s unread left the server ignorant of the very window that burst
       // opened, so clients showed an indefinite "checking…" instead of the honest notice.
       const throttleRecorded = response.status === 429 && this.recordThrottleWindow(response);
-      if (gen !== this.generation) return null; // credential switched while in flight — stale
+      if (gen !== this.generation) return failed; // credential switched while in flight — stale
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -265,18 +287,26 @@ class RateLimitProbeService {
             this.consecutiveThrottles++;
             log.debug('Usage API rate limited (429), consecutive: %d', this.consecutiveThrottles);
           }
-          // 429 means the API is reachable, just throttled
+          // 429 means the API is reachable, just throttled. The health stamp is also the
+          // backoff's base time, so it is set before the end announced below is computed.
           this.updateApiHealth(true);
+          // A backoff is a stand-down like a declared window: announce its end the same way, so
+          // a screen without numbers says "about N min" instead of an open-ended "checking…".
+          if (!throttleRecorded) this.throttleBroadcastFn?.(this.backoffUntil());
         } else {
           this.consecutiveThrottles = 0;
           log.debug('Usage API error (status: %d)', response.status);
           this.updateApiHealth(false, `API returned ${response.status}`);
         }
-        return null;
+        return failed;
       }
 
       const body = await response.json();
-      if (gen !== this.generation) return null; // credential switched while reading the body
+      // Re-read the live credential before trusting the answer (SR-A v2 #19): an outside login
+      // (a terminal `claude /login`) changes it without calling invalidateTokenCache, and only a
+      // read notices — the response would otherwise be cached and broadcast as the new account's.
+      this.readAccessToken();
+      if (gen !== this.generation) return failed; // credential switched while reading the body
       const result = this.parseUsageResponse(body);
 
       // The usage response only carries monthly spend; the actual remaining balance lives on
@@ -285,7 +315,8 @@ class RateLimitProbeService {
       // balanceMinor absent and the UI falls back to the monthly view.
       if (result?.credit) {
         const balance = await this.fetchPrepaidBalance(token, gen);
-        if (gen !== this.generation) return null; // switched while fetching the balance
+        this.readAccessToken(); // same outside-change check as above
+        if (gen !== this.generation) return failed; // switched while fetching the balance
         // The two endpoints must agree on the money's denomination: the balance is formatted
         // client-side with the SPEND block's currency/exponent, so a prepaid pool reported in a
         // different currency must be dropped rather than rendered 100x off or under the wrong
@@ -303,15 +334,29 @@ class RateLimitProbeService {
         result?.fiveHour?.utilization?.toFixed(2) ?? 'n/a',
         result?.sevenDay?.utilization?.toFixed(2) ?? 'n/a',
       );
-      return result;
+      return { result: this.withCheckedAge(result), failed: false };
     } catch (err) {
-      if (gen !== this.generation) return null; // stale failure — bookkeeping belongs to the old credential
+      if (gen !== this.generation) return failed; // stale failure — bookkeeping belongs to the old credential
       const errMsg = err instanceof Error ? err.message : String(err);
       this.consecutiveThrottles = 0;
       log.debug('Usage API fetch failed: %s', errMsg);
       this.updateApiHealth(false, errMsg);
-      return null;
+      return failed;
     }
+  }
+
+  /**
+   * End (epoch ms) of the exponential backoff after consecutive Retry-After-less 429s, or 0
+   * when none applies. Doubles each time — 4min, 8min, 16min, capped at 30min — counted from
+   * the last API answer. The one calculation the poller and every probe both obey.
+   */
+  private backoffUntil(): number {
+    if (this.consecutiveThrottles === 0) return 0;
+    const backoffMs = Math.min(
+      POLL_INTERVAL_MS * Math.pow(2, this.consecutiveThrottles),
+      MAX_BACKOFF_MS,
+    );
+    return this.healthLastCheckedAt + backoffMs;
   }
 
   /**
@@ -338,10 +383,20 @@ class RateLimitProbeService {
     broadcast: (data: SubscriptionRateLimit) => void,
     healthBroadcast?: (data: ApiHealthStatus) => void,
     throttleBroadcast?: (throttledUntil: number) => void,
+    /**
+     * Called on EVERY tick, before this service decides whether to probe at all — a place to
+     * hang periodic work that has nothing to do with the usage API (BS-18 AC13b: the ledger
+     * drift check). Hanging it on the success broadcast instead would make a purely local check
+     * inherit this service's failure modes and stop for up to 30 minutes of backoff.
+     *
+     * This service knows nothing about what the hook does; it only promises the cadence.
+     */
+    tick?: () => void,
   ): void {
     this.broadcastFn = broadcast;
     if (healthBroadcast) this.healthBroadcastFn = healthBroadcast;
     if (throttleBroadcast) this.throttleBroadcastFn = throttleBroadcast;
+    if (tick) this.tickFn = tick;
     if (this.pollTimer) return; // already polling
 
     log.debug('Starting rate limit polling (interval: %dms)', POLL_INTERVAL_MS);
@@ -368,6 +423,7 @@ class RateLimitProbeService {
     this.broadcastFn = null;
     this.healthBroadcastFn = null;
     this.throttleBroadcastFn = null;
+    this.tickFn = null;
   }
 
   /**
@@ -409,22 +465,37 @@ class RateLimitProbeService {
    * must not be presented as current. When this is null because of a throttle window, callers
    * surface {@link getThrottledUntil} to the user instead.
    */
-  getCachedResult(maxAgeMs: number = POLL_INTERVAL_MS * 2): SubscriptionRateLimit | null {
+  getCachedResult(maxAgeMs: number = USAGE_FRESHNESS_MS): SubscriptionRateLimit | null {
     // Freshness-bounded: polling stops when the last client disconnects, so an unbounded cache
     // would serve an hours-old snapshot as current on the next visit (usage changes from other
     // devices). Older than two poll intervals → treated as absent: REST callers fall through to
     // a live probe and the connect-time emit is skipped (the poll restart refills in seconds).
     if (this.lastProbeAt === 0 || Date.now() - this.lastProbeAt > maxAgeMs) return null;
-    return this.lastProbeResult;
+    return this.withCheckedAge(this.lastProbeResult);
   }
 
   /**
-   * Epoch ms until which the usage API refuses queries (server-declared Retry-After window),
-   * or null when probing is currently allowed. Lets the UI say "temporarily rate-limited,
-   * resumes in ~N min" honestly instead of an indefinite "checking…".
+   * The copy of a probed value that leaves this service: it says how long ago it was read
+   * (`checkedAgoMs`, see SubscriptionRateLimit), so every screen can show when it was checked and
+   * tell a value held over a throttle or an outage from a current one (RU-06.2 v2 #26). Every
+   * path that hands a value out — the poller and post-switch broadcasts (via probe), the
+   * connect-time replay and the REST reads (via getCachedResult / probeWithOutcome) — goes
+   * through here, so none of them can send a bare number.
+   */
+  private withCheckedAge(result: SubscriptionRateLimit | null): SubscriptionRateLimit | null {
+    if (!result) return null;
+    return { ...result, checkedAgoMs: Math.max(0, Date.now() - this.lastProbeAt) };
+  }
+
+  /**
+   * Epoch ms until which no usage query goes out — the server-declared Retry-After window or
+   * the 429 backoff, whichever ends later — or null when probing is currently allowed. Lets the
+   * UI say "temporarily rate-limited, resumes in ~N min" honestly instead of an indefinite
+   * "checking…".
    */
   getThrottledUntil(): number | null {
-    return Date.now() < this.throttledUntil ? this.throttledUntil : null;
+    const until = Math.max(this.throttledUntil, this.backoffUntil());
+    return Date.now() < until ? until : null;
   }
 
   /**
@@ -485,6 +556,17 @@ class RateLimitProbeService {
   }
 
   private pollOnce(): void {
+    // Tick hook FIRST, ahead of both early returns below: its subscriber does no network work,
+    // so a usage-API stand-down is no reason to stop it. Failures are swallowed so a broken
+    // subscriber cannot take the usage poller down with it, and it is never awaited — this
+    // method is synchronous, and making it async to await the hook would push every probe
+    // behind whatever the hook does.
+    try {
+      this.tickFn?.();
+    } catch {
+      /* a tick subscriber must never break usage polling */
+    }
+
     // Inside a server-declared Retry-After window, polling is pointless (and may extend the
     // window) — the recovery one-shot fires at expiry.
     if (Date.now() < this.throttledUntil) {
@@ -493,18 +575,10 @@ class RateLimitProbeService {
       return;
     }
     // Exponential backoff on consecutive 429s: skip polls until backoff expires.
-    // Backoff doubles each time: 4min, 8min, 16min, capped at 30min.
-    if (this.consecutiveThrottles > 0) {
-      const backoffMs = Math.min(
-        POLL_INTERVAL_MS * Math.pow(2, this.consecutiveThrottles),
-        MAX_BACKOFF_MS,
-      );
-      const elapsed = Date.now() - this.healthLastCheckedAt;
-      if (elapsed < backoffMs) {
-        log.debug('Skipping probe (backoff: %ds remaining)',
-          Math.round((backoffMs - elapsed) / 1000));
-        return;
-      }
+    const backoffRemainingMs = this.backoffUntil() - Date.now();
+    if (backoffRemainingMs > 0) {
+      log.debug('Skipping probe (backoff: %ds remaining)', Math.round(backoffRemainingMs / 1000));
+      return;
     }
 
     this.probe().then((result) => {

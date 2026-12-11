@@ -11,11 +11,18 @@
     "panelToggle": "パネルの切り替え",
     "branchViewer": "ブランチ履歴を表示",
     "exitBranchViewer": "ブランチビューアーを終了",
-    "export": "エクスポート"
+    "hideIntermediateSteps": "途中経過を隠す",
+    "export": "エクスポート",
+    "schedulePrompt": "このセッションに予約",
+    "sessionIdPending": "初回送信時にID発行"
+  },
+  "schedule": {
+    "createSuccess": "予約を作成しました"
   },
   "sessionTitle": {
     "placeholder": "セッション名を入力...",
-    "hint": "クリックしてセッション名を変更"
+    "hint": "クリックしてセッション名を変更",
+    "addName": "名前を設定"
   },
   "agentIndicator": {
     "ariaLabel": "現在のエージェント：{{agent}}"
@@ -23,17 +30,23 @@
   "input": {
     "placeholder": "メッセージを入力...",
     "hint": "Enterで送信、Shift+Enterで改行",
-    "attachImage": "画像を添付",
+    "attachFile": "ファイルを添付",
     "sessionLocked": "セッションがロックされています",
-    "abort": "中止",
+    "abort": "停止",
     "addToChain": "チェーンに追加",
     "send": "送信",
+    "sendWaiting": "会話の準備ができ次第送信します",
     "lockedOtherBrowser": "別のブラウザで使用中 — 更新して使用",
-    "queueControlled": "キューランナーが制御中",
-    "chainFull": "チェーン最大10件",
+    "chainFull": "チェーン最大{{max}}件",
     "chainAdd": "チェーンに追加...",
+    "steer": "進行中のターンに割り込む",
+    "steerHint": "応答中でも送信すると現在のターンに反映されます...",
     "ariaLabel": "メッセージ入力",
     "promptChainTitle": "プロンプトチェーン",
+    "startVoice": "音声入力を開始",
+    "stopVoice": "音声入力を停止",
+    "voiceDenied": "マイクへのアクセスが拒否されました。マイクの使用を許可してください。",
+    "voiceError": "音声入力に失敗しました。もう一度お試しください。",
     "historyHint": "メッセージ · ⬆ ジェスチャーで履歴"
   },
   "history": {
@@ -47,13 +60,16 @@
     "on": "チェーンモードをオンにする"
   },
   "validation": {
-    "onlyImages": "画像またはPDFファイルのみ添付できます（PNG、JPEG、GIF、WebP、PDF）",
+    "onlyImages": "画像、PDF、またはテキスト/コードファイルのみ添付できます",
     "unsupportedFormat": "サポートされていない画像形式です",
     "fileTooLarge": "10MBを超える画像は添付できません",
     "pdfTooLarge": "20MBを超えるPDFは添付できません",
     "attachmentsTooLarge": "添付ファイルの合計サイズは20MBを超えられません",
     "maxImagesExceeded": "ファイルは最大5個まで添付できます",
-    "failedToReadImage": "ファイルの読み込みに失敗しました：{{name}}"
+    "failedToReadImage": "ファイルの読み込みに失敗しました：{{name}}",
+    "codexPdfNotSupported": "Codex セッションは PDF 添付に対応していません。画像やテキスト・コードファイルを添付できます。",
+    "binaryFileNotSupported": "{{name}} はバイナリファイルのようで、テキストとして添付できません",
+    "textEncodingNotSupported": "{{name}} を UTF-8 または EUC-KR テキストとして読み取れませんでした"
   },
   "errors": {
     "apiUnhealthy": "Claude APIが応答していません。メッセージが配信されない可能性があります。",
@@ -64,7 +80,7 @@
   },
   "interactive": {
     "defaultHeader": "質問",
-    "responded": "応答済み",
+    "unanswered": "応答なし",
     "approved": "承認済み",
     "rejected": "拒否済み",
     "submitSelection": "選択を送信",
@@ -72,6 +88,7 @@
     "other": "その他",
     "otherOption": "その他（自由入力）",
     "otherButton": "その他...",
+    "showPreview": "プレビュー",
     "otherPlaceholder": "回答を入力...",
     "otherInputLabel": "その他の回答を入力",
     "submitOther": "その他の回答を送信",
@@ -80,9 +97,15 @@
     "permissionRequest": "権限リクエスト：{{toolName}}",
     "sending": "送信中",
     "approve": "承認",
-    "reject": "拒否",
     "submitAll": "すべての回答を送信",
-    "submitProgress": "送信（{{count}}/{{total}}）"
+    "submitProgress": "送信（{{count}}/{{total}}）",
+    "rejectStopsTurn": "拒否（ターン中断）",
+    "rejectStopsTurnHint": "拒否するとターン全体が止まります — 拒否して続行はありません。部分的な回答は保持されます。",
+    "runLevelHint": "この会話の権限では、スクリプト実行が承認待ちになります。承認なしで動かすレベルを選んでください。",
+    "runAtAuto": "Auto で実行",
+    "runAtBypass": "Bypass で実行",
+    "ranAtAuto": "Auto で実行済み",
+    "ranAtBypass": "Bypass で実行済み"
   },
   "sessionListItem": {
     "ariaLabel": "セッション：{{prompt}}",
@@ -93,15 +116,97 @@
     "waiting": "待機中",
     "waitingStatus": "接続中",
     "pendingQuestion": "選択待ち",
-    "queueActive": "��ューランナー実行中",
-    "queue": "キュー",
     "messageCount": "{{count}}件のメッセージ",
     "menu": "セッションメニュー",
     "rename": "名前を変更",
     "removeName": "名前を削除",
+    "pin": "ピン留め",
+    "unpin": "ピン留め解除",
+    "pinnedBadge": "ピン留めされたセッション",
     "delete": "セッションを削除",
-    "deleteDisabledStreaming": "ストリーミング中は削除できません",
-    "export": "エクスポート"
+    "deleteDisabledStreaming": "応答の生成中は削除できません",
+    "deleteDisabledRunnerHeld": "スクリプト実行が保持しているため削除できません",
+    "deleteAwaitingHint": "回答待ち — 削除すると先に中断します",
+    "export": "エクスポート",
+    "engineBadge": "{{engine}} エンジンセッション",
+    "backgroundTasks": "実行中のバックグラウンドタスク {{count}} 件",
+    "unread": "未読の返信",
+    "kickViewers": "他のデバイスの接続を解除",
+    "runnerChipTitle": "ランナー {{name}} が使用中のセッション"
+  },
+  "sessionGroup": {
+    "sessionCount": "セッション {{count}} 件",
+    "unreadCount": "未読 {{count}}",
+    "active": "実行中のセッションがあります",
+    "waiting": "接続中のセッションがあります",
+    "openDetail": "{{name}} の作業詳細を開く",
+    "ariaLabel": "ランナー {{name}}、セッション {{count}} 件"
+  },
+  "runnerLock": {
+    "scriptName": "ランナー {{name}}",
+    "driving": "ランナーがこの会話で作業中です。送ったメッセージはすぐに反映され、このステップが終わるとランナーは停止します。",
+    "holding": "ランナーに接続された会話です。いつでも直接入力できます。",
+    "open": "タスクの詳細",
+    "showSummary": "作業状況を表示",
+    "hideSummary": "作業状況を閉じる",
+    "summaryLoading": "読み込み中…",
+    "summaryUnavailable": "作業状況を読み込めませんでした。",
+    "startedAt": "{{time}} に開始",
+    "summaryStale": "最新の状態を取得できなかったため、前回の情報を表示しています。",
+    "label": "ランナー",
+    "pause": "一時停止",
+    "cancelPause": "一時停止を取り消す",
+    "resume": "再開",
+    "pausing": "現在の回答が終わると一時停止します。",
+    "resuming": "再開しています…",
+    "waiting": "この会話で確認を待っています。",
+    "userRespondingConversationOnly": "直接送ったメッセージに返信中です。この会話でのランナーの次のターンはこの返信の後に続き、ほかの会話の作業はそのまま進みます。",
+    "interjectionUnrecorded": "この会話のランナーにメッセージを記録できなかったため、送信しませんでした。入力欄に戻しました。",
+    "waitingForDisk": "{{drives}} の空き容量が停止基準を下回っているため、ランナーが次の作業を待っています。空きができると自動で続行します。",
+    "waitingForTurnSlot": "サーバー全体で同時に動かせるランナーのターン {{cap}} 個がすべて使用中のため、ランナーが次の作業を待っています。空きができると自動で続行します。",
+    "actionNeeded": "エラーで停止しました。内容を確認して再開するか決めてください。",
+    "stoppedInConversation": "会話から停止しました。再開するとこのステップから続きます。",
+    "statusLabel": "状態",
+    "currentConversation": "会話",
+    "workPath": "担当タスク",
+    "progressLabel": "進捗",
+    "reasonLabel": "停止した理由",
+    "noCurrentWork": "まだ進捗の記録がありません。",
+    "finishedConversation": "この会話の担当作業は終わりました。ランナーは他の作業を続けることがあります。",
+    "movedOn": "ランナーは今、別の会話で作業しています。この会話にはいつでも直接入力できます。",
+    "loading": "ランナーの作業状態を読み込んでいます。",
+    "unavailable": "ランナーの作業状態を読み込めませんでした。この会話にはいつでも直接入力できます。",
+    "paused": "一時停止中です。再開すると止まった所から続きます。",
+    "resumeQueued": "一時停止を取り消しました。現在の回答が終わるとすぐに続行します。",
+    "autoResume": "使用量の上限で停止しました。{{time}} に自動で再開します。",
+    "autoResumeTransient": "サーバーの一時的なエラーで停止しました。{{time}} に自動で再試行します。",
+    "autoResumeUnknown": "停止した作業を {{time}} に自動で再開します。",
+    "interjection": {
+      "pendingDirect": "割り込んだメッセージが反映されています。このステップが終わるとランナーが止まります。",
+      "pendingQueued": "送ったメッセージはこのステップの後に処理され、ランナーはそのとき止まります。",
+      "paused": "ランナーが止まりました — {{cause}}。確認が済んだら再開を押してください。再開すると、このステップの結果を AI からもう一度受け取って続けます。",
+      "errorPaused": "割り込んだメッセージでも止まっています — {{cause}}。再開すると、このステップの結果を AI からもう一度受け取って続けます。",
+      "heldBelow": "割り込みで止まった下位タスクがあります: {{names}}。それぞれの会話で再開を押してください。"
+    },
+    "bannerStatus": {
+      "driving": "実行中",
+      "holding": "待機中",
+      "userResponding": "あなたへの回答中",
+      "waitingForDisk": "ディスクの空き容量待ち",
+      "waitingForTurnSlot": "ターンの空き待ち",
+      "waiting": "確認待ち",
+      "actionNeeded": "確認が必要",
+      "stoppedInConversation": "確認が必要",
+      "finishedConversation": "この会話の作業完了",
+      "movedOn": "別の会話で作業中",
+      "loading": "読み込み中",
+      "unavailable": "読み込み失敗",
+      "pausing": "一時停止処理中",
+      "paused": "一時停止中",
+      "resumeQueued": "再開予約済み",
+      "resuming": "再開中",
+      "autoResume": "{{time}} に自動再開"
+    }
   },
   "messageArea": {
     "ariaLabel": "メッセージ一覧",
@@ -111,7 +216,12 @@
     "complete": "コンテキスト圧縮完了 — レスポンスを再生成しています...",
     "inProgress": "コンテキストを圧縮中...（{{percent}}%）",
     "inProgressNoPercent": "コンテキストを圧縮中...",
-    "boundary": "会話が圧縮されました"
+    "boundary": "会話が圧縮されました",
+    "line": {
+      "auto": "コンテキストを自動圧縮中...",
+      "manual": "コンテキストを手動圧縮中...",
+      "manualDone": "コンテキストの手動圧縮が完了しました"
+    }
   },
   "inputArea": {
     "ariaLabel": "メッセージ入力",
@@ -127,8 +237,21 @@
     "newSession": "新しいセッション",
     "hideEmpty": "空のセッションを非表示",
     "showEmpty": "空のセッションを表示",
+    "pinnedSection": "ピン留めされたセッション",
+    "activeSection": "アクティブ",
+    "unreadSection": "未読",
+    "waitingSection": "待機中",
+    "restSection": "その他のセッション",
     "deleteEmptyCount": "{{count}}件の空のセッションを削除",
     "deleteEmpty": "空のセッションを削除",
+    "bulkMenu": "一括操作",
+    "markAllRead": "すべて既読",
+    "markAllReadError": "既読処理に失敗しました。",
+    "kickAllViewers": "全セッションのデバイス接続を解除",
+    "kickSuccess": "{{count}} 件の接続を解除しました。",
+    "kickError": "デバイス接続の解除に失敗しました。",
+    "kickedNotice": "別のデバイスがこのセッションの接続を解除しました。",
+    "deletedNotice": "この会話は削除されました。",
     "selectionMode": "選択モード",
     "refresh": "更新",
     "settings": "設定",
@@ -139,18 +262,22 @@
     "loading": "読み込み中",
     "empty": {
       "title": "セッションがありません",
-      "description": "新しいセッションを開始してClaudeとチャットしましょう。",
+      "description": "新しいセッションを開始して会話しましょう。",
       "action": "新しいセッションを開始"
     },
     "confirmDelete": {
       "title": "セッションを削除",
       "message": "このセッションを削除しますか？セッションファイルは完全に削除されます。",
       "confirm": "削除",
+      "awaitingTitle": "回答を待っています",
+      "awaitingMessage": "回答を待っています。中断して削除しますか？セッションファイルは完全に削除されます。",
+      "awaitingConfirm": "中断して削除",
       "cancel": "キャンセル"
     },
     "confirmBatchDelete": {
       "title": "セッションを削除",
-      "message": "選択した{{count}}件のセッションを削除しますか？セッションファイルは完全に削除されます。"
+      "message": "選択した{{count}}件のセッションを削除しますか？セッションファイルは完全に削除されます。",
+      "awaitingNote": "そのうち{{count}}件は回答を待っています。中断して一緒に削除します。"
     },
     "confirmEmptyDelete": {
       "title": "空のセッションを削除",
@@ -162,7 +289,10 @@
     "searchNoResults": "セッションが見つかりません",
     "searching": "検索中...",
     "searchError": "検索に失敗しました。再試行してください。",
-    "searchContentCap": "コンテンツ検索は最大100セッションまで",
+    "searchContentCap": "最近の会話から検索します",
+    "searchMore": "さらに検索",
+    "searchingMore": "以前の会話を検索中...",
+    "searchScanProgress": "{{scannable}}件中{{scanned}}件の会話を検索しました",
     "clearSearch": "検索をクリア",
     "loadMore": "もっと読み込む",
     "loadingMore": "読み込み中...",
@@ -176,10 +306,14 @@
     "assistantName": "Claude",
     "image": "添付画像 {{index}}",
     "pdf": "添付PDF {{index}}",
-    "imageAttached": "ファイル添付済み"
+    "textFile": "添付テキストファイル {{index}}",
+    "imageAttached": "ファイル添付済み",
+    "imageLoadFailed": "画像を読み込めませんでした",
+    "imageUnreadableByCodex": "Codex はこの画像を処理できませんでした",
+    "taskNotificationTitle": "SDK が挿入した <task-notification> メッセージ（例: Bash run_in_background の結果）への応答"
   },
   "streamingMessage": {
-    "ariaLabel": "Claudeが応答中です",
+    "ariaLabel": "{{assistantName}}が応答中です",
     "assistantName": "Claude",
     "liveBadge": "暫定",
     "provisionalAriaLabel": "画面から読み取った暫定表示 — まもなく確定版に置き換わります"
@@ -220,27 +354,13 @@
   "starFavorites": {
     "maxReached": "スターお気に入りは最大10件まで追加できます"
   },
-  "confirmModal": {
-    "agentLaunch": {
-      "title": "エージェント起動の確認",
-      "message": "アクティブな会話があります。新しいセッションでエージェントを起動しますか？"
-    },
-    "newSession": {
-      "message": "応答が進行中です。新しいセッションを開始しますか？",
-      "title": "新しいセッションの確認"
-    },
-    "switchSession": {
-      "message": "応答が進行中です。セッションを切り替えますか？",
-      "title": "セッション切り替えの確認"
-    }
-  },
   "chatPage": {
     "ariaLabel": "チャットページ",
     "loadingPlaceholder": "読み込み中...",
     "errorPlaceholder": "エラーが発生しました",
     "empty": {
       "title": "新しいセッション",
-      "description": "Claudeとの新しい会話を始めましょう。"
+      "description": "{{engine}}との新しい会話を始めましょう。"
     },
     "streaming": "応答中...",
     "oldBranch": "以前のブランチを表示中（読み取り専用）",
@@ -251,6 +371,7 @@
   "tool": {
     "executionTime": "実行時間：{{duration}}",
     "showResult": "結果を表示",
+    "producedImage": "生成された画像 {{index}}",
     "plan": "プラン",
     "planEmpty": "プランの内容がありません",
     "requestedPermissions": "リクエストされた権限：",
@@ -258,8 +379,13 @@
     "failedAria": "ツールが失敗しました：{{name}}",
     "runningAria": "ツール実行中：{{name}}",
     "completedAria": "ツール完了：{{name}}",
+    "noResultAria": "ツールの結果なし：{{name}}",
+    "noResult": "結果なし",
     "rejected": "拒否済み",
     "failed": "失敗",
+    "failureReason": {
+      "stillRunningAtTurnEnd": "ターンの終了時にまだ実行中だったため、停止されました。"
+    },
     "collapse": "折りたたむ",
     "showFullPath": "フルパスを表示",
     "showDiff": "差分を表示",
@@ -268,13 +394,13 @@
     "yesBypass": "はい（Bypass）",
     "approveAuto": "自動モードで承認",
     "yesAuto": "はい（Auto）",
+    "approveEdits": "Edits モードで承認",
+    "yesEdits": "はい（Edits）",
     "approveAsk": "確認モードで承認",
     "yesAsk": "はい（Ask）",
     "rejectContinuePlanning": "拒否（プランニングを続行）",
     "allowTool": "ツールの実行を許可",
     "allow": "許可",
-    "denyTool": "ツールの実行を拒否",
-    "deny": "拒否",
     "resultFailed": "ツールの結果：失敗",
     "toolFailed": "ツール失敗",
     "showMore": "もっと表示（{{count}}）",
@@ -283,7 +409,10 @@
     "detailExpandAria": "ツール詳細を展開",
     "detail": "詳細",
     "collapseContent": "折りたたむ",
-    "expandContent": "全内容を表示"
+    "expandContent": "全内容を表示",
+    "openImage": "画像を開く",
+    "openInEditor": "エディターで開く",
+    "no": "いいえ"
   },
   "permission": {
     "viewChanges": "ファイルの変更を表示：{{path}}",
@@ -301,15 +430,34 @@
     "cancelAll": "保留中のすべてのプロンプトをキャンセル",
     "cancelAllTitle": "すべてキャンセル",
     "removePrompt": "プロンプト{{index}}を削除",
-    "removeTitle": "削除"
+    "removeTitle": "削除",
+    "failed": "失敗",
+    "failedCount": "失敗 {{count}}",
+    "retryCount": "再試行 {{count}}回",
+    "failedAria": "プロンプトチェーン：送信できなかった項目 {{count}}件",
+    "attachmentsOnly": "添付 {{count}}件",
+    "attachmentCount": "添付 {{count}}件",
+    "retry": "再送信：{{prompt}}",
+    "retryTitle": "再送信",
+    "haltedItem": "前の項目が失敗したため停止しました",
+    "haltedTurn": "前のターンが失敗したため停止しました",
+    "resume": "続けて送信",
+    "resumeAria": "停止したチェーンを続けて送信",
+    "retryFailed": "失敗した項目を再送信"
   },
   "streaming": {
-    "ariaLabel": "Claudeがレスポンスを生成中です",
-    "srText": "Claudeが考えています...",
+    "ariaLabel": "{{assistantName}}がレスポンスを生成中です",
+    "srText": "{{assistantName}}が考えています...",
     "waiting": "考え中...",
+    "forking": "セッションをフォーク中...",
     "generating": "生成中...",
     "restoring": "会話を復元中...",
     "compactionHint": "コンテキスト圧縮中の可能性があります",
+    "screenStalled": "Claude の画面がしばらく変化していません",
+    "screenStallStop": "停止",
+    "backgroundWaiting": "バックグラウンドタスク実行中（{{count}}）— {{time}}",
+    "backgroundStale": "バックグラウンドタスク（{{count}}）から {{minutes}} 分間応答がありません。止まっている可能性があります。停止するとこのターンが終了します。",
+    "backgroundStop": "停止",
     "generationProgress": "{{time}} · ↓ {{tokens}} トークン",
     "thinking": "考え中",
     "cliPhase": {
@@ -335,7 +483,7 @@
       "xhigh": "XHigh",
       "max": "Max"
     },
-    "default": "Default",
+    "default": "デフォルト",
     "maxOpusOnly": "MaxはOpus 4.6でのみ使用可能です",
     "maxSubscriberOnly": "Claude.aiサブスクライバーはMaxを使用できません",
     "maxUnavailable": "Max 不可",
@@ -348,7 +496,7 @@
     "aliases": "エイリアス（最新）",
     "latestSonnet": "最新のSonnet",
     "latestOpus": "最新のOpus",
-    "latestHaiku": "最新のHaiku",
+    "latestHaiku": "最新のHaiku · Planモードでは Sonnet",
     "claude4x": "Claude 4.x",
     "claude3x": "Claude 3.x",
     "mostCapable": "最高性能",
@@ -358,7 +506,12 @@
     "oneMIncludedMax": "Max に含まれる",
     "oneMCreditsWarning": "使用クレジットが必要",
     "oneMAria": "1M コンテキストウィンドウの切り替え",
-    "creditBadge": "Credit"
+    "creditBadge": "Credit",
+    "mythosClass": "Mythos クラス",
+    "codingAgentic": "コーディング + エージェント",
+    "speedIntelligence": "速度 + 知能",
+    "fastestLowestCost": "最速 · 最低コスト",
+    "oneMOptIn": "200K · 1M はオプトイン"
   },
   "branch": {
     "prev": "前のブランチ",
@@ -368,11 +521,14 @@
   "message": {
     "taskStatus": "Agentタスク {{status}}",
     "taskStatusWithSummary": "Agentタスク {{status}}: {{summary}}",
+    "taskGoToCard": "Agentカードへ移動",
     "toolSummary": "ツールサマリー",
     "toolCount": "{{count}} ツール",
     "error": "エラー: {{label}}",
     "cost": "コスト: ${{amount}}",
-    "turns": "ターン: {{count}}"
+    "turns": "ターン: {{count}}",
+    "errorGeneric": "エラー",
+    "usageLimitReached": "使用量上限に達しました"
   },
   "rewind": {
     "button": "Rewind code",
@@ -381,6 +537,8 @@
     "confirm": "Rewind",
     "cancel": "Cancel",
     "success": "Code restored. {{count}} file(s) changed.",
+    "partialSuccess": "コードを巻き戻しました。{{count}} 個のファイルのうち {{skipped}} 個は復元されませんでした — パスにシンボリックリンクまたはハードリンク(あるいは移動された親フォルダー)が見つかったため、そのまま残しています。",
+    "nothingRestored": "何も巻き戻されませんでした。{{count}} 個のファイルすべてのパスにシンボリックリンクまたはハードリンク(あるいは移動された親フォルダー)が見つかったため、すべてそのまま残しています。",
     "error": "Code rewind failed: {{error}}",
     "noCheckpoint": "No checkpoint available for this message.",
     "noChanges": "Code is already at this point.",
@@ -396,7 +554,8 @@
     "promptPlaceholder": "フォークしたセッションで開始するメッセージを入力してください（空欄の場合はデフォルトメッセージを使用）",
     "dialogTitle": "セッションをフォーク",
     "dialogConfirm": "フォーク",
-    "dialogCancel": "キャンセル"
+    "dialogCancel": "キャンセル",
+    "codexHeadNote": "Codex セッションは最新地点からフォークされます — 新しいセッションにはこれまでの会話全体がコピーされます。"
   },
   "summarize": {
     "button": "要約して続行",
@@ -405,5 +564,452 @@
     "noMessages": "要約するメッセージがありません",
     "tooFewMessages": "要約するには会話が短すぎます",
     "editHint": "AIが生成した要約です。確認・編集してから承認してください。"
+  },
+  "engineSelector": {
+    "aria": "エンジン選択",
+    "title": "このセッションのエンジン（最初のメッセージ後に固定）",
+    "claudeDescription": "Anthropic Claude — Claude アカウントまたは API キーで利用",
+    "codexDescription": "OpenAI Codex — ChatGPT アカウントまたは API キーで利用",
+    "codexNotInstalled": "Codex がインストールされていません",
+    "codexPreparing": "Codex を準備中…",
+    "codexNotAuthenticated": "Codex にログインしていません",
+    "codexGoToAccount": "設定 → アカウントでログイン",
+    "claudeNotAuthenticated": "Claude が接続されていません",
+    "claudeGoToAccount": "設定 → アカウントで接続",
+    "seedNotice": {
+      "codex-not-installed": "デフォルトエンジン Codex は未インストール — Claude で開始します。",
+      "codex-not-authenticated": "デフォルトエンジン Codex は未ログイン — Claude で開始します。",
+      "claude-not-connected": "デフォルトエンジン Claude は未接続 — Codex で開始します。"
+    },
+    "recheck": "再チェック"
+  },
+  "codexControls": {
+    "sandboxTitle": "サンドボックスポリシー",
+    "approvalTitle": "承認ポリシー",
+    "sandboxAria": "サンドボックスポリシー: {{label}} — {{description}}",
+    "approvalAria": "承認ポリシー: {{label}} — {{description}}",
+    "sandbox": {
+      "read-only": {
+        "label": "Read",
+        "description": "ファイル書き込みをブロック"
+      },
+      "workspace-write": {
+        "label": "Write",
+        "description": "ワークスペース内のみ書き込み許可"
+      },
+      "danger-full-access": {
+        "label": "Full",
+        "description": "サンドボックスなし — システム全体にアクセス"
+      }
+    },
+    "approval": {
+      "untrusted": {
+        "label": "Ask",
+        "description": "信頼されていない操作すべてに承認を要求"
+      },
+      "on-request": {
+        "label": "OnReq",
+        "description": "モデルが必要時に承認を要求"
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "Codex の自動レビューが承認を判断 — 危険な操作は拒否"
+      },
+      "never": {
+        "label": "Never",
+        "description": "すべての承認をスキップ — 確認なしで実行"
+      }
+    },
+    "dangerConfirmTitle": "サンドボックスを無効にしますか？",
+    "dangerConfirmMessage": "danger-full-access はサンドボックスを完全に解除します — Codex がこのマシンの任意のファイルを変更し、任意のコマンドを実行できます。続行しますか？",
+    "dangerConfirmButton": "フルアクセスを使用",
+    "dangerCancelButton": "キャンセル"
+  },
+  "codexModel": {
+    "selectorAria": "Codex モデル: {{label}}",
+    "selectAria": "Codex モデルを選択",
+    "groupLabel": "Codex モデル",
+    "defaultOption": "Default (Codex config)",
+    "defaultDescription": "Codex CLI 設定のモデルを使用",
+    "defaultWithActive": "Codex 設定のデフォルト（現在: {{model}}）",
+    "configDefaultTag": "設定デフォルト",
+    "effortLabel": "推論レベル",
+    "effortGroupAria": "推論レベルを選択",
+    "effortLevelAria": "推論レベル {{level}}",
+    "effortDefaultHint": "デフォルト: {{level}}",
+    "effortDefaultOption": "モデルのデフォルト",
+    "speedLabel": "速度",
+    "speedGroupAria": "Codex の速度ティアを選択",
+    "speedDefaultOption": "既定",
+    "speedDefaultDescription": "Codex 設定の速度を使用",
+    "speedUsageNotice": "速度ティアは使用量をより早く消費します。",
+    "speedAutoCleared": "選択したモデルは「{{tier}}」速度ティアに対応していないため、速度を既定に戻しました。",
+    "speedActiveTitle": "{{label}} · 速度: {{tier}}"
+  },
+  "slashConfirm": {
+    "title": "/{{command}} を実行しますか？",
+    "message": "このコマンドは送信した瞬間に効力が発生し、あとから承認する段階はありません。コマンドによってはアカウント権限の付与・取り消し、サーバーが動いているマシンでのブラウザ起動、有料実行の開始が起こります。",
+    "codeReviewMessage": "クラウドで実行されるのは「ultra」レベルのみで、1回あたり約 $5〜$25 USD が課金されます。他のレベル（引数なし・low・medium・high・xhigh）はローカルで無料で動きます。入力したレベルを確認してから進めてください。",
+    "confirm": "実行する",
+    "notSent": "送信できませんでした — 今は送信できない状態です（応答が進行中の可能性があります）。入力した内容は入力欄に残っています。"
+  },
+  "backgroundTasks": {
+    "title": "バックグラウンドで実行中 ({{count}})",
+    "titleUnconfirmed": "完了通知のないバックグラウンドタスク ({{count}})",
+    "titleMixed": "バックグラウンドタスク {{count}} 件中 {{running}} 件が実行中",
+    "engineGone": "このセッションのエンジンプロセスが消えています",
+    "kill": "停止",
+    "killed": "プロセスを {{count}} 件停止しました。",
+    "killNoProcess": "このタスクに対応するプロセスが見つかりません — エンジン内で動くエージェントにはプロセスがありません。",
+    "killFailed": "このタスクを停止できませんでした。",
+    "noOutput": "このタスクには読み取り可能な出力ファイルがありません。",
+    "loadingOutput": "出力を読み込み中…",
+    "silentFor": "{{minutes}} 分間無反応",
+    "liveness": {
+      "running": "実行中",
+      "silent": "無反応",
+      "gone": "エンジンと共に終了",
+      "unknown": "痕跡なし"
+    }
+  },
+  "autoResume": {
+    "scheduled": "{{time}}に自動再開が予定されています。",
+    "timezoneNote": "（サーバー時刻 — {{timezone}}）",
+    "cancelled": "自動再開をキャンセルしました。",
+    "cancel": "キャンセル",
+    "skippedUnresolved": "リセット時刻を確認できなかったため、自動再開は予約されませんでした。",
+    "skippedRefused": "自動再開は予約されませんでした: {{reason}}",
+    "skippedRefusedNoReason": "自動再開は予約されませんでした。",
+    "refusal": {
+      "cap": "有効な予約がすでに上限数に達しています",
+      "clamp-rejected": "現在適用中の権限では許可されていません",
+      "past-fire-time": "再開時刻がすでに過ぎていました",
+      "invalid-recurrence": "再開時刻が正しくありません",
+      "relocating": "プロジェクトを移動中です"
+    },
+    "skippedRetryCap": "連続再試行の上限に達したため、自動再試行を停止しました。",
+    "cancelFailed": "自動再開を取り消せませんでした。予約はまだ有効です。（{{message}}）"
+  },
+  "steerDropped": {
+    "card_one": "ターン中に追加したメッセージ 1 件は処理されませんでした。",
+    "card_other": "ターン中に追加したメッセージ {{count}} 件は処理されませんでした。",
+    "restored": "入力欄に戻しました。",
+    "label": "未処理"
+  },
+  "answerUndelivered": {
+    "card_one": "作業が先に終わったため、この回答は届けられませんでした。",
+    "card_other": "作業が先に終わったため、回答 {{count}} 件は届けられませんでした。"
+  },
+  "backupSetupCard": {
+    "storage": {
+      "title": "バックアップ設定 — ストレージのサインイン",
+      "nasTarget": "{{address}} の {{user}} のパスワード",
+      "s3Target": "{{endpoint}} のバケット {{bucket}} のキー",
+      "nasPassword": "NAS のパスワード",
+      "accessKeyId": "アクセスキー ID",
+      "secretAccessKey": "シークレットアクセスキー",
+      "privacy": "ここに入力した値は Hammoc の設定に直接保存され、AI には見えません。",
+      "save": "保存して接続を確認",
+      "saving": "接続を確認中…",
+      "failed": "接続の確認に失敗しました: {{reason}} 値を直して保存し直すか、AI に原因を調べてもらってください。",
+      "notifyAi": "AI に知らせる"
+    },
+    "password": {
+      "title": "バックアップ設定 — リポジトリのパスワード",
+      "why": "このパスワードがないとバックアップを開けません。なくすと Hammoc を含め誰にも開けません。マシン ID・リポジトリのパスと一緒に保管してください。",
+      "reveal": "表示",
+      "password": "パスワード",
+      "machineId": "マシン ID",
+      "repositoryPath": "リポジトリのパス",
+      "copy": "{{label}} をコピー",
+      "stored": "安全な場所に保管しました。",
+      "confirm": "確認"
+    },
+    "skip": "この手順をスキップ",
+    "waitForAi": "AI の応答が終わると入力できます。",
+    "actionFailed": "処理できませんでした。もう一度お試しください。",
+    "destinationChanged": "このカードを開いている間にバックアップ先が変更されました。表示されているバックアップ先を確認し、その認証情報をもう一度入力してください。",
+    "copied": "コピーしました",
+    "copyFailed": "コピーできませんでした",
+    "message": {
+      "credentialsSaved": "[バックアップ設定] カードでストレージのサインイン情報を入力し、接続の確認に成功しました。続けてください。",
+      "credentialsFailed": "[バックアップ設定] カードでストレージのサインイン情報を入力しましたが、接続の確認に失敗しました(理由: {{reason}})。原因を調べてください。",
+      "passwordStored": "[バックアップ設定] リポジトリのパスワードを安全な場所に保管し、カードで確認しました。続けてください。",
+      "skipped": "[バックアップ設定] 入力カードをスキップしました。"
+    }
+  },
+  "engineNotice": {
+    "apiRetry": "APIエラーで再試行 {{attempt}}/{{max}}",
+    "modelFallback": "応答拒否でモデル切替 · {{from}} → {{to}}",
+    "modelRefusal": "モデルが応答を拒否 · {{model}}",
+    "modelSwitch": "モデル変更 · {{model}}",
+    "handoff": "このメッセージは{{to}}の新しい会話に移りました",
+    "handoffOpen": "開く",
+    "autoReview": "自動レビュー {{status}} — {{target}}",
+    "autoReviewRated": "自動レビュー {{status}} (リスク {{risk}} · ユーザー承認 {{auth}}) — {{target}}",
+    "autoReviewStatus": {
+      "approved": "承認",
+      "denied": "拒否",
+      "timedOut": "タイムアウト",
+      "aborted": "中断"
+    },
+    "autoReviewLevel": {
+      "unknown": "不明",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "critical": "重大"
+    },
+    "details": "詳細"
+  },
+  "confirmation": {
+    "runnerResume": {
+      "title": "「{{run}}」の再開確認",
+      "cause": "停止の原因: {{cause}}",
+      "guide": "修正が済んだら再開してください。再開すると、このステップの結果を AI からもう一度受け取って続行します。",
+      "guideEdited": "AI が送った修正済みコードで続行します。修正が済んだら再開してください。再開すると、このステップの結果を AI からもう一度受け取って続行します。",
+      "approve": "再開",
+      "reasonWide": "依頼した会話より広い権限で開始された実行です。",
+      "reasonNoCeiling": "権限レベルの記録がない古い実行です — 開始時のまま続けます。",
+      "levelOne": "この実行は {{level}} で続けます。",
+      "levelBoth": "この実行は {{own}} で続け、終わった後ルートの実行は {{root}} で続けます。"
+    },
+    "requester": {
+      "here": "この会話の AI が再開を求めました。",
+      "titled": "「{{title}}」会話の AI が再開を求めました。",
+      "untitled": "別の会話の AI が再開を求めました。"
+    },
+    "deny": "拒否",
+    "reasked": "その間に状態が変わりました。もう一度確認してください。",
+    "openRun": "実行の詳細",
+    "openCause": "停止した会話",
+    "compare": "コードを見る（現在のソースと比較）",
+    "compareFailed": "コードを読み込めませんでした。",
+    "answerInConversation": "修正済みコードが添えられています。コードを比較できるその会話で回答してください。",
+    "offline": "接続が切れているため送信できませんでした。再接続後にもう一度押してください。",
+    "result": {
+      "settling": "再開しています…",
+      "approved": "再開しました。",
+      "approvedSkipped": "再開しました。メッセージで停止した下位メンバーはそのままです: {{names}}",
+      "denied": "拒否しました。",
+      "alreadyHandled": "すでに処理されています。",
+      "gone": "実行は削除されたか、すでに終了しています。",
+      "failed": "再開できませんでした — {{reason}}",
+      "replaced": "新しいリクエストに置き換えられました。",
+      "settlingCall": "処理中…",
+      "approvedCall": "完了しました — {{summary}}",
+      "approvedLaunch": "{{level}} で開始しました — {{summary}}",
+      "goneCall": "対象がもうありません — {{reason}}",
+      "failedCall": "処理できませんでした — {{reason}}"
+    },
+    "requesterAsk": {
+      "here": "この会話の AI が依頼しました。",
+      "titled": "「{{title}}」の会話の AI が依頼しました。",
+      "untitled": "別の会話の AI が依頼しました。"
+    },
+    "toolCall": {
+      "title": "「{{title}}」を許可しますか？",
+      "what": "{{tool}}（{{grade}}）",
+      "whereGlobal": "対象: どのプロジェクトにも属さない設定（すべてに適用）",
+      "whereProjects": "対象: {{projects}}",
+      "whereSessions": "会話: {{sessions}}",
+      "whereSession": "会話:",
+      "scheduleFires": "送信: {{when}}（サーバーのタイムゾーン {{timezone}}）— {{rule}}",
+      "scheduleMode": "送信時の権限: {{mode}} — この会話の権限を超えません。",
+      "scheduleTargetMode": "その会話の現在の権限: {{target}}。送信時にその会話の権限が {{mode}} より狭ければ、その回は権限を下げて送らず拒否されます。",
+      "scheduleRunnerHeld": "いまスクリプトの実行がその会話を使っています — 送信すると割り込みとして記録され、その実行はステップの終わりで停止します。",
+      "whyOtherProject": "AI がすぐに予約できるのは自分のプロジェクトの会話だけです — 別のプロジェクトの会話への予約は人が確認します。",
+      "effectPermissionMode": "権限を {{current}} から {{next}} に変更します。",
+      "effectCodexPolicy": "Codex の承認 × サンドボックスを {{current}} から {{next}} に変更します。",
+      "effectOpaque": "権限ルールやスイッチなど、広がるかどうか判定できない値を変更します。",
+      "effectCodeSurface": "次の会話から確認なしでコードを実行する設定、またはツールを止めるガードを変更します。",
+      "effectRewind": "元に戻しにくく、戻すファイルに権限やコード実行の設定が含まれることがあります。",
+      "effectDeleteSurface": "ガードまたはコードを実行する項目を削除します。",
+      "effectChange": "通常の変更です — 権限やコードを実行する項目には触れません。",
+      "effectDelete": "削除します — 元に戻せない場合があります。",
+      "whyNarrowSandbox": "この Codex 会話（権限 {{ceiling}}）はフルアクセスのサンドボックスではないため、どのプロジェクトにも属さない値を直接変更できません。",
+      "effectWorktree": "作業フォルダーのファイルを削除・移動・巻き戻します — 元に戻しにくく、動いている作業がそのファイルを使っているかもしれません。",
+      "whyInProgress": "このプロジェクトでほかの作業が動いているため、AI はすぐには実行しませんでした。",
+      "busySessions": "応答中の会話:",
+      "busyRuns": "動いているスクリプト実行:",
+      "more": "ほか {{count}} 件",
+      "runsBlock": "実行が動いている間は削除されません — ランナー画面で停止してから許可してください。",
+      "why": "この会話（権限 {{ceiling}}）では、Bypass の会話にしかできない変更なので直接できません。",
+      "screen": "画面では: {{place}}",
+      "request": "送られた依頼のまま",
+      "folded": "{{count}} 文字",
+      "showValue": "表示",
+      "hideValue": "隠す",
+      "valueFailed": "値を読み込めませんでした。",
+      "masked": "秘密情報に見える値は隠しています。",
+      "approve": "許可"
+    },
+    "toolTitles": {
+      "hammoc_board_issue_create": "ボードの課題を作成",
+      "hammoc_board_update": "ボードの課題を編集",
+      "hammoc_board_story_status": "ボードのストーリーの状態を変更",
+      "hammoc_board_card_action": "ボードカードの操作を実行",
+      "hammoc_board_issue_delete": "ボードの課題を削除",
+      "hammoc_board_attachment_delete": "ボードの課題の添付ファイルを削除",
+      "hammoc_board_issues_migrate": "古いボード課題ファイルを移行",
+      "hammoc_project_methodology_install": "プロジェクトに方法論をインストール",
+      "hammoc_project_settings_update": "プロジェクトの一般設定を変更",
+      "hammoc_project_permission_settings_update": "プロジェクトの権限設定を変更",
+      "hammoc_project_methodology_transition": "プロジェクトの方法論を切り替え",
+      "hammoc_project_delete": "プロジェクトを削除",
+      "hammoc_project_relocation_backup_delete": "プロジェクト移動の取り消し用バックアップを削除",
+      "hammoc_session_rename": "会話の名前を変更",
+      "hammoc_session_pin": "会話のピン留め・解除",
+      "hammoc_session_mark_all_read": "プロジェクトの会話をすべて既読にする",
+      "hammoc_task_kill": "バックグラウンドタスクを停止",
+      "hammoc_chain_reorder": "会話の待機中プロンプトを並べ替え",
+      "hammoc_session_permission_mode": "会話の権限モードを変更",
+      "hammoc_chain_remove": "会話のプロンプトキューから項目を削除",
+      "hammoc_chain_clear": "会話のプロンプトキューを空にする",
+      "hammoc_session_delete": "会話を削除",
+      "hammoc_session_cleanup_phantom": "幽霊セッションを片付け",
+      "hammoc_session_send": "会話にメッセージを送信",
+      "hammoc_session_steer": "会話の実行中ターンに割り込む",
+      "hammoc_session_edit_branch": "会話のメッセージを編集して新しい分岐を作成",
+      "hammoc_session_rewind_files": "会話が変更したファイルを巻き戻す",
+      "hammoc_session_fork": "会話を新しい会話にフォーク",
+      "hammoc_runner_script_create": "新しいランナースクリプトを保存",
+      "hammoc_runner_script_update": "保存済みのランナースクリプトを変更",
+      "hammoc_runner_pause": "スクリプト実行を一時停止",
+      "hammoc_runner_resume": "スクリプト実行を再開",
+      "hammoc_runner_release_session": "スクリプト実行から会話を解放",
+      "hammoc_runner_restore_failure_release": "復元失敗による会話のロックを解除",
+      "hammoc_snippet_update": "スニペットを変更",
+      "hammoc_snippet_copy": "スニペットを別のスコープにコピー",
+      "hammoc_runner_script_delete": "保存済みのランナースクリプトを削除",
+      "hammoc_runner_instance_delete": "終了したスクリプト実行を削除",
+      "hammoc_snippet_delete": "スニペットを削除",
+      "hammoc_schedule_cancel_any": "別のセッションのプロンプト予約を取り消す",
+      "hammoc_settings_update": "通常のグローバル設定を変更",
+      "hammoc_notification_settings_update": "通知のオン・オフを切り替え",
+      "hammoc_notification_test": "テスト通知を送信",
+      "hammoc_accounts_reconcile": "保存済みアカウントの記録を照合",
+      "hammoc_codex_install": "Hammoc が固定する Codex CLI バージョンをインストール",
+      "hammoc_backup_targets_update": "次のバックアップに含める対象を変更",
+      "hammoc_backup_capacity_refresh": "バックアップリポジトリのサイズを今すぐ計測",
+      "hammoc_backup_capacity_threshold": "バックアップサイズの案内しきい値を設定",
+      "hammoc_backup_cancel": "実行中のバックアップ・復元を取り消す",
+      "hammoc_backup_loss_alert_ack": "バックアップの大量削除警告を確認",
+      "hammoc_backup_binary_rescan": "restic 実行ファイルを再検索",
+      "hammoc_backup_disconnect": "バックアップ保存先の接続を解除",
+      "hammoc_settings_permission_update": "グローバルの権限設定を変更",
+      "hammoc_settings_cli_path": "Hammoc が実行する Claude CLI 実行ファイルを設定",
+      "hammoc_backup_binary_path": "バックアップに使う restic 実行ファイルを設定",
+      "hammoc_codex_reset_credit_use": "Codex の利用上限リセットクレジットを1つ使う",
+      "hammoc_harness_claude_md_write": "CLAUDE.md を書く（プロジェクト・グローバル）",
+      "hammoc_harness_body_update": "スキル・コマンド・エージェントの本文を変更",
+      "hammoc_harness_secret_env_ref": "コマンド・エージェントの秘密値を環境変数参照に置き換え",
+      "hammoc_harness_bundled_skill_toggle": "Hammoc 同梱スキルのオン・オフ",
+      "hammoc_harness_output_style_apply": "出力スタイルを適用",
+      "hammoc_harness_output_styles_list": "出力スタイルの一覧と適用中のスタイルを見る",
+      "hammoc_harness_gitignore_local_pattern": "プロジェクトのローカルハーネスファイルを git から除外",
+      "hammoc_harness_bmad_config_update": "BMad プロジェクトの core-config.yaml を変更",
+      "hammoc_harness_tokenizer_set": "観測用の近似トークナイザーを設定",
+      "hammoc_harness_lint_rules_update": "ハーネスの Lint ルールのオン・オフ",
+      "hammoc_harness_permissions_update": "Claude Code 設定ファイルの権限ルールを変更",
+      "hammoc_harness_tool_bundles_update": "有効にする Hammoc ツールバンドルを変更",
+      "hammoc_harness_item_write": "コマンド・エージェントを作成、または frontmatter を変更",
+      "hammoc_harness_item_copy": "スキル・コマンド・エージェントを別のスコープにコピー",
+      "hammoc_harness_skill_file_write": "スキルのフォルダーにファイルを書く",
+      "hammoc_harness_item_delete": "コマンド・エージェントを削除",
+      "hammoc_harness_hook_write": "Claude フックの作成・編集・オン/オフ",
+      "hammoc_harness_hook_copy": "Claude フックを別のスコープにコピー",
+      "hammoc_harness_mcp_server_write": "MCP サーバーの作成・編集・オン/オフ",
+      "hammoc_harness_mcp_server_copy": "MCP サーバーを別のスコープにコピー",
+      "hammoc_harness_plugin_toggle": "インストール済みプラグインのオン・オフ",
+      "hammoc_harness_context_builder_write": "プロジェクトのコンテキストビルダーを保存・オフ",
+      "hammoc_harness_codex_hook_revoke": "Codex プロジェクトフックの承認を取り消す",
+      "hammoc_harness_hook_delete": "Claude フックを削除",
+      "hammoc_harness_mcp_server_delete": "MCP サーバーを削除",
+      "hammoc_harness_transcript_retention_set": "Claude の会話記録の保持期間を変更",
+      "hammoc_methodology_action_run": "方法論ダッシュボードの操作を実行",
+      "hammoc_schedule_create": "プロンプト予約を作成"
+    },
+    "screens": {
+      "account": "設定 — アカウント設定",
+      "codex-account": "設定 — アカウント設定 — ChatGPTアカウント (Codex)",
+      "backup": "設定 — バックアップ",
+      "rewind-button": "会話画面 — メッセージの巻き戻しボタン",
+      "harness": "設定 — ハーネス ワークベンチ",
+      "harness-code": "設定 — ハーネス ワークベンチ（フック · MCP · プラグイン · コンテキストビルダー）",
+      "tool-bundles": "設定 — ハーネス ワークベンチ — Hammoc ツールカード",
+      "snippets": "設定 — ハーネス ワークベンチ — スニペット",
+      "project-settings": "プロジェクト設定",
+      "methodology-install": "プロジェクト一覧 — 方法論をインストール",
+      "relocation-backup": "プロジェクト一覧 — プロジェクトカードの ⋮ 場所を移動… ダイアログ（バックアップを削除）",
+      "settings-file": "設定ファイルそのもの（権限ルールを編集する Hammoc の画面はありません）",
+      "schedules": "設定 — 予約",
+      "permission-mode-selector": "会話画面 — 会話の権限モードの選択",
+      "global-settings": "設定 — グローバル設定",
+      "global-permissions": "設定 — グローバル設定（権限・安全）",
+      "cli-path": "設定 — 詳細設定 — Claude CLI のパス",
+      "notifications": "設定 — 通知"
+    },
+    "runLevel": {
+      "title": "実行レベルを選んでください",
+      "launchScript": "スクリプト「{{name}}」を実行します。",
+      "launchAdHoc": "一時スクリプトを実行します — {{label}}。",
+      "launchAdHocUnnamed": "一時スクリプトを実行します。",
+      "launchConversation": "新しい会話を始めます:「{{head}}」",
+      "launchBoard": "ボードカード {{item}} で「{{action}}」を実行します。",
+      "launchFork": "会話「{{name}}」を fork します。",
+      "launchMethodology": "ダッシュボードの操作「{{action}}」を実行します。",
+      "project": "プロジェクト: {{project}}",
+      "why": "この会話の権限（{{mode}}）では、実行が承認のたびに止まります — 実行レベルを選んでください。",
+      "auto": "Auto で実行",
+      "bypass": "Bypass で実行"
+    },
+    "answerInConversationValues": "長い値が含まれています。値を読めるその会話で答えてください。"
+  },
+  "decisions": {
+    "openConversation": "会話へ移動",
+    "untitled": "無題の会話",
+    "runnerOwned": "ランナーが実行中",
+    "askedAt": "{{time}}に依頼",
+    "omitted": "ほか {{count}} 件",
+    "answerInConversation": "この依頼は元の会話で回答してください。",
+    "precedingTruncated": "冒頭のみ表示しています。全文は会話を開いて確認してください。"
+  },
+  "engineFallback": {
+    "moved": {
+      "limit": "{{from}} が上限に達したため、同じメッセージを {{to}} の新しい会話に送りました",
+      "error": "{{from}} のエラーのため、同じメッセージを {{to}} の新しい会話に送りました"
+    },
+    "skipped": {
+      "tools-ran": "{{from}} は答えられませんでしたが、すでにツールを実行していたため {{to}} には切り替えませんでした",
+      "unavailable": "{{from}} は答えられませんでしたが、今は {{to}} を使えないため切り替えられませんでした",
+      "start-failed": "{{to}} の新しい会話を始められず、切り替えられませんでした"
+    }
+  },
+  "contextOverflow": "コンテキスト（{{current}} トークン）がモデルの上限（{{max}}）を超えています。/compact を実行するか、より大きなモデルに切り替えてください。",
+  "invalidSessionAddress": "存在しない会話アドレスのため、セッション一覧に移動しました。",
+  "codexWriterLock": {
+    "holder": {
+      "codex-app": "Codex アプリ",
+      "vscode": "VS Code の Codex 拡張機能",
+      "terminal": "ターミナルの Codex",
+      "other": "別の Codex プログラム"
+    },
+    "resend": "終了して再送信",
+    "working": "終了しています…",
+    "rawError": "元のエラー",
+    "confirmTitle": "{{program}}を終了しますか？",
+    "confirmMessage": "この会話を保持しているプロセス（{{program}}、PID {{pid}}）だけを終了します。アプリ全体や VS Code は終了しません。そのプロセスの作業は止まります。会話が解放されたらメッセージを再送信します。",
+    "outcome": {
+      "sent": "会話が解放され、メッセージを再送信しました。",
+      "expired": "メッセージが保持されていないため再送信できません。もう一度入力して送信してください。",
+      "changed": "その間に別のプロセス（{{program}}）が会話を保持しました。何も終了していません。確認してから再試行してください。",
+      "not-allowed": "Hammoc の作業が会話を保持しているため、何も終了していません。終わってから再送信してください。",
+      "kill-failed": "プロセスを終了できませんでした。そのプログラムを手動で終了してから、もう一度ボタンを押してください。",
+      "still-held": "終了しましたが、会話はまだ解放されていません。そのプログラムを完全に終了してから、もう一度ボタンを押してください。",
+      "reacquired": "終了した直後に{{program}}が会話を再び保持しました（バックグラウンドで再起動）。ウィンドウを閉じるだけでなく完全に終了してから、もう一度ボタンを押してください。",
+      "busy": "すでに処理中です。",
+      "no-answer": "サーバーから応答がありません。しばらくしてから再試行してください。"
+    }
   }
 }

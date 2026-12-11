@@ -60,6 +60,38 @@ describe('splitMarkdownByH2', () => {
     expect(sections[0].body).toContain('## not a heading');
   });
 
+  it('does not close a fence on a same-char line that carries an info string', () => {
+    // RU-04.2.2 v2 #2: ```python inside a ``` block is an example opening
+    // fence (content) — treating it as a close flipped the tracker for the
+    // rest of the document and swallowed the sections below.
+    const raw = [
+      '## Rules',
+      '```',
+      'example:',
+      '```python',
+      'print(1)',
+      '```',
+      '## Methodology',
+      'old managed',
+    ].join('\n');
+    expect(splitMarkdownByH2(raw).map((s) => s.heading)).toEqual(['## Rules', '## Methodology']);
+
+    // Tilde shape: the inner ~~~example must not close the ~~~md block, or the
+    // example's `## Methodology` reads as a heading and the real close opens a
+    // fence that hides `## Keep`.
+    const tilde = [
+      '## User rules',
+      '~~~md',
+      '~~~example',
+      '## Methodology',
+      'THIS IS USER EXAMPLE CONTENT',
+      '~~~',
+      '## Keep',
+      'THIS MUST SURVIVE',
+    ].join('\n');
+    expect(splitMarkdownByH2(tilde).map((s) => s.heading)).toEqual(['## User rules', '## Keep']);
+  });
+
   it('handles tilde fences the same as backtick fences', () => {
     const raw = [
       '## Real',

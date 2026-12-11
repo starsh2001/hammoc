@@ -6,8 +6,11 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import {
   initializeWebSocket,
+  getChainItems,
 } from '../websocket.js';
-import { ERROR_CODES } from '@hammoc/shared';
+import { preferencesService } from '../../services/preferencesService.js';
+import { projectService } from '../../services/projectService.js';
+import { ERROR_CODES, CHAIN_MAX_ITEMS } from '@hammoc/shared';
 import type { PromptChainItem } from '@hammoc/shared';
 
 // Read source files once for code verification tests
@@ -61,6 +64,9 @@ vi.mock('../../services/chatService.js', () => ({
 vi.mock('../../services/sessionService.js', () => ({
   SessionService: class MockSessionService {
     saveSessionId = vi.fn().mockResolvedValue(undefined);
+    // Resume ground-truth guard inputs (chat:send) — default: no record on disk.
+    sessionFileExists = vi.fn().mockReturnValue(false);
+    getSessionIndexEntry = vi.fn().mockResolvedValue(null);
     getSessionId = vi.fn().mockResolvedValue(null);
     listSessions = vi.fn().mockResolvedValue([]);
     updateSessionIndex = vi.fn().mockResolvedValue(undefined);
@@ -125,27 +131,19 @@ vi.mock('../../services/notificationService.js', () => ({
   formatAskQuestionPrompt: vi.fn(),
 }));
 
-vi.mock('../../controllers/queueController.js', () => ({
-  getOrCreateQueueService: vi.fn().mockReturnValue({
-    isRunning: false,
-    start: vi.fn(),
-    pause: vi.fn(),
-    resume: vi.fn(),
-    abort: vi.fn(),
-  }),
-  getQueueInstances: vi.fn().mockReturnValue(new Map()),
-}));
-
 vi.mock('../../utils/networkUtils.js', () => ({
   isLocalIP: vi.fn().mockReturnValue(true),
   extractClientIP: vi.fn().mockReturnValue('127.0.0.1'),
 }));
 
-vi.mock('../../utils/errors.js', () => ({
+vi.mock('../../utils/errors.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/errors.js')>()),
   parseSDKError: vi.fn().mockImplementation((err: unknown) => err),
   AbortedError: class AbortedError extends Error {
     constructor(message?: string) { super(message ?? 'Aborted'); this.name = 'AbortedError'; }
   },
+  // Story 50.3: the chat-send error path now reads SDKErrorCode.RATE_LIMIT_EXCEEDED.
+  SDKErrorCode: { UNKNOWN: 'UNKNOWN', CONTEXT_OVERFLOW: 'CONTEXT_OVERFLOW', RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED' },
 }));
 
 vi.mock('../../services/rateLimitProbeService.js', () => ({
@@ -174,12 +172,15 @@ vi.mock('../../services/ptyService.js', () => ({
 
 vi.mock('../../services/projectService.js', () => ({
   projectService: {
+    setSessionUnread: vi.fn().mockResolvedValue(false),
     resolveProjectPath: vi.fn().mockResolvedValue('/mock/project/path'),
     findProjectByPath: vi.fn().mockResolvedValue({ projectSlug: 'test-project' }),
     readChainFailures: vi.fn().mockImplementation(() => Promise.resolve([])),
     writeChainFailures: vi.fn().mockResolvedValue(undefined),
     // Story 33.3: chat-send resolves the effective engine mode (default 'sdk' here).
     getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
+    getEffectiveProvider: vi.fn().mockResolvedValue('claude'),
+    getEffectivePermissionMode: vi.fn().mockResolvedValue('default'),
     // chat:send resolves BMad-ness for the system prompt; default non-BMad.
     checkBmadProject: vi.fn().mockResolvedValue(false),
   },
@@ -187,6 +188,7 @@ vi.mock('../../services/projectService.js', () => ({
 
 vi.mock('../../services/dashboardService.js', () => ({
   dashboardService: {
+    invalidate: vi.fn(),
     getProjectStatus: vi.fn().mockResolvedValue({
       projectSlug: 'test-project',
       activeSessionCount: 0,
@@ -332,6 +334,82 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       expect(items).toHaveLength(1);
       expect(items[0].content).toBe('Hello from A');
       expect(items[0].status).toBe('pending');
+    });
+
+    // RU-03.2.1 v2 verify48 #47: the sender's screen holds an add as unconfirmed until its
+    // answer — so the answer must come after the list that holds the item, never before.
+    it('1.2a — the chain:add answer comes after the chain:update that holds the item', async () => {
+      const clientA = await connectClient();
+      clientA.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      const seen: string[] = [];
+      clientA.on('chain:update', (data: { sessionId: string; items: PromptChainItem[] }) => {
+        if (data.sessionId === SESSION_ID) seen.push(`update:${data.items.map((i) => i.content).join(',')}`);
+      });
+      // The list read behind the broadcast takes a while (RU-03.2.1 v2 verify49): an answer
+      // sent without waiting for the broadcast would now go out before the list.
+      vi.mocked(projectService.readChainFailures).mockImplementationOnce(
+        () => new Promise((res) => setTimeout(() => res([]), 50)),
+      );
+      const answer = await clientA.timeout(2000).emitWithAck('chain:add', {
+        sessionId: SESSION_ID, content: 'Ordered', workingDirectory: '/test',
+      });
+      seen.push('answer');
+
+      expect(answer).toEqual({ queued: true });
+      expect(seen.indexOf('update:Ordered')).toBeGreaterThan(-1);
+      expect(seen.indexOf('update:Ordered')).toBeLessThan(seen.indexOf('answer'));
+    });
+
+    it('1.2b — a refused chain:add answers queued: false (a silent refusal included)', async () => {
+      const clientA = await connectClient();
+      // Not in the session's room — the add is refused without an error event.
+      const answer = await clientA.timeout(2000).emitWithAck('chain:add', {
+        sessionId: SESSION_ID, content: 'Nobody here', workingDirectory: '/test',
+      });
+      expect(answer).toEqual({ queued: false });
+    });
+
+    // RU-03.2.1 v2 verify49 #47: each add awaits a preferences read (the cap) before its
+    // append, and two reads started back to back do not always finish in that order — the
+    // adds must still be appended in the order they reached the server.
+    it('1.2c — two adds landing together are appended in arrival order, not read-finish order', async () => {
+      const clientA = await connectClient();
+      clientA.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+      const prefs = vi.mocked(preferencesService.getEffectivePreferences);
+      const settled = await prefs();
+      prefs
+        .mockImplementationOnce(() => new Promise((res) => setTimeout(() => res(settled), 30)))
+        .mockImplementationOnce(() => Promise.resolve(settled));
+
+      const [first, second] = await Promise.all([
+        clientA.timeout(2000).emitWithAck('chain:add', { sessionId: SESSION_ID, content: 'AAA', workingDirectory: '/test' }),
+        clientA.timeout(2000).emitWithAck('chain:add', { sessionId: SESSION_ID, content: 'BBB', workingDirectory: '/test' }),
+      ]);
+      expect([first, second]).toEqual([{ queued: true }, { queued: true }]);
+      expect(getChainItems(SESSION_ID).map((item) => item.content)).toEqual(['AAA', 'BBB']);
+    });
+
+    it('1.2d — an add refused after its read does not hold back the add behind it', async () => {
+      const clientA = await connectClient();
+      const clientB = await connectClient();
+      clientA.emit('session:join', SESSION_ID);
+      clientB.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+      const prefs = vi.mocked(preferencesService.getEffectivePreferences);
+      const settled = await prefs();
+      prefs.mockImplementationOnce(() => new Promise((res) => setTimeout(() => res(settled), 30)));
+
+      // B leaves the conversation while its add reads the preferences — refused after the read.
+      const refusedAnswer = clientB.timeout(2000).emitWithAck('chain:add', { sessionId: SESSION_ID, content: 'Left', workingDirectory: '/test' });
+      clientB.emit('session:leave', SESSION_ID);
+      const queuedAnswer = clientA.timeout(2000).emitWithAck('chain:add', { sessionId: SESSION_ID, content: 'After', workingDirectory: '/test' });
+      const [refused, queued] = await Promise.all([refusedAnswer, queuedAnswer]);
+      expect(refused).toEqual({ queued: false });
+      expect(queued).toEqual({ queued: true });
+      expect(getChainItems(SESSION_ID).map((item) => item.content)).toEqual(['After']);
     });
 
     it('1.3 — socket A receives empty chain:update when socket B clears', async () => {
@@ -557,15 +635,24 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       expect(disconnectHandler).not.toContain('cleanupChainIfIdle');
       expect(disconnectHandler).not.toContain('cleanupChainIfRoomEmpty');
       expect(disconnectHandler).not.toContain('chainState');
-      // session:leave should also not touch chain
+      // session:leave should also not touch chain. The handler body lives in
+      // detachSocketFromSession (shared with the forced kick-viewers path), so
+      // inspect that function — the handler itself must only delegate to it.
       const leaveStart = websocketSource.indexOf("socket.on('session:leave'");
-      const leaveEnd = websocketSource.indexOf("socket.on('chain:add'");
+      // The chain handlers start with their shared add core (RU-03.3 v2 #28).
+      const leaveEnd = websocketSource.indexOf('const queuePersonChainItem');
       expect(leaveStart).toBeGreaterThan(-1);
       expect(leaveEnd).toBeGreaterThan(leaveStart);
       const leaveHandler = websocketSource.slice(leaveStart, leaveEnd);
-      expect(leaveHandler).not.toContain('cleanupChainIfIdle');
-      expect(leaveHandler).not.toContain('chainState');
-      expect(leaveHandler).toContain('socket.leave');
+      expect(leaveHandler).toContain('detachSocketFromSession');
+      const detachStart = websocketSource.indexOf('function detachSocketFromSession');
+      const detachEnd = websocketSource.indexOf('export function kickSessionViewers');
+      expect(detachStart).toBeGreaterThan(-1);
+      expect(detachEnd).toBeGreaterThan(detachStart);
+      const detachBody = websocketSource.slice(detachStart, detachEnd);
+      expect(detachBody).not.toContain('cleanupChainIfIdle');
+      expect(detachBody).not.toContain('chainState');
+      expect(detachBody).toContain('socket.leave');
     });
 
     it('4.3 — pending chain state preserved when all sockets disconnect (survives browser close)', async () => {
@@ -640,7 +727,8 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
   describe('Concurrent add/remove race conditions (Task 5)', () => {
     it('5.1 — chain:remove and chain:clear handlers are synchronous; chain:add is async for snippet resolution (source code verification)', () => {
       // Extract chain handler blocks by index range
-      const addStart = websocketSource.indexOf("socket.on('chain:add'");
+      // chain:add (and chain:retry) run the shared add core declared right before them (RU-03.3 v2 #28).
+      const addStart = websocketSource.indexOf('const queuePersonChainItem');
       const removeStart = websocketSource.indexOf("socket.on('chain:remove'");
       const clearStart = websocketSource.indexOf("socket.on('chain:clear'");
       expect(addStart).toBeGreaterThan(-1);
@@ -657,10 +745,20 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       // chain:remove and chain:clear remain synchronous (no 'await' keyword)
       expect(removeHandler).not.toContain('await');
       expect(clearHandler).not.toContain('await');
-      // All should use synchronous Map operations
+      // Story 61.5: their bodies are the shared cores (the MCP queue tools call them too) —
+      // the cores are synchronous Map operations as well.
       expect(addHandler).toContain('chainState.set');
-      expect(removeHandler).toContain('chainState.set');
-      expect(clearHandler).toContain('chainState.set');
+      expect(removeHandler).toContain('removeChainItem(sessionId, id)');
+      expect(clearHandler).toContain('clearChain(sessionId)');
+      const coreBody = (name: string) => {
+        const start = websocketSource.indexOf(`export function ${name}(`);
+        expect(start).toBeGreaterThan(-1);
+        return websocketSource.slice(start, start + websocketSource.slice(start).search(/\r?\n\}\r?\n/));
+      };
+      for (const core of [coreBody('removeChainItem'), coreBody('clearChain')]) {
+        expect(core).not.toContain('await');
+        expect(core).toContain('chainState.set');
+      }
     });
 
     it('5.2 — chainDrainGeneration prevents stale drain callbacks (source code verification)', () => {
@@ -673,11 +771,15 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       expect(drainBody).toContain('chainDrainGeneration.set');
       // Must check generation match inside setTimeout callback
       expect(drainBody).toContain('chainDrainGeneration.get(sessionId) !== gen');
-      // chain:clear must bump chainDrainGeneration (invalidates pending drains)
+      // chain:clear must bump chainDrainGeneration (invalidates pending drains) — through its
+      // shared core since Story 61.5.
       const clearStart = websocketSource.indexOf("socket.on('chain:clear'");
       const dashStart = websocketSource.indexOf("socket.on('dashboard:subscribe'");
       const clearHandler = websocketSource.slice(clearStart, dashStart);
-      expect(clearHandler).toContain('chainDrainGeneration.set');
+      expect(clearHandler).toContain('clearChain(sessionId)');
+      const coreStart = websocketSource.indexOf('export function clearChain(');
+      const clearCore = websocketSource.slice(coreStart, coreStart + websocketSource.slice(coreStart).search(/\r?\n\}\r?\n/));
+      expect(clearCore).toContain('chainDrainGeneration.set');
     });
 
     it('5.3 — rapid add from A and remove from B produces consistent state', async () => {
@@ -830,12 +932,15 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
   // ─── Task 7: Max chain length server enforcement ───────────────────
 
   describe('Max chain length enforcement (Task 7)', () => {
-    it('7.1 — chain:add enforces max 10 with CHAIN_MAX_EXCEEDED (source code verification)', () => {
-      // chain:add handler must check items.length >= 10 and emit CHAIN_MAX_EXCEEDED
-      const addStart = websocketSource.indexOf("socket.on('chain:add'");
+    it('7.1 — chain:add enforces the shared cap with CHAIN_MAX_EXCEEDED (source code verification)', () => {
+      // chain:add handler must check the item count against chainMax (the resolved
+      // user-preference cap) and emit CHAIN_MAX_EXCEEDED
+      // chain:add (and chain:retry) run the shared add core declared right before them (RU-03.3 v2 #28).
+      const addStart = websocketSource.indexOf('const queuePersonChainItem');
       const removeStart = websocketSource.indexOf("socket.on('chain:remove'");
       const addHandler = websocketSource.slice(addStart, removeStart);
-      expect(addHandler).toContain('items.length >= 10');
+      // SR-B v2 #15: one check (refuseAppend) before the interjection record and again after it.
+      expect(addHandler).toContain('+ count > chainMax');
       expect(addHandler).toContain('ERROR_CODES.CHAIN_MAX_EXCEEDED');
       expect(addHandler).toContain('socket.emit');
       // Verify ERROR_CODES is imported from @hammoc/shared
@@ -843,7 +948,7 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       expect(websocketSource).toContain("from '@hammoc/shared'");
     });
 
-    it('7.2 — two sockets adding 6 each: 11th is rejected, chain has exactly 10', async () => {
+    it('7.2 — two sockets overfilling together: the overflow is rejected, chain has exactly the cap', async () => {
       const clientA = await connectClient();
       const clientB = await connectClient();
 
@@ -856,13 +961,12 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
         clientB.on('error', (data) => resolve(data));
       });
 
-      // Socket A adds 6
-      for (let i = 1; i <= 6; i++) {
+      // Each socket adds just over half the cap (total = cap + 2 — the overflow should be rejected)
+      const half = Math.floor(CHAIN_MAX_ITEMS / 2) + 1;
+      for (let i = 1; i <= half; i++) {
         clientA.emit('chain:add', { sessionId: SESSION_ID, content: `A${i}`, workingDirectory: '/test' });
       }
-
-      // Socket B adds 6 (total 12 — 11th should be rejected)
-      for (let i = 1; i <= 6; i++) {
+      for (let i = 1; i <= half; i++) {
         clientB.emit('chain:add', { sessionId: SESSION_ID, content: `B${i}`, workingDirectory: '/test' });
       }
 
@@ -872,12 +976,12 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       // Wait for all events to settle
       await new Promise((r) => setTimeout(r, 100));
 
-      // Verify final state: exactly 10 items
+      // Verify final state: exactly the cap
       const clientCheck = await connectClient();
       const joinPromise = waitForNextChainUpdate(clientCheck);
       clientCheck.emit('session:join', SESSION_ID);
       const items = await joinPromise;
-      expect(items).toHaveLength(10);
+      expect(items).toHaveLength(CHAIN_MAX_ITEMS);
     });
 
     it('7.3 — error is emitted only to requesting socket, not broadcast', async () => {
@@ -888,11 +992,11 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       clientB.emit('session:join', SESSION_ID);
       await new Promise((r) => setTimeout(r, 50));
 
-      // Fill up to 10 items from clientA
-      for (let i = 0; i < 10; i++) {
+      // Fill the chain to the cap from clientA
+      for (let i = 0; i < CHAIN_MAX_ITEMS; i++) {
         clientA.emit('chain:add', { sessionId: SESSION_ID, content: `Fill ${i}`, workingDirectory: '/test' });
       }
-      await waitForChainUpdate(clientB, (items) => items.length === 10);
+      await waitForChainUpdate(clientB, (items) => items.length === CHAIN_MAX_ITEMS);
 
       // Set up error listeners
       let clientAGotError = false;
@@ -900,7 +1004,7 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       clientA.on('error', () => { clientAGotError = true; });
       clientB.on('error', () => { clientBGotError = true; });
 
-      // clientB tries to add 11th item
+      // clientB tries to add one past the cap
       clientB.emit('chain:add', { sessionId: SESSION_ID, content: 'Over limit', workingDirectory: '/test' });
       await new Promise((r) => setTimeout(r, 200));
 
@@ -996,5 +1100,34 @@ describe('WebSocket Chain Sync (Story 24.3)', () => {
       // Both see the same set of item IDs
       expect(finalA.map(i => i.id).sort()).toEqual(finalB.map(i => i.id).sort());
     });
+  });
+});
+
+describe('forgetChainFailures (RU-09.1.2 v2 #30)', () => {
+  const id = '44444444-4444-4444-8444-444444444444';
+
+  it('removes the failure file under the failure lock — after an operation already queued there', async () => {
+    const { projectService } = await import('../../services/projectService.js');
+    const { getChainSnapshot, forgetChainFailures } = await import('../websocket.js');
+    let release!: (v: PromptChainItem[]) => void;
+    vi.mocked(projectService.readChainFailures).mockImplementationOnce(() => new Promise((res) => { release = res; }));
+    vi.mocked(projectService.writeChainFailures).mockClear();
+
+    const snapshot = getChainSnapshot(id);
+    const forgot = forgetChainFailures(id);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(projectService.writeChainFailures).not.toHaveBeenCalled();
+
+    release([]);
+    await snapshot;
+    await forgot;
+    expect(projectService.writeChainFailures).toHaveBeenCalledWith(id, []);
+  });
+
+  it('never rejects', async () => {
+    const { projectService } = await import('../../services/projectService.js');
+    const { forgetChainFailures } = await import('../websocket.js');
+    vi.mocked(projectService.writeChainFailures).mockRejectedValueOnce(new Error('EPERM'));
+    await expect(forgetChainFailures(id)).resolves.toBeUndefined();
   });
 });

@@ -245,19 +245,19 @@ describe('useGitStore', () => {
       mockedApi.getDiff.mockResolvedValue(mockDiff);
       const result = await useGitStore.getState().fetchDiff('test-project', 'src/index.ts', false);
       expect(mockedApi.getDiff).toHaveBeenCalledWith('test-project', 'src/index.ts', false);
-      expect(result).toEqual({ before: 'old\n', after: 'new\n', isBinary: false });
+      expect(result).toEqual({ before: 'old\n', after: 'new\n', isBinary: false, tooLarge: false });
     });
 
     it('should return empty before/after when response omits the fields', async () => {
       mockedApi.getDiff.mockResolvedValue({ initialized: true });
       const result = await useGitStore.getState().fetchDiff('test-project', 'file.ts');
-      expect(result).toEqual({ before: '', after: '', isBinary: false });
+      expect(result).toEqual({ before: '', after: '', isBinary: false, tooLarge: false });
     });
 
     it('should propagate isBinary=true for binary files', async () => {
       mockedApi.getDiff.mockResolvedValue({ initialized: true, isBinary: true });
       const result = await useGitStore.getState().fetchDiff('test-project', 'archive.zip');
-      expect(result).toEqual({ before: '', after: '', isBinary: true });
+      expect(result).toEqual({ before: '', after: '', isBinary: true, tooLarge: false });
     });
   });
 });

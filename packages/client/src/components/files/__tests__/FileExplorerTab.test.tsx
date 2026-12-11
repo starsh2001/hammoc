@@ -4,7 +4,7 @@
  * [Extended: Story 13.3 - Task 6.3 — CRUD integration tests]
  */
 
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { FileExplorerTab } from '../FileExplorerTab.js';
@@ -141,7 +141,7 @@ describe('FileExplorerTab', () => {
     });
 
     await waitFor(() => {
-      expect(fileSystemApi.searchFiles).toHaveBeenCalledWith('test-project', 'App', false);
+      expect(fileSystemApi.searchFiles).toHaveBeenCalledWith('test-project', 'App', false, expect.any(AbortSignal));
     });
 
     await waitFor(() => {
@@ -421,5 +421,217 @@ describe('FileExplorerTab', () => {
     const breadcrumbNav = screen.getByRole('navigation', { name: '경로' });
     const currentPage = breadcrumbNav.querySelector('[aria-current="page"]');
     expect(currentPage?.textContent).toBe('src');
+  });
+
+  // RU-12.1.1 v2 #6: tapping into the name input (to place the caret, or to raise
+  // the mobile keyboard) must not hand focus to the explorer and blur the input.
+  it('keeps an inline name input open when it is clicked', async () => {
+    renderWithRouter();
+    await waitFor(() => expect(screen.getByText('package.json')).toBeInTheDocument());
+
+    fireEvent.contextMenu(screen.getByText('package.json'));
+    fireEvent.click(screen.getByText('새 파일'));
+    const input = screen.getByLabelText('새 항목 이름');
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.click(input);
+
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByLabelText('새 항목 이름')).toBeInTheDocument();
+    expect(fileSystemApi.createEntry).not.toHaveBeenCalled();
+  });
+
+  // RU-12.1.1 v2 #15: an answer for a query the user typed past, or cleared.
+  describe('late search answers', () => {
+    function stubSearch() {
+      const pending: Record<string, (r: { query: string; results: { path: string; name: string; type: 'file' }[] }) => void> = {};
+      vi.mocked(fileSystemApi.searchFiles).mockImplementation((_slug, query) =>
+        new Promise((resolve) => { pending[query] = resolve; }));
+      const answer = async (query: string) => {
+        await act(async () => {
+          pending[query]({ query, results: [{ path: `${query}-hit.ts`, name: `${query}-hit.ts`, type: 'file' }] });
+        });
+      };
+      return answer;
+    }
+
+    it('shows the latest query results even when an earlier answer arrives last', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const answer = stubSearch();
+      renderWithRouter();
+      await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+      const box = screen.getByPlaceholderText('검색...');
+
+      fireEvent.change(box, { target: { value: 'ab' } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      fireEvent.change(box, { target: { value: 'abc' } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      await answer('abc');
+      await answer('ab');
+
+      expect(screen.getByText('abc-hit.ts')).toBeInTheDocument();
+      expect(screen.queryByText('ab-hit.ts')).toBeNull();
+    });
+
+    it('stays on the tree when the answer comes after the search box was cleared', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const answer = stubSearch();
+      renderWithRouter();
+      await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+      const box = screen.getByPlaceholderText('검색...');
+
+      fireEvent.change(box, { target: { value: 'ab' } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      fireEvent.change(box, { target: { value: '' } });
+      await answer('ab');
+
+      expect(screen.queryByText('ab-hit.ts')).toBeNull();
+      expect(screen.getByRole('tree')).toBeInTheDocument();
+    });
+
+    it('cancels the request of a query the user typed past', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      stubSearch();
+      renderWithRouter();
+      await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+      const box = screen.getByPlaceholderText('검색...');
+
+      fireEvent.change(box, { target: { value: 'ab' } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      const signal = vi.mocked(fileSystemApi.searchFiles).mock.calls[0][3] as AbortSignal;
+      expect(signal.aborted).toBe(false);
+      fireEvent.change(box, { target: { value: 'abc' } });
+
+      expect(signal.aborted).toBe(true);
+    });
+  });
+  // RU-12.1.1 v2 #24: the list view's expanded folders outlive the tree being swapped
+  // out — by the grid view, by search results, and by opening a search result.
+  describe('expanded folders after the tree is swapped out (RU-12.1.1 v2 #24)', () => {
+    const srcEntries: DirectoryEntry[] = [
+      { name: 'lib', type: 'directory', size: 0, modifiedAt: '2026-02-20T10:00:00Z' },
+      { name: 'App.tsx', type: 'file', size: 2048, modifiedAt: '2026-02-20T10:00:00Z' },
+    ];
+    const row = (name: string) => within(screen.getByRole('tree')).getByText(name).closest('[role="treeitem"]')!;
+
+    beforeEach(() => {
+      vi.mocked(fileSystemApi.listDirectory).mockImplementation(async (_slug, p) =>
+        p === 'src' ? { path: 'src', entries: srcEntries }
+          : p === 'src/lib' ? { path: 'src/lib', entries: [] }
+          : { path: '.', entries: mockRootEntries });
+      vi.mocked(fileSystemApi.searchFiles).mockResolvedValue({
+        query: 'guide',
+        results: [{ path: 'docs/guide.md', name: 'guide.md', type: 'file' }],
+      });
+    });
+
+    async function expandSrc() {
+      renderWithRouter();
+      await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+      fireEvent.click(row('src'));
+      await waitFor(() => expect(screen.getByText('App.tsx')).toBeInTheDocument());
+      expect(row('src')).toHaveAttribute('aria-expanded', 'true');
+    }
+
+    async function search() {
+      fireEvent.change(screen.getByPlaceholderText('검색...'), { target: { value: 'guide' } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      await waitFor(() => expect(screen.getByText('guide.md')).toBeInTheDocument());
+      expect(screen.queryByRole('tree')).toBeNull();
+    }
+
+    it('keeps them across a trip to the grid view and back', async () => {
+      await expandSrc();
+      fireEvent.click(screen.getByLabelText('그리드 뷰'));
+      await waitFor(() => expect(screen.queryByRole('tree')).toBeNull());
+      fireEvent.click(screen.getByLabelText('리스트 뷰'));
+
+      await waitFor(() => expect(screen.getByRole('tree')).toBeInTheDocument());
+      await waitFor(() => expect(row('src')).toHaveAttribute('aria-expanded', 'true'));
+      expect(screen.getByText('App.tsx')).toBeInTheDocument();
+      // A folder left collapsed stays collapsed.
+      expect(row('lib')).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('keeps them after a search is typed and cleared', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await expandSrc();
+      await search();
+      fireEvent.click(screen.getByLabelText('검색어 지우기'));
+
+      await waitFor(() => expect(screen.getByRole('tree')).toBeInTheDocument());
+      await waitFor(() => expect(row('src')).toHaveAttribute('aria-expanded', 'true'));
+    });
+
+    it('keeps them after a search result is opened', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await expandSrc();
+      await search();
+      fireEvent.click(screen.getByText('guide.md'));
+
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'docs/guide.md');
+      await waitFor(() => expect(screen.getByRole('tree')).toBeInTheDocument());
+      await waitFor(() => expect(row('src')).toHaveAttribute('aria-expanded', 'true'));
+    });
+  });
+  // RU-12.1.1 v2 #27 — on a phone the breadcrumb shared one line with the fixed-width
+  // search box and icons and was squeezed to ~58px; every segment shrank alike, so the
+  // current folder name vanished and chevrons piled on top of each other. jsdom does not
+  // lay out boxes, so these tests pin the class structure that gives the path its own line
+  // and lets it scroll instead of squeeze; the real widths are checked by the Z-04-12
+  // layout scenario.
+  describe('breadcrumb layout on narrow screens (RU-12.1.1 v2 #27)', () => {
+    const srcEntries: DirectoryEntry[] = [
+      { name: 'App.tsx', type: 'file', size: 2048, modifiedAt: '2026-02-20T10:00:00Z' },
+    ];
+
+    async function openSrc() {
+      vi.mocked(fileSystemApi.listDirectory)
+        .mockResolvedValueOnce({ path: '.', entries: mockRootEntries })
+        .mockResolvedValueOnce({ path: 'src', entries: srcEntries });
+      renderWithRouter();
+      await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('src'));
+      await waitFor(() => expect(screen.getByText('App.tsx')).toBeInTheDocument());
+      return screen.getByRole('navigation', { name: '경로' });
+    }
+
+    it('puts the breadcrumb on its own line below sm instead of sharing it with the actions', async () => {
+      const nav = await openSrc();
+      const row = nav.parentElement!;
+      expect(row).toHaveClass('flex-col', 'sm:flex-row');
+      // The search box sits in the other child of the same row.
+      expect(row.contains(screen.getByPlaceholderText('검색...'))).toBe(true);
+    });
+
+    it('scrolls the segments instead of squeezing them, keeping the current folder readable', async () => {
+      const nav = await openSrc();
+      const list = nav.querySelector('ol')!;
+      expect(list).toHaveClass('overflow-x-auto');
+
+      const items = Array.from(list.querySelectorAll('li'));
+      expect(items).toHaveLength(2);
+      for (const item of items) expect(item).toHaveClass('flex-shrink-0');
+      expect(items[1]).toHaveClass('max-w-full');
+
+      // Ellipsis needs truncate on the element that holds the text itself.
+      const current = nav.querySelector<HTMLElement>('[aria-current="page"]')!;
+      expect(within(current).getByText('src')).toHaveClass('truncate');
+      const rootButton = within(items[0]).getByRole('button');
+      expect(rootButton).toHaveClass('max-w-[10rem]');
+      expect(within(rootButton).getByText('Root')).toHaveClass('truncate');
+    });
+
+    it('scrolls the path to the current folder when it changes', async () => {
+      const scrollWidth = vi
+        .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+        .mockReturnValue(480);
+      try {
+        const nav = await openSrc();
+        expect(nav.querySelector('ol')!.scrollLeft).toBe(480);
+      } finally {
+        scrollWidth.mockRestore();
+      }
+    });
   });
 });

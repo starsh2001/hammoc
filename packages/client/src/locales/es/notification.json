@@ -6,17 +6,25 @@
   "project": {
     "loadError": "Ocurrió un error al cargar la lista de proyectos.",
     "deleteError": "Ocurrió un error al eliminar el proyecto.",
+    "deleteFilesLeft": "El proyecto se quitó de la lista, pero su carpeta no se pudo eliminar por completo: {{path}}. Elimina lo que quede fuera de Hammoc.",
+    "deleteFilesUnresolved": "El proyecto se quitó de la lista, pero sus archivos no se eliminaron porque no se encontró su carpeta.",
     "bmadSetupError": "Ocurrió un error durante la configuración de BMad.",
+    "methodologySetupError": "Ocurrió un error durante la instalación de la metodología.",
     "pathValidationError": "Ocurrió un error durante la validación de la ruta.",
     "createError": "Ocurrió un error al crear el proyecto.",
-    "createCancelled": "Creación del proyecto cancelada."
+    "createCancelled": "Creación del proyecto cancelada.",
+    "transitionSuccess": "Metodología cambiada correctamente.",
+    "transitionError": "Ocurrió un error durante la transición de metodología."
   },
   "session": {
     "notFound": "Proyecto no encontrado.",
     "serverError": "Ocurrió un error en el servidor. Por favor, inténtalo más tarde.",
     "networkError": "Por favor, verifica tu conexión de red.",
     "loadError": "Ocurrió un error al cargar la lista de sesiones.",
-    "deleteError": "Ocurrió un error al eliminar la sesión."
+    "deleteError": "Ocurrió un error al eliminar la sesión.",
+    "deleteBatchSkipped": "Se omitieron {{count}} sesión(es) en ejecución o retenidas por una ejecución de script.",
+    "deleteBatchFailed": "No se pudieron eliminar {{count}} sesión(es).",
+    "startNoProject": "No se pudo leer el proyecto, así que el trabajo no se inició. Inténtalo de nuevo."
   },
   "chat": {
     "aborted": "Cancelado",
@@ -38,6 +46,8 @@
   "streaming": {
     "alreadyResponded": "Ya se respondió en otro navegador.",
     "respondedBeforeReconnect": "(Respondido antes de la reconexión)",
+    "aborted": "El usuario canceló la respuesta.",
+    "interrupted": "La respuesta se interrumpió.",
     "abortedInOtherBrowser": "La respuesta fue cancelada en otro navegador.",
     "sessionInUseWarning": "Esta sesión se está usando en otro navegador. Actualiza e inténtalo de nuevo.",
     "respondedInOtherBrowser": "(Respondido en otro navegador)",
@@ -48,6 +58,9 @@
   },
   "bmadStatus": {
     "loadError": "Ocurrió un error al cargar el estado del proyecto BMad."
+  },
+  "methodologyStatus": {
+    "loadError": "Ocurrió un error al cargar el estado de metodología del proyecto."
   },
   "cliStatus": {
     "checkFailed": "La verificación del estado del CLI falló"

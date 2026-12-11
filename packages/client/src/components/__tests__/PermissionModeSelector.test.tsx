@@ -47,7 +47,11 @@ describe('PermissionModeSelector', () => {
     const user = userEvent.setup();
     render(<PermissionModeSelector mode="default" onModeChange={onModeChange} />);
     await user.click(screen.getByRole('button'));
-    expect(onModeChange).toHaveBeenCalledWith('acceptEdits');
+    // The second argument is the PERM-TRACE origin: it names the affordance that
+    // drove the transition, and the diagnostics are only useful if each affordance
+    // reports its OWN label — so every assertion below pins the exact origin rather
+    // than accepting any string (a copy-pasted label would otherwise pass silently).
+    expect(onModeChange).toHaveBeenCalledWith('acceptEdits', 'button-click');
   });
 
   it("cycles through all modes in claude's order (wraps around)", async () => {
@@ -64,7 +68,7 @@ describe('PermissionModeSelector', () => {
     for (const [from, to] of seq) {
       rerender(<PermissionModeSelector mode={from} onModeChange={onModeChange} />);
       await user.click(screen.getByRole('button'));
-      expect(onModeChange).toHaveBeenLastCalledWith(to);
+      expect(onModeChange).toHaveBeenLastCalledWith(to, 'button-click');
     }
   });
 
@@ -111,7 +115,7 @@ describe('PermissionModeSelector', () => {
     render(<PermissionModeSelector mode="default" onModeChange={onModeChange} />);
     screen.getByRole('button').focus();
     await user.keyboard('{ArrowRight}');
-    expect(onModeChange).toHaveBeenCalledWith('acceptEdits');
+    expect(onModeChange).toHaveBeenCalledWith('acceptEdits', 'button-arrow-forward');
   });
 
   it('navigates to previous mode with ArrowLeft key (default wraps back to bypass)', async () => {
@@ -120,7 +124,7 @@ describe('PermissionModeSelector', () => {
     render(<PermissionModeSelector mode="default" onModeChange={onModeChange} />);
     screen.getByRole('button').focus();
     await user.keyboard('{ArrowLeft}');
-    expect(onModeChange).toHaveBeenCalledWith('bypassPermissions');
+    expect(onModeChange).toHaveBeenCalledWith('bypassPermissions', 'button-arrow-back');
   });
 
   it('wraps around from last (bypass) to first (default) with ArrowRight', async () => {
@@ -129,7 +133,7 @@ describe('PermissionModeSelector', () => {
     render(<PermissionModeSelector mode="bypassPermissions" onModeChange={onModeChange} />);
     screen.getByRole('button').focus();
     await user.keyboard('{ArrowRight}');
-    expect(onModeChange).toHaveBeenCalledWith('default');
+    expect(onModeChange).toHaveBeenCalledWith('default', 'button-arrow-forward');
   });
 
   it('cycles mode with Enter key', async () => {
@@ -137,8 +141,9 @@ describe('PermissionModeSelector', () => {
     const user = userEvent.setup();
     render(<PermissionModeSelector mode="default" onModeChange={onModeChange} />);
     screen.getByRole('button').focus();
+    // Enter/Space route through the click handler, so they report the click origin
     await user.keyboard('{Enter}');
-    expect(onModeChange).toHaveBeenCalledWith('acceptEdits');
+    expect(onModeChange).toHaveBeenCalledWith('acceptEdits', 'button-click');
   });
 
   it('cycles mode with Space key', async () => {
@@ -147,7 +152,7 @@ describe('PermissionModeSelector', () => {
     render(<PermissionModeSelector mode="default" onModeChange={onModeChange} />);
     screen.getByRole('button').focus();
     await user.keyboard('{ }');
-    expect(onModeChange).toHaveBeenCalledWith('acceptEdits');
+    expect(onModeChange).toHaveBeenCalledWith('acceptEdits', 'button-click');
   });
 
   it('does not navigate with arrow keys when disabled', async () => {

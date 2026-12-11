@@ -2,7 +2,8 @@
  * Story 31.4 (D.1): Marketplace panel — top-level project-settings section.
  *
  * Filters + catalog card grid + per-market parse-error badges (AC5) +
- * installed_plugins.json format-warning banner (AC6) + the copy-guide modal
+ * installed_plugins.json format-warning banner (AC6) + the unreadable
+ * known_marketplaces.json banner (RU-10.2.2 v2 #28) + the copy-guide modal
  * (install / uninstall / marketplace-add). External CLI installs refresh the
  * "installed" badges automatically via the shared user-scope harness watcher
  * (AC2.b) — same socket event PluginPanel already listens to, no new channel.
@@ -38,6 +39,7 @@ export function MarketplacePanel({ projectSlug }: Props) {
   const entriesTotal = useMarketplaceStore((s) => s.entries.length);
   const errors = useMarketplaceStore((s) => s.errors);
   const formatWarning = useMarketplaceStore((s) => s.formatWarning);
+  const registryWarning = useMarketplaceStore((s) => s.registryWarning);
   const filtered = useMarketplaceStore(useShallow(selectFilteredEntries));
   const load = useMarketplaceStore((s) => s.load);
   const handleExternalChange = useMarketplaceStore((s) => s.handleExternalChange);
@@ -83,6 +85,21 @@ export function MarketplacePanel({ projectSlug }: Props) {
           {t('harness.marketplace.addButton')}
         </button>
       </div>
+
+      {/* RU-10.2.2 v2 #28: known_marketplaces.json could not be read — the list of
+          markets is unknown, so this replaces the "none registered" empty state. */}
+      {registryWarning && (
+        <div
+          role="alert"
+          data-testid="marketplace-registry-warning"
+          className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-900 dark:text-amber-100"
+        >
+          <p className="font-medium">{t('harness.marketplace.registryWarning.title')}</p>
+          <p className="mt-0.5 text-xs">
+            {t(`harness.marketplace.registryWarning.reason.${registryWarning.reason}`)}
+          </p>
+        </div>
+      )}
 
       {/* AC6: installed_plugins.json format warning */}
       {formatWarning && (
@@ -131,7 +148,7 @@ export function MarketplacePanel({ projectSlug }: Props) {
         </div>
       )}
 
-      {!isLoading && !isForbidden && entriesTotal === 0 && errors.length === 0 && (
+      {!isLoading && !isForbidden && !registryWarning && entriesTotal === 0 && errors.length === 0 && (
         <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-600 dark:text-gray-400">
           <p className="font-medium text-gray-800 dark:text-gray-200">
             {t('harness.marketplace.empty')}

@@ -169,6 +169,17 @@ describe('IssueService', () => {
       expect(updated.status).toBe('Ready for Done');
     });
 
+    it('expectedStatus: writes only while the status is still that one (RU-05.3 v2 #7)', async () => {
+      const created = await issueService.createIssue(PROJECT_ROOT, { title: 'Guarded' });
+      await issueService.updateIssue(PROJECT_ROOT, created.id, { status: 'Closed' });
+      await expect(
+        issueService.updateIssue(PROJECT_ROOT, created.id, { status: 'Open' }, { expectedStatus: 'In Progress' }),
+      ).rejects.toMatchObject({ code: 'ISSUE_STATUS_CONFLICT' });
+      expect((await issueService.listIssues(PROJECT_ROOT)).find((i) => i.id === created.id)?.status).toBe('Closed');
+      const undone = await issueService.updateIssue(PROJECT_ROOT, created.id, { status: 'Open' }, { expectedStatus: 'Closed' });
+      expect(undone.status).toBe('Open');
+    });
+
     it('should throw ISSUE_NOT_FOUND for non-existent issue', async () => {
       await expect(
         issueService.updateIssue(PROJECT_ROOT, 'non-existent', { title: 'X' })
@@ -284,6 +295,130 @@ Open
       expect(item!.description).toBeUndefined();
       expect(item!.severity).toBeUndefined();
       expect(item!.issueType).toBeUndefined();
+    });
+  });
+
+  // Story BS-42: agent-written GroveSpec link section
+  describe('Linked GroveSpec Nodes section', () => {
+    const LINK_BLOCK = '## Linked GroveSpec Nodes\n\n- TASK-12\n  TASK-3  \n\nTASK-12\n';
+    const linkedIssue = (extra = '') => `# Linked
+
+## Status
+
+Open
+
+## Description
+
+Desc
+
+## Severity
+
+high
+
+## Type
+
+bug
+
+## Linked Story
+
+
+
+## Linked Epic
+
+
+
+${LINK_BLOCK}${extra}`;
+    const readIssue = (id: string) => fs.readFile(path.join(ISSUES_DIR, `${id}.md`), 'utf-8');
+
+    it('parses ids: list marker and whitespace ignored, blanks skipped, deduped in order', async () => {
+      await fs.writeFile(path.join(ISSUES_DIR, 'ISSUE-1.md'), linkedIssue());
+      const item = await issueService.getIssue(PROJECT_ROOT, 'ISSUE-1');
+      expect(item!.linkedGrovespecNodes).toEqual(['TASK-12', 'TASK-3']);
+      expect(item!.linkedStory).toBeUndefined();
+      expect(item!.linkedEpic).toBeUndefined();
+    });
+
+    it('omits the field when the section is absent or empty', async () => {
+      const created = await issueService.createIssue(PROJECT_ROOT, { title: 'Plain' });
+      expect(created.linkedGrovespecNodes).toBeUndefined();
+      await fs.writeFile(
+        path.join(ISSUES_DIR, 'ISSUE-2.md'),
+        linkedIssue().replace(LINK_BLOCK, '## Linked GroveSpec Nodes\n\n'),
+      );
+      expect((await issueService.getIssue(PROJECT_ROOT, 'ISSUE-2'))!.linkedGrovespecNodes).toBeUndefined();
+    });
+
+    it('does not mistake an inline mention in the description for the section', async () => {
+      await fs.writeFile(
+        path.join(ISSUES_DIR, 'ISSUE-1.md'),
+        linkedIssue().replace(LINK_BLOCK, '').replace('Desc', 'Record it under `## Linked GroveSpec Nodes` later'),
+      );
+      expect((await issueService.getIssue(PROJECT_ROOT, 'ISSUE-1'))!.linkedGrovespecNodes).toBeUndefined();
+    });
+
+    it('preserves the section verbatim across status change and edit', async () => {
+      await fs.writeFile(path.join(ISSUES_DIR, 'ISSUE-1.md'), linkedIssue());
+      const afterStatus = await issueService.updateIssue(PROJECT_ROOT, 'ISSUE-1', { status: 'In Progress' });
+      expect(afterStatus.linkedGrovespecNodes).toEqual(['TASK-12', 'TASK-3']);
+      expect(await readIssue('ISSUE-1')).toContain(LINK_BLOCK);
+
+      const afterEdit = await issueService.updateIssue(PROJECT_ROOT, 'ISSUE-1', { title: 'Renamed', description: 'New' });
+      expect(afterEdit.linkedGrovespecNodes).toEqual(['TASK-12', 'TASK-3']);
+      const content = await readIssue('ISSUE-1');
+      expect(content).toContain(LINK_BLOCK);
+      expect(content.indexOf('## Linked Epic')).toBeLessThan(content.indexOf('## Linked GroveSpec Nodes'));
+    });
+
+    it('preserves the section across attachment add/remove and keeps it before Attachments', async () => {
+      await fs.writeFile(path.join(ISSUES_DIR, 'ISSUE-1.md'), linkedIssue());
+      const att = await issueService.addAttachment(PROJECT_ROOT, 'ISSUE-1', {
+        originalname: 'shot.png', buffer: Buffer.from('x'), mimetype: 'image/png', size: 1,
+      });
+      let content = await readIssue('ISSUE-1');
+      expect(content).toContain(LINK_BLOCK);
+      expect(content.indexOf('## Linked GroveSpec Nodes')).toBeLessThan(content.indexOf('## Attachments'));
+
+      await issueService.updateIssue(PROJECT_ROOT, 'ISSUE-1', { status: 'In Progress' });
+      content = await readIssue('ISSUE-1');
+      expect(content).toContain(LINK_BLOCK);
+      expect(content.indexOf('## Linked GroveSpec Nodes')).toBeLessThan(content.indexOf('## Attachments'));
+
+      await issueService.removeAttachment(PROJECT_ROOT, 'ISSUE-1', att.filename);
+      content = await readIssue('ISSUE-1');
+      expect(content).toContain('## Linked GroveSpec Nodes\n\n- TASK-12\n  TASK-3  \n\nTASK-12');
+      expect(content).not.toContain('## Attachments');
+      expect((await issueService.getIssue(PROJECT_ROOT, 'ISSUE-1'))!.linkedGrovespecNodes).toEqual(['TASK-12', 'TASK-3']);
+    });
+
+    it('moves a section written after Attachments back before it on update, content intact', async () => {
+      await fs.writeFile(
+        path.join(ISSUES_DIR, 'ISSUE-1.md'),
+        linkedIssue().replace(LINK_BLOCK, '') +
+          '## Attachments\n\n- [a.png](attachments/ISSUE-1/a-1234.png) <!-- size:1 type:image/png -->\n\n' + LINK_BLOCK,
+      );
+      const updated = await issueService.updateIssue(PROJECT_ROOT, 'ISSUE-1', { status: 'In Progress' });
+      expect(updated.linkedGrovespecNodes).toEqual(['TASK-12', 'TASK-3']);
+      expect(updated.attachments).toHaveLength(1);
+      const content = await readIssue('ISSUE-1');
+      expect(content.indexOf('## Linked GroveSpec Nodes')).toBeLessThan(content.indexOf('## Attachments'));
+    });
+
+    it('leaves files without the section byte-identical to the pre-BS-42 output', async () => {
+      const created = await issueService.createIssue(PROJECT_ROOT, { title: 'Plain', description: 'D', severity: 'low' });
+      await issueService.updateIssue(PROJECT_ROOT, created.id, { status: 'In Progress' });
+      expect(await readIssue(created.id)).toBe(
+        '# Plain\n\n## Status\n\nIn Progress\n\n## Description\n\nD\n\n## Severity\n\nlow\n\n## Type\n\n\n\n## Linked Story\n\n\n\n## Linked Epic\n\n\n',
+      );
+
+      await issueService.addAttachment(PROJECT_ROOT, created.id, {
+        originalname: 'a.png', buffer: Buffer.from('x'), mimetype: 'image/png', size: 1,
+      });
+      await issueService.updateIssue(PROJECT_ROOT, created.id, { status: 'Open' });
+      const content = await readIssue(created.id);
+      expect(content).toMatch(
+        /^# Plain\n\n## Status\n\nOpen\n\n## Description\n\nD\n\n## Severity\n\nlow\n\n## Type\n\n\n\n## Linked Story\n\n\n\n## Linked Epic\n\n## Attachments\n\n- \[a\.png\]\(attachments\/ISSUE-1\/a-[0-9a-f]{8}\.png\) <!-- size:1 type:image\/png -->\n$/,
+      );
+      expect(content).not.toContain('Linked GroveSpec Nodes');
     });
   });
 

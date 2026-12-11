@@ -108,13 +108,22 @@ describe('snippetService', () => {
     expect(r.success).toBe(true);
     expect(await fs.readFile(abs, 'utf-8')).toBe('v2');
 
-    // Stale guard with old mtime should fail.
+    // Stale guard: an expectedMtime that cannot match the file's real mtime must
+    // fail. Deliberately NOT stat1's mtime — reusing it assumes the v2 write moved
+    // the file's mtime, and back-to-back writes can land on the SAME tick (measured
+    // on this host: 219 of 400 pairs identical, deltas only 0–1ms). When they
+    // collide the guard correctly sees current === expected and lets the write
+    // through, so only the test fails — intermittently, under nothing but clock
+    // luck. The epoch constant is the sibling idiom in this file and can never
+    // collide with a real mtime.
     await expect(
       snippetService.update(
         { scope: 'user', name: 'doc' },
-        { content: 'v3', expectedMtime: stat1.mtime.toISOString() },
+        { content: 'v3', expectedMtime: '1970-01-01T00:00:00.000Z' },
       ),
     ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code });
+    // The rejected write must not have landed.
+    expect(await fs.readFile(abs, 'utf-8')).toBe('v2');
   });
 
   it('update rejects bundled scope', async () => {
@@ -265,5 +274,66 @@ describe('snippetService', () => {
     await expect(
       snippetService.read({ scope: 'user', name: '../etc/passwd' }),
     ).rejects.toMatchObject({ code: 'HARNESS_PATH_DENIED' });
+  });
+
+  // RU-15.1 v2 #3 (hole 2): on a coarse-mtime volume (FAT32 / exFAT 2 s, some
+  // SMB) an outside write in the same tick keeps the mtime, and the mtime-only
+  // check let the editor's save (or delete) go over it.
+  describe('RU-15.1 v2 #3 — content version guard', () => {
+    /** An outside write that the coarse clock shows in the same tick. */
+    async function writeKeepingMtime(abs: string, content: string): Promise<void> {
+      const before = await fs.stat(abs);
+      await fs.writeFile(abs, content);
+      await fs.utimes(abs, before.atime, before.mtime);
+    }
+
+    it('RU-15.1 v2 #3 update refuses a same-mtime outside write by the version it read', async () => {
+      await fs.mkdir(userDir(), { recursive: true });
+      const abs = path.join(userDir(), 'v.md');
+      await fs.writeFile(abs, 'original');
+      const read = await snippetService.read({ scope: 'user', name: 'v' });
+      expect(read.version).toEqual(expect.any(String));
+
+      await writeKeepingMtime(abs, 'outside edit');
+      const theirs = (await snippetService.read({ scope: 'user', name: 'v' })).version;
+      await expect(
+        snippetService.update({ scope: 'user', name: 'v' }, { content: 'editor', expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code, currentMtime: read.mtime, currentVersion: theirs });
+      expect(await fs.readFile(abs, 'utf-8')).toBe('outside edit');
+    });
+
+    it('RU-15.1 v2 #3 delete refuses a same-mtime outside write by the version it read', async () => {
+      await fs.mkdir(userDir(), { recursive: true });
+      const abs = path.join(userDir(), 'd.md');
+      await fs.writeFile(abs, 'original');
+      const read = await snippetService.read({ scope: 'user', name: 'd' });
+
+      await writeKeepingMtime(abs, 'outside edit');
+      await expect(
+        snippetService.delete({ scope: 'user', name: 'd' }, { expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code });
+      expect(await fs.readFile(abs, 'utf-8')).toBe('outside edit');
+    });
+
+    it('RU-15.1 v2 #3 read, list and writes name the same version; a save on it goes through; mtime-only callers keep the old check', async () => {
+      await fs.mkdir(userDir(), { recursive: true });
+      const created = await snippetService.create({ scope: 'user', name: 'w' }, { content: 'one' });
+      const read = await snippetService.read({ scope: 'user', name: 'w' });
+      expect(read.version).toBe(created.version);
+      expect((await snippetService.list({})).snippets.find((c) => c.name === 'w')?.version).toBe(created.version);
+
+      const next = await snippetService.update(
+        { scope: 'user', name: 'w' },
+        { content: 'two', expectedMtime: read.mtime, expectedVersion: read.version },
+      );
+      expect(next.version).not.toBe(created.version);
+      expect((await snippetService.read({ scope: 'user', name: 'w' })).version).toBe(next.version);
+
+      // Without a version a same-mtime write is not detectable — the older contract, unchanged.
+      await writeKeepingMtime(path.join(userDir(), 'w.md'), 'outside');
+      await expect(
+        snippetService.update({ scope: 'user', name: 'w' }, { content: 'three', expectedMtime: next.mtime }),
+      ).resolves.toMatchObject({ success: true });
+    });
   });
 });

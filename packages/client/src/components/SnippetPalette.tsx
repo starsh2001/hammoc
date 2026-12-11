@@ -101,7 +101,9 @@ export function SnippetPalette({
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [contentCache, setContentCache] = useState<Map<string, string>>(new Map());
   const [errorKeys, setErrorKeys] = useState<Set<string>>(new Set());
-  const [loadingKey, setLoadingKey] = useState<string | null>(null);
+  // One entry per request in flight — a single slot let the first answer clear
+  // the loading mark of a second expand still waiting (RU-03.3 v2 #20).
+  const [loadingKeys, setLoadingKeys] = useState<Set<string>>(new Set());
 
   const filtered = useMemo(() => filterSnippets(snippets, filter), [snippets, filter]);
   const grouped = useMemo(() => groupSnippets(filtered), [filtered]);
@@ -134,7 +136,7 @@ export function SnippetPalette({
     if (contentCache.has(key) && !errorKeys.has(key)) return;
 
     setErrorKeys((prev) => { const s = new Set(prev); s.delete(key); return s; });
-    setLoadingKey(key);
+    setLoadingKeys((prev) => new Set(prev).add(key));
     try {
       const path = buildSnippetReadPath(snippet, projectSlug);
       const resp = await api.get<SnippetReadResponse>(path);
@@ -144,7 +146,7 @@ export function SnippetPalette({
       setContentCache((prev) => new Map(prev).set(key, t('snippet.loadError')));
       setErrorKeys((prev) => new Set(prev).add(key));
     } finally {
-      setLoadingKey(null);
+      setLoadingKeys((prev) => { const s = new Set(prev); s.delete(key); return s; });
     }
   }, [expandedKey, contentCache, errorKeys, projectSlug, t]);
 
@@ -155,8 +157,8 @@ export function SnippetPalette({
     return (
       <div
         data-testid="snippet-palette"
-        className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-[#263240]
-                   border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg
+        className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-surface-raised
+                   border border-gray-300 dark:border-surface-line rounded-lg shadow-lg
                    max-h-[300px] overflow-y-auto z-50"
       >
         <p className="text-center text-gray-500 dark:text-gray-300 text-sm py-4">
@@ -173,8 +175,8 @@ export function SnippetPalette({
       id="snippet-palette"
       aria-label={t('snippet.listAria')}
       data-testid="snippet-palette"
-      className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-[#263240]
-                 border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg
+      className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-surface-raised
+                 border border-gray-300 dark:border-surface-line rounded-lg shadow-lg
                  max-h-[400px] overflow-y-auto z-50 py-1"
     >
       {Array.from(grouped.entries()).map(([category, items]) => (
@@ -188,7 +190,7 @@ export function SnippetPalette({
               const isSelected = currentIndex === selectedIndex;
               const key = snippetKey(snippet);
               const isExpanded = expandedKey === key;
-              const isLoading = loadingKey === key;
+              const isLoading = loadingKeys.has(key);
               const cachedContent = contentCache.get(key);
 
               return (
@@ -202,7 +204,7 @@ export function SnippetPalette({
                   className={`cursor-pointer
                     ${isSelected
                       ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-900 dark:text-blue-100'
-                      : 'hover:bg-gray-100 dark:hover:bg-[#253040] text-gray-900 dark:text-gray-100'
+                      : 'hover:bg-gray-100 dark:hover:bg-surface-subtle text-gray-900 dark:text-gray-100'
                     }`}
                 >
                   <div className="px-3 py-2 flex items-start gap-2">
@@ -221,7 +223,7 @@ export function SnippetPalette({
                       type="button"
                       onClick={(e) => handleToggleExpand(snippet, e)}
                       aria-label={isExpanded ? t('snippet.collapseAria') : t('snippet.expandAria')}
-                      className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-[#3a4d5e]
+                      className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-line
                                  text-gray-400 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-200
                                  transition-colors"
                     >
@@ -238,8 +240,8 @@ export function SnippetPalette({
                   </div>
                   {isExpanded && (
                     <div
-                      className="mx-3 mb-2 rounded border border-gray-200 dark:border-[#3a4d5e]
-                                 bg-gray-50 dark:bg-[#1a2530] max-h-[150px] overflow-y-auto"
+                      className="mx-3 mb-2 rounded border border-gray-200 dark:border-surface-line
+                                 bg-gray-50 dark:bg-surface-palette max-h-[150px] overflow-y-auto"
                       onClick={(e) => e.stopPropagation()}
                     >
                       {isLoading ? (

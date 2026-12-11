@@ -28,6 +28,7 @@ export async function fetchMcpCalls(
   if (query.tool !== undefined) params.set('tool', query.tool);
   if (query.sessionId !== undefined) params.set('sessionId', query.sessionId);
   if (query.sinceDays !== undefined) params.set('sinceDays', String(query.sinceDays));
+  if (query.recentSessions !== undefined) params.set('recentSessions', String(query.recentSessions));
   const qs = params.toString();
   return api.get<ObservabilityMcpCallsResponse>(`${base(projectSlug)}/mcp-calls${qs ? `?${qs}` : ''}`);
 }

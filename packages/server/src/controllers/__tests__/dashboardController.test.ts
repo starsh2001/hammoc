@@ -63,6 +63,23 @@ describe('dashboardController', () => {
     expect(mockRes.status).not.toHaveBeenCalled();
   });
 
+  it('RU-09.1.2 v2 #39: every row carries the queueStatus a 1.9.0 screen needs, without touching the cached rows', async () => {
+    const row = {
+      projectSlug: 'test-project',
+      activeSessionCount: 0,
+      totalSessionCount: 1,
+      terminalCount: 0,
+    };
+    const serviceResponse = { projects: [row] };
+    mockGetStatus.mockResolvedValue(serviceResponse);
+
+    await dashboardController.getStatus(mockReq as Request, mockRes as Response);
+
+    expect(mockRes.json).toHaveBeenCalledWith({ projects: [{ ...row, queueStatus: 'idle' }] });
+    // The service's response is its 5-second cache, and the MCP status tool reads it too.
+    expect(serviceResponse.projects[0]).not.toHaveProperty('queueStatus');
+  });
+
   it('returns 500 with DASHBOARD_ERROR on failure', async () => {
     mockGetStatus.mockRejectedValue(new Error('Something went wrong'));
 

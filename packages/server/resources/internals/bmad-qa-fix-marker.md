@@ -19,6 +19,8 @@ A single HTML comment inside the story markdown file:
 - **QA review** (Hammoc's bundled `qa-review` snippet) appends `applied="false"` in the story's **QA Results** section when it issues a CONCERNS or FAIL gate.
 - **Apply QA fixes** (the bundled `apply-qa-fixes` snippet) appends `applied="true"` in the story's **Completion Notes** after the fixes are made — without touching Status or the gate file.
 
+- **The BMad auto loop** (`%bmad-auto`, runtime `.bmad-core/bin/bmad-auto.mjs` installed with BMad) tells the review step to append `applied="false"` for a CONCERNS/FAIL gate and the fix step to append `applied="true"`, and it reads the same markers to pick the next step — so a gate file with no `updated:` value stops the loop (the markers could not be matched to it).
+
 If you perform a QA review or apply QA fixes **manually** (not through these snippets), append the matching marker yourself so the recommender and badge stay accurate.
 
 ## How it is read

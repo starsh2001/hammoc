@@ -29,61 +29,14 @@ import {
   harnessCommandService,
   resolveCommandSourceLocation,
 } from '../services/harnessCommandService.js';
+import {
+  commandDirectoryPathSchema as directoryPathSchema,
+  commandFrontmatterSchema as frontmatterSchema,
+  commandRelativePathSchema as relativePathSchema,
+} from '../utils/harnessRequestSchemas.js';
 
 const commandScopeSchema = z.enum(['project', 'user', 'plugin']);
 const editableScopeSchema = z.enum(['project', 'user']);
-const modelSchema = z.enum(['inherit', 'sonnet', 'opus', 'haiku']);
-
-const frontmatterSchema = z
-  .object({
-    description: z.string().max(2048).optional(),
-    'argument-hint': z.string().max(256).optional(),
-    'allowed-tools': z.string().max(2048).optional(),
-    model: modelSchema.optional(),
-  })
-  .strict();
-
-const relativePathSchema = z
-  .string()
-  .min(3)
-  .max(512)
-  .refine((v) => v.endsWith('.md'), { message: 'must end in .md' })
-  .refine((v) => !v.includes('..'), { message: 'path traversal denied' })
-  .refine(
-    (v) =>
-      v
-        .replace(/\\/g, '/')
-        .split('/')
-        .every(
-          (seg) =>
-            seg.length > 0 &&
-            // eslint-disable-next-line no-control-regex
-            !/[\\<>:"|?*\x00-\x1F]/.test(seg) &&
-            !/[. ]$/.test(seg),
-        ),
-    { message: 'OS-reserved characters or empty/trailing-dot segments not allowed' },
-  );
-
-const directoryPathSchema = z
-  .string()
-  .min(1)
-  .max(512)
-  .refine((v) => !v.includes('..'), { message: 'path traversal denied' })
-  .refine(
-    (v) =>
-      v
-        .replace(/\\/g, '/')
-        .replace(/\/+$/, '')
-        .split('/')
-        .every(
-          (seg) =>
-            seg.length > 0 &&
-            // eslint-disable-next-line no-control-regex
-            !/[\\<>:"|?*\x00-\x1F]/.test(seg) &&
-            !/[. ]$/.test(seg),
-        ),
-    { message: 'OS-reserved characters or empty/trailing-dot segments not allowed' },
-  );
 
 const listQuery = z.object({
   projectSlug: z.string().min(1).optional(),
@@ -111,10 +64,23 @@ const updateBody = z
     body: z.string().optional(),
     raw: z.string().optional(),
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .refine(
-    (v) => [v.frontmatter, v.body, v.raw].filter((x) => x !== undefined).length === 1,
-    { message: 'exactly one of frontmatter / body / raw is required' },
+    (v) => (v.raw !== undefined) !== (v.frontmatter !== undefined || v.body !== undefined),
+    { message: 'either raw alone, or frontmatter and/or body, is required' },
+  );
+
+/** An editor save without its generation — the `edit` of a replace-secret request. */
+const editBody = z
+  .object({
+    frontmatter: frontmatterSchema.optional(),
+    body: z.string().optional(),
+    raw: z.string().optional(),
+  })
+  .refine(
+    (v) => (v.raw !== undefined) !== (v.frontmatter !== undefined || v.body !== undefined),
+    { message: 'edit: either raw alone, or frontmatter and/or body, is required' },
   );
 
 const createBody = z
@@ -178,6 +144,7 @@ const directoryCopyBody = z
 const deleteBody = z
   .object({
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .optional();
 
@@ -228,6 +195,7 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
+    currentVersion?: string;
     cause?: string;
     details?: Record<string, unknown>;
     relativePath?: string;
@@ -242,7 +210,10 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t ? req.t(MESSAGE_KEY[key]) : entry.code,
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       if (key === 'HARNESS_FORBIDDEN' && typeof nodeError.cause === 'string') {
         body.details = { cause: nodeError.cause, ...(nodeError.details ?? {}) };
@@ -426,6 +397,7 @@ export const harnessCommandController = {
         projectSlug: query.data.projectSlug,
         relativePath: relPath,
         expectedMtime: body.data?.expectedMtime,
+        expectedVersion: body.data?.expectedVersion,
       } as HarnessCommandDeleteRequest);
       res.json(result);
     } catch (error) {
@@ -445,6 +417,9 @@ export const harnessCommandController = {
       projectSlug: z.string().min(1).optional(),
       relativePath: relativePathSchema,
       expectedMtime: z.string().optional(),
+      expectedVersion: z.string().optional(),
+      // RU-11.3 v2 #3: the refused save — substituted instead of the file on disk.
+      edit: editBody.optional(),
     });
     const body = bodySchema.safeParse(req.body ?? {});
     if (!body.success) {
@@ -459,6 +434,8 @@ export const harnessCommandController = {
         projectSlug: body.data.projectSlug,
         relativePath: body.data.relativePath,
         expectedMtime: body.data.expectedMtime,
+        expectedVersion: body.data.expectedVersion,
+        edit: body.data.edit,
       });
       res.json(result);
     } catch (error) {

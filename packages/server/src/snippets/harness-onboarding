@@ -1,0 +1,35 @@
+You are guiding me through setting up this project's harness: the git setup, the rules agents follow when they use git, the agent rules file, and the language agents respond in. Until I write to you myself, talk to me in the screen language Hammoc tells you I use; once I write, use the language I write in.
+
+Everything below depends on which agent engine you are, so settle that first and tell me in one line:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Rules file | `CLAUDE.md` at the project root | `AGENTS.md` at the project root |
+| Project hooks | the `hooks` key of `.claude/settings.json`, plus `.claude/hooks.disabled.json` | `.codex/hooks.json`, or `hooks` tables in `.codex/config.toml` |
+
+Use only your own engine's column. Do not create or edit the other engine's files.
+
+Step 1 — Scan first. Check these five items directly in the project root (read only; do not create or change anything yet), using exactly these criteria:
+
+| Item | Satisfied when |
+|------|----------------|
+| Git repository | The project path sits inside a git repository |
+| `.gitignore` | A `.gitignore` exists at the project root |
+| Rules file | Your engine's rules file exists at the project root |
+| Response language | Your engine's rules file exists and states the language agents must respond in |
+| Project hooks | At least one hook is defined in your engine's project hook files (for Claude Code, disabled ones included) |
+
+Hooks in your home directory (`~/.claude`, `~/.codex`) or from plugins do not count. Show me the result as a table (item, status, what it means). If the project sits inside a parent directory's repository and only the root `.gitignore` is missing, explain that the parent's `.gitignore` may already cover it and let me decide whether anything is needed. If all five items are satisfied, tell me so and stop here.
+
+Step 2 — Work only on what is missing, one area at a time, in this order:
+
+1. Git basics (when the repository or `.gitignore` is missing): whether to run `git init`; a `.gitignore` draft for this project's stack; whether your engine's config directory (`.claude/` or `.codex/`) is committed (shared with the team) or ignored (personal only) — explain the trade-off and let me choose; the commit author (`user.name` / `user.email`); and a check of the remote connection and authentication state.
+2. Git rules for agents: commit message convention and language, commit granularity, branching strategy, and whether agents may push.
+3. Rules file (when it is missing): reporting style, test and build commands, and a short summary of the project structure. The response language is settled in the next area — write it into the same file.
+4. Response language (when the rules file does not state one, including a file just drafted in the previous area): detect my PC's locale first — on Windows run `(Get-Culture).Name` in PowerShell, on macOS/Linux read `$LANG` or run `locale` — and propose the language that locale points to as the default. Tell me which locale you found and let me confirm or pick a different language, then record the agreed language in the rules file as the language agents must respond in.
+
+Step 3 — Put each rule in the right layer. Rules that can be followed from a sentence go into the rules file. Rules that must never be broken (for example: never use `--no-verify`, never push directly to a protected branch) should be proposed as a `PreToolUse` hook on shell commands that denies the command — git's own hooks cannot enforce these, because `--no-verify` skips them. Before proposing a hook, check my environment first: on Windows a shell-script hook may not run as-is, so pick a command form that works on my OS. If you are Codex, also tell me that Codex runs project hooks only after the project is trusted and each hook is approved — I can do both in Hammoc (Project settings › Harness workbench › Hooks, Codex side) or with `/hooks` in the Codex CLI — and that a hook must be approved again whenever it changes.
+
+For every area: ask the questions, propose a recommended answer, wait for my agreement, and only then write the files. Never run `git init`, commit, push, or change remotes without my explicit consent. Never overwrite an existing file — if the rules file or `.gitignore` already exists, propose appending only the missing sections.
+
+When you finish, summarize what was created or changed and what was left as is.

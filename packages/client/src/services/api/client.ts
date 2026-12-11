@@ -6,7 +6,10 @@
  * [Extended: Epic 22 - Accept-Language header from i18next]
  */
 
+import { AUTH_ERROR_CODES } from '@hammoc/shared';
 import i18n from '../../i18n';
+import { joinServerSentence } from '../../utils/koreanParticleJoin';
+import { socketIdHeader } from './socketHeader';
 
 // Global 401 handler — registered by authStore on app init. Fires when any
 // authenticated request returns 401 (session expired/invalidated). Auth-state
@@ -27,6 +30,23 @@ const AUTH_STATE_PATHS = new Set([
 ]);
 
 /**
+ * A 401 means the session is gone — except when the server is rejecting a
+ * credential the user just typed (INVALID_PASSWORD, e.g. a mistyped current
+ * password on change-password), which leaves the session intact.
+ */
+function notifyIfSessionLost(status: number, path: string, errorCode: unknown): void {
+  if (status !== 401 || AUTH_STATE_PATHS.has(path) || !unauthorizedHandler) return;
+  if (errorCode === AUTH_ERROR_CODES.INVALID_PASSWORD) return;
+  unauthorizedHandler();
+}
+
+/** Message for an error response without a JSON error body (proxy 502, HTML error page). */
+export function requestFailedMessage(status: number, statusText: string, url?: string): string {
+  const message = i18n.t('common:error.requestFailed', { status, statusText });
+  return url ? `${message} - ${url}` : message;
+}
+
+/**
  * Extract a filename from a Content-Disposition header, preferring the RFC 5987
  * `filename*=UTF-8''…` form (so non-ASCII names survive) over the plain
  * `filename="…"` fallback.
@@ -44,6 +64,16 @@ export function parseContentDispositionFilename(header: string | null): string |
   const quoted = header.match(/filename="([^"]+)"/i);
   if (quoted) return quoted[1];
   return null;
+}
+
+/**
+ * The server words its error in the request's language (Accept-Language). A Korean
+ * sentence gets the same bracket-particle joining as the client's own translations
+ * (RU-13.2 v2 verify22 #29) — this is where every REST error sentence enters (socket
+ * sentences are joined where they are shown: useStreaming toasts, MessageArea cards).
+ */
+function serverSentence(message: string): string {
+  return joinServerSentence(message, i18n.language);
 }
 
 export class ApiError extends Error {
@@ -76,29 +106,29 @@ class ApiClient {
       headers: {
         'Content-Type': 'application/json',
         'Accept-Language': i18n.language || 'en',
+        // A change names the screen that made it: the server keeps the file watcher's
+        // echo of the write from this screen only (SR-C v2 #3).
+        ...(options.method && options.method !== 'GET' ? socketIdHeader() : {}),
         ...options.headers,
       },
     });
 
     if (!response.ok) {
-      if (response.status === 401 && !AUTH_STATE_PATHS.has(path) && unauthorizedHandler) {
-        unauthorizedHandler();
-      }
       const errorData = await response.json().catch(() => null);
+      notifyIfSessionLost(response.status, path, errorData?.error?.code);
       if (errorData?.error?.message) {
         throw new ApiError(
           response.status,
           errorData.error.code || 'UNKNOWN_ERROR',
-          errorData.error.message,
+          serverSentence(errorData.error.message),
           errorData.error.details
         );
       }
       // Non-JSON error response (e.g. proxy 502, HTML error page)
-      const url = `${this.baseURL}${path}`;
       throw new ApiError(
         response.status,
         'UNKNOWN_ERROR',
-        `요청 실패 (${response.status} ${response.statusText}) - ${url}`,
+        requestFailedMessage(response.status, response.statusText, `${this.baseURL}${path}`),
       );
     }
 
@@ -111,8 +141,8 @@ class ApiClient {
     return response.json();
   }
 
-  async get<T>(path: string): Promise<T> {
-    return this.request<T>(path, { method: 'GET' });
+  async get<T>(path: string, options?: { signal?: AbortSignal }): Promise<T> {
+    return this.request<T>(path, { method: 'GET', signal: options?.signal });
   }
 
   async post<T>(path: string, data?: unknown, options?: { signal?: AbortSignal }): Promise<T> {
@@ -123,18 +153,21 @@ class ApiClient {
     });
   }
 
-  async put<T>(path: string, data?: unknown): Promise<T> {
+  async put<T>(path: string, data?: unknown, options?: { headers?: Record<string, string>; keepalive?: boolean }): Promise<T> {
     return this.request<T>(path, {
       method: 'PUT',
       body: data ? JSON.stringify(data) : undefined,
+      headers: options?.headers,
+      ...(options?.keepalive ? { keepalive: true } : {}),
     });
   }
 
-  async patch<T>(path: string, data?: unknown, options?: { headers?: Record<string, string> }): Promise<T> {
+  async patch<T>(path: string, data?: unknown, options?: { headers?: Record<string, string>; keepalive?: boolean }): Promise<T> {
     return this.request<T>(path, {
       method: 'PATCH',
       body: data ? JSON.stringify(data) : undefined,
       headers: options?.headers,
+      ...(options?.keepalive ? { keepalive: true } : {}),
     });
   }
 
@@ -160,14 +193,12 @@ class ApiClient {
     });
 
     if (!response.ok) {
-      if (response.status === 401 && !AUTH_STATE_PATHS.has(path) && unauthorizedHandler) {
-        unauthorizedHandler();
-      }
       const errorData = await response.json().catch(() => null);
+      notifyIfSessionLost(response.status, path, errorData?.error?.code);
       throw new ApiError(
         response.status,
         errorData?.error?.code || 'UNKNOWN_ERROR',
-        errorData?.error?.message || `요청 실패 (${response.status} ${response.statusText})`,
+        errorData?.error?.message || requestFailedMessage(response.status, response.statusText),
         errorData?.error?.details,
       );
     }
@@ -193,19 +224,19 @@ class ApiClient {
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => null);
+      notifyIfSessionLost(response.status, path, errorData?.error?.code);
       if (errorData?.error?.message) {
         throw new ApiError(
           response.status,
           errorData.error.code || 'UNKNOWN_ERROR',
-          errorData.error.message,
+          serverSentence(errorData.error.message),
           errorData.error.details
         );
       }
-      const url = `${this.baseURL}${path}`;
       throw new ApiError(
         response.status,
         'UNKNOWN_ERROR',
-        `요청 실패 (${response.status} ${response.statusText}) - ${url}`,
+        requestFailedMessage(response.status, response.statusText, `${this.baseURL}${path}`),
       );
     }
 

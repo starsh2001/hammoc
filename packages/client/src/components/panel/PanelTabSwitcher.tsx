@@ -2,13 +2,17 @@
  * PanelTabSwitcher - Tab switcher for quick panel header
  * Displays icon tabs for each panel type with keyboard navigation.
  * [Source: Story 19.2 - Task 2]
+ * Story 63.5: the tabs come from the panel (panelTypes — Hami's while the assistant is on).
  */
 
 import { useTranslation } from 'react-i18next';
 import type { QuickPanelType } from '../../stores/panelStore';
-import { PANEL_CONFIG, PANEL_TYPES } from './QuickPanel';
+import { useRepresentativeName } from '../../hooks/useRepresentativeName';
+import { PANEL_CONFIG } from './QuickPanel';
 
 interface PanelTabSwitcherProps {
+  /** The tabs shown, in order (QuickPanel's panelTypes). */
+  types: QuickPanelType[];
   activePanel: QuickPanelType;
   onSwitchPanel: (type: QuickPanelType) => void;
   terminalAccessible?: boolean;
@@ -17,14 +21,16 @@ interface PanelTabSwitcherProps {
 }
 
 export function PanelTabSwitcher({
+  types,
   activePanel,
   onSwitchPanel,
   terminalAccessible = true,
   gitChangedCount,
 }: PanelTabSwitcherProps) {
   const { t } = useTranslation('common');
+  const name = useRepresentativeName();
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    const enabledTypes = PANEL_TYPES.filter(
+    const enabledTypes = types.filter(
       pt => !(pt === 'terminal' && !terminalAccessible)
     );
     const currentIndex = enabledTypes.indexOf(activePanel);
@@ -57,8 +63,9 @@ export function PanelTabSwitcher({
 
   return (
     <div className="flex items-center gap-1" role="tablist" aria-label={t('panel.tabList')} onKeyDown={handleKeyDown}>
-      {PANEL_TYPES.map(type => {
+      {types.map(type => {
         const config = PANEL_CONFIG[type];
+        const title = t(config.titleKey, { name });
         const IconComponent = config.icon;
         const isActive = activePanel === type;
         const isDisabled = type === 'terminal' && !terminalAccessible;
@@ -68,7 +75,7 @@ export function PanelTabSwitcher({
             key={type}
             role="tab"
             aria-selected={isActive}
-            aria-label={t(config.titleKey)}
+            aria-label={title}
             aria-disabled={isDisabled}
             tabIndex={isActive ? 0 : -1}
             onClick={() => !isDisabled && onSwitchPanel(type)}
@@ -79,7 +86,7 @@ export function PanelTabSwitcher({
                 : 'text-white/70 dark:text-gray-300 hover:bg-white/10 dark:hover:bg-gray-700 hover:text-white dark:hover:text-gray-300'}
               ${isDisabled ? 'opacity-50 cursor-not-allowed hover:bg-transparent dark:hover:bg-transparent' : ''}
             `}
-            title={isDisabled ? `${t(config.titleKey)} ${t('panel.disabledSuffix')}` : t(config.titleKey)}
+            title={isDisabled ? `${title} ${t('panel.disabledSuffix')}` : title}
             data-testid={`panel-tab-${type}`}
           >
             <div className="relative">

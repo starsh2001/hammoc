@@ -10,6 +10,8 @@
 // these types, so they live in `packages/shared` (one-way dependency
 // `shared → server/client`).
 
+import type { HarnessEngineSkippedFile } from './harness.js';
+
 /**
  * The 5 built-in dynamic variable identifiers, mirroring Epic 31 § Story 31.2
  * Scope examples (*"현재 브랜치 / 활성 BMad 스토리 / 최근 커밋 N개 / 오늘 날짜 /
@@ -83,10 +85,57 @@ export interface ContextBuilderReadResponse {
   manifest: ContextBuilderManifest;
   /** ISO 8601 mtime of the manifest — STALE_WRITE ETag. Empty string when the file is absent. */
   mtime: string;
-  /** True when the generated `.hammoc/hooks/context-builder.mjs` exists on disk. */
+  /**
+   * Content version of the manifest file (RU-15.1 v2 #3) — sent back as `expectedVersion`
+   * beside `expectedMtime`, so a write that kept the mtime is still caught. Absent when the
+   * file is absent.
+   */
+  version?: string;
+  /**
+   * True when the shared runner the SessionStart entry starts is in place
+   * (`~/.hammoc/bin/context-builder-runner.mjs` — Story 62.2; before it, the
+   * project's own generated `.hammoc/hooks/context-builder.mjs`).
+   */
   scriptExists: boolean;
-  /** True when a Hammoc-managed `hooks.SessionStart` entry currently points at the script. */
+  /**
+   * True when a Hammoc-managed `hooks.SessionStart` entry is registered in a
+   * `.claude/settings.json` the engine reads — false while the engine skips that file
+   * (RU-10.1.2 v2 #18: comments / trailing commas), so the entry runs in no Claude session.
+   */
   entryRegistered: boolean;
+  /** RU-10.1.2 v2 #18: `.claude/settings.json` as the engine skips it — the panel offers the rewrite. */
+  engineSkipped?: HarnessEngineSkippedFile[];
+  /**
+   * Story 62.2: the manifest file was changed outside Hammoc and the change waits for a
+   * person. `manifest` above is the last accepted one — the one that runs. `null` here =
+   * the file was deleted. Absent = nothing waiting.
+   */
+  externalChange?: ContextBuilderExternalChange;
+  /**
+   * RU-09.1.1 v2 #7: the record of the accepted manifest cannot be read or is broken — no
+   * manifest runs until it is restored, and nothing is listed as waiting.
+   */
+  guardedRecordUnreadable?: true;
+  /**
+   * RU-09.1.1 v2 #71: with the flag above — the record is not used because an unfinished move
+   * of the project holds it (undone or settled from the project list, not restored from a backup).
+   */
+  guardedRecordHeldByMove?: true;
+}
+
+/** Story 62.2: a hand edit of the manifest waiting for a person. */
+export interface ContextBuilderExternalChange {
+  /** The manifest found in the file; `null` = the file was deleted. */
+  manifest: ContextBuilderManifest | null;
+  /** ISO 8601 — when Hammoc first saw it. */
+  detectedAt: string;
+}
+
+/** POST /api/harness/context-builder/:projectSlug/external-change body (Story 62.2). */
+export interface ContextBuilderExternalChangeRequest {
+  action: 'accept' | 'discard';
+  /** The waiting manifest the panel showed (`null` = shown as deleted); a different one is refused (409). */
+  expected: ContextBuilderManifest | null;
 }
 
 /**
@@ -96,6 +145,8 @@ export interface ContextBuilderReadResponse {
 export interface ContextBuilderGenerateResponse {
   /** ISO 8601 mtime of the manifest after the write — next STALE_WRITE ETag. */
   mtime: string;
+  /** Content version of the manifest written — the next write's `expectedVersion`. */
+  version?: string;
   /** Absolute path of the generated script (empty string when manifest.enabled === false). */
   scriptPath: string;
   /** ISO 8601 mtime of `.claude/settings.json` after the entry registration. */
@@ -112,17 +163,35 @@ export interface ContextBuilderGenerateResponse {
 /** POST /api/harness/context-builder/:projectSlug/disable response. */
 export interface ContextBuilderDisableResponse {
   success: true;
+  /** mtime of the manifest the turn-off wrote — the next write's `expectedMtime`. */
+  mtime: string;
+  /** Content version of that manifest — the next write's `expectedVersion`. */
+  version?: string;
 }
 
 /**
- * Canonical command-path marker that identifies a Hammoc-managed SessionStart
- * entry. AC1.e / AC3.a identify ownership purely by the command string
- * containing this fragment — no extra metadata key is written into
- * settings.json (the path IS the ownership identifier). The generated entry's
- * command is `node "<abs>/.hammoc/hooks/context-builder.mjs"`, so a substring
- * match on this marker is the ownership test on both server and client.
+ * Canonical command-path marker of the LEGACY Hammoc-managed SessionStart entry
+ * (`node "<abs>/.hammoc/hooks/context-builder.mjs"` — a script generated into each
+ * project). AC1.e / AC3.a identify ownership purely by the command string — no extra
+ * metadata key is written into settings.json (the path IS the ownership identifier).
+ * Story 62.2 replaced that script with one shared runner; an entry carrying this marker
+ * is still Hammoc's and is rewritten to the runner form before Claude starts there.
  */
 export const CONTEXT_BUILDER_SCRIPT_MARKER = '.hammoc/hooks/context-builder.';
+
+/**
+ * Story 62.2: marker of the current Hammoc-managed SessionStart entry —
+ * `node "<~/.hammoc>/bin/context-builder-runner.mjs" "<projectRoot>"`. The runner reads
+ * only the manifest a person accepted (kept outside the project), so a hand edit inside
+ * the project never runs.
+ */
+export const CONTEXT_BUILDER_RUNNER_MARKER = '.hammoc/bin/context-builder-runner.mjs';
+
+/** Is this SessionStart command Hammoc's context-builder entry (either form)? */
+export function isContextBuilderManagedCommand(command: string): boolean {
+  const normalized = command.replace(/\\/g, '/');
+  return normalized.includes(CONTEXT_BUILDER_RUNNER_MARKER) || normalized.includes(CONTEXT_BUILDER_SCRIPT_MARKER);
+}
 
 /**
  * Build the default empty manifest (disabled, no files, all variables off, no

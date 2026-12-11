@@ -62,9 +62,10 @@ export function ConnectionStatusIndicator({
   };
 
   const config = statusConfig[status];
+  // Reconnection retries without limit (socket.ts), so the attempt number has no total to show.
   const displayText =
     status === 'reconnecting'
-      ? `${config.text} (${reconnectAttempt}/5)`
+      ? `${config.text} (${reconnectAttempt})`
       : config.text;
 
   const ariaLabel =
@@ -91,7 +92,7 @@ export function ConnectionStatusIndicator({
         {status === 'disconnected' && lastError && (
           <button
             onClick={onReconnect}
-            className="p-0.5 hover:bg-gray-200 dark:hover:bg-[#253040] rounded-full transition-colors"
+            className="p-0.5 hover:bg-gray-200 dark:hover:bg-surface-subtle rounded-full transition-colors"
             aria-label={t('connection.reconnectButtonAria')}
             title={t('connection.reconnectButton')}
           >

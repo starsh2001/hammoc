@@ -114,6 +114,15 @@ describe('chatStore interactive segments', () => {
       });
     });
 
+    // RU-03.2.3 v2 #2: the card keeps the outcome as a flag, not as translated text
+    it.each([true, false])('keeps approved=%s as the outcome, with no text response', (approved) => {
+      useChatStore.getState().respondToInteractive('perm-1', { approved });
+
+      const seg = useChatStore.getState().streamingSegments[0];
+      expect(seg).toMatchObject({ type: 'interactive', status: 'responded', approved });
+      expect(seg.type === 'interactive' && seg.response).toBeUndefined();
+    });
+
     it('emits permission:respond via WebSocket', () => {
       useChatStore.getState().respondToInteractive('perm-1', { approved: true });
 

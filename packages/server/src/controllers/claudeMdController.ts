@@ -11,7 +11,7 @@
 
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { HARNESS_ERRORS } from '@hammoc/shared';
+import { HARNESS_ERRORS, type ClaudeMdReadResponse } from '@hammoc/shared';
 import { claudeMdService, type ClaudeMdRef } from '../services/claudeMdService.js';
 
 const refQuerySchema = z
@@ -30,6 +30,7 @@ const writeBodySchema = z
     projectSlug: z.string().optional(),
     content: z.string(),
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .refine(
     (v) => v.scope !== 'project' || (v.projectSlug && v.projectSlug.length > 0),
@@ -73,7 +74,7 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
-    absolutePath?: string;
+    currentVersion?: string;
   };
   for (const key of MAPPED_CODES) {
     const entry = HARNESS_ERRORS[key];
@@ -83,13 +84,12 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t!(MESSAGE_KEY[key]),
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
-      }
-      // Story 29.1 (AC4.c): surface the resolved absolute path in 404 details
-      // so the client can render the empty-state "Create CLAUDE.md?" confirm
-      // dialog with the canonical location string.
-      if (key === 'HARNESS_FILE_NOT_FOUND' && nodeError.absolutePath) {
-        body.details = { absolutePath: nodeError.absolutePath };
+        // RU-15.1 v2 #3: the version names the content on disk now — an overwrite
+        // resends both halves so a same-mtime write is still caught.
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       res.status(entry.httpStatus).json({ error: body });
       return;
@@ -119,14 +119,31 @@ export const claudeMdController = {
     const ref = parseQueryRef(req, res);
     if (!ref) return;
     try {
-      const result = await claudeMdService.read(ref);
+      const result: ClaudeMdReadResponse = { ...(await claudeMdService.read(ref)), exists: true };
       res.json(result);
     } catch (error) {
+      // RU-10.2.2 v2 #32: no CLAUDE.md yet is the expected empty state (Story 29.1
+      // AC4 create CTA), not an error — answer it as a value so opening the
+      // workbench does not log a failed request per missing file. The service
+      // keeps throwing (the MCP read tool and token count branch on that); only
+      // this HTTP boundary turns it into `exists: false`.
+      const missing = error as NodeJS.ErrnoException & { absolutePath?: string };
+      if (missing.code === HARNESS_ERRORS.HARNESS_FILE_NOT_FOUND.code && typeof missing.absolutePath === 'string') {
+        const result: ClaudeMdReadResponse = {
+          exists: false,
+          scope: ref.scope,
+          ...(ref.projectSlug !== undefined ? { projectSlug: ref.projectSlug } : {}),
+          path: 'CLAUDE.md',
+          absolutePath: missing.absolutePath,
+        };
+        res.json(result);
+        return;
+      }
       handleError(req, res, error);
     }
   },
 
-  /** PUT /api/harness/claude-md  body: { scope, projectSlug?, content, expectedMtime? } */
+  /** PUT /api/harness/claude-md  body: { scope, projectSlug?, content, expectedMtime?, expectedVersion? } */
   async write(req: Request, res: Response): Promise<void> {
     const parsed = writeBodySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -141,7 +158,11 @@ export const claudeMdController = {
     try {
       const result = await claudeMdService.write(
         { scope: parsed.data.scope, projectSlug: parsed.data.projectSlug },
-        { content: parsed.data.content, expectedMtime: parsed.data.expectedMtime },
+        {
+          content: parsed.data.content,
+          ...(parsed.data.expectedMtime !== undefined ? { expectedMtime: parsed.data.expectedMtime } : {}),
+          ...(parsed.data.expectedVersion !== undefined ? { expectedVersion: parsed.data.expectedVersion } : {}),
+        },
       );
       res.json(result);
     } catch (error) {

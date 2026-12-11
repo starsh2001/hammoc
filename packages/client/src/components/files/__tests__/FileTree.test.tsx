@@ -649,6 +649,21 @@ describe('FileTree', () => {
       });
     });
 
+    // RU-12.1.1 v2 #26: the irreversible-delete prompt is announced as a modal dialog
+    // named by its title and described by its message.
+    it('exposes the delete confirm as a labelled modal dialog', async () => {
+      await renderWithContextMenu();
+
+      fireEvent.contextMenu(screen.getByText('package.json'));
+      await waitFor(() => expect(screen.getByText('삭제')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('삭제'));
+
+      const dialog = await screen.findByRole('dialog', { name: '삭제 확인' });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog).toHaveAccessibleDescription(/package\.json/);
+      expect(screen.getByRole('button', { name: '취소' })).toHaveFocus();
+    });
+
     // TC-FT-29: "이름 변경" click shows inline input with current name (AC3)
     it('shows inline input with current name on rename', async () => {
       await renderWithContextMenu();
@@ -725,5 +740,46 @@ describe('FileTree', () => {
         expect(fileSystemApi.listDirectory).toHaveBeenCalledWith('test-project', '.');
       });
     });
+  });
+
+  // RU-12.1.1 v2 #22: the input stays while the create is in flight — a blur in
+  // that window must not send it again.
+  it('creates once when the input loses focus after Enter', async () => {
+    vi.mocked(fileSystemApi.listDirectory).mockResolvedValue(mockRootResponse);
+    const onCreateEntry = vi.fn(() => new Promise<void>(() => {}));
+    render(<FileTree projectSlug="test-project" onFileSelect={vi.fn()} enableContextMenu onCreateEntry={onCreateEntry} />);
+    await waitFor(() => expect(screen.getByText('package.json')).toBeInTheDocument());
+
+    fireEvent.contextMenu(screen.getByText('package.json'));
+    fireEvent.click(screen.getByText('새 파일'));
+    const input = screen.getByLabelText('새 항목 이름');
+    fireEvent.change(input, { target: { value: 'new.ts' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+
+    expect(onCreateEntry).toHaveBeenCalledTimes(1);
+  });
+
+  // RU-12.1.1 v2 #21: an upload into a folder that was expanded, then collapsed.
+  it('re-reads a collapsed folder after a refresh', async () => {
+    vi.mocked(fileSystemApi.listDirectory).mockImplementation(async (_slug, p) =>
+      (p === 'src' ? mockSrcResponse : mockRootResponse));
+    const props = { projectSlug: 'test-project', onFileSelect: vi.fn() };
+    const { rerender } = render(<FileTree {...props} refreshTrigger={0} />);
+    await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText('src')); // expand
+    await waitFor(() => expect(screen.getByText('App.tsx')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('src')); // collapse
+
+    vi.mocked(fileSystemApi.listDirectory).mockImplementation(async (_slug, p) =>
+      (p === 'src'
+        ? { path: 'src', entries: [...mockSrcEntries, { name: 'uploaded.png', type: 'file', size: 9, modifiedAt: '2026-10-27T00:00:00Z' }] }
+        : mockRootResponse));
+    rerender(<FileTree {...props} refreshTrigger={1} />);
+    await waitFor(() => expect(fileSystemApi.listDirectory).toHaveBeenLastCalledWith('test-project', '.'));
+
+    fireEvent.click(screen.getByText('src')); // expand again
+    await waitFor(() => expect(screen.getByText('uploaded.png')).toBeInTheDocument());
   });
 });

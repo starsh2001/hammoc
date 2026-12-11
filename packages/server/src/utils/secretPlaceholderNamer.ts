@@ -17,10 +17,11 @@
  *   - agent   body match               → `AGENT_<UPPER_NAME>_TOKEN`
  *   - claude-md body match             → `CLAUDE_MD_TOKEN_<INDEX>`
  *
- * The names are intentionally not collision-free across multiple secrets in
- * the same card — the export pipeline appends a numeric suffix when the same
- * name is already emitted in that bundle (handled by the caller, not here),
- * so this module stays a pure-function lookup table.
+ * The names are intentionally not collision-free across multiple secrets —
+ * `PlaceholderNameRegistry` (applySecretsPolicy.ts), shared by every card of
+ * one bundle, appends a numeric suffix when the same name is already emitted
+ * for a different secret in that bundle, so this module stays a pure-function
+ * lookup table.
  */
 
 import type { BundleItemDomain } from '@hammoc/shared';

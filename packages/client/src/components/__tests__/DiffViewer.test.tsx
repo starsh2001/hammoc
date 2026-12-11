@@ -5,8 +5,10 @@
 
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
-import { DiffViewer, LARGE_FILE_THRESHOLD } from '../DiffViewer';
+import { DiffViewer, LARGE_FILE_THRESHOLD, LONG_LINE_THRESHOLD } from '../DiffViewer';
+import { usePanelStore } from '../../stores/panelStore';
 import { getLanguageFromPath } from '../../utils/languageDetect';
+import i18n from '../../i18n';
 
 // Mock MergeView and unifiedMergeView from @codemirror/merge
 const mockMergeViewDestroy = vi.fn();
@@ -54,6 +56,7 @@ vi.mock('@codemirror/merge', () => ({
   }),
   unifiedMergeView: vi.fn(() => [{}]),
   getChunks: vi.fn(() => ({ chunks: mockChunks })),
+  getOriginalDoc: vi.fn(() => ({ lineAt: (pos: number) => ({ number: pos + 1 }), length: 100 })),
 }));
 
 // Mock CodeMirror dependencies
@@ -81,13 +84,21 @@ vi.mock('@codemirror/state', () => ({
   EditorState: {
     readOnly: { of: vi.fn(() => ({})) },
   },
+  // Tokens stand in for the real extension/effect values so tests can see what was reconfigured
+  Compartment: class {
+    of(ext: unknown) {
+      return { compartmentOf: ext };
+    }
+    reconfigure(ext: unknown) {
+      return { reconfigure: ext };
+    }
+  },
 }));
 vi.mock('@codemirror/theme-one-dark', () => ({
   oneDark: {},
 }));
 vi.mock('../../utils/languageDetect', async () => {
   const actual: Record<string, unknown> = {
-    getLanguageExtension: vi.fn(() => null),
     isMarkdownPath: (path: string) => path.toLowerCase().endsWith('.md'),
     getLanguageFromPath: (filePath: string) => {
       const map: Record<string, string> = {
@@ -118,6 +129,12 @@ vi.mock('../../utils/languageDetect', async () => {
   };
   return actual;
 });
+
+// Grammar loading is async (Story BS-28) — tests drive what has "arrived"
+let mockLanguage: unknown = null;
+vi.mock('../../utils/languageExtension', () => ({
+  useLanguageExtension: vi.fn(() => mockLanguage),
+}));
 
 // Mock useTheme hook
 let mockTheme = 'dark';
@@ -159,6 +176,50 @@ describe('DiffViewer', () => {
     mockResetToAuto.mockReset();
     mockChunks = [];
     mockMergeViewInstance.chunks = mockChunks;
+    mockLanguage = null;
+  });
+
+  describe('Async grammar (Story BS-28)', () => {
+    it('opens as plain text and swaps the grammar into the live side-by-side view without rebuilding it', async () => {
+      const { MergeView } = await import('@codemirror/merge');
+      let rerender!: ReturnType<typeof render>['rerender'];
+      await act(async () => {
+        ({ rerender } = render(<DiffViewer {...defaultProps} />));
+      });
+      // Plain text first: the grammar slot is empty
+      const firstConfig = vi.mocked(MergeView).mock.calls[0][0] as unknown as { a: { extensions: unknown[] } };
+      expect(firstConfig.a.extensions).toContainEqual({ compartmentOf: [] });
+
+      const grammar = { grammar: 'typescript' };
+      mockLanguage = grammar;
+      await act(async () => {
+        rerender(<DiffViewer {...defaultProps} />);
+      });
+
+      // Same view (diff result, scroll, change cursor kept) — grammar reconfigured into both sides
+      expect(MergeView).toHaveBeenCalledTimes(1);
+      expect(mockMergeViewDestroy).not.toHaveBeenCalled();
+      expect(mockMergeViewInstance.a.dispatch).toHaveBeenCalledWith({ effects: { reconfigure: grammar } });
+      expect(mockBDispatch).toHaveBeenCalledWith({ effects: { reconfigure: grammar } });
+      expect(screen.getByTestId('mock-merge-view')).toBeInTheDocument();
+    });
+
+    it('reconfigures the inline view in place when the grammar arrives', async () => {
+      mockDiffLayout = 'inline';
+      const { EditorView } = await import('@codemirror/view');
+      let rerender!: ReturnType<typeof render>['rerender'];
+      await act(async () => {
+        ({ rerender } = render(<DiffViewer {...defaultProps} />));
+      });
+      const grammar = { grammar: 'typescript' };
+      mockLanguage = grammar;
+      await act(async () => {
+        rerender(<DiffViewer {...defaultProps} />);
+      });
+      expect(EditorView).toHaveBeenCalledTimes(1);
+      expect(mockEditorViewDestroy).not.toHaveBeenCalled();
+      expect(mockEditorViewDispatch).toHaveBeenCalledWith({ effects: { reconfigure: grammar } });
+    });
   });
 
   describe('Basic Rendering', () => {
@@ -228,13 +289,15 @@ describe('DiffViewer', () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it('shows overlay in fullscreen mode', async () => {
+    it('RU-12.2 v2 #37: fullscreen renders no hidden click-to-close backdrop under the panel', async () => {
+      // The opaque fullscreen panel covers the same inset box, so a backdrop beneath it
+      // could never be clicked. Only the panel itself may be rendered.
       const onClose = vi.fn();
       await act(async () => {
         render(<DiffViewer {...defaultProps} fullscreen onClose={onClose} />);
       });
-      const overlay = document.querySelector('.bg-black\\/50');
-      expect(overlay).toBeInTheDocument();
+      expect(document.querySelector('.bg-black\\/50')).toBeNull();
+      expect(document.querySelectorAll('.fixed.inset-0').length).toBe(1);
     });
 
     it('portals out of a transformed ancestor in fullscreen mode', async () => {
@@ -286,7 +349,7 @@ describe('DiffViewer', () => {
       });
       expect(screen.getByRole('region')).toHaveAttribute(
         'aria-label',
-        `Diff viewer for ${defaultProps.filePath}`
+        i18n.t('common:diff.viewerAria', { path: defaultProps.filePath })
       );
     });
 
@@ -570,5 +633,47 @@ describe('DiffViewer Performance (Story 6.6)', () => {
       unmount();
     });
     expect(mockMergeViewDestroy).toHaveBeenCalled();
+  });
+});
+
+describe('DiffViewer - RU-12.2 v2', () => {
+  const defaultProps = {
+    filePath: 'dist/app.min.js',
+    original: 'const a = 1;',
+    modified: 'const a = 2;',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockTheme = 'dark';
+    mockDiffLayout = 'side-by-side';
+    mockChunks = [];
+  });
+
+  // #19: a minified bundle is one or two enormous lines — it must hit the gate too
+  it('gates a diff whose longest line passes the long-line threshold', async () => {
+    const minified = 'x'.repeat(LONG_LINE_THRESHOLD);
+    await act(async () => {
+      render(<DiffViewer {...defaultProps} modified={minified} />);
+    });
+    expect(screen.getByRole('button', { name: '대용량 파일 Diff 전체 로드' })).toBeInTheDocument();
+    expect(screen.getByText(/아주 긴 줄/)).toBeInTheDocument();
+    expect(screen.queryByTestId('mock-merge-view')).not.toBeInTheDocument();
+  });
+
+  // #20: with the quick panel on the left, the fullscreen diff leaves the left side free
+  it('insets the fullscreen diff on the side the quick panel is on', async () => {
+    const prev = usePanelStore.getState();
+    usePanelStore.setState({ activePanel: 'git', panelWidth: 320, panelSide: 'left' });
+    try {
+      await act(async () => {
+        render(<DiffViewer {...defaultProps} fullscreen onClose={vi.fn()} />);
+      });
+      const region = screen.getByRole('region', { name: i18n.t('common:diff.viewerAria', { path: 'dist/app.min.js' }) });
+      expect(region.style.left).toBe('320px');
+      expect(region.style.right).toBe('');
+    } finally {
+      usePanelStore.setState({ activePanel: prev.activePanel, panelWidth: prev.panelWidth, panelSide: prev.panelSide });
+    }
   });
 });

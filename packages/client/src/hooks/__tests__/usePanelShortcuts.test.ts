@@ -14,6 +14,12 @@ vi.mock('../../stores/panelStore', () => ({
     selector({ togglePanel: mockTogglePanel }),
 }));
 
+let mockTerminalAccess: { allowed: boolean } | null = null;
+
+vi.mock('../../stores/terminalStore', () => ({
+  useTerminalStore: { getState: () => ({ terminalAccess: mockTerminalAccess }) },
+}));
+
 const dispatchKeydown = (key: string, options?: Partial<KeyboardEventInit>) => {
   document.dispatchEvent(new KeyboardEvent('keydown', {
     key,
@@ -26,6 +32,7 @@ const dispatchKeydown = (key: string, options?: Partial<KeyboardEventInit>) => {
 describe('usePanelShortcuts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTerminalAccess = null;
   });
 
   // TC-PS-1: Alt+1 toggles sessions
@@ -129,5 +136,27 @@ describe('usePanelShortcuts', () => {
 
     expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
     removeSpy.mockRestore();
+  });
+
+  // RU-12.2 #38: Alt+4 follows the terminal tab button — blocked terminal opens nothing
+  it('does not open the terminal panel on Alt+4 while terminal access is blocked', () => {
+    mockTerminalAccess = { allowed: false };
+    renderHook(() => usePanelShortcuts());
+
+    dispatchKeydown('4');
+    expect(mockTogglePanel).not.toHaveBeenCalled();
+
+    dispatchKeydown('1');
+    dispatchKeydown('2');
+    dispatchKeydown('3');
+    expect(mockTogglePanel.mock.calls.map((c) => c[0])).toEqual(['sessions', 'files', 'git']);
+  });
+
+  it('opens the terminal panel on Alt+4 when terminal access is allowed', () => {
+    mockTerminalAccess = { allowed: true };
+    renderHook(() => usePanelShortcuts());
+
+    dispatchKeydown('4');
+    expect(mockTogglePanel).toHaveBeenCalledWith('terminal');
   });
 });

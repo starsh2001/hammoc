@@ -9,16 +9,15 @@ Read individual entries **on demand** when the user's request involves the under
 ## Entries
 
 - [Image Storage](./image-storage.md) — On-disk path and filename scheme for chat-attached images, and why chat-attached PDFs have no on-disk copy at all
-- [Harness File Layout](./harness-files.md) — Where `.claude/` items (skills, commands, agents, hooks, MCP servers, `CLAUDE.md`) live on disk, when changes take effect, the Context Builder's Hammoc-managed SessionStart files, plugin install-state paths, and how the Secret-on-Shared guard relates to direct file writes
-- [Observability Storage](./observability-storage.md) — Where the MCP call log and exact-token-count cache live, their JSONL/JSON format, body-stripping, and 30-day retention
+- [Session Storage](./session-storage.md) — Where Claude transcripts and Codex rollouts live, the project-path slug rule, the session index Hammoc keeps, the JSONL message tree (branches, compaction), and how to search past conversations safely
+- [Harness File Layout](./harness-files.md) — Where `.claude/` items (skills, commands, agents, output styles, permissions, hooks, MCP servers, `CLAUDE.md`) and the Codex-side hooks live on disk, precedence between scopes, when changes take effect, the Context Builder's Hammoc-managed SessionStart files, protected values, plugin install state, and how the Secret-on-Shared guard relates to direct file writes
+- [Observability Storage](./observability-storage.md) — Where the MCP call log and exact-token-count cache live, their JSONL/JSON format, body-stripping, and 90-day retention (the panel's longest time window)
 - [BMad QA-Fix Marker](./bmad-qa-fix-marker.md) — The `<!-- hammoc:qa-fix -->` story-file convention that drives QA re-review recommendations and the board's "QA Fixed" badge
 
 ## Maintenance
 
 Add a new file here whenever there is internal behavior the agent needs to act on but the user does not need to see. Likely future entries:
 
-- Session ID and project-path slug encoding under `~/.claude/projects/`
-- JSONL message tree structure (parent/child UUIDs, branching)
 - Permission-mode internal effects on the SDK call
 - Snippet resolution order and substitution rules
 

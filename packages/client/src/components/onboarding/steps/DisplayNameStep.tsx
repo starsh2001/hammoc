@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePreferencesStore } from '../../../stores/preferencesStore';
 
@@ -9,8 +9,10 @@ interface Props {
 
 export function DisplayNameStep({ onNext, onSkip }: Props) {
   const { t } = useTranslation('auth');
-  const updatePreferences = usePreferencesStore((s) => s.updatePreferences);
-  const [name, setName] = useState('');
+  const name = usePreferencesStore((s) => s.onboardingNameDraft?.value ?? '');
+  const setName = usePreferencesStore((s) => s.setOnboardingNameDraft);
+  const submitName = usePreferencesStore((s) => s.submitOnboardingName);
+  const discardName = usePreferencesStore((s) => s.discardOnboardingName);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -18,10 +20,7 @@ export function DisplayNameStep({ onNext, onSkip }: Props) {
   }, []);
 
   const handleSubmit = () => {
-    const trimmed = name.trim();
-    if (trimmed) {
-      updatePreferences({ displayName: trimmed });
-    }
+    submitName();
     onNext();
   };
 
@@ -38,7 +37,7 @@ export function DisplayNameStep({ onNext, onSkip }: Props) {
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
           {t('wizard.displayName.title')}
         </h1>
-        <p className="mt-2 text-gray-600 dark:text-gray-300">
+        <p className="mt-2 text-balance text-gray-600 dark:text-gray-300">
           {t('wizard.displayName.description')}
         </p>
       </div>
@@ -51,7 +50,7 @@ export function DisplayNameStep({ onNext, onSkip }: Props) {
         onKeyDown={handleKeyDown}
         placeholder={t('wizard.displayName.placeholder')}
         className="w-full px-4 py-3 rounded-lg text-center text-lg
-                   bg-white dark:bg-[#1c2129] border border-gray-300 dark:border-[#455568]
+                   bg-white dark:bg-surface-page border border-gray-300 dark:border-surface-line-strong
                    text-gray-900 dark:text-white
                    focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
                    min-h-[44px]"
@@ -69,7 +68,7 @@ export function DisplayNameStep({ onNext, onSkip }: Props) {
         </button>
         <button
           type="button"
-          onClick={onSkip}
+          onClick={() => { discardName(); onSkip(); }}
           className="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200
                      transition-colors min-h-[44px]"
         >

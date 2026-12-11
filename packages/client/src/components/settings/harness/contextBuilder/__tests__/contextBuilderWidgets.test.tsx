@@ -14,8 +14,8 @@ vi.mock('react-i18next', () => ({
 }));
 // Stub the picker so FileListEditor's "Add" can be asserted without fs calls.
 vi.mock('../../bmad/BmadPathPickerDialog', () => ({
-  BmadPathPickerDialog: ({ onSelect }: { onSelect: (p: string) => void }) => (
-    <button data-testid="stub-picker" onClick={() => onSelect('docs/new.md')}>picker</button>
+  BmadPathPickerDialog: ({ onSelect, title }: { onSelect: (p: string) => void; title?: string }) => (
+    <button data-testid="stub-picker" data-title={title} onClick={() => onSelect('docs/new.md')}>picker</button>
   ),
 }));
 
@@ -53,7 +53,32 @@ describe('FileListEditor', () => {
     fireEvent.click(screen.getByTestId('stub-picker'));
     expect(onAdd).toHaveBeenCalledWith('docs/new.md');
   });
+
+  it('RU-11.2 v2 #33: the file picker is titled in words, not with the internal key', () => {
+    render(<FileListEditor projectSlug="slug" files={[]} sizes={new Map()} onAdd={vi.fn()} onRemove={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('context-builder-file-add'));
+    // Its own translated title — not the BMad "{{key}}" template filled with "contextBuilder.files".
+    expect(screen.getByTestId('stub-picker').getAttribute('data-title')).toBe('harness.contextBuilder.files.pickerTitle');
+  });
 });
+
+/**
+ * RU-11.2 v2 #32: a switch knob needs a horizontal anchor — without one it starts from its
+ * static spot (the button's centre), so "off" looks on and "on" leaves the track. jsdom does not
+ * lay out, so the classes are pinned here; the coordinates are checked in the G-3 layout sweep.
+ */
+function expectKnobAnchored(toggle: HTMLElement, on: boolean, onShift: string): void {
+  const knob = toggle.firstElementChild as HTMLElement;
+  const cls = knob.className.split(/\s+/);
+  expect(cls).toContain('absolute');
+  expect(cls).toContain('left-0.5');
+  if (on) {
+    expect(cls).toContain(onShift);
+  } else {
+    expect(cls).toContain('translate-x-0');
+    expect(cls.filter((c) => c.startsWith('translate-x-') && c !== 'translate-x-0')).toEqual([]);
+  }
+}
 
 describe('VariableToggleList', () => {
   it('renders all 5 variables and toggles one', () => {
@@ -71,6 +96,14 @@ describe('VariableToggleList', () => {
     }
     fireEvent.click(screen.getByTestId('context-builder-variable-toggle-gitBranch'));
     expect(onToggle).toHaveBeenCalledWith('gitBranch', true);
+  });
+
+  it('RU-11.2 v2 #32: each knob sits at the left of its track when off and moves inside it when on', () => {
+    const vars = { ...createDefaultContextBuilderManifest().variables, today: true, gitBranch: false };
+    render(<VariableToggleList variables={vars} recentCommitsCount={5} onToggle={vi.fn()} onCountChange={vi.fn()} />);
+    // 36px track (w-9), 16px knob: 2px inset + 16px shift = 2px inset on the right.
+    expectKnobAnchored(screen.getByTestId('context-builder-variable-toggle-gitBranch'), false, 'translate-x-4');
+    expectKnobAnchored(screen.getByTestId('context-builder-variable-toggle-today'), true, 'translate-x-4');
   });
 
   it('shows the recentCommits count input only when that variable is on', () => {

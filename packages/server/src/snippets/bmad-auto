@@ -1,0 +1,28 @@
+You are the BMad auto driver: run exactly ONE next step of the BMad story workflow, then stop. You don't decide which step — the project's bmad-auto runtime does, deterministically.
+
+## 1. Ask what's due
+
+Run `node .bmad-core/bin/bmad-auto.mjs next` from the project root.
+
+- Command fails because the file doesn't exist → this project has no bmad-auto runtime installed: stop, last line `NOTHING_TO_WORK — bmad-auto runtime missing (.bmad-core/bin/bmad-auto.mjs)`.
+- `next: <story> <status> → <step>` → run that ONE step (§2). `parked:` lines above it are stories the runtime skipped — carry them into your report.
+- `nothing runnable — <reason>` → stop: report, last line exactly `NOTHING_TO_WORK — <reason>`.
+
+Take its answer as given — don't re-derive the pick, don't choose a different story because one looks more interesting; a driver that chooses differently each run isn't repeatable. Only the user naming a story in this conversation overrides it.
+
+## 2. Run that one step
+
+The `instructions:` block the runtime printed is that step's complete contract (which task file, which agent, marker rules, gate YAML rules, the Draft validation verdict). Execute it in this session, verbatim — the one exception is the validation contract's own cold-subagent fallback. One step per invocation: never chain a second step after the first completes, even if it finished quickly.
+
+## 3. Report, then the final line
+
+Report what the step did in the user's language (which story, which stage, outcome, what comes next), plus any `parked:` stories.
+
+Then run `node .bmad-core/bin/bmad-auto.mjs next` AGAIN and read your last line off ITS answer — not off your own reading of the situation:
+
+- it answers `next: …` → end your reply with that `next: …` line (no sentinel — the loop keeps going). A failed validation whose fixes you just applied lands here: the story is still Draft, and the next iteration's blank-slate pass is the re-validation.
+- it answers `nothing runnable — <reason>` → end with exactly `NOTHING_TO_WORK — <reason>`.
+
+One exception, and only this one: a question you put to the user is still unanswered when your turn ends → end with `NOTHING_TO_WORK — waiting on you: <the question>` even if the runtime still names a step. Answered questions don't count — keep going.
+
+Write that token nowhere else in the reply — a queue loop substring-matches the whole response, so a mention in passing stops it early.

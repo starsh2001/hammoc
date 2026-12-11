@@ -24,7 +24,7 @@ import { projectService } from '../../services/projectService.js';
 
 const mockResolve = vi.mocked(projectService.resolveOriginalPath);
 const MARKET = 'claude-plugins-official';
-const SAMPLE_PROJECT_PATH = 'C:\\Users\\user';
+const SAMPLE_PROJECT_PATH = 'C:\\work\\my-app';
 
 async function writeJson(file: string, data: unknown): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -155,5 +155,66 @@ describe('Harness plugin routes (supertest)', () => {
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('HARNESS_STALE_WRITE');
     expect(typeof res.body.error.details.currentMtime).toBe('string');
+  });
+
+  it('RU-10.1.2 v2 verify25 #32: a card the local settings decide toggles through the route, off and back on', async () => {
+    await writeSampleCatalog(tmpHome);
+    await writeJson(path.join(tmpHome, 'settings.json'), { enabledPlugins: { [`context7@${MARKET}`]: true } });
+    const project = await fs.mkdtemp(path.join(os.tmpdir(), 'harness-plugin-project-'));
+    try {
+      mockResolve.mockResolvedValue(project);
+      const local = path.join(project, '.claude', 'settings.local.json');
+      await writeJson(local, { enabledPlugins: { [`context7@${MARKET}`]: true } });
+      const localCard = async () => {
+        const list = await request(app).get('/api/harness/plugins').query({ projectSlug: 'p' });
+        expect(list.status).toBe(200);
+        return list.body.cards.find((c: { key: string }) => c.key === `context7@${MARKET}`);
+      };
+
+      // The request the panel sends: the card's own key, mtime, version and layer.
+      const on = await localCard();
+      expect(on).toMatchObject({ enabled: true, settingsScope: 'local' });
+      const off = await request(app)
+        .post('/api/harness/plugins/toggle')
+        .query({ projectSlug: 'p' })
+        .send({ key: on.key, enabled: false, expectedMtime: on.settingsMtime, expectedVersion: on.settingsVersion, settingsScope: on.settingsScope });
+      expect(off.status).toBe(200);
+      // The user file still turns it on, so the local file says false.
+      expect(JSON.parse(await fs.readFile(local, 'utf-8')).enabledPlugins).toEqual({ [`context7@${MARKET}`]: false });
+
+      const offCard = await localCard();
+      expect(offCard).toMatchObject({ enabled: false, settingsScope: 'local' });
+      const back = await request(app)
+        .post('/api/harness/plugins/toggle')
+        .query({ projectSlug: 'p' })
+        .send({ key: offCard.key, enabled: true, expectedMtime: offCard.settingsMtime, expectedVersion: offCard.settingsVersion, settingsScope: offCard.settingsScope });
+      expect(back.status).toBe(200);
+      expect(JSON.parse(await fs.readFile(local, 'utf-8')).enabledPlugins).toEqual({ [`context7@${MARKET}`]: true });
+    } finally {
+      await fs.rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('RU-15.1 v2 #3: GET carries settingsVersion; a toggle with a stale version answers 409 with details.currentVersion', async () => {
+    await writeSampleCatalog(tmpHome);
+    const settings = path.join(tmpHome, 'settings.json');
+    await writeJson(settings, { enabledPlugins: {} });
+    const list = await request(app).get('/api/harness/plugins');
+    const card = list.body.cards.find((c: { key: string }) => c.key === `context7@${MARKET}`);
+    expect(typeof card.settingsVersion).toBe('string');
+
+    // An outside write that keeps the mtime (coarse-mtime volume).
+    const before = await fs.stat(settings);
+    await writeJson(settings, { enabledPlugins: {}, model: 'opus' });
+    await fs.utimes(settings, before.atime, before.mtime);
+
+    const res = await request(app)
+      .post('/api/harness/plugins/toggle')
+      .send({ key: `context7@${MARKET}`, enabled: true, expectedMtime: card.settingsMtime, expectedVersion: card.settingsVersion });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('HARNESS_STALE_WRITE');
+    expect(res.body.error.details.currentMtime).toBe(card.settingsMtime);
+    expect(typeof res.body.error.details.currentVersion).toBe('string');
+    expect(JSON.parse(await fs.readFile(settings, 'utf-8'))).toEqual({ enabledPlugins: {}, model: 'opus' });
   });
 });

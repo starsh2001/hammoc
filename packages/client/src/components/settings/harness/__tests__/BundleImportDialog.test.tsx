@@ -287,6 +287,33 @@ describe('BundleImportDialog', () => {
     expect(skillValues).not.toContain('appendSection');
   });
 
+  it('10b. a hook row offers no rename — a hook has no name (RU-10.2.1 #2)', () => {
+    const base = samplePreviewResponse();
+    seedPreviewStep({
+      ...base,
+      preview: {
+        ...base.preview,
+        items: [
+          ...base.preview.items,
+          {
+            domain: 'hook',
+            identity: 'Stop:0:0',
+            status: 'new',
+            defaultAction: 'overwrite',
+            targetPath: '.claude/settings.json',
+          },
+        ],
+      },
+    });
+    render(<BundleImportDialog projectSlug="demo" />);
+    const optionsOf = (testId: string) =>
+      Array.from((screen.getByTestId(testId) as HTMLSelectElement).querySelectorAll('option')).map(
+        (o) => (o as HTMLOptionElement).value,
+      );
+    expect(optionsOf('bundle-import-action-hook:Stop:0:0')).not.toContain('rename');
+    expect(optionsOf('bundle-import-action-skill:new-skill')).toContain('rename');
+  });
+
   it('11. unknownSections > 0 renders the warning banner listing each section', () => {
     seedPreviewStep(
       samplePreviewResponse({

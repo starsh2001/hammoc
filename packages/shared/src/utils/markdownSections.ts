@@ -31,6 +31,56 @@ export interface MarkdownH2Section {
 }
 
 /**
+ * Fence-tracking state for line-by-line markdown scans. Shared by
+ * `splitMarkdownByH2` (section preview) and the server's managed-section strip
+ * so both agree on what counts as "inside a fence" — the strip DELETES lines,
+ * so a tracker desync there swallows user content.
+ */
+export interface MarkdownFenceState {
+  /** Marker char of the open fence, or `null` when outside any fence. */
+  char: '`' | '~' | null;
+  /** Marker run length of the open fence (≥3); 0 while outside. */
+  len: number;
+}
+
+/** Fresh fence state (outside any fence). */
+export function createFenceState(): MarkdownFenceState {
+  return { char: null, len: 0 };
+}
+
+/**
+ * Advance the fence state for one line. Returns `true` when the line IS a
+ * fence delimiter (opened or closed a fence), `false` for ordinary content.
+ *
+ * CommonMark-aligned boundary rules:
+ *   - A delimiter allows 0–3 leading spaces (4+ is an indented code block, not
+ *     a fence) and a run of ≥3 identical marker chars.
+ *   - A CLOSING delimiter must use the SAME char with AT LEAST the opening run
+ *     length — so a ``` line inside a ```` block (nested example) is literal
+ *     content and no longer flips the tracker out of the fence.
+ *   - A CLOSING delimiter may be followed only by whitespace — a ```python line
+ *     inside a ``` block is content (an example opening fence), not a close.
+ */
+export function advanceFenceState(state: MarkdownFenceState, line: string): boolean {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return false;
+  const marker = m[1][0] as '`' | '~';
+  const len = m[1].length;
+  if (state.char === null) {
+    state.char = marker;
+    state.len = len;
+    return true;
+  }
+  if (state.char === marker && len >= state.len && /^[ \t]*\r?$/.test(m[2])) {
+    state.char = null;
+    state.len = 0;
+    return true;
+  }
+  // Inside an open fence, a shorter or different-char run is content.
+  return false;
+}
+
+/**
  * Split a markdown string into its top-level H2 sections. Returns an empty
  * array when no H2 is found anywhere in the document — callers (the copy
  * modal) interpret this as "section append unavailable, switch to overwrite".
@@ -39,8 +89,7 @@ export function splitMarkdownByH2(raw: string): MarkdownH2Section[] {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const sections: MarkdownH2Section[] = [];
 
-  let inFence = false;
-  let fenceMarker: '`' | '~' | null = null;
+  const fence = createFenceState();
 
   let currentHeading: string | null = null;
   let currentBody: string[] = [];
@@ -58,16 +107,7 @@ export function splitMarkdownByH2(raw: string): MarkdownH2Section[] {
 
   for (const line of lines) {
     // Track fenced code blocks first — headings inside fences must not split.
-    const fenceMatch = /^(\s*)(```|~~~)/.exec(line);
-    if (fenceMatch) {
-      const marker = fenceMatch[2][0] as '`' | '~';
-      if (!inFence) {
-        inFence = true;
-        fenceMarker = marker;
-      } else if (fenceMarker === marker) {
-        inFence = false;
-        fenceMarker = null;
-      }
+    if (advanceFenceState(fence, line)) {
       // Fence delimiters belong to whichever section they're in.
       if (currentHeading !== null) {
         currentBody.push(line);
@@ -75,7 +115,7 @@ export function splitMarkdownByH2(raw: string): MarkdownH2Section[] {
       continue;
     }
 
-    if (!inFence && /^##\s+\S/.test(line)) {
+    if (fence.char === null && /^##\s+\S/.test(line)) {
       // New H2 — finalize the previous section and start a new one.
       flush();
       currentHeading = line;

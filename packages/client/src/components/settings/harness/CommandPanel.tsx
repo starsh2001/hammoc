@@ -7,9 +7,12 @@
  * (open the editor on click + carry per-file copy actions).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useClickOutside } from '../../../hooks/useClickOutside';
 import { ChevronDown, ChevronRight, FolderOpen, Lock, Plus } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   HarnessCommandCard,
   HarnessCommandCopyRequest,
@@ -21,27 +24,37 @@ import { ApiError } from '../../../services/api/client';
 import {
   copyCommandDirectory,
   createCommand,
+  readCommand,
 } from '../../../services/api/harnessCommandsApi';
-import { getSocket } from '../../../services/socket';
+import { useHarnessSubscription } from '../../../hooks/useHarnessSubscription';
 import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { CommandEditor } from './CommandEditor';
 import { CommandCopyConflictDialog } from './CommandCopyConflictDialog';
 import { CommandDirectoryCopyDialog } from './CommandDirectoryCopyDialog';
+import { CopySecretConfirmDialog, secretLinePreviews, type SecretLinePreview } from './CopySecretConfirmDialog';
+import { COMMAND_PATH_ERROR_KEY, stripMdExtension, validateCommandPath } from './commandPathValidation';
 import { CardShareBadge } from './CardShareBadge';
 import { LintMarker } from './LintMarker';
 import { LintIssueList } from './LintIssueList';
 import { useCardLintIssues, useDomainLintIssues } from '../../../hooks/useCardLintIssues';
+import { issueMatchesCard } from '../../../stores/harnessLintStore';
 import type { LintIssue } from '@hammoc/shared';
 import { useNavigate } from 'react-router-dom';
 
 function CommandLintMarker({
   name,
+  scope,
+  pluginKey,
   onActivate,
 }: {
   name: string;
+  /** The card's scope — a same-name card of another scope has its own diagnostics (RU-11.3 v2 #20). */
+  scope: LintIssue['cardScope'];
+  /** A plugin card's plugin key — another plugin's same-name card has its own diagnostics (RU-10.2.1 v2 #20). */
+  pluginKey?: string;
   onActivate: (issue: LintIssue) => void;
 }) {
-  const issues = useCardLintIssues('command', name);
+  const issues = useCardLintIssues('command', name, scope, pluginKey);
   return <LintMarker issues={issues} onActivate={onActivate} />;
 }
 
@@ -53,33 +66,13 @@ interface Props {
 interface CopyAction {
   key: 'toUser' | 'toProject' | 'overrideToProject' | 'overrideToUser';
   request: Omit<HarnessCommandCopyRequest, 'onConflict' | 'acknowledgedSecret'>;
-  hasSecret: boolean;
-  raw: string | null;
+  /** The copied file — read for the secret dialog's line previews. */
+  source: HarnessCommandCard;
 }
 
-const ENV_REF_RE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/g;
-const SECRET_PATTERNS: RegExp[] = [
-  /Bearer\s+[A-Za-z0-9._-]{16,}/,
-  /sk-[A-Za-z0-9]{20,}/,
-  /AKIA[0-9A-Z]{16}/,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/,
-  /[A-Za-z0-9+/=]{32,}/,
-];
-
-function detectSecretsInDescription(card: HarnessCommandCard): boolean {
-  // Conservative client-side hint — the canonical detection happens server-side
-  // and walks the full body. Here we only inspect the frontmatter description
-  // to keep the menu's `hasSecret` flag in sync with what the user can see.
-  const text = card.frontmatter.description ?? '';
-  if (!text) return false;
-  const stripped = text.replace(ENV_REF_RE, '');
-  return SECRET_PATTERNS.some((re) => re.test(stripped));
-}
-
-function buildCopyActions(card: HarnessCommandCard, projectSlug: string): CopyAction[] {
+export function buildCopyActions(card: HarnessCommandCard, projectSlug: string): CopyAction[] {
   const actions: CopyAction[] = [];
-  const hasSecret = detectSecretsInDescription(card);
-  const raw = null;
+  const source = card;
   const baseRequest = { sourceRelativePath: card.relativePath };
   if (card.scope === 'project') {
     actions.push({
@@ -90,8 +83,7 @@ function buildCopyActions(card: HarnessCommandCard, projectSlug: string): CopyAc
         ...baseRequest,
         targetScope: 'user',
       },
-      hasSecret,
-      raw,
+      source,
     });
   } else if (card.scope === 'user') {
     actions.push({
@@ -102,32 +94,35 @@ function buildCopyActions(card: HarnessCommandCard, projectSlug: string): CopyAc
         targetScope: 'project',
         targetProjectSlug: projectSlug,
       },
-      hasSecret,
-      raw,
+      source,
     });
   } else {
     actions.push({
       key: 'overrideToProject',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: card.projectSlug ?? projectSlug,
         sourcePluginKey: card.pluginKey,
         ...baseRequest,
         targetScope: 'project',
         targetProjectSlug: projectSlug,
       },
-      hasSecret,
-      raw,
+      source,
     });
     actions.push({
       key: 'overrideToUser',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: card.projectSlug ?? projectSlug,
         sourcePluginKey: card.pluginKey,
         ...baseRequest,
         targetScope: 'user',
       },
-      hasSecret,
-      raw,
+      source,
     });
   }
   return actions;
@@ -194,9 +189,11 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const malformed = useHarnessCommandStore((s) => s.malformed);
   const paletteVisibleCount = useHarnessCommandStore((s) => s.paletteVisibleCount);
   const isLoading = useHarnessCommandStore((s) => s.isLoading);
+  const loaded = useHarnessCommandStore((s) => s.loaded);
   const error = useHarnessCommandStore((s) => s.error);
   const load = useHarnessCommandStore((s) => s.load);
   const copy = useHarnessCommandStore((s) => s.copy);
+  const reportCopyFailure = useHarnessCommandStore((s) => s.reportCopyFailure);
   const handleExternalChange = useHarnessCommandStore((s) => s.handleExternalChange);
   const notifyChanged = useHarnessCommandStore((s) => s.notifySlashCommandsChanged);
 
@@ -204,7 +201,13 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
 
   const [openCard, setOpenCard] = useState<HarnessCommandCard | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [pendingCopy, setPendingCopy] = useState<CopyAction | null>(null);
+  // The copy menu closes like the app's other menus: Escape (the shared overlay stack)
+  // and a press outside the open card's ⋮ wrapper (which holds the button, so pressing
+  // the same ⋮ again stays a toggle).
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+  useOverlayEscape(openMenu !== null, closeMenu);
+  useClickOutside(menuWrapRef, closeMenu);
 
   const findMalformedFile = (cardName: string): string | undefined => {
     const entry = malformed.find((m) => {
@@ -215,7 +218,9 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
   };
 
   const handleActivateLintIssue = (issue: LintIssue) => {
-    const target = cards.find((c) => c.slashName === issue.cardName);
+    // The issue's own card — same-name cards of another scope or another
+    // plugin are other files (RU-10.2.1 v2 verify13 new-A).
+    const target = cards.find((c) => issueMatchesCard(issue, 'command', c.slashName, c.scope, c.pluginKey));
     if (target) {
       setOpenCard(target);
       return;
@@ -240,7 +245,22 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     navigateToFixSession(navigate, projectSlug, snippetName, [absFile, errorDetail]);
   };
 
-  const [pendingConflict, setPendingConflict] = useState<{ action: CopyAction; errorMessage?: string } | null>(null);
+  const [pendingSecret, setPendingSecret] = useState<{
+    action: CopyAction;
+    lines: SecretLinePreview[];
+    errorMessage?: string;
+  } | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<{
+    action: CopyAction;
+    /** The secret confirmation already given — the dialog's choice keeps it. */
+    acknowledgedSecret: boolean;
+    /**
+     * The command's name in the target scope — the file the server found there. A plugin
+     * command is named with its plugin in front, the copy without (RU-10.1.1 v2 verify20 신규-A).
+     */
+    targetSlashName: string;
+    errorMessage?: string;
+  } | null>(null);
   const [pendingDirCopy, setPendingDirCopy] = useState<{
     sourceScope: HarnessCommandSourceScope;
     sourcePluginKey?: string;
@@ -248,7 +268,11 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     sourceDirectoryPath: string;
     cardCount: number;
     targetScope: 'project' | 'user';
+    /** Target files that already exist — learned from the server's per-file answer. */
     conflicts: string[];
+    /** The server found secrets in the batch; the next Continue acknowledges them (#12). */
+    secretNotice: boolean;
+    errorMessage?: string;
   } | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -260,20 +284,8 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     void load(projectSlug);
   }, [load, projectSlug]);
 
-  useEffect(() => {
-    const socket = getSocket();
-    socket.emit('harness:subscribe', { scope: 'user' });
-    socket.emit('harness:subscribe', { scope: 'project', projectSlug });
-    const handler = (payload: Parameters<typeof handleExternalChange>[0]) => {
-      handleExternalChange(payload);
-    };
-    socket.on('harness:external-change', handler);
-    return () => {
-      socket.off('harness:external-change', handler);
-      socket.emit('harness:unsubscribe', { scope: 'user' });
-      socket.emit('harness:unsubscribe', { scope: 'project', projectSlug });
-    };
-  }, [handleExternalChange, projectSlug]);
+  // A reconnect re-reads the list: a change made while the connection was down sent no event.
+  useHarnessSubscription(projectSlug, handleExternalChange, () => void load(projectSlug));
 
   const trees = useMemo(() => buildTrees(cards), [cards]);
 
@@ -286,17 +298,14 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     });
   };
 
+  // The conflict dialog asks about a same-name file at the target, so it opens only when
+  // the server finds one: the first try skips on conflict, and only a skipped answer opens
+  // it (Story 28.5 AC6(a), RU-11.1.1 v2 #5 · #23). Secrets the server reports are confirmed
+  // first, in their own dialog with the matched lines, and the confirmed retry is again a
+  // skipping first try (AC6(c), #23).
   const handleStartCopy = (action: CopyAction) => {
     setOpenMenu(null);
-    if (action.hasSecret) {
-      // Server will ultimately enforce — first attempt without ack so we can route to a
-      // dedicated dialog if it returns 403. To keep UX consistent with hooks (single
-      // confirmation), forward straight to the conflict dialog with ack=true; the server
-      // returns secret-not-acknowledged when needed which we surface as an inline error.
-      setPendingConflict({ action });
-      return;
-    }
-    void runCopy(action, 'overwrite', undefined, false);
+    void runCopy(action, 'skip', undefined, false, true, true);
   };
 
   const runCopy = async (
@@ -304,30 +313,63 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     onConflict: 'overwrite' | 'skip' | 'rename',
     renamePath: string | undefined,
     acknowledgedSecret: boolean,
+    probe = false,
+    /** The first try, from the card menu — no dialog asked for it. */
+    fromList = false,
   ) => {
     try {
-      await copy({
+      const res = await copy({
         ...action.request,
         ...(renamePath ? { targetRelativePath: renamePath } : {}),
         onConflict,
         acknowledgedSecret,
       } as HarnessCommandCopyRequest);
-      setPendingCopy(null);
+      setPendingSecret(null);
+      if (probe && res.skipped) {
+        setPendingConflict({ action, acknowledgedSecret, targetSlashName: res.target.slashName });
+        return;
+      }
       setPendingConflict(null);
+      if (res.skipped) return;
+      // Say the copy happened, and that a ${CLAUDE_PLUGIN_ROOT} reference may not work
+      // outside its plugin (Story 28.2 AC4 · B-10-04, RU-11.1.1 v2 #21).
+      const scope = t(`harness.command.scopeBadge.${action.request.targetScope}`);
+      toast.success(t('harness.command.copy.result.success', { slashName: res.target.slashName, scope }));
+      if (res.warnings?.includes('plugin-root-reference')) {
+        toast.warning(t('harness.command.copy.result.pluginRootWarning', { scope }));
+      }
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       if (err instanceof ApiError) {
         if (err.code === 'HARNESS_FORBIDDEN' && (err.details as { cause?: string })?.cause === 'secret-not-acknowledged') {
-          // Re-open conflict dialog with secret ack now required.
-          setPendingConflict({ action: { ...action, hasSecret: true }, errorMessage: t('harness.command.copy.secret.intro', { defaultValue: 'Sensitive content detected — click Continue to acknowledge.' }) });
+          const lines = (err.details as { secretLines?: number[] }).secretLines ?? [];
+          const raw = lines.length > 0 ? (await readCommand(action.source).catch(() => null))?.raw ?? null : null;
+          setPendingConflict(null);
+          setPendingSecret({ action, lines: secretLinePreviews(lines, raw) });
           return;
         }
         if (err.code === 'HARNESS_COMMAND_NAME_CONFLICT') {
-          setPendingConflict({ action, errorMessage: err.message });
+          // The rename answer is refused inside the dialog it came from — the name it asks
+          // about stays the target the first try found.
+          setPendingConflict((s) => (s ? { ...s, acknowledgedSecret, errorMessage: message } : s));
           return;
         }
-        setPendingConflict((s) => (s ? { ...s, errorMessage: err.message } : s));
       }
+      // A failed first try shows under the list; a refusal of a dialog's answer (the
+      // conflict choice, or the copy after the secret confirmation) shows only in that
+      // dialog, so closing it leaves nothing behind (RU-11.1.1 v2 verify21 new-B).
+      if (fromList) {
+        reportCopyFailure(err);
+        return;
+      }
+      setPendingSecret((s) => (s ? { ...s, errorMessage: message } : s));
+      setPendingConflict((s) => (s ? { ...s, errorMessage: message } : s));
     }
+  };
+
+  const handleSecretConfirm = () => {
+    if (!pendingSecret) return;
+    void runCopy(pendingSecret.action, 'skip', undefined, true, true);
   };
 
   const handleConflictSubmit = (
@@ -335,7 +377,12 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     renamePath?: string,
   ) => {
     if (!pendingConflict) return;
-    void runCopy(pendingConflict.action, choice, renamePath, pendingConflict.action.hasSecret);
+    // "Skip" keeps what the target has — the first try already skipped, nothing to send.
+    if (choice === 'skip') {
+      setPendingConflict(null);
+      return;
+    }
+    void runCopy(pendingConflict.action, choice, renamePath, pendingConflict.acknowledgedSecret);
   };
 
   const handleDirectoryCopy = (
@@ -354,9 +401,14 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
       cardCount,
       targetScope: scope === 'project' ? 'user' : 'project',
       conflicts: [],
+      secretNotice: false,
     });
   };
 
+  // The first Continue asks per file with no decisions: the server copies at once when
+  // nothing at the target is taken, and otherwise answers with the taken files, which the
+  // dialog then lists for a decision (RU-11.1.1 v2 #11). Secrets are acknowledged only
+  // after the server reported them and the dialog showed so (#12).
   const handleDirectoryCopySubmit = async (
     onConflict: 'overwrite-all' | 'skip-all' | 'per-file',
     perFileChoices?: Record<string, 'overwrite' | 'skip' | 'rename'>,
@@ -364,7 +416,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
   ) => {
     if (!pendingDirCopy) return;
     try {
-      await copyCommandDirectory({
+      const res = await copyCommandDirectory({
         sourceScope: pendingDirCopy.sourceScope,
         sourcePluginKey: pendingDirCopy.sourcePluginKey,
         sourceProjectSlug: pendingDirCopy.sourceProjectSlug,
@@ -374,16 +426,40 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
         onConflict,
         perFileChoices,
         perFileRenames,
-        acknowledgedSecret: true,
+        acknowledgedSecret: pendingDirCopy.secretNotice,
       });
       notifyChanged();
       await load(projectSlug);
       setPendingDirCopy(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'HARNESS_COMMAND_NAME_CONFLICT') {
-        const conflicts = (err.details as { conflicts?: string[] })?.conflicts ?? [];
-        setPendingDirCopy((prev) => (prev ? { ...prev, conflicts } : prev));
+      // How many were copied and skipped (RU-11.1.1 v2 #21).
+      toast.success(t('harness.command.copy.result.directorySuccess', {
+        count: res.copied.length,
+        skipped: res.skipped.length,
+      }));
+      if (res.warnings?.includes('plugin-root-reference')) {
+        toast.warning(t('harness.command.copy.result.pluginRootWarning', {
+          scope: t(`harness.command.scopeBadge.${pendingDirCopy.targetScope}`),
+        }));
       }
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'HARNESS_FORBIDDEN'
+        && (err.details as { cause?: string } | undefined)?.cause === 'secret-not-acknowledged') {
+        setPendingDirCopy((prev) => (prev ? { ...prev, secretNotice: true, errorMessage: undefined } : prev));
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'HARNESS_COMMAND_NAME_CONFLICT') {
+        const reported = (err.details as { conflicts?: string[] })?.conflicts ?? [];
+        setPendingDirCopy((prev) => {
+          if (!prev) return prev;
+          // A conflict found while deciding (a rename target already in use) joins the
+          // list the user is deciding on instead of replacing it.
+          const conflicts = [...prev.conflicts, ...reported.filter((c) => !prev.conflicts.includes(c))];
+          return { ...prev, conflicts, errorMessage: prev.conflicts.length > 0 ? err.message : undefined };
+        });
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      setPendingDirCopy((prev) => (prev ? { ...prev, errorMessage: message } : prev));
     }
   };
 
@@ -392,9 +468,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     directoryPath: string;
     fileName: string;
   }) => {
-    const directoryPart = input.directoryPath.replace(/^\/+|\/+$/g, '');
-    const fileNameWithExt = input.fileName.endsWith('.md') ? input.fileName : `${input.fileName}.md`;
-    const relativePath = directoryPart ? `${directoryPart}/${fileNameWithExt}` : fileNameWithExt;
+    const relativePath = `${commandPathOf(input.directoryPath, input.fileName)}.md`;
     try {
       await createCommand({
         scope: input.scope,
@@ -459,12 +533,12 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
             <button
               type="button"
               onClick={() => toggleCollapse(key)}
-              className="flex items-center gap-1 text-xs text-gray-700 dark:text-gray-200 hover:text-blue-700 dark:hover:text-blue-300"
+              className="flex flex-1 min-w-0 items-center gap-1 text-xs text-gray-700 dark:text-gray-200 hover:text-blue-700 dark:hover:text-blue-300"
             >
-              {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-              <FolderOpen className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-              <span className="font-mono">{node.name}</span>
-              <span className="text-gray-500 dark:text-gray-400">{cardCount}</span>
+              {isCollapsed ? <ChevronRight className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+              <FolderOpen className="w-3 h-3 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="font-mono truncate">{node.name}</span>
+              <span className="shrink-0 text-gray-500 dark:text-gray-400">{cardCount}</span>
             </button>
             {tree.scope !== 'plugin' || true /* plugin dirs also overrideable */ ? (
               <button
@@ -481,9 +555,9 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
                 aria-label={t('harness.command.copy.directory.title', {
                   defaultValue: 'Copy entire directory',
                 })}
-                className="text-xs px-1.5 py-0.5 rounded text-blue-600 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30"
+                className="shrink-0 whitespace-nowrap text-xs px-1.5 py-0.5 rounded text-blue-600 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/30"
               >
-                ⇒ {dirEditableTarget}
+                ⇒ {t(`harness.command.scopeBadge.${dirEditableTarget}`)}
               </button>
             ) : null}
           </div>
@@ -508,7 +582,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
               slashName: card.slashName,
               defaultValue: `Open ${card.slashName}`,
             })}
-            className="flex items-center gap-2 min-w-0 text-left text-sm text-gray-900 dark:text-gray-100 hover:text-blue-700 dark:hover:text-blue-300"
+            className="flex flex-1 items-center gap-2 min-w-0 text-left text-sm text-gray-900 dark:text-gray-100 hover:text-blue-700 dark:hover:text-blue-300"
           >
             {card.isBmadMirror && (
               <Lock
@@ -518,7 +592,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
             )}
             <span className="font-mono truncate">{card.slashName}</span>
             {card.frontmatter.model && (
-              <span className="text-xs px-1 rounded bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">
+              <span className="shrink-0 whitespace-nowrap text-xs px-1 rounded bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">
                 {card.frontmatter.model}
               </span>
             )}
@@ -526,10 +600,12 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
               projectSlug={projectSlug}
               scope={card.scope}
               relativePath={card.scope === 'project' ? `.claude/commands/${card.relativePath}` : null}
+              hasSecret={card.hasSecret}
+              className="shrink-0 whitespace-nowrap"
             />
-            <CommandLintMarker name={card.slashName} onActivate={handleActivateLintIssue} />
+            <CommandLintMarker name={card.slashName} scope={card.scope} pluginKey={card.pluginKey}onActivate={handleActivateLintIssue} />
           </button>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {(card.tokens.usesPositionalArgs || card.tokens.usesArgumentsAll) && (
               <span title={t('harness.command.tokens.args', { defaultValue: 'args' })} className="text-xs px-1 rounded bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-200">args</span>
             )}
@@ -539,10 +615,11 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
             {card.tokens.usesBashExec && (
               <span title={t('harness.command.tokens.bashExec', { defaultValue: '!cmd' })} className="text-xs px-1 rounded bg-orange-50 text-orange-700 dark:bg-orange-900/30 dark:text-orange-200">!cmd</span>
             )}
-            <div className="relative">
+            <div ref={openMenu === key ? menuWrapRef : undefined} className="relative">
               <button
                 type="button"
                 aria-label={t('harness.command.copy.menuLabel', { defaultValue: 'Copy actions' })}
+                aria-expanded={openMenu === key}
                 onClick={(e) => {
                   e.stopPropagation();
                   setOpenMenu(openMenu === key ? null : key);
@@ -553,7 +630,6 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
               </button>
               {openMenu === key && (
                 <ul
-                  role="menu"
                   className="absolute right-0 top-full mt-1 z-20 min-w-[200px] rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-md"
                 >
                   {actions.map((action) => (
@@ -593,7 +669,9 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
             data-testid="cmd-palette-count"
             className="text-xs text-gray-700 dark:text-gray-200"
           >
-            {t('harness.command.banner.paletteCount', {
+            {/* A count only for a list that was read — not "0" while loading or after a
+                failed first read (RU-11.1.1 v2 verify33 new-A). The span stays for the layout. */}
+            {loaded && t('harness.command.banner.paletteCount', {
               count: paletteVisibleCount,
               defaultValue: `${paletteVisibleCount} commands available in the chat / palette.`,
             })}
@@ -645,7 +723,8 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
-      {!isLoading && trees.length === 0 && (
+      {/* "None" only for a list that was read and is empty (RU-11.1.1 v2 verify33 new-A). */}
+      {loaded && trees.length === 0 && (
         <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-600 dark:text-gray-400">
           <p className="font-medium text-gray-800 dark:text-gray-200">
             {t('harness.command.empty.title', { defaultValue: 'No slash commands configured.' })}
@@ -665,26 +744,37 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
         <CommandEditor card={openCard} projectSlug={projectSlug} onClose={() => setOpenCard(null)} />
       )}
 
+      {pendingSecret && (
+        <CopySecretConfirmDialog
+          domain="command"
+          lines={pendingSecret.lines}
+          errorMessage={pendingSecret.errorMessage}
+          onConfirm={handleSecretConfirm}
+          onClose={() => setPendingSecret(null)}
+        />
+      )}
+
       {pendingConflict && (
         <CommandCopyConflictDialog
-          slashName={pendingConflict.action.request.sourceRelativePath}
+          slashName={pendingConflict.targetSlashName}
           targetScope={pendingConflict.action.request.targetScope}
           errorMessage={pendingConflict.errorMessage}
           defaultRenamePath={pendingConflict.action.request.sourceRelativePath}
           onSubmit={handleConflictSubmit}
-          onClose={() => {
-            setPendingConflict(null);
-            setPendingCopy(null);
-          }}
+          onClose={() => setPendingConflict(null)}
         />
       )}
 
       {pendingDirCopy && (
         <CommandDirectoryCopyDialog
           sourceDir={pendingDirCopy.sourceDirectoryPath}
-          targetDir={pendingDirCopy.targetScope}
+          sourceScope={pendingDirCopy.sourceScope}
+          sourcePluginKey={pendingDirCopy.sourcePluginKey}
+          targetScope={pendingDirCopy.targetScope}
           fileCount={pendingDirCopy.cardCount}
           conflicts={pendingDirCopy.conflicts}
+          secretNotice={pendingDirCopy.secretNotice}
+          errorMessage={pendingDirCopy.errorMessage}
           onSubmit={handleDirectoryCopySubmit}
           onClose={() => setPendingDirCopy(null)}
         />
@@ -700,6 +790,13 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
   );
 }
 
+/** The new command's path under the commands root, without its `.md`. */
+function commandPathOf(directoryPath: string, fileName: string): string {
+  const dir = directoryPath.trim().replace(/^\/+|\/+$/g, '');
+  const name = stripMdExtension(fileName.trim());
+  return dir ? `${dir}/${name}` : name;
+}
+
 function countLeaves(node: TreeNode): number {
   if (node.type === 'file') return 1;
   return (node.children ?? []).reduce((acc, c) => acc + countLeaves(c), 0);
@@ -712,23 +809,34 @@ interface CreateDialogProps {
 
 function CreateCommandDialog({ onSubmit, onClose }: CreateDialogProps) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [scope, setScope] = useState<'project' | 'user'>('project');
   const [directoryPath, setDirectoryPath] = useState('');
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fileNameTouched, setFileNameTouched] = useState(false);
 
+  // Both names are checked as they are typed, before `.md` is added — so `abc.` is a
+  // trailing dot — and "Create" waits until they pass (Story 28.5 AC5(a), RU-11.1.1 v2 #22).
+  const directoryPart = directoryPath.trim().replace(/^\/+|\/+$/g, '');
+  const directoryError = directoryPart ? validateCommandPath(directoryPart) : null;
+  const fileNameError = validateCommandPath(stripMdExtension(fileName.trim()));
+  const errorText = (code: keyof typeof COMMAND_PATH_ERROR_KEY) =>
+    t(`harness.command.create.errors.${COMMAND_PATH_ERROR_KEY[code]}`);
+
+  // The preview is the slash name the server derives from the very path "Create" sends,
+  // so it cannot show a name the command will not get (RU-11.1.1 v2 #30).
   const slashPreview = useMemo(() => {
-    const dir = directoryPath.replace(/^\/+|\/+$/g, '');
-    const name = fileName.replace(/\.md$/i, '');
-    if (!name) return '';
-    return dir ? `/${dir.split('/').join(':')}:${name}` : `/${name}`;
+    if (!stripMdExtension(fileName.trim())) return '';
+    return `/${commandPathOf(directoryPath, fileName).split('/').join(':')}`;
   }, [directoryPath, fileName]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fileName.trim()) {
-      setError(t('harness.command.create.errors.fileNameRequired', { defaultValue: 'File name is required.' }));
+    if (directoryError || fileNameError) {
+      setFileNameTouched(true);
       return;
     }
     setIsSubmitting(true);
@@ -738,7 +846,7 @@ function CreateCommandDialog({ onSubmit, onClose }: CreateDialogProps) {
     } catch (err) {
       if (err instanceof ApiError) setError(err.message);
       else if (err instanceof Error) setError(err.message);
-      else setError('Unknown error');
+      else setError(t('common:error.unknownError'));
     } finally {
       setIsSubmitting(false);
     }
@@ -777,22 +885,37 @@ function CreateCommandDialog({ onSubmit, onClose }: CreateDialogProps) {
             type="text"
             value={directoryPath}
             onChange={(e) => setDirectoryPath(e.target.value)}
-            placeholder="e.g. mytools/sub"
+            placeholder={t('harness.command.create.directoryPlaceholder')}
             data-testid="cmd-create-directory"
+            aria-invalid={directoryError ? 'true' : 'false'}
             className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 bg-white dark:bg-gray-800 font-mono text-xs"
           />
+          {directoryError && (
+            <span data-testid="cmd-create-directory-error" className="text-xs text-red-600 dark:text-red-400">
+              {errorText(directoryError)}
+            </span>
+          )}
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span>{t('harness.command.create.fileNameLabel', { defaultValue: 'File name' })}</span>
           <input
             type="text"
             value={fileName}
-            onChange={(e) => setFileName(e.target.value)}
+            onChange={(e) => {
+              setFileName(e.target.value);
+              setFileNameTouched(true);
+            }}
             placeholder="my-command"
             data-testid="cmd-create-filename"
+            aria-invalid={fileNameError && fileNameTouched ? 'true' : 'false'}
             className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 bg-white dark:bg-gray-800 font-mono text-xs"
             required
           />
+          {fileNameError && fileNameTouched && (
+            <span data-testid="cmd-create-filename-error" className="text-xs text-red-600 dark:text-red-400">
+              {errorText(fileNameError)}
+            </span>
+          )}
         </label>
         {slashPreview && (
           <p data-testid="cmd-create-preview" className="text-xs text-gray-700 dark:text-gray-200">
@@ -817,7 +940,8 @@ function CreateCommandDialog({ onSubmit, onClose }: CreateDialogProps) {
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || directoryError !== null || fileNameError !== null}
+            data-testid="cmd-create-submit"
             className="px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {t('harness.command.create.submit', { defaultValue: 'Create' })}

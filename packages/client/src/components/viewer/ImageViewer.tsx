@@ -25,6 +25,7 @@ import { useImageViewerStore } from '../../stores/imageViewerStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useOverlayBackHandler } from '../../hooks/useOverlayBackHandler';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 
 const ZOOM_STEP = 0.25;
 
@@ -102,11 +103,14 @@ export function ImageViewer() {
   const isUrlsMode = openImage?.type === 'urls';
   const hasMultipleImages = isUrlsMode && openImage.images.length > 1;
 
-  // Stable key that changes whenever the displayed image changes
+  // Stable key that changes whenever the displayed image changes. In a gallery it is the
+  // position, not just the URL: the same picture attached twice is two stops, and moving
+  // between them must reload the <img> (keyed below) so its size is measured again —
+  // the store clears the size on every move.
   const imageKey = openImage
     ? openImage.type === 'file'
       ? `file:${openImage.projectSlug}:${openImage.path}`
-      : `urls:${openImage.images[openImage.currentIndex]?.url ?? openImage.currentIndex}`
+      : `urls:${openImage.currentIndex}:${openImage.images[openImage.currentIndex]?.url ?? ''}`
     : null;
 
   // Reset state when a new image opens or index changes.
@@ -127,14 +131,14 @@ export function ImageViewer() {
     }
   }, [openImage]);
 
-  // Keyboard handler: Escape, arrows, Tab focus cycling
+  // Escape closes the viewer when it is the topmost overlay
+  useOverlayEscape(!!openImage, handleClose);
+
+  // Keyboard handler: arrows, Tab focus cycling
   useEffect(() => {
     if (!openImage) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        handleClose();
-      } else if (e.key === 'ArrowLeft' && hasMultipleImages) {
+      if (e.key === 'ArrowLeft' && hasMultipleImages) {
         goPrev();
       } else if (e.key === 'ArrowRight' && hasMultipleImages) {
         goNext();
@@ -164,7 +168,7 @@ export function ImageViewer() {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [openImage, handleClose, hasMultipleImages, goNext, goPrev]);
+  }, [openImage, hasMultipleImages, goNext, goPrev]);
 
   // Body scroll lock
   useEffect(() => {
@@ -175,9 +179,12 @@ export function ImageViewer() {
     };
   }, [openImage]);
 
-  // Mouse wheel zoom (manual zoom cancels any active fit mode)
+  // Mouse wheel zoom (manual zoom cancels any active fit mode). Attached as a
+  // native non-passive listener below — React's wheel listener is passive, so its
+  // preventDefault would neither stop Ctrl+wheel / trackpad pinch from zooming
+  // the whole page nor keep the console quiet.
   const handleWheel = useCallback(
-    (e: React.WheelEvent) => {
+    (e: WheelEvent) => {
       e.preventDefault();
       const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP;
       zoomBy(delta);
@@ -280,7 +287,8 @@ export function ImageViewer() {
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
       if (e.touches.length === 2) {
-        e.preventDefault();
+        // No preventDefault here — React's touch listeners are passive (it would
+        // only log an error); the native listener below blocks the browser gesture.
         const container = imageAreaRef.current;
         const rect = container?.getBoundingClientRect();
         const midClientX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
@@ -324,7 +332,6 @@ export function ImageViewer() {
       const g = gestureRef.current;
       if (!g) return;
       if (g.kind === 'pinch' && e.touches.length === 2) {
-        e.preventDefault();
         const current = distanceBetween(e.touches[0], e.touches[1]);
         if (g.initialDistance > 0) {
           const ratio = current / g.initialDistance;
@@ -415,6 +422,14 @@ export function ImageViewer() {
       el.removeEventListener('touchmove', block);
     };
   }, [openImage]);
+
+  // Same reason for the wheel: a native non-passive listener, so preventDefault holds.
+  useEffect(() => {
+    const el = imageAreaRef.current;
+    if (!el) return;
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [openImage, handleWheel]);
 
   // Compute a zoom scale for a given fit mode against the current container/image.
   // Returns null when measurements are unavailable.
@@ -510,24 +525,13 @@ export function ImageViewer() {
 
   return (
     <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/50 z-[55] transition-[left,right] duration-300 ease-in-out"
-        style={
-          panelSide === 'right'
-            ? { right: viewerInset }
-            : { left: viewerInset }
-        }
-        onClick={handleClose}
-      />
-
       {/* Viewer Panel */}
       <div
         ref={containerRef}
         role="dialog"
         aria-label={t('imageViewer.title', 'Image viewer')}
         tabIndex={-1}
-        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-[#1c2129] transition-[left,right] duration-300 ease-in-out outline-none"
+        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-surface-page transition-[left,right] duration-300 ease-in-out outline-none"
         style={
           panelSide === 'right'
             ? { right: viewerInset }
@@ -535,13 +539,14 @@ export function ImageViewer() {
         }
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-[#3a4d5e] bg-gray-50 dark:bg-[#263240]">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-raised">
           <div className="flex items-center gap-2 min-w-0">
             <ImageIcon className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" />
             <span className="truncate text-sm font-mono text-gray-700 dark:text-gray-200">
               {displayPath}
-              {hasMultipleImages &&
-                ` (${openImage.currentIndex + 1}/${openImage.images.length})`}
+              {hasMultipleImages && (
+                <span>{` (${openImage.currentIndex + 1}/${openImage.images.length})`}</span>
+              )}
             </span>
           </div>
           <div className="flex items-center gap-1 ml-3">
@@ -550,44 +555,47 @@ export function ImageViewer() {
               <>
                 <button
                   onClick={goPrev}
-                  className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+                  className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
                   aria-label={t('imageViewer.prevImage', 'Previous image')}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button
                   onClick={goNext}
-                  className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+                  className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
                   aria-label={t('imageViewer.nextImage', 'Next image')}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
-                <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+                <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
               </>
             )}
-            {/* Zoom controls */}
-            <button
-              onClick={handleZoomOut}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
-              title={t('imageViewer.zoomOut')}
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <span className="text-xs text-gray-500 dark:text-gray-300 w-12 text-center tabular-nums">
-              {zoomPercent}%
-            </span>
-            <button
-              onClick={handleZoomIn}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
-              title={t('imageViewer.zoomIn')}
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+            {/* Zoom controls — phones zoom by pinch (and the wheel zooms anywhere); on a
+                phone-width header this group would push the close button off-screen. */}
+            <div className="hidden sm:flex! items-center gap-1">
+              <button
+                onClick={handleZoomOut}
+                className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
+                title={t('imageViewer.zoomOut')}
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <span className="text-xs text-gray-500 dark:text-gray-300 w-12 text-center tabular-nums">
+                {zoomPercent}%
+              </span>
+              <button
+                onClick={handleZoomIn}
+                className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
+                title={t('imageViewer.zoomIn')}
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
+            </div>
             <button
               onClick={handleZoom100}
               disabled={!naturalSize}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               title={t('imageViewer.zoom100')}
             >
               <span className="text-[10px] font-mono font-semibold">1:1</span>
@@ -598,8 +606,8 @@ export function ImageViewer() {
               aria-pressed={fitMode === 'screen'}
               className={`w-7 h-7 flex items-center justify-center rounded disabled:opacity-40 ${
                 fitMode === 'screen'
-                  ? 'bg-gray-300 dark:bg-[#3a4d5e] text-gray-800 dark:text-white'
-                  : 'hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300'
+                  ? 'bg-gray-300 dark:bg-surface-line text-gray-800 dark:text-white'
+                  : 'hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300'
               }`}
               title={t('imageViewer.fitScreen')}
             >
@@ -611,8 +619,8 @@ export function ImageViewer() {
               aria-pressed={fitMode === 'width'}
               className={`w-7 h-7 flex items-center justify-center rounded disabled:opacity-40 ${
                 fitMode === 'width'
-                  ? 'bg-gray-300 dark:bg-[#3a4d5e] text-gray-800 dark:text-white'
-                  : 'hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300'
+                  ? 'bg-gray-300 dark:bg-surface-line text-gray-800 dark:text-white'
+                  : 'hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300'
               }`}
               title={t('imageViewer.fitWidth')}
             >
@@ -624,17 +632,17 @@ export function ImageViewer() {
               aria-pressed={fitMode === 'height'}
               className={`w-7 h-7 flex items-center justify-center rounded disabled:opacity-40 ${
                 fitMode === 'height'
-                  ? 'bg-gray-300 dark:bg-[#3a4d5e] text-gray-800 dark:text-white'
-                  : 'hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300'
+                  ? 'bg-gray-300 dark:bg-surface-line text-gray-800 dark:text-white'
+                  : 'hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300'
               }`}
               title={t('imageViewer.fitHeight')}
             >
               <StretchVertical className="w-4 h-4" />
             </button>
-            <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+            <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
             <button
               onClick={handleClose}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('imageViewer.close')}
             >
               <X className="w-5 h-5" />
@@ -653,7 +661,6 @@ export function ImageViewer() {
           // gestures (otherwise mobile Chrome visual-viewport zoom runs in parallel).
           // Only scoped to the image area — page-level accessibility zoom remains intact.
           style={{ touchAction: 'none' }}
-          onWheel={handleWheel}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -676,10 +683,11 @@ export function ImageViewer() {
             <div className="flex flex-col items-center gap-2 text-red-500">
               <ImageIcon className="w-12 h-12 opacity-50" />
               <p className="text-sm">{t('imageViewer.loadFailed')}</p>
-              <p className="text-xs text-gray-400">{displayName}</p>
+              <p className="text-xs text-gray-400 break-all">{displayName}</p>
             </div>
           ) : (
             <img
+              key={imageKey ?? undefined}
               src={imageUrl}
               alt={displayName}
               draggable={false}

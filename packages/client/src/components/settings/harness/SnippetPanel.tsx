@@ -9,8 +9,10 @@
  * Command favorites have been extracted to `FavoritesPanel`.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useClickOutside } from '../../../hooks/useClickOutside';
 import { HelpCircle, Plus } from 'lucide-react';
 import type {
   SnippetCard,
@@ -22,7 +24,7 @@ import { useProjectStore } from '../../../stores/projectStore';
 import { SystemBadge } from './SystemBadge';
 import { SnippetEditor } from './SnippetEditor';
 import { SnippetCopyConflictDialog } from './SnippetCopyConflictDialog';
-import { ScopePill, SNIPPET_NAME_RE } from './snippetShared';
+import { ScopePill, classifySnippetName } from './snippetShared';
 import { CardShareBadge } from './CardShareBadge';
 
 interface Props {
@@ -58,6 +60,13 @@ export function SnippetPanel({ projectSlug }: Props) {
 
   const [openCard, setOpenCard] = useState<SnippetCard | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  // The copy menu closes like the app's other menus: Escape (the shared overlay stack)
+  // and a press outside the open card's ⋮ wrapper (which holds the button, so pressing
+  // the same ⋮ again stays a toggle).
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+  useOverlayEscape(openMenu !== null, closeMenu);
+  useClickOutside(menuWrapRef, closeMenu);
   const [showCreate, setShowCreate] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
   const [pendingCopy, setPendingCopy] = useState<PendingCopy | null>(null);
@@ -267,12 +276,13 @@ export function SnippetPanel({ projectSlug }: Props) {
                         {card.name}
                       </span>
                     </button>
-                    <div className="relative">
+                    <div ref={openMenu === cardKey ? menuWrapRef : undefined} className="relative">
                       <button
                         type="button"
                         aria-label={t('harness.snippets.copy.menuLabel', {
                           defaultValue: 'Copy actions',
                         })}
+                        aria-expanded={openMenu === cardKey}
                         onClick={(e) => {
                           e.stopPropagation();
                           setOpenMenu(openMenu === cardKey ? null : cardKey);
@@ -283,7 +293,6 @@ export function SnippetPanel({ projectSlug }: Props) {
                       </button>
                       {openMenu === cardKey && (
                         <ul
-                          role="menu"
                           className="absolute right-0 top-full mt-1 z-20 min-w-[200px] rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-md"
                         >
                           {copyTargets.map((target) => (
@@ -320,7 +329,7 @@ export function SnippetPanel({ projectSlug }: Props) {
                     <CardShareBadge
                       projectSlug={projectSlug}
                       scope={card.scope === 'project' ? 'project' : 'user'}
-                      relativePath={card.scope === 'project' ? `.claude/snippets/${card.name}.md` : null}
+                      relativePath={card.scope === 'project' ? `.hammoc/snippets/${card.name}.md` : null}
                     />
                     {card.scope === 'bundled' && (
                       <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
@@ -363,7 +372,7 @@ export function SnippetPanel({ projectSlug }: Props) {
 
       {showCreate && (
         <CreateSnippetDialog
-          existingNames={cards.map((c) => c.name)}
+          existingCards={cards}
           onSubmit={async (input) => {
             await create({
               scope: input.scope,
@@ -392,13 +401,16 @@ interface CreateSnippetInput {
 }
 
 interface CreateDialogProps {
-  existingNames: string[];
+  /** Names are unique per scope — the same name in another scope overrides it (project > global > bundled). */
+  existingCards: { scope: string; name: string }[];
   onSubmit(input: CreateSnippetInput): Promise<void>;
   onClose(): void;
 }
 
-function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogProps) {
+function CreateSnippetDialog({ existingCards, onSubmit, onClose }: CreateDialogProps) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [scope, setScope] = useState<'project' | 'user'>('project');
   const [name, setName] = useState('');
   const [content, setContent] = useState('');
@@ -408,7 +420,8 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed) {
+    const problem = classifySnippetName(name);
+    if (problem === 'required') {
       setError(
         t('harness.snippets.create.errors.nameRequired', {
           defaultValue: 'Name is required.',
@@ -416,7 +429,15 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
       );
       return;
     }
-    if (!SNIPPET_NAME_RE.test(trimmed) || trimmed === '..' || trimmed === '.') {
+    if (problem === 'reserved') {
+      setError(
+        t('harness.snippets.create.errors.nameReserved', {
+          defaultValue: 'Name cannot be “.” or “..” or contain path separators (/ \\).',
+        }),
+      );
+      return;
+    }
+    if (problem === 'pattern') {
       setError(
         t('harness.snippets.create.errors.namePattern', {
           defaultValue:
@@ -425,7 +446,7 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
       );
       return;
     }
-    if (existingNames.includes(trimmed)) {
+    if (existingCards.some((c) => c.scope === scope && c.name === trimmed)) {
       setError(
         t('harness.snippets.create.errors.nameTaken', {
           defaultValue: 'A snippet with this name already exists.',
@@ -440,7 +461,7 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
     } catch (err) {
       if (err instanceof ApiError) setError(err.message);
       else if (err instanceof Error) setError(err.message);
-      else setError('Unknown error');
+      else setError(t('common:error.unknownError'));
     } finally {
       setIsSubmitting(false);
     }
@@ -486,11 +507,17 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
           <input
             type="text"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              // The message was about the name as it was — a corrected name must not keep it.
+              setError(null);
+            }}
             data-testid="snippet-create-name"
             className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 bg-white dark:bg-gray-800 font-mono text-xs"
             placeholder="commit-and-done"
-            required
+            // No `required`: the browser's own check would stop an empty name before the inline
+            // one and leave an earlier message showing under it (RU-11.2 v2 #37).
+            aria-required="true"
           />
         </label>
 
@@ -519,7 +546,7 @@ function CreateSnippetDialog({ existingNames, onSubmit, onClose }: CreateDialogP
             onClick={onClose}
             className="px-3 py-1.5 text-sm rounded-md text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            {t('common.close', { defaultValue: 'Cancel' })}
+            {t('button.cancel', { ns: 'common' })}
           </button>
           <button
             type="submit"

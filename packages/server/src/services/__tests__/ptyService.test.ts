@@ -271,7 +271,7 @@ describe('PtyService', () => {
     it('registers and invokes onData callback', () => {
       const { terminalId } = ptyService.createSession('/test/path', 'proj');
       const callback = vi.fn();
-      ptyService.onData(terminalId, callback);
+      ptyService.onData(terminalId, 'socket-1', callback);
 
       // Simulate PTY data by calling the registered onData handler
       const onDataHandler = mockOnData.mock.calls[0][0];
@@ -283,7 +283,7 @@ describe('PtyService', () => {
     it('registers and invokes onExit callback', () => {
       const { terminalId } = ptyService.createSession('/test/path', 'proj');
       const callback = vi.fn();
-      ptyService.onExit(terminalId, callback);
+      ptyService.onExit(terminalId, 'socket-1', callback);
 
       // Simulate PTY exit
       const onExitHandler = mockOnExit.mock.calls[0][0];
@@ -301,6 +301,121 @@ describe('PtyService', () => {
       onExitHandler({ exitCode: 0 });
 
       expect(ptyService.getSession(terminalId)).toBeUndefined();
+    });
+  });
+
+  describe('multi-subscriber fan-out (a session shared across sockets)', () => {
+    it('delivers output to every subscriber, not just the last one to bind', () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const socketA = vi.fn();
+      const socketB = vi.fn();
+      ptyService.onData(terminalId, 'socket-a', socketA);
+      ptyService.onData(terminalId, 'socket-b', socketB);
+
+      const onDataHandler = mockOnData.mock.calls[0][0];
+      onDataHandler('shared output');
+
+      expect(socketA).toHaveBeenCalledWith('shared output');
+      expect(socketB).toHaveBeenCalledWith('shared output');
+    });
+
+    it('re-binding one subscriber (reattach) does not evict another', () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const socketA = vi.fn();
+      const socketB = vi.fn();
+      ptyService.onData(terminalId, 'socket-a', socketA);
+      ptyService.onData(terminalId, 'socket-b', socketB);
+
+      // Window A's renderer remounts → reattach re-registers A's callback
+      const socketA2 = vi.fn();
+      ptyService.onData(terminalId, 'socket-a', socketA2);
+
+      const onDataHandler = mockOnData.mock.calls[0][0];
+      onDataHandler('after reattach');
+
+      expect(socketA2).toHaveBeenCalledWith('after reattach');
+      expect(socketA).not.toHaveBeenCalled(); // replaced, not doubled
+      expect(socketB).toHaveBeenCalledWith('after reattach'); // untouched
+    });
+
+    it('detachSubscriber removes only that subscriber', () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const socketA = vi.fn();
+      const socketB = vi.fn();
+      ptyService.onData(terminalId, 'socket-a', socketA);
+      ptyService.onData(terminalId, 'socket-b', socketB);
+
+      ptyService.detachSubscriber(terminalId, 'socket-a');
+
+      const onDataHandler = mockOnData.mock.calls[0][0];
+      onDataHandler('after detach');
+
+      expect(socketA).not.toHaveBeenCalled();
+      expect(socketB).toHaveBeenCalledWith('after detach');
+    });
+
+    it('broadcasts exit to all subscribers', () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const exitA = vi.fn();
+      const exitB = vi.fn();
+      ptyService.onExit(terminalId, 'socket-a', exitA);
+      ptyService.onExit(terminalId, 'socket-b', exitB);
+
+      const onExitHandler = mockOnExit.mock.calls[0][0];
+      onExitHandler({ exitCode: 0 });
+
+      expect(exitA).toHaveBeenCalledWith(0);
+      expect(exitB).toHaveBeenCalledWith(0);
+    });
+  });
+
+  describe('replayScreen (ISSUE-121 replay)', () => {
+    // The server-side emulator parses on its own timer queue.
+    beforeEach(() => {
+      vi.useRealTimers();
+    });
+
+    const snapshotOf = (terminalId: string) =>
+      new Promise<string>((resolve) => ptyService.replayScreen(terminalId, 'sock', resolve));
+
+    it('keeps recent output so a rebinding socket can redraw the screen', async () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const onDataHandler = mockOnData.mock.calls[0][0];
+
+      onDataHandler('first line\r\n');
+      onDataHandler('second line\r\n');
+
+      expect(await snapshotOf(terminalId)).toMatch(/^first line\r\nsecond line/);
+    });
+
+    it('keeps output produced while no socket is listening', async () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const onDataHandler = mockOnData.mock.calls[0][0];
+
+      // No onData callback registered — this is the blind window after a resume
+      onDataHandler('output nobody saw\r\n');
+
+      expect(await snapshotOf(terminalId)).toContain('output nobody saw');
+    });
+
+    it('stays bounded on a fast-scrolling session, keeping the newest output', async () => {
+      const { terminalId } = ptyService.createSession('/test/path', 'proj');
+      const onDataHandler = mockOnData.mock.calls[0][0];
+
+      for (let i = 0; i < 5000; i++) onDataHandler(`line ${i}\r\n`);
+      onDataHandler('NEWEST');
+
+      const snapshot = await snapshotOf(terminalId);
+      // Scrollback is capped at the client's 1000 lines — not the 5000 written
+      expect(snapshot).not.toContain('line 100\r\n');
+      expect(snapshot).toContain('line 4999');
+      expect(snapshot.endsWith('NEWEST')).toBe(true);
+    });
+
+    it('sends nothing for an unknown session', () => {
+      const send = vi.fn();
+      ptyService.replayScreen('non-existent', 'sock', send);
+      expect(send).not.toHaveBeenCalled();
     });
   });
 

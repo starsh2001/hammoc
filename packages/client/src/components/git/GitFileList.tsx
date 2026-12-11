@@ -65,12 +65,12 @@ export function GitFileList({
   const staged = type === 'staged';
 
   return (
-    <div className="border border-gray-300 dark:border-[#3a4d5e] rounded-lg overflow-hidden">
+    <div className="border border-gray-300 dark:border-surface-line rounded-lg overflow-hidden">
       {/* Group header */}
       <button
         type="button"
         onClick={() => setCollapsed((c) => !c)}
-        className="w-full flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-[#263240]/50 hover:bg-gray-100 dark:hover:bg-[#263240] text-left"
+        className="w-full flex items-center gap-2 px-3 py-2 bg-gray-50 dark:bg-surface-raised/50 hover:bg-gray-100 dark:hover:bg-surface-raised text-left"
       >
         {collapsed ? (
           <ChevronRight className="w-4 h-4 text-gray-500 flex-shrink-0" />
@@ -80,7 +80,7 @@ export function GitFileList({
         <span className="text-sm font-medium text-gray-700 dark:text-gray-200 flex-1">
           {title}
         </span>
-        <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-gray-200 dark:bg-[#253040] text-gray-600 dark:text-gray-300">
+        <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-gray-200 dark:bg-surface-subtle text-gray-600 dark:text-gray-300">
           {files.length}
         </span>
         {/* Group action button */}
@@ -120,7 +120,7 @@ export function GitFileList({
             return (
               <li
                 key={path}
-                className="flex items-center gap-2 px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-[#263240]/30 group"
+                className="flex items-center gap-2 px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-surface-raised/30 group"
               >
                 {/* Status indicator */}
                 <span className={`w-4 text-center text-xs font-mono font-bold ${color}`}>
@@ -142,7 +142,7 @@ export function GitFileList({
                   <button
                     type="button"
                     onClick={() => onUnstageFile(path)}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
                     title={t('git.unstage')}
                     disabled={isLoading}
                   >
@@ -153,7 +153,7 @@ export function GitFileList({
                   <button
                     type="button"
                     onClick={() => onStageFile(path)}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
                     title={t('git.stage')}
                     disabled={isLoading}
                   >

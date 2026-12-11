@@ -37,8 +37,8 @@ export function PromptHistoryPalette({ items, onSelect, onClose }: PromptHistory
   return (
     <div
       data-testid="prompt-history-palette"
-      className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-[#263240]
-                 border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg
+      className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-surface-raised
+                 border border-gray-300 dark:border-surface-line rounded-lg shadow-lg
                  z-50 py-1"
     >
       <div className="px-3 py-1.5 flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
@@ -48,7 +48,7 @@ export function PromptHistoryPalette({ items, onSelect, onClose }: PromptHistory
           type="button"
           onClick={onClose}
           aria-label={t('history.closeAria')}
-          className="ml-auto -my-1 p-2 rounded hover:bg-gray-200 dark:hover:bg-[#3a4d5e]
+          className="ml-auto -my-1 p-2 rounded hover:bg-gray-200 dark:hover:bg-surface-line
                      text-gray-400 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-200
                      transition-colors"
         >
@@ -75,9 +75,9 @@ export function PromptHistoryPalette({ items, onSelect, onClose }: PromptHistory
               onClick={() => onSelect(text)}
               className="cursor-pointer px-3 py-2.5 text-sm
                          text-gray-900 dark:text-gray-100
-                         hover:bg-gray-100 dark:hover:bg-[#253040]
+                         hover:bg-gray-100 dark:hover:bg-surface-subtle
                          active:bg-blue-100 dark:active:bg-blue-900/40
-                         border-t border-gray-100 dark:border-[#2d3a4a] first:border-t-0"
+                         border-t border-gray-100 dark:border-surface-hover first:border-t-0"
             >
               <span className="line-clamp-2 break-words whitespace-pre-line">{text}</span>
             </li>

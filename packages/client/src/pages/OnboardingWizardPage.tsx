@@ -3,9 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../stores/authStore';
 import { usePreferencesStore } from '../stores/preferencesStore';
-import { useProjectStore } from '../stores/projectStore';
 import { api } from '../services/api/client';
-import type { CLIStatusResponse } from '@hammoc/shared';
+import type { CLIStatusResponse, CodexStatusResponse, ProjectListResponse } from '@hammoc/shared';
 import { WizardTransition } from '../components/onboarding/WizardTransition';
 import { OnboardingErrorBoundary } from '../components/common/OnboardingErrorBoundary';
 import { DisplayNameStep } from '../components/onboarding/steps/DisplayNameStep';
@@ -13,44 +12,66 @@ import { PasswordStep } from '../components/onboarding/steps/PasswordStep';
 import { AuthMethodStep } from '../components/onboarding/steps/AuthMethodStep';
 import { ClaudeLoginStep } from '../components/onboarding/steps/ClaudeLoginStep';
 import { ApiKeyStep } from '../components/onboarding/steps/ApiKeyStep';
+import { CodexConnectStep } from '../components/onboarding/steps/CodexConnectStep';
+import {
+  EngineConnectStep,
+  isClaudeConnected,
+  isCodexConnected,
+} from '../components/onboarding/steps/EngineConnectStep';
 import { FirstProjectStep } from '../components/onboarding/steps/FirstProjectStep';
 import { CompletionStep } from '../components/onboarding/steps/CompletionStep';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { ServerUnreachableScreen } from '../components/ServerUnreachableScreen';
 import { ChevronLeft } from 'lucide-react';
 
+// Step ids (Story 44.1): 'engine-connect' is the hub where Claude and Codex sit
+// as equal-rank connection cards. 'claude-method' (formerly 'auth-method') is
+// the Claude-scoped sub-step choosing login vs API key — the rename keeps
+// "auth" vocabulary from implying Claude-only (Epic 44 Hard Constraint 4).
 export type WizardStep =
   | 'display-name'
   | 'password'
-  | 'auth-method'
-  | 'api-key'
+  | 'engine-connect'
+  | 'claude-method'
   | 'claude-login'
+  | 'api-key'
+  | 'codex-connect'
   | 'first-project'
   | 'done';
 
 const MAIN_STEPS: WizardStep[] = [
   'display-name',
   'password',
-  'auth-method',
+  'engine-connect',
   'first-project',
   'done',
 ];
 
 function getStepIndex(step: WizardStep): number {
-  if (step === 'claude-login' || step === 'api-key') return MAIN_STEPS.indexOf('auth-method');
+  // Engine sub-steps (Claude branch and Codex branch alike) absorb into the
+  // engine-connect progress dot.
+  if (
+    step === 'claude-method' ||
+    step === 'claude-login' ||
+    step === 'api-key' ||
+    step === 'codex-connect'
+  ) {
+    return MAIN_STEPS.indexOf('engine-connect');
+  }
   return MAIN_STEPS.indexOf(step);
 }
 
 interface SkipState {
   passwordConfigured: boolean;
   isAuthenticated: boolean;
-  hasAuth: boolean; // has Claude account or API key
+  hasEngine: boolean; // Claude auth ∨ Codex auth — "connected engine set ≥ 1"
   hasProjects: boolean;
 }
 
 function deriveStartStep(state: SkipState): WizardStep {
   if (!state.passwordConfigured) return 'display-name';
   if (!state.isAuthenticated) return 'password';
-  if (!state.hasAuth) return 'auth-method';
+  if (!state.hasEngine) return 'engine-connect';
   if (!state.hasProjects) return 'first-project';
   return 'done';
 }
@@ -58,34 +79,53 @@ function deriveStartStep(state: SkipState): WizardStep {
 function OnboardingWizardContent() {
   const navigate = useNavigate();
   const { t } = useTranslation('auth');
-  const { isAuthenticated, isPasswordConfigured, checkAuth } = useAuthStore();
+  const { isAuthenticated, isServerUnreachable, checkAuth } = useAuthStore();
   const updatePreferences = usePreferencesStore((s) => s.updatePreferences);
-  const prefsLoaded = usePreferencesStore((s) => s.loaded);
 
   const [currentStep, setCurrentStep] = useState<WizardStep | null>(null);
   const [loading, setLoading] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Derive starting step on mount
+  // Derive starting step on mount — and again once a retry reaches the server. `/onboarding` has
+  // no route guard, so the wizard handles an unreachable server itself: a failed status check
+  // leaves "is a password set?" UNKNOWN, and deriving steps from that started a fresh install at
+  // the display-name step and then drew the password step as a login (no setup code, no
+  // confirmation) — a first password could not be created until a reload. Instead the retry
+  // screen stands until a real answer arrives.
   useEffect(() => {
+    // A wizard already under way keeps its step; only the start is derived.
+    if (isServerUnreachable || currentStep !== null) return;
     let cancelled = false;
     async function init() {
       await checkAuth();
       const authState = useAuthStore.getState();
+      if (authState.isServerUnreachable) return;
 
-      let hasAuth = false;
+      let hasEngine = false;
       let hasProjects = false;
 
       if (authState.isAuthenticated) {
-        try {
-          const cliStatus = await api.get<CLIStatusResponse>('/cli-status');
-          hasAuth = cliStatus.authenticated || cliStatus.apiKeySet;
-        } catch { /* treat as no auth */ }
-
-        try {
-          const projects = await api.get<unknown[]>('/projects');
-          hasProjects = projects.length > 0;
-        } catch { /* treat as no projects */ }
+        // Probe both engines + projects in parallel; each axis fails closed
+        // (treated as unfulfilled) without blocking the others. The engine
+        // predicates are the SAME functions the hub's gate uses — the skip
+        // judgment and the gate cannot drift apart.
+        const [claudeConnected, codexConnected, projectsExist] = await Promise.all([
+          api
+            .get<CLIStatusResponse>('/cli-status')
+            .then((status) => isClaudeConnected(status))
+            .catch(() => false),
+          api
+            .get<CodexStatusResponse>('/codex-status')
+            .then((status) => isCodexConnected(status))
+            .catch(() => false),
+          api
+            .get<ProjectListResponse>('/projects')
+            // Story 60.1: the representative's residence alone is not "has a project".
+            .then((res) => res.projects.some((p) => !p.isRepresentativeResidence))
+            .catch(() => false),
+        ]);
+        hasEngine = claudeConnected || codexConnected;
+        hasProjects = projectsExist;
       }
 
       if (cancelled) return;
@@ -93,7 +133,7 @@ function OnboardingWizardContent() {
       const startStep = deriveStartStep({
         passwordConfigured: authState.isPasswordConfigured === true,
         isAuthenticated: authState.isAuthenticated,
-        hasAuth,
+        hasEngine,
         hasProjects,
       });
 
@@ -109,12 +149,12 @@ function OnboardingWizardContent() {
     }
     init();
     return () => { cancelled = true; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isServerUnreachable]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Session expiration detection: if auth drops after password step, go back to password
   useEffect(() => {
     if (!currentStep || loading) return;
-    const postPasswordSteps: WizardStep[] = ['auth-method', 'claude-login', 'api-key', 'first-project'];
+    const postPasswordSteps: WizardStep[] = ['engine-connect', 'claude-method', 'claude-login', 'api-key', 'codex-connect', 'first-project'];
     if (postPasswordSteps.includes(currentStep) && !isAuthenticated) {
       setCurrentStep('password');
     }
@@ -132,9 +172,10 @@ function OnboardingWizardContent() {
       return;
     }
 
+    // Sequential fallback covers main steps only — every engine sub-step
+    // transition is an explicit callback (hub round-trips, not a sequence).
     const order: WizardStep[] = [
-      'display-name', 'password', 'auth-method',
-      'claude-login', 'api-key', 'first-project', 'done',
+      'display-name', 'password', 'engine-connect', 'first-project', 'done',
     ];
     const idx = order.indexOf(currentStep);
     if (idx < order.length - 1) {
@@ -148,10 +189,12 @@ function OnboardingWizardContent() {
     const backMap: Record<WizardStep, WizardStep | null> = {
       'display-name': null,
       'password': 'display-name',
-      'auth-method': 'password',
-      'claude-login': 'auth-method',
-      'api-key': 'auth-method',
-      'first-project': 'auth-method',
+      'engine-connect': 'password',
+      'claude-method': 'engine-connect',
+      'claude-login': 'claude-method',
+      'api-key': 'claude-method',
+      'codex-connect': 'engine-connect',
+      'first-project': 'engine-connect',
       'done': 'first-project',
     };
     const prev = backMap[currentStep];
@@ -168,6 +211,10 @@ function OnboardingWizardContent() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleBack, currentStep]);
+
+  if (!currentStep && isServerUnreachable) {
+    return <ServerUnreachableScreen />;
+  }
 
   if (loading || !currentStep) {
     return (
@@ -225,21 +272,36 @@ function OnboardingWizardContent() {
             />
           )}
           {currentStep === 'password' && (
-            <PasswordStep onNext={() => handleNext('auth-method')} />
+            <PasswordStep onNext={() => handleNext('engine-connect')} />
           )}
-          {currentStep === 'auth-method' && (
+          {currentStep === 'engine-connect' && (
+            <EngineConnectStep
+              onSelectClaude={() => goToStep('claude-method')}
+              onSelectCodex={() => goToStep('codex-connect')}
+              onNext={() => handleNext('first-project')}
+            />
+          )}
+          {currentStep === 'claude-method' && (
             <AuthMethodStep
               onSelectClaude={() => goToStep('claude-login')}
               onSelectApiKey={() => goToStep('api-key')}
             />
           )}
+          {/* Every engine sub-flow returns to the hub — completion and skip
+              alike — so the hub re-mounts and re-reads both engine states. */}
           {currentStep === 'claude-login' && (
-            <ClaudeLoginStep onNext={() => handleNext('first-project')} />
+            <ClaudeLoginStep onNext={() => handleNext('engine-connect')} />
           )}
           {currentStep === 'api-key' && (
             <ApiKeyStep
-              onNext={() => handleNext('first-project')}
-              onSkip={() => handleNext('first-project')}
+              onNext={() => handleNext('engine-connect')}
+              onSkip={() => handleNext('engine-connect')}
+            />
+          )}
+          {currentStep === 'codex-connect' && (
+            <CodexConnectStep
+              onNext={() => handleNext('engine-connect')}
+              onSkip={() => handleNext('engine-connect')}
             />
           )}
           {currentStep === 'first-project' && (

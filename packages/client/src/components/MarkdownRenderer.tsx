@@ -14,8 +14,10 @@
  * - Incomplete code block handling during streaming
  */
 
-import { memo, useMemo, useCallback } from 'react';
+import { memo, useMemo, useCallback, useState } from 'react';
+import type { ImgHTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ImageOff } from 'lucide-react';
 import ReactMarkdown, { Components, defaultUrlTransform } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
@@ -40,30 +42,315 @@ function isExternalUrl(href: string): boolean {
 }
 
 /**
+ * Strip the URI-style leading slash Codex puts before Windows drive letters
+ * in file links (/D:/repo/... → D:/repo/...). Plain Unix absolute paths
+ * (/tmp/x.log) don't match and pass through untouched.
+ */
+function stripWindowsDriveSlash(path: string): string {
+  return /^\/[A-Za-z]:[/\\]/.test(path) ? path.slice(1) : path;
+}
+
+/**
+ * Codex also writes bare drive paths (D:/repo/...). Both URL filters — the
+ * sanitizer's protocol allow-list and react-markdown's urlTransform — read the
+ * drive letter as a URL scheme and drop the URL, leaving a link that opens
+ * nothing. No real scheme is a single letter, so admitting single-letter
+ * "schemes" lets drive paths through and nothing else.
+ */
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:\//;
+const DRIVE_LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'];
+const sanitizeSchema = {
+  ...defaultSchema,
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href ?? []), ...DRIVE_LETTERS],
+    src: [...(defaultSchema.protocols?.src ?? []), ...DRIVE_LETTERS],
+  },
+};
+
+/**
  * Encode `#` in Hammoc session URLs so the browser doesn't treat it as a fragment.
  * e.g. http://host/project/slug/session/file_#01.md → ...file_%2301.md
+ * Windows drive paths pass through untouched (see WINDOWS_DRIVE_PATH).
  */
 function urlTransform(url: string): string {
   const sessionMatch = url.match(/^(https?:\/\/[^/]+\/project\/[^/]+\/session\/)(.+)$/);
   if (sessionMatch) {
     return sessionMatch[1] + sessionMatch[2].replace(/#/g, '%23');
   }
+  if (WINDOWS_DRIVE_PATH.test(url)) return url;
   return defaultUrlTransform(url);
 }
 
+/** An absolute path — a drive path (D:/x, D:\x) or a rooted one (/home/x) — names its file on its own. */
+function isAbsolutePath(path: string): boolean {
+  return /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('/') || path.startsWith('\\');
+}
+
+/** The root an absolute base folder starts from — a drive (D:/), a UNC share (//) or `/` — or '' for a relative one. */
+function pathRoot(path: string): string {
+  if (/^[A-Za-z]:[/\\]/.test(path)) return path.slice(0, 2) + '/';
+  if (/^[/\\]{2}/.test(path)) return '//';
+  if (/^[/\\]/.test(path)) return '/';
+  return '';
+}
+
 /**
- * Resolve a relative path against a base directory, normalizing `.` and `..` segments.
+ * Resolve a relative path against a base directory, normalizing `.` and `..` segments
+ * and `\` separators. The base folder's root is kept, so a document opened by its
+ * absolute path resolves to absolute paths. An absolute path is returned as is.
  */
 function resolvePath(basePath: string, relative: string): string {
-  if (!basePath) return relative;
-  const parts = (basePath + '/' + relative).split('/');
+  if (!basePath || isAbsolutePath(relative)) return relative;
+  const root = pathRoot(basePath);
+  const parts = (basePath.slice(root.length) + '/' + relative).split(/[/\\]/);
   const resolved: string[] = [];
   for (const p of parts) {
     if (p === '.' || p === '') continue;
     if (p === '..') { resolved.pop(); continue; }
     resolved.push(p);
   }
-  return resolved.join('/');
+  return root + resolved.join('/');
+}
+
+type HastNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+};
+
+/**
+ * A run this long with no space is a path, URL or hash, not a word: it would set its table
+ * cell's minimum width and take the row. Such a run alone may wrap anywhere; words and
+ * identifiers stay whole and an overfull table scrolls (RU-03.2.3 v2 #17, verify7 new-A).
+ */
+const LONG_TOKEN = /(\S{30,})/;
+
+function foldLongTokens(node: HastNode, inCell: boolean): void {
+  // A code block's text is read whole by CodeBlock — leave it alone.
+  if (!node.children || node.tagName === 'pre') return;
+  const cell = inCell || node.tagName === 'td' || node.tagName === 'th';
+  node.children = node.children.flatMap((child): HastNode[] => {
+    if (!cell || child.type !== 'text' || !child.value || !LONG_TOKEN.test(child.value)) {
+      foldLongTokens(child, cell);
+      return [child];
+    }
+    return child.value.split(LONG_TOKEN).filter(Boolean).map((part) =>
+      LONG_TOKEN.test(part)
+        ? { type: 'element', tagName: 'span', properties: { className: ['wrap-anywhere'] }, children: [{ type: 'text', value: part }] }
+        : { type: 'text', value: part },
+    );
+  });
+}
+
+/** Runs after the sanitizer, which would strip the span's class. */
+function rehypeFoldLongTokensInCells() {
+  return (tree: HastNode) => foldLongTokens(tree, false);
+}
+
+/**
+ * Every HTML element name, current and obsolete. A tag-shaped run that names none of them —
+ * `<Component>`, `<project>/docs`, `<my-widget>` — is a placeholder someone wrote, not markup:
+ * parsed as an element it is unknown to the sanitizer, which drops the tag and its letters
+ * with it (RU-03.2.3 verify12 new-A). A real element outside the allow-list (`<u>`, `<iframe>`)
+ * is markup and keeps going through the sanitizer.
+ */
+const HTML_ELEMENTS = new Set((
+  'a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption '
+  + 'cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset '
+  + 'figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input '
+  + 'ins kbd label legend li link main map mark math menu meta meter nav noscript object ol optgroup '
+  + 'option output p param picture pre progress q rp rt ruby s samp script search section select '
+  + 'slot small source span strong style sub summary sup svg table tbody td template textarea tfoot '
+  + 'th thead time title tr track u ul var video wbr '
+  + 'acronym applet basefont bgsound big blink center dir font frame frameset image isindex keygen '
+  + 'listing marquee menuitem multicol nextid nobr noembed noframes plaintext rb rtc spacer strike tt xmp'
+).split(' '));
+const TAG_START = /<(\/?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>])/g;
+/**
+ * A capital followed by lowercase letters — `<Link>`, `<Script>`, `<DataGrid>` — is a component's
+ * name even where an element shares it: HTML in Markdown is written in lowercase (or, in old
+ * documents, all caps). Parsed as `<script>` it took the rest of the text (RU-03.2.3 verify13 new-A).
+ */
+const COMPONENT_NAME = /^[A-Z](?=.*[a-z])/;
+/**
+ * SVG and MathML children (`<path>`, `<mi>`) are markup inside their parent element. HTML parsing
+ * leaves that element at one of these start tags (or `</p>`, `</br>`), or at the end of the element
+ * that holds it.
+ */
+const FOREIGN_ROOTS = new Set(['svg', 'math']);
+const FOREIGN_BREAKOUT = new Set((
+  'b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li '
+  + 'listing menu meta nobr ol p pre ruby s small span strike strong sub sup table tt u ul var'
+).split(' '));
+
+/**
+ * After one of these start tags the HTML tokenizer reads everything as letters, without decoding
+ * `&lt;`, until the matching end tag — across every later raw node of the message. Nothing ends
+ * `<plaintext>`.
+ */
+const RAW_TEXT = new Set(['style', 'script', 'iframe', 'xmp', 'noembed', 'noframes', 'plaintext']);
+
+type EscapeState = { raws: HastNode[]; rawText: string | null };
+
+function collectRaw(node: HastNode, raws: HastNode[]): HastNode[] {
+  for (const child of node.children ?? []) {
+    if (child.type === 'raw') raws.push(child);
+    else collectRaw(child, raws);
+  }
+  return raws;
+}
+
+/** Whether `text`, which follows a `<name` start tag, holds the end tag that closes it. */
+function closesIn(name: string, text: string, nests: boolean): boolean {
+  let depth = 1;
+  for (const m of text.matchAll(TAG_START)) {
+    if (m[2].toLowerCase() !== name) continue;
+    if (m[1]) depth--;
+    else if (nests && !isSelfClosing(text, m.index)) depth++;
+    if (depth === 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Inline HTML comes one tag per raw node and an HTML block ends at a blank line, so the svg that
+ * holds a `<path>` may be in an earlier raw node: the foreign-content depth runs across a parent's
+ * children in document order (RU-03.2.3 verify13 new-D).
+ *
+ * Markup that opens an svg, a raw text element or a template closes it; one that never closes is
+ * named in passing — "an inline <svg> or the <Logo> component" — and read as markup it took the
+ * text after it (RU-03.2.3 verify14 new-E, new-F). Such a start tag is text too.
+ */
+function escapeNonElementTags(node: HastNode, state: EscapeState): void {
+  let foreignDepth = 0;
+  const children = node.children ?? [];
+  children.forEach((child, index) => {
+    if (child.type === 'raw' && child.value) {
+      const raw = child.value;
+      const after = (offset: number, rest: HastNode[]) =>
+        raw.slice(offset) + rest.filter((n) => n.type === 'raw').map((n) => n.value).join('');
+      child.value = raw.replace(TAG_START, (tag, slash: string, name: string, offset: number) => {
+        const lower = name.toLowerCase();
+        if (state.rawText) {
+          // The tokenizer reads these as letters: an escaped `&lt;` would show as is.
+          if (slash && lower === state.rawText) state.rawText = null;
+          return tag;
+        }
+        if (foreignDepth > 0) {
+          const breaksOut = slash ? lower === 'p' || lower === 'br' : FOREIGN_BREAKOUT.has(lower);
+          if (!breaksOut) {
+            if (FOREIGN_ROOTS.has(lower)) foreignDepth += slash ? -1 : isSelfClosing(raw, offset) ? 0 : 1;
+            return tag;
+          }
+          foreignDepth = 0;
+        }
+        const text = `&lt;${slash}${name}`;
+        if (COMPONENT_NAME.test(name) || !HTML_ELEMENTS.has(lower)) return text;
+        if (slash) return tag;
+        const rest = offset + tag.length;
+        if (FOREIGN_ROOTS.has(lower) && !isSelfClosing(raw, offset)) {
+          // Foreign content ends with the element that holds it.
+          if (!closesIn(lower, after(rest, children.slice(index + 1)), true)) return text;
+          foreignDepth = 1;
+        } else if (RAW_TEXT.has(lower)) {
+          const later = state.raws.slice(state.raws.indexOf(child) + 1);
+          if (lower === 'plaintext' || !closesIn(lower, after(rest, later), false)) return text;
+          state.rawText = lower;
+        } else if (lower === 'template') {
+          const later = state.raws.slice(state.raws.indexOf(child) + 1);
+          if (!closesIn(lower, after(rest, later), true)) return text;
+        }
+        return tag;
+      });
+    } else {
+      if (foreignDepth > 0 && child.type === 'element' && FOREIGN_BREAKOUT.has(child.tagName ?? '')) foreignDepth = 0;
+      // Inside foreign content, a Markdown element's children stay foreign until it ends.
+      if (foreignDepth === 0) escapeNonElementTags(child, state);
+    }
+  });
+}
+
+function isSelfClosing(raw: string, tagOffset: number): boolean {
+  const end = raw.indexOf('>', tagOffset);
+  return end > 0 && raw[end - 1] === '/';
+}
+
+/** Runs before rehype-raw parses the raw HTML into elements. */
+function rehypeKeepPlaceholderTags() {
+  return (tree: HastNode) => escapeNonElementTags(tree, { raws: collectRaw(tree, []), rawText: null });
+}
+
+type MdastNode = { type: string; value?: string; children?: MdastNode[] };
+
+function splitSoftBreaks(node: MdastNode): void {
+  if (!node.children) return;
+  node.children = node.children.flatMap((child): MdastNode[] => {
+    if (child.type !== 'text' || !child.value?.includes('\n')) {
+      splitSoftBreaks(child);
+      return [child];
+    }
+    return child.value.split('\n').flatMap((part, i): MdastNode[] => [
+      ...(i > 0 ? [{ type: 'break' }] : []),
+      ...(part ? [{ type: 'text', value: part }] : []),
+    ]);
+  });
+}
+
+/**
+ * A soft line break inside a paragraph or list item becomes a line break. Only the phrasing
+ * text carries one, so the newlines between blocks (a nested list, a loose list's paragraphs)
+ * stay collapsible — CSS `pre-wrap` kept those too and drew them as blank lines
+ * (RU-03.2.3 verify12 new-B).
+ */
+function remarkSoftBreaks() {
+  return (tree: MdastNode) => splitSoftBreaks(tree);
+}
+
+/**
+ * One Markdown image. An image that cannot load — an external address the app's CSP
+ * blocks, or a project path the server cannot serve — turns into a small inline
+ * broken-image marker with its alt text, like a failed chat attachment does, instead
+ * of a bare alt string or nothing at all (RU-03.2.3 v2 #25). The failure is tied to
+ * the address it happened on, so the same slot showing a new address tries again.
+ */
+function MarkdownImage({
+  src,
+  alt,
+  imgProps,
+}: {
+  src?: string;
+  alt?: string;
+  imgProps: ImgHTMLAttributes<HTMLImageElement>;
+}) {
+  const { t } = useTranslation('chat');
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (src !== undefined && failedSrc === src) {
+    const reason = t('messageBubble.imageLoadFailed');
+    return (
+      <span
+        role="img"
+        aria-label={alt ? `${alt} — ${reason}` : reason}
+        title={reason}
+        className="text-gray-500 dark:text-gray-400 [overflow-wrap:anywhere]"
+        data-testid="markdown-image-failed"
+      >
+        <ImageOff size="1em" aria-hidden="true" className="inline-block align-[-0.125em] mr-1" />
+        {alt || reason}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt ?? ''}
+      className="max-w-full h-auto rounded"
+      {...imgProps}
+      onError={() => { if (src !== undefined) setFailedSrc(src); }}
+    />
+  );
 }
 
 interface MarkdownRendererProps {
@@ -77,6 +364,8 @@ interface MarkdownRendererProps {
   projectSlug?: string | null;
   /** Base directory of the source file (for relative path resolution) */
   basePath?: string;
+  /** Show every line break inside a paragraph or list item, not only Markdown's hard breaks */
+  keepLineBreaks?: boolean;
 }
 
 export const MarkdownRenderer = memo(function MarkdownRenderer({
@@ -85,6 +374,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   onCodeCopy,
   projectSlug: propProjectSlug,
   basePath = '',
+  keepLineBreaks = false,
 }: MarkdownRendererProps) {
   const { t } = useTranslation('chat');
   // Throttle content during streaming (~20fps), immediate when complete.
@@ -128,7 +418,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           // Inline code
           return (
             <code
-              className="bg-gray-100 dark:bg-[#253040] px-1.5 py-0.5 rounded text-sm font-mono"
+              className="bg-gray-100 dark:bg-surface-subtle px-1.5 py-0.5 rounded text-sm font-mono"
               {...props}
             >
               {children}
@@ -156,11 +446,21 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           // Parse line-number fragment: #L42 or #L42-L51 (only at end of href).
           // Plain '#' in filenames (e.g. "report_#03.md") must not be treated as a fragment.
           const fragmentMatch = decoded.match(/#(L\d+(?:-L\d+)?)$/);
-          const filePath = fragmentMatch ? decoded.slice(0, decoded.lastIndexOf('#')) : decoded;
+          let filePath = fragmentMatch ? decoded.slice(0, decoded.lastIndexOf('#')) : decoded;
           let targetLine: number | undefined;
           if (fragmentMatch) {
             const lineMatch = fragmentMatch[1].match(/^L(\d+)/);
             if (lineMatch) targetLine = parseInt(lineMatch[1], 10);
+          }
+          // Codex link shapes: URI-style /D:/repo/... and a colon line suffix
+          // (file.ts:300 or file.ts:300:5) instead of the #L42 fragment.
+          filePath = stripWindowsDriveSlash(filePath);
+          if (targetLine === undefined) {
+            const colonLine = filePath.match(/:(\d+)(?::\d+)?$/);
+            if (colonLine) {
+              filePath = filePath.slice(0, colonLine.index);
+              targetLine = parseInt(colonLine[1], 10);
+            }
           }
 
           return (
@@ -168,14 +468,18 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
               href={href}
               onClick={(e) => {
                 e.preventDefault();
-                const projectSlug = useMessageStore.getState().currentProjectSlug;
+                // The renderer's own project and base folder, as the images resolve —
+                // a preview of another project's text, or of a nested document, links
+                // into that project and relative to that document.
+                const projectSlug = propProjectSlug ?? useMessageStore.getState().currentProjectSlug;
                 if (!projectSlug) return;
-                if (isImagePath(filePath)) {
-                  useImageViewerStore.getState().openImageViewer(projectSlug, filePath);
-                } else if (isPdfPath(filePath)) {
-                  usePdfViewerStore.getState().openPdfViewer(projectSlug, filePath);
+                const target = resolvePath(basePath, filePath);
+                if (isImagePath(target)) {
+                  useImageViewerStore.getState().openImageViewer(projectSlug, target);
+                } else if (isPdfPath(target)) {
+                  usePdfViewerStore.getState().openPdfViewer(projectSlug, target);
                 } else {
-                  useFileStore.getState().requestFileNavigation(projectSlug, filePath, targetLine);
+                  useFileStore.getState().requestFileNavigation(projectSlug, target, targetLine);
                 }
               }}
               className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
@@ -201,7 +505,11 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         );
       },
 
-      // Table - responsive with horizontal scroll
+      // Table - responsive with horizontal scroll. Cells keep a floor width, or a space-less
+      // Korean cell (breakable between any two syllables) is squeezed to one syllable wide
+      // before the table ever grows into the scroll (RU-03.2.3 v2 #17). Only a long unbreakable
+      // token wraps anywhere (rehypeFoldLongTokensInCells) — wrapping the whole cell anywhere
+      // would split ordinary words and identifiers mid-word in a narrow table.
       table({ children }) {
         return (
           <div className="overflow-x-auto my-4">
@@ -214,7 +522,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
       th({ children }) {
         return (
-          <th className="border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-[#263240] px-4 py-2 text-left font-semibold">
+          <th className="min-w-24 border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-surface-raised px-4 py-2 text-left font-semibold">
             {children}
           </th>
         );
@@ -222,7 +530,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
       td({ children }) {
         return (
-          <td className="border border-gray-300 dark:border-gray-600 px-4 py-2">
+          <td className="min-w-24 border border-gray-300 dark:border-gray-600 px-4 py-2">
             {children}
           </td>
         );
@@ -286,7 +594,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       // Blockquote
       blockquote({ children }) {
         return (
-          <blockquote className="border-l-4 border-gray-300 dark:border-[#455568] pl-4 my-4 italic text-gray-700 dark:text-gray-200">
+          <blockquote className="border-l-4 border-gray-300 dark:border-surface-line-strong pl-4 my-4 italic text-gray-700 dark:text-gray-200">
             {children}
           </blockquote>
         );
@@ -299,11 +607,11 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           if (slug) {
             let decoded: string;
             try { decoded = decodeURIComponent(src); } catch { decoded = src; }
-            const resolved = resolvePath(basePath, decoded);
+            const resolved = resolvePath(basePath, stripWindowsDriveSlash(decoded));
             src = `/api/projects/${slug}/fs/raw?path=${encodeURIComponent(resolved)}`;
           }
         }
-        return <img src={src} alt={alt ?? ''} className="max-w-full h-auto rounded" {...imgProps} />;
+        return <MarkdownImage src={src} alt={alt} imgProps={imgProps} />;
       },
 
       // Horizontal rule
@@ -339,8 +647,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       onCopy={handleCopy}
     >
       <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, defaultSchema]]}
+        remarkPlugins={keepLineBreaks ? [[remarkGfm, { singleTilde: false }], remarkSoftBreaks] : [[remarkGfm, { singleTilde: false }]]}
+        rehypePlugins={[rehypeKeepPlaceholderTags, rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeFoldLongTokensInCells]}
         components={components}
         urlTransform={urlTransform}
       >

@@ -20,24 +20,41 @@ export async function readBmadConfig(projectSlug: string): Promise<BmadCoreConfi
   );
 }
 
+/**
+ * The file as last read or written — guards the next write. `version` (RU-15.1 v2 #3) is the
+ * content version: it refuses a write that kept the mtime (coarse-mtime volume). Absent only
+ * when the server sent none.
+ */
+export interface BmadConfigGeneration {
+  mtime: string;
+  version?: string;
+}
+
+function guardOf(expected: BmadConfigGeneration | undefined): { expectedMtime?: string; expectedVersion?: string } {
+  return {
+    ...(expected !== undefined ? { expectedMtime: expected.mtime } : {}),
+    ...(expected?.version !== undefined ? { expectedVersion: expected.version } : {}),
+  };
+}
+
 export async function patchBmadConfig(
   projectSlug: string,
   ops: HarnessStructuredPatchOp[],
-  expectedMtime?: string,
+  expected?: BmadConfigGeneration,
 ): Promise<BmadCoreConfigWriteResponse> {
   return api.patch<BmadCoreConfigWriteResponse>(
     `/harness/bmad-config/${encodeURIComponent(projectSlug)}`,
-    { ops, expectedMtime },
+    { ops, ...guardOf(expected) },
   );
 }
 
 export async function writeRawBmadConfig(
   projectSlug: string,
   content: string,
-  expectedMtime?: string,
+  expected?: BmadConfigGeneration,
 ): Promise<BmadCoreConfigWriteResponse> {
   return api.put<BmadCoreConfigWriteResponse>(
     `/harness/bmad-config/${encodeURIComponent(projectSlug)}/raw`,
-    { content, expectedMtime },
+    { content, ...guardOf(expected) },
   );
 }

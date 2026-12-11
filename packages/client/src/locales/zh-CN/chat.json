@@ -11,11 +11,18 @@
     "panelToggle": "切换面板",
     "branchViewer": "查看分支历史",
     "exitBranchViewer": "退出分支查看器",
-    "export": "导出"
+    "hideIntermediateSteps": "隐藏中间过程",
+    "export": "导出",
+    "schedulePrompt": "为此会话预约",
+    "sessionIdPending": "首次发送时分配 ID"
+  },
+  "schedule": {
+    "createSuccess": "预约已创建"
   },
   "sessionTitle": {
     "placeholder": "输入会话名称...",
-    "hint": "点击重命名会话"
+    "hint": "点击重命名会话",
+    "addName": "设置名称"
   },
   "agentIndicator": {
     "ariaLabel": "当前代理：{{agent}}"
@@ -23,17 +30,23 @@
   "input": {
     "placeholder": "输入消息...",
     "hint": "Enter 发送，Shift+Enter 换行",
-    "attachImage": "附加图片",
+    "attachFile": "附加文件",
     "sessionLocked": "会话已锁定",
-    "abort": "中止",
+    "abort": "停止",
     "addToChain": "添加到链",
     "send": "发送",
+    "sendWaiting": "对话准备就绪后发送",
     "lockedOtherBrowser": "正在另一个浏览器中使用 — 刷新以使用",
-    "queueControlled": "队列运行器正在控制中",
-    "chainFull": "链最多 10 个",
+    "chainFull": "链最多 {{max}} 个",
     "chainAdd": "添加到链...",
+    "steer": "引导进行中的回合",
+    "steerHint": "响应中发送消息即可引导当前回合...",
     "ariaLabel": "消息输入",
     "promptChainTitle": "提示链",
+    "startVoice": "开始语音输入",
+    "stopVoice": "停止语音输入",
+    "voiceDenied": "麦克风访问被拒绝。请允许使用麦克风。",
+    "voiceError": "语音输入失败，请重试。",
     "historyHint": "消息 · ⬆ 手势查看历史"
   },
   "history": {
@@ -47,13 +60,16 @@
     "on": "开启链式模式"
   },
   "validation": {
-    "onlyImages": "只能附加图片或 PDF 文件（PNG、JPEG、GIF、WebP、PDF）",
+    "onlyImages": "只能附加图片、PDF 或文本/代码文件",
     "unsupportedFormat": "不支持的图片格式",
     "fileTooLarge": "无法附加超过 10MB 的图片",
     "pdfTooLarge": "无法附加超过 20MB 的 PDF",
     "attachmentsTooLarge": "附件总大小不能超过 20MB",
     "maxImagesExceeded": "最多可以附加 5 个文件",
-    "failedToReadImage": "读取文件失败：{{name}}"
+    "failedToReadImage": "读取文件失败：{{name}}",
+    "codexPdfNotSupported": "Codex 会话不支持 PDF 附件。可以附加图片或文本、代码文件。",
+    "binaryFileNotSupported": "{{name}} 似乎是二进制文件，无法作为文本附加",
+    "textEncodingNotSupported": "无法将 {{name}} 解码为 UTF-8 或 EUC-KR 文本"
   },
   "errors": {
     "apiUnhealthy": "Claude API 未响应。您的消息可能无法送达。",
@@ -71,6 +87,7 @@
     "other": "其他",
     "otherOption": "其他（自行输入）",
     "otherButton": "其他...",
+    "showPreview": "预览",
     "otherPlaceholder": "输入您的回复...",
     "otherInputLabel": "输入其他回复",
     "submitOther": "提交其他回复",
@@ -79,10 +96,16 @@
     "permissionRequest": "权限请求：{{toolName}}",
     "sending": "正在发送",
     "approve": "批准",
-    "reject": "拒绝",
     "submitAll": "提交所有回复",
     "submitProgress": "提交（{{count}}/{{total}}）",
-    "responded": "已回复"
+    "unanswered": "未回复",
+    "rejectStopsTurn": "拒绝（中止本轮）",
+    "rejectStopsTurnHint": "拒绝会中止整轮 — 没有拒绝后继续。已生成的部分回答会保留。",
+    "runLevelHint": "按此对话的权限，脚本运行会等待批准。请选择无需批准运行的级别。",
+    "runAtAuto": "以 Auto 运行",
+    "runAtBypass": "以 Bypass 运行",
+    "ranAtAuto": "已以 Auto 启动",
+    "ranAtBypass": "已以 Bypass 启动"
   },
   "sessionListItem": {
     "ariaLabel": "会话：{{prompt}}",
@@ -93,15 +116,97 @@
     "waiting": "等待中",
     "waitingStatus": "已连接",
     "pendingQuestion": "等待选择",
-    "queueActive": "队列运行器运行中",
-    "queue": "队列",
     "messageCount": "{{count}} 条消息",
     "menu": "会话菜单",
     "rename": "重命名",
     "removeName": "移除名称",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "pinnedBadge": "已置顶的会话",
     "delete": "删除会话",
-    "deleteDisabledStreaming": "流式传输中无法删除",
-    "export": "导出"
+    "deleteDisabledStreaming": "正在生成回复时无法删除",
+    "deleteDisabledRunnerHeld": "脚本运行正在占用此对话，无法删除",
+    "deleteAwaitingHint": "正在等待回答 — 删除时会先中断",
+    "export": "导出",
+    "engineBadge": "{{engine}} 引擎会话",
+    "backgroundTasks": "正在运行的后台任务：{{count}}",
+    "unread": "未读回复",
+    "kickViewers": "断开其他设备连接",
+    "runnerChipTitle": "运行器 {{name}} 正在使用的会话"
+  },
+  "sessionGroup": {
+    "sessionCount": "{{count}} 个会话",
+    "unreadCount": "{{count}} 条未读",
+    "active": "有正在运行的会话",
+    "waiting": "有已连接的会话",
+    "openDetail": "打开 {{name}} 的任务详情",
+    "ariaLabel": "运行器 {{name}}，{{count}} 个会话"
+  },
+  "runnerLock": {
+    "scriptName": "运行器 {{name}}",
+    "driving": "运行器正在此对话中工作。你发送的消息会立即生效，此步骤结束后运行器会暂停。",
+    "holding": "此对话已关联运行器。可随时直接输入。",
+    "open": "任务详情",
+    "showSummary": "查看工作概况",
+    "hideSummary": "关闭工作概况",
+    "summaryLoading": "加载中…",
+    "summaryUnavailable": "无法加载工作概况。",
+    "startedAt": "启动于 {{time}}",
+    "summaryStale": "无法刷新，显示的是上次加载的状态。",
+    "label": "运行器",
+    "pause": "暂停",
+    "cancelPause": "取消暂停",
+    "resume": "恢复",
+    "pausing": "当前回复结束后将暂停。",
+    "resuming": "正在恢复…",
+    "waiting": "正在此对话中等待确认。",
+    "userRespondingConversationOnly": "正在回复你的消息。运行器在此对话中的下一轮会在这次回复后继续，其他对话的工作照常进行。",
+    "interjectionUnrecorded": "未能为此对话中的运行器记录你的消息，因此没有发送。消息已放回输入框。",
+    "waitingForDisk": "{{drives}} 的剩余空间低于停止阈值，运行器正在等待下一个任务。有空间后会自动继续。",
+    "waitingForTurnSlot": "服务器同时可运行的 {{cap}} 个运行器轮次都已被占用，运行器正在等待下一个任务。有空位后会自动继续。",
+    "actionNeeded": "因错误而停止。请检查后决定是否恢复。",
+    "stoppedInConversation": "已在对话中停止。恢复后将从此步骤继续。",
+    "statusLabel": "状态",
+    "currentConversation": "对话",
+    "workPath": "负责的任务",
+    "progressLabel": "进度",
+    "reasonLabel": "停止原因",
+    "noCurrentWork": "暂无进度记录。",
+    "finishedConversation": "此对话负责的任务已完成。运行器可能继续其他任务。",
+    "movedOn": "运行器现在正在另一个对话中工作。你可以随时在此对话中直接输入。",
+    "loading": "正在加载运行器的工作状态。",
+    "unavailable": "无法加载运行器的工作状态。你可以随时在此对话中直接输入。",
+    "paused": "已暂停。恢复后会从停止处继续。",
+    "resumeQueued": "已取消暂停。当前回复结束后将立即继续。",
+    "autoResume": "因用量限制而停止。将于 {{time}} 自动恢复。",
+    "autoResumeTransient": "因服务器暂时错误而停止。将于 {{time}} 自动重试。",
+    "autoResumeUnknown": "已停止的任务将于 {{time}} 自动恢复。",
+    "interjection": {
+      "pendingDirect": "插入的消息正在生效。这一步结束后运行器会停止。",
+      "pendingQueued": "发送的消息会在这一步结束后处理，运行器届时停止。",
+      "paused": "运行器已停止 — {{cause}}。处理完后请点击恢复。恢复后会重新向 AI 获取这一步的结果并继续。",
+      "errorPaused": "它也因插话而停止 — {{cause}}。恢复后会重新向 AI 获取这一步的结果并继续。",
+      "heldBelow": "有因插话而停止的子任务：{{names}}。请在各自的对话中点击恢复。"
+    },
+    "bannerStatus": {
+      "driving": "运行中",
+      "holding": "空闲",
+      "userResponding": "正在回复你",
+      "waitingForDisk": "等待磁盘空间",
+      "waitingForTurnSlot": "等待轮次空位",
+      "waiting": "等待确认",
+      "actionNeeded": "需要处理",
+      "stoppedInConversation": "需要处理",
+      "finishedConversation": "此对话任务完成",
+      "movedOn": "在另一个对话中进行",
+      "loading": "加载中",
+      "unavailable": "加载失败",
+      "pausing": "正在暂停",
+      "paused": "已暂停",
+      "resumeQueued": "已预约恢复",
+      "resuming": "恢复中",
+      "autoResume": "{{time}} 自动恢复"
+    }
   },
   "messageArea": {
     "ariaLabel": "消息列表",
@@ -111,7 +216,12 @@
     "complete": "上下文压缩完成 — 正在重新生成回复...",
     "inProgress": "正在压缩上下文...（{{percent}}%）",
     "inProgressNoPercent": "正在压缩上下文...",
-    "boundary": "对话已压缩"
+    "boundary": "对话已压缩",
+    "line": {
+      "auto": "正在自动压缩上下文...",
+      "manual": "正在手动压缩上下文...",
+      "manualDone": "上下文手动压缩完成"
+    }
   },
   "inputArea": {
     "ariaLabel": "消息输入",
@@ -127,8 +237,21 @@
     "newSession": "新建会话",
     "hideEmpty": "隐藏空会话",
     "showEmpty": "显示空会话",
+    "pinnedSection": "已置顶的会话",
+    "activeSection": "活跃",
+    "unreadSection": "未读",
+    "waitingSection": "等待中",
+    "restSection": "其他会话",
     "deleteEmptyCount": "删除 {{count}} 个空会话",
     "deleteEmpty": "删除空会话",
+    "bulkMenu": "批量操作",
+    "markAllRead": "全部标为已读",
+    "markAllReadError": "标记为已读失败。",
+    "kickAllViewers": "断开所有会话的设备连接",
+    "kickSuccess": "已断开 {{count}} 个连接。",
+    "kickError": "断开设备连接失败。",
+    "kickedNotice": "另一台设备断开了此会话的连接。",
+    "deletedNotice": "此对话已被删除。",
     "selectionMode": "选择模式",
     "refresh": "刷新",
     "settings": "设置",
@@ -139,18 +262,22 @@
     "loading": "加载中",
     "empty": {
       "title": "没有会话",
-      "description": "开始新会话，与 Claude 聊天。",
+      "description": "开始新会话来进行对话。",
       "action": "开始新会话"
     },
     "confirmDelete": {
       "title": "删除会话",
       "message": "删除此会话？会话文件将被永久删除。",
       "confirm": "删除",
+      "awaitingTitle": "正在等待回答",
+      "awaitingMessage": "该对话正在等待回答。要中断并删除吗？会话文件将被永久删除。",
+      "awaitingConfirm": "中断并删除",
       "cancel": "取消"
     },
     "confirmBatchDelete": {
       "title": "删除会话",
-      "message": "删除 {{count}} 个选中的会话？会话文件将被永久删除。"
+      "message": "删除 {{count}} 个选中的会话？会话文件将被永久删除。",
+      "awaitingNote": "其中 {{count}} 个正在等待回答，将被中断并一并删除。"
     },
     "confirmEmptyDelete": {
       "title": "删除空会话",
@@ -162,7 +289,10 @@
     "searchNoResults": "未找到会话",
     "searching": "搜索中...",
     "searchError": "搜索失败。请重试。",
-    "searchContentCap": "内容搜索最多覆盖 100 个会话",
+    "searchContentCap": "优先搜索最近的会话",
+    "searchMore": "搜索更早的会话",
+    "searchingMore": "正在搜索更早的会话...",
+    "searchScanProgress": "已搜索 {{scannable}} 个会话中的 {{scanned}} 个",
     "clearSearch": "清除搜索",
     "loadMore": "加载更多",
     "loadingMore": "加载中...",
@@ -176,10 +306,14 @@
     "assistantName": "Claude",
     "image": "附件图片 {{index}}",
     "pdf": "附件 PDF {{index}}",
-    "imageAttached": "已附加文件"
+    "textFile": "附件文本文件 {{index}}",
+    "imageAttached": "已附加文件",
+    "imageLoadFailed": "图片加载失败",
+    "imageUnreadableByCodex": "Codex 无法处理这张图片",
+    "taskNotificationTitle": "对 SDK 注入的 <task-notification> 消息（例如 Bash run_in_background 结果）的回复"
   },
   "streamingMessage": {
-    "ariaLabel": "Claude 正在回复",
+    "ariaLabel": "{{assistantName}} 正在回复",
     "assistantName": "Claude",
     "liveBadge": "暂定",
     "provisionalAriaLabel": "从屏幕读取的暂定内容 — 即将被最终版本替换"
@@ -220,27 +354,13 @@
   "starFavorites": {
     "maxReached": "最多可以添加 10 个星标收藏"
   },
-  "confirmModal": {
-    "agentLaunch": {
-      "title": "确认启动代理",
-      "message": "当前有活跃的对话。是否在新会话中启动代理？"
-    },
-    "newSession": {
-      "message": "当前正在回复中。是否开始新会话？",
-      "title": "确认新建会话"
-    },
-    "switchSession": {
-      "message": "当前正在回复中。是否切换会话？",
-      "title": "确认切换会话"
-    }
-  },
   "chatPage": {
     "ariaLabel": "聊天页面",
     "loadingPlaceholder": "加载中...",
     "errorPlaceholder": "发生了错误",
     "empty": {
       "title": "新建会话",
-      "description": "开始与 Claude 的新对话。"
+      "description": "开始与 {{engine}} 的新对话。"
     },
     "streaming": "正在回复...",
     "oldBranch": "正在查看之前的分支（只读）",
@@ -251,6 +371,7 @@
   "tool": {
     "executionTime": "执行时间：{{duration}}",
     "showResult": "显示结果",
+    "producedImage": "生成的图片 {{index}}",
     "plan": "计划",
     "planEmpty": "没有计划内容",
     "requestedPermissions": "请求的权限：",
@@ -258,8 +379,13 @@
     "failedAria": "工具失败：{{name}}",
     "runningAria": "工具运行中：{{name}}",
     "completedAria": "工具已完成：{{name}}",
+    "noResultAria": "工具无结果：{{name}}",
+    "noResult": "无结果",
     "rejected": "已拒绝",
     "failed": "失败",
+    "failureReason": {
+      "stillRunningAtTurnEnd": "轮次结束时仍在运行，因此已被停止。"
+    },
     "collapse": "折叠",
     "showFullPath": "显示完整路径",
     "showDiff": "显示差异",
@@ -268,13 +394,13 @@
     "yesBypass": "是（Bypass）",
     "approveAuto": "以 Auto 模式批准",
     "yesAuto": "是（Auto）",
+    "approveEdits": "以 Edits 模式批准",
+    "yesEdits": "是（Edits）",
     "approveAsk": "以 Ask 模式批准",
     "yesAsk": "是（Ask）",
     "rejectContinuePlanning": "拒绝（继续规划）",
     "allowTool": "允许工具执行",
     "allow": "允许",
-    "denyTool": "拒绝工具执行",
-    "deny": "拒绝",
     "resultFailed": "工具结果：失败",
     "toolFailed": "工具失败",
     "showMore": "显示更多（{{count}}）",
@@ -283,7 +409,10 @@
     "detailExpandAria": "展开工具详情",
     "detail": "详情",
     "collapseContent": "折叠",
-    "expandContent": "显示完整内容"
+    "expandContent": "显示完整内容",
+    "openImage": "打开图片",
+    "openInEditor": "在编辑器中打开",
+    "no": "否"
   },
   "permission": {
     "viewChanges": "查看文件更改：{{path}}",
@@ -301,15 +430,34 @@
     "cancelAll": "取消所有待处理的提示",
     "cancelAllTitle": "全部取消",
     "removePrompt": "移除提示 {{index}}",
-    "removeTitle": "移除"
+    "removeTitle": "移除",
+    "failed": "失败",
+    "failedCount": "{{count}} 个失败",
+    "retryCount": "重试 {{count}} 次",
+    "failedAria": "提示链：{{count}} 项未发送",
+    "attachmentsOnly": "{{count}} 个附件",
+    "attachmentCount": "{{count}} 个附件",
+    "retry": "重新发送：{{prompt}}",
+    "retryTitle": "重新发送",
+    "haltedItem": "前一项失败，已暂停",
+    "haltedTurn": "上一轮失败，已暂停",
+    "resume": "继续发送",
+    "resumeAria": "继续发送已暂停的链",
+    "retryFailed": "重新发送失败项"
   },
   "streaming": {
-    "ariaLabel": "Claude 正在生成回复",
-    "srText": "Claude 正在思考...",
+    "ariaLabel": "{{assistantName}} 正在生成回复",
+    "srText": "{{assistantName}} 正在思考...",
     "waiting": "思考中...",
+    "forking": "正在分叉会话...",
     "generating": "生成中...",
     "restoring": "正在恢复对话...",
     "compactionHint": "可能正在进行上下文压缩",
+    "screenStalled": "Claude 的屏幕已有一段时间没有变化",
+    "screenStallStop": "停止",
+    "backgroundWaiting": "后台任务运行中（{{count}}）— {{time}}",
+    "backgroundStale": "后台任务（{{count}}）已 {{minutes}} 分钟没有动静，可能已卡住。停止将结束本轮。",
+    "backgroundStop": "停止",
     "generationProgress": "{{time}} · ↓ {{tokens}} 个令牌",
     "thinking": "思考中",
     "cliPhase": {
@@ -335,7 +483,7 @@
       "xhigh": "XHigh",
       "max": "Max"
     },
-    "default": "Default",
+    "default": "默认",
     "maxOpusOnly": "Max 仅适用于 Opus 4.6",
     "maxSubscriberOnly": "Claude.ai 订阅用户无法使用 Max",
     "maxUnavailable": "Max 不可用",
@@ -348,7 +496,7 @@
     "aliases": "别名（最新）",
     "latestSonnet": "最新 Sonnet",
     "latestOpus": "最新 Opus",
-    "latestHaiku": "最新 Haiku",
+    "latestHaiku": "最新 Haiku · Plan 模式下为 Sonnet",
     "claude4x": "Claude 4.x",
     "claude3x": "Claude 3.x",
     "mostCapable": "最强大",
@@ -358,7 +506,12 @@
     "oneMIncludedMax": "Max 订阅包含",
     "oneMCreditsWarning": "需要使用额度",
     "oneMAria": "切换 1M 上下文窗口",
-    "creditBadge": "Credit"
+    "creditBadge": "Credit",
+    "mythosClass": "Mythos 级",
+    "codingAgentic": "编码 + 智能体",
+    "speedIntelligence": "速度 + 智能",
+    "fastestLowestCost": "最快 · 成本最低",
+    "oneMOptIn": "200K · 1M 可选"
   },
   "branch": {
     "prev": "上一个分支",
@@ -368,11 +521,14 @@
   "message": {
     "taskStatus": "Agent任务 {{status}}",
     "taskStatusWithSummary": "Agent任务 {{status}}: {{summary}}",
+    "taskGoToCard": "跳转到Agent卡片",
     "toolSummary": "工具摘要",
     "toolCount": "{{count}} 个工具",
     "error": "错误: {{label}}",
     "cost": "费用: ${{amount}}",
-    "turns": "轮次: {{count}}"
+    "turns": "轮次: {{count}}",
+    "errorGeneric": "错误",
+    "usageLimitReached": "已达到使用量上限"
   },
   "rewind": {
     "button": "Rewind code",
@@ -381,6 +537,8 @@
     "confirm": "Rewind",
     "cancel": "Cancel",
     "success": "Code restored. {{count}} file(s) changed.",
+    "partialSuccess": "代码已回退：{{count}} 个文件中有 {{skipped}} 个未恢复——在其路径上发现了符号链接或硬链接（或上级文件夹已移动），因此保持原样。",
+    "nothingRestored": "未回退任何文件：全部 {{count}} 个文件的路径上都发现了符号链接或硬链接（或上级文件夹已移动），因此全部保持原样。",
     "error": "Code rewind failed: {{error}}",
     "noCheckpoint": "No checkpoint available for this message.",
     "noChanges": "Code is already at this point.",
@@ -396,7 +554,8 @@
     "promptPlaceholder": "输入分叉会话的起始消息（留空使用默认消息）",
     "dialogTitle": "分叉会话",
     "dialogConfirm": "分叉",
-    "dialogCancel": "取消"
+    "dialogCancel": "取消",
+    "codexHeadNote": "Codex 会话从最新位置分叉 — 新会话将复制到目前为止的全部对话。"
   },
   "summarize": {
     "button": "总结后继续",
@@ -405,5 +564,452 @@
     "noMessages": "没有可总结的消息",
     "tooFewMessages": "对话太短，无法总结",
     "editHint": "AI 生成的总结。请审查和编辑后再接受。"
+  },
+  "engineSelector": {
+    "aria": "引擎选择",
+    "title": "此会话的引擎（发送第一条消息后固定）",
+    "claudeDescription": "Anthropic Claude — 使用 Claude 账户或 API 密钥运行",
+    "codexDescription": "OpenAI Codex — 使用 ChatGPT 账户或 API 密钥运行",
+    "codexNotInstalled": "未安装 Codex",
+    "codexPreparing": "正在准备 Codex…",
+    "codexNotAuthenticated": "未登录 Codex",
+    "codexGoToAccount": "在 设置 → 账户 中登录",
+    "claudeNotAuthenticated": "Claude 未连接",
+    "claudeGoToAccount": "在设置 → 账户中连接",
+    "seedNotice": {
+      "codex-not-installed": "默认引擎 Codex 未安装 — 将以 Claude 开始。",
+      "codex-not-authenticated": "默认引擎 Codex 未登录 — 将以 Claude 开始。",
+      "claude-not-connected": "默认引擎 Claude 未连接 — 将以 Codex 开始。"
+    },
+    "recheck": "重新检查可用性"
+  },
+  "codexControls": {
+    "sandboxTitle": "沙箱策略",
+    "approvalTitle": "审批策略",
+    "sandboxAria": "沙箱策略：{{label}} — {{description}}",
+    "approvalAria": "审批策略：{{label}} — {{description}}",
+    "sandbox": {
+      "read-only": {
+        "label": "Read",
+        "description": "禁止写入文件"
+      },
+      "workspace-write": {
+        "label": "Write",
+        "description": "仅允许在工作区内写入"
+      },
+      "danger-full-access": {
+        "label": "Full",
+        "description": "无沙箱 — 完全系统访问"
+      }
+    },
+    "approval": {
+      "untrusted": {
+        "label": "Ask",
+        "description": "对所有不受信任的操作请求审批"
+      },
+      "on-request": {
+        "label": "OnReq",
+        "description": "由模型决定何时请求审批"
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "由 Codex 自动审查决定审批 — 拒绝危险操作"
+      },
+      "never": {
+        "label": "Never",
+        "description": "跳过所有审批 — 不询问直接执行"
+      }
+    },
+    "dangerConfirmTitle": "要禁用沙箱吗？",
+    "dangerConfirmMessage": "danger-full-access 将完全解除沙箱 — Codex 可以修改本机任何文件并运行任何命令。是否继续？",
+    "dangerConfirmButton": "使用完全访问",
+    "dangerCancelButton": "取消"
+  },
+  "codexModel": {
+    "selectorAria": "Codex 模型：{{label}}",
+    "selectAria": "选择 Codex 模型",
+    "groupLabel": "Codex 模型",
+    "defaultOption": "Default (Codex config)",
+    "defaultDescription": "使用 Codex CLI 配置中的模型",
+    "defaultWithActive": "Codex 配置默认值（当前：{{model}}）",
+    "configDefaultTag": "配置默认",
+    "effortLabel": "推理级别",
+    "effortGroupAria": "选择推理级别",
+    "effortLevelAria": "推理级别 {{level}}",
+    "effortDefaultHint": "默认：{{level}}",
+    "effortDefaultOption": "模型默认",
+    "speedLabel": "速度",
+    "speedGroupAria": "选择 Codex 速度档位",
+    "speedDefaultOption": "默认",
+    "speedDefaultDescription": "使用 Codex 配置中的速度",
+    "speedUsageNotice": "速度档位会更快消耗用量。",
+    "speedAutoCleared": "所选模型不支持“{{tier}}”速度档位，速度已重置为默认。",
+    "speedActiveTitle": "{{label}} · 速度：{{tier}}"
+  },
+  "slashConfirm": {
+    "title": "要执行 /{{command}} 吗？",
+    "message": "该命令在发送的瞬间即刻生效，之后没有任何审批环节。根据命令的不同，它可能授予或撤销账户权限、在运行服务器的机器上打开浏览器窗口，或启动付费运行。",
+    "codeReviewMessage": "只有“ultra”级别在云端运行，每次约计费 $5-$25 USD。其他级别（无参数、low、medium、high、xhigh）都在本地免费运行。请先确认你输入的是哪个级别。",
+    "confirm": "执行",
+    "notSent": "未发送 — 当前无法发送（可能有回复正在进行）。你输入的内容仍保留在输入框中。"
+  },
+  "backgroundTasks": {
+    "title": "后台仍在运行（{{count}}）",
+    "titleUnconfirmed": "未收到完成通知的后台任务（{{count}}）",
+    "titleMixed": "{{count}} 个后台任务中 {{running}} 个仍在运行",
+    "engineGone": "该会话的引擎进程已消失",
+    "kill": "停止",
+    "killed": "已结束 {{count}} 个进程。",
+    "killNoProcess": "未能为该任务找到对应进程 —— 引擎内部运行的代理没有独立进程。",
+    "killFailed": "无法停止该任务。",
+    "noOutput": "该任务没有可读的输出文件。",
+    "loadingOutput": "正在加载输出…",
+    "silentFor": "已静默 {{minutes}} 分钟",
+    "liveness": {
+      "running": "运行中",
+      "silent": "静默",
+      "gone": "已随引擎结束",
+      "unknown": "无痕迹"
+    }
+  },
+  "autoResume": {
+    "scheduled": "将于 {{time}} 自动恢复。",
+    "timezoneNote": "（服务器时间 — {{timezone}}）",
+    "cancelled": "自动恢复已取消。",
+    "cancel": "取消",
+    "skippedUnresolved": "无法确定重置时间，因此未安排自动恢复。",
+    "skippedRefused": "未安排自动恢复: {{reason}}",
+    "skippedRefusedNoReason": "未安排自动恢复。",
+    "refusal": {
+      "cap": "有效预约已达到最大数量",
+      "clamp-rejected": "当前生效的权限不允许",
+      "past-fire-time": "恢复时间已过",
+      "invalid-recurrence": "恢复时间无效",
+      "relocating": "项目正在移动"
+    },
+    "skippedRetryCap": "已达到连续重试上限，自动重试已停止。",
+    "cancelFailed": "未能取消自动恢复，预约仍然有效。（{{message}}）"
+  },
+  "steerDropped": {
+    "card_one": "回合进行中插入的 1 条消息未被处理。",
+    "card_other": "回合进行中插入的 {{count}} 条消息未被处理。",
+    "restored": "已放回输入框。",
+    "label": "未处理"
+  },
+  "answerUndelivered": {
+    "card_one": "任务已先结束，此回答未送达。",
+    "card_other": "任务已先结束，{{count}} 条回答未送达。"
+  },
+  "backupSetupCard": {
+    "storage": {
+      "title": "备份设置 — 存储登录",
+      "nasTarget": "{{address}} 上 {{user}} 的密码",
+      "s3Target": "{{endpoint}} 上存储桶 {{bucket}} 的密钥",
+      "nasPassword": "NAS 密码",
+      "accessKeyId": "访问密钥 ID",
+      "secretAccessKey": "秘密访问密钥",
+      "privacy": "在这里输入的内容会直接保存到 Hammoc 设置中，AI 看不到。",
+      "save": "保存并检查连接",
+      "saving": "正在检查连接…",
+      "failed": "连接检查失败：{{reason}} 请修改后重新保存，或让 AI 排查原因。",
+      "notifyAi": "告诉 AI"
+    },
+    "password": {
+      "title": "备份设置 — 仓库密码",
+      "why": "有了这个密码才能打开备份。一旦丢失，任何人（包括 Hammoc）都无法打开。请与机器 ID、仓库路径一起保存。",
+      "reveal": "显示",
+      "password": "密码",
+      "machineId": "机器 ID",
+      "repositoryPath": "仓库路径",
+      "copy": "复制{{label}}",
+      "stored": "我已将它们保存在安全的地方。",
+      "confirm": "确认"
+    },
+    "skip": "跳过此步骤",
+    "waitForAi": "AI 回复结束后即可提交。",
+    "actionFailed": "未能完成，请重试。",
+    "destinationChanged": "此卡片打开期间备份目标已被更改。请确认显示的目标，并重新输入其凭据。",
+    "copied": "已复制",
+    "copyFailed": "无法复制",
+    "message": {
+      "credentialsSaved": "[备份设置] 我已在卡片中输入存储登录信息，连接检查成功。请继续。",
+      "credentialsFailed": "[备份设置] 我已在卡片中输入存储登录信息，但连接检查失败（原因：{{reason}}）。请排查。",
+      "passwordStored": "[备份设置] 我已将仓库密码保存在安全的地方，并在卡片中确认。请继续。",
+      "skipped": "[备份设置] 我跳过了输入卡片。"
+    }
+  },
+  "engineNotice": {
+    "apiRetry": "API 错误，重试 {{attempt}}/{{max}}",
+    "modelFallback": "响应被拒，切换模型 · {{from}} → {{to}}",
+    "modelRefusal": "模型拒绝响应 · {{model}}",
+    "modelSwitch": "模型已切换 · {{model}}",
+    "handoff": "此消息已转到 {{to}} 的新对话",
+    "handoffOpen": "打开",
+    "autoReview": "自动审查 {{status}} — {{target}}",
+    "autoReviewRated": "自动审查 {{status}} (风险 {{risk}} · 用户授权 {{auth}}) — {{target}}",
+    "autoReviewStatus": {
+      "approved": "已批准",
+      "denied": "已拒绝",
+      "timedOut": "超时",
+      "aborted": "已中止"
+    },
+    "autoReviewLevel": {
+      "unknown": "未知",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "critical": "严重"
+    },
+    "details": "详情"
+  },
+  "confirmation": {
+    "runnerResume": {
+      "title": "确认恢复“{{run}}”",
+      "cause": "停止原因：{{cause}}",
+      "guide": "处理完后请恢复。恢复后会重新向 AI 获取这一步的结果并接着运行。",
+      "guideEdited": "将使用 AI 发送的修改后代码继续。处理完后请恢复。恢复后会重新向 AI 获取这一步的结果并接着运行。",
+      "approve": "恢复",
+      "reasonWide": "它以比发起请求的对话更宽的权限启动。",
+      "reasonNoCeiling": "这是没有权限级别记录的旧运行 — 按启动时的样子继续。",
+      "levelOne": "此运行以 {{level}} 继续。",
+      "levelBoth": "此运行以 {{own}} 继续；结束后，其根运行以 {{root}} 继续。"
+    },
+    "requester": {
+      "here": "此对话的 AI 请求恢复。",
+      "titled": "“{{title}}”对话的 AI 请求恢复。",
+      "untitled": "另一个对话的 AI 请求恢复。"
+    },
+    "deny": "拒绝",
+    "reasked": "状态已经变化，请重新确认。",
+    "openRun": "运行详情",
+    "openCause": "停止所在的对话",
+    "compare": "查看代码（与当前源码比较）",
+    "compareFailed": "无法加载代码。",
+    "answerInConversation": "附带了修改后的代码，请在可比较代码的那个对话中回答。",
+    "offline": "连接已断开，未能发送。请在重新连接后再试。",
+    "result": {
+      "settling": "正在恢复…",
+      "approved": "已恢复。",
+      "approvedSkipped": "已恢复。因消息而停止的下级成员保持停止：{{names}}",
+      "denied": "已拒绝。",
+      "alreadyHandled": "已处理。",
+      "gone": "运行已被删除或已结束。",
+      "failed": "无法恢复 — {{reason}}",
+      "replaced": "已被新的请求替换。",
+      "settlingCall": "处理中…",
+      "approvedCall": "已完成 — {{summary}}",
+      "approvedLaunch": "已以 {{level}} 启动 — {{summary}}",
+      "goneCall": "目标已不存在 — {{reason}}",
+      "failedCall": "无法完成 — {{reason}}"
+    },
+    "requesterAsk": {
+      "here": "此对话的 AI 发起了请求。",
+      "titled": "“{{title}}”对话的 AI 发起了请求。",
+      "untitled": "另一个对话的 AI 发起了请求。"
+    },
+    "toolCall": {
+      "title": "允许“{{title}}”吗？",
+      "what": "{{tool}}（{{grade}}）",
+      "whereGlobal": "对象：不属于任何项目的设置（全局生效）",
+      "whereProjects": "对象：{{projects}}",
+      "whereSessions": "对话：{{sessions}}",
+      "whereSession": "对话：",
+      "scheduleFires": "发送时间：{{when}}（服务器时区 {{timezone}}）— {{rule}}",
+      "scheduleMode": "发送时使用的权限：{{mode}} — 不超过此对话的权限。",
+      "scheduleTargetMode": "该对话当前的权限：{{target}}。发送时若该对话的权限比 {{mode}} 更窄，这一次会被拒绝，而不是降低权限发送。",
+      "scheduleRunnerHeld": "脚本运行当前占用着该对话 — 发送会被记为插入消息，该运行会在本步骤结束时停止。",
+      "whyOtherProject": "AI 只能直接在自己项目的对话中预约 — 在其他项目对话中的预约需要由人确认。",
+      "effectPermissionMode": "将权限从 {{current}} 改为 {{next}}。",
+      "effectCodexPolicy": "将 Codex 审批 × 沙箱从 {{current}} 改为 {{next}}。",
+      "effectOpaque": "修改无法判断是否放宽的值，例如权限规则或开关。",
+      "effectCodeSurface": "修改从下一个对话起无需确认即可运行的内容，或阻止工具的防护。",
+      "effectRewind": "难以撤销，恢复的文件中可能包含权限或代码执行设置。",
+      "effectDeleteSurface": "删除一个防护或会运行代码的项目。",
+      "effectChange": "这是普通更改——不涉及权限或会运行代码的项目。",
+      "effectDelete": "将其删除——可能无法撤销。",
+      "whyNarrowSandbox": "此 Codex 对话（权限 {{ceiling}}）没有完全访问沙箱，因此无法直接更改不属于任何项目的值。",
+      "effectWorktree": "删除、移动或还原工作文件夹中的文件 — 难以撤销，正在进行的工作可能正在使用这些文件。",
+      "whyInProgress": "此项目中有其他工作正在进行，所以 AI 没有立即执行。",
+      "busySessions": "正在回复的对话：",
+      "busyRuns": "正在进行的脚本运行：",
+      "more": "另有 {{count}} 个",
+      "runsBlock": "运行进行期间不会删除 — 请在运行器页面停止后再允许。",
+      "why": "此对话（权限 {{ceiling}}）无法自己进行此更改 — 只有 Bypass 对话可以。",
+      "screen": "界面中：{{place}}",
+      "request": "发送的原始请求",
+      "folded": "{{count}} 个字符",
+      "showValue": "展开",
+      "hideValue": "收起",
+      "valueFailed": "无法加载该值。",
+      "masked": "看起来像密钥的值已隐藏。",
+      "approve": "允许"
+    },
+    "toolTitles": {
+      "hammoc_board_issue_create": "创建看板问题",
+      "hammoc_board_update": "编辑看板问题",
+      "hammoc_board_story_status": "更改看板上故事的状态",
+      "hammoc_board_card_action": "执行看板卡片操作",
+      "hammoc_board_issue_delete": "删除看板问题",
+      "hammoc_board_attachment_delete": "删除看板问题的附件",
+      "hammoc_board_issues_migrate": "迁移旧版看板问题文件",
+      "hammoc_project_methodology_install": "为项目安装方法论",
+      "hammoc_project_settings_update": "更改项目的常规设置",
+      "hammoc_project_permission_settings_update": "更改项目的权限设置",
+      "hammoc_project_methodology_transition": "切换项目的方法论",
+      "hammoc_project_delete": "删除项目",
+      "hammoc_project_relocation_backup_delete": "删除项目移动的撤销备份",
+      "hammoc_session_rename": "重命名对话",
+      "hammoc_session_pin": "置顶或取消置顶对话",
+      "hammoc_session_mark_all_read": "将项目的对话全部标为已读",
+      "hammoc_task_kill": "停止后台任务",
+      "hammoc_chain_reorder": "调整对话中等待提示的顺序",
+      "hammoc_session_permission_mode": "更改对话的权限模式",
+      "hammoc_chain_remove": "从对话的提示队列中移除一项",
+      "hammoc_chain_clear": "清空对话的提示队列",
+      "hammoc_session_delete": "删除对话",
+      "hammoc_session_cleanup_phantom": "清理幽灵会话",
+      "hammoc_session_send": "向对话发送消息",
+      "hammoc_session_steer": "插话到对话正在进行的轮次",
+      "hammoc_session_edit_branch": "编辑对话中的消息并创建新分支",
+      "hammoc_session_rewind_files": "回退对话更改的文件",
+      "hammoc_session_fork": "将对话分叉为新对话",
+      "hammoc_runner_script_create": "保存新的运行器脚本",
+      "hammoc_runner_script_update": "更改已保存的运行器脚本",
+      "hammoc_runner_pause": "暂停脚本运行",
+      "hammoc_runner_resume": "恢复脚本运行",
+      "hammoc_runner_release_session": "将对话从脚本运行中释放",
+      "hammoc_runner_restore_failure_release": "解除恢复失败造成的对话锁定",
+      "hammoc_snippet_update": "更改代码片段",
+      "hammoc_snippet_copy": "将代码片段复制到其他范围",
+      "hammoc_runner_script_delete": "删除已保存的运行器脚本",
+      "hammoc_runner_instance_delete": "删除已结束的脚本运行",
+      "hammoc_snippet_delete": "删除代码片段",
+      "hammoc_schedule_cancel_any": "取消其他会话的提示预约",
+      "hammoc_settings_update": "更改常规全局设置",
+      "hammoc_notification_settings_update": "开启或关闭通知",
+      "hammoc_notification_test": "发送测试通知",
+      "hammoc_accounts_reconcile": "核对已保存账户的记录",
+      "hammoc_codex_install": "安装 Hammoc 固定的 Codex CLI 版本",
+      "hammoc_backup_targets_update": "更改下次备份包含的内容",
+      "hammoc_backup_capacity_refresh": "立即测量备份仓库大小",
+      "hammoc_backup_capacity_threshold": "设置备份大小提示阈值",
+      "hammoc_backup_cancel": "取消正在进行的备份或恢复",
+      "hammoc_backup_loss_alert_ack": "确认备份大量删除警报",
+      "hammoc_backup_binary_rescan": "重新查找 restic 可执行文件",
+      "hammoc_backup_disconnect": "断开备份目的地",
+      "hammoc_settings_permission_update": "更改全局权限设置",
+      "hammoc_settings_cli_path": "设置 Hammoc 运行的 Claude CLI 可执行文件",
+      "hammoc_backup_binary_path": "设置备份使用的 restic 可执行文件",
+      "hammoc_codex_reset_credit_use": "使用一个 Codex 限额重置额度",
+      "hammoc_harness_claude_md_write": "写入 CLAUDE.md（项目或全局）",
+      "hammoc_harness_body_update": "更改技能、命令或代理的正文",
+      "hammoc_harness_secret_env_ref": "将命令或代理中的密钥替换为环境变量引用",
+      "hammoc_harness_bundled_skill_toggle": "开启或关闭 Hammoc 内置技能",
+      "hammoc_harness_output_style_apply": "应用输出样式",
+      "hammoc_harness_output_styles_list": "列出输出样式及当前应用的样式",
+      "hammoc_harness_gitignore_local_pattern": "将项目的本地 Harness 文件排除在 git 之外",
+      "hammoc_harness_bmad_config_update": "更改 BMad 项目的 core-config.yaml",
+      "hammoc_harness_tokenizer_set": "设置可观测性近似分词器",
+      "hammoc_harness_lint_rules_update": "开启或关闭 Harness Lint 规则",
+      "hammoc_harness_permissions_update": "更改 Claude Code 设置文件的权限规则",
+      "hammoc_harness_tool_bundles_update": "更改启用的 Hammoc 工具包",
+      "hammoc_harness_item_write": "创建命令或代理，或更改 frontmatter",
+      "hammoc_harness_item_copy": "将技能、命令或代理复制到其他范围",
+      "hammoc_harness_skill_file_write": "在技能文件夹中写入文件",
+      "hammoc_harness_item_delete": "删除命令或代理",
+      "hammoc_harness_hook_write": "创建、编辑或开关 Claude 钩子",
+      "hammoc_harness_hook_copy": "将 Claude 钩子复制到其他范围",
+      "hammoc_harness_mcp_server_write": "创建、编辑或开关 MCP 服务器",
+      "hammoc_harness_mcp_server_copy": "将 MCP 服务器复制到其他范围",
+      "hammoc_harness_plugin_toggle": "开启或关闭已安装的插件",
+      "hammoc_harness_context_builder_write": "保存或关闭项目的上下文构建器",
+      "hammoc_harness_codex_hook_revoke": "撤销 Codex 项目钩子的批准",
+      "hammoc_harness_hook_delete": "删除 Claude 钩子",
+      "hammoc_harness_mcp_server_delete": "删除 MCP 服务器",
+      "hammoc_harness_transcript_retention_set": "更改 Claude 对话记录的保留时长",
+      "hammoc_methodology_action_run": "执行方法论仪表板操作",
+      "hammoc_schedule_create": "创建提示预约"
+    },
+    "screens": {
+      "account": "设置 — 账户设置",
+      "codex-account": "设置 — 账户设置 — ChatGPT 账户 (Codex)",
+      "backup": "设置 — 备份",
+      "rewind-button": "对话界面 — 消息的回退按钮",
+      "harness": "设置 — Harness 工作台",
+      "harness-code": "设置 — Harness 工作台（钩子 · MCP · 插件 · 上下文构建器）",
+      "tool-bundles": "设置 — Harness 工作台 — Hammoc 工具卡片",
+      "snippets": "设置 — Harness 工作台 — 代码片段",
+      "project-settings": "项目设置",
+      "methodology-install": "项目列表 — 安装方法论",
+      "relocation-backup": "项目列表 — 项目卡片的 ⋮ 移动位置… 对话框（删除备份）",
+      "settings-file": "设置文件本身（Hammoc 没有编辑权限规则的界面）",
+      "schedules": "设置 — 预约",
+      "permission-mode-selector": "对话界面 — 对话的权限模式选择器",
+      "global-settings": "设置 — 全局设置",
+      "global-permissions": "设置 — 全局设置（权限与安全）",
+      "cli-path": "设置 — 高级设置 — Claude CLI 路径",
+      "notifications": "设置 — 通知"
+    },
+    "runLevel": {
+      "title": "请选择此运行的级别",
+      "launchScript": "运行脚本“{{name}}”。",
+      "launchAdHoc": "运行临时脚本 — {{label}}。",
+      "launchAdHocUnnamed": "运行临时脚本。",
+      "launchConversation": "开始新对话：“{{head}}”",
+      "launchBoard": "在看板卡片 {{item}} 上运行“{{action}}”。",
+      "launchFork": "fork 对话“{{name}}”。",
+      "launchMethodology": "运行仪表板操作“{{action}}”。",
+      "project": "项目：{{project}}",
+      "why": "以此对话的权限（{{mode}}），运行会在每次审批时停下 — 请选择运行级别。",
+      "auto": "以 Auto 运行",
+      "bypass": "以 Bypass 运行"
+    },
+    "answerInConversationValues": "其中包含较长的值 — 请在可以阅读它的那个对话中回答。"
+  },
+  "decisions": {
+    "openConversation": "前往对话",
+    "untitled": "无标题对话",
+    "runnerOwned": "由运行器执行中",
+    "askedAt": "{{time}}请求",
+    "omitted": "另有 {{count}} 项",
+    "answerInConversation": "请在该对话中回答此请求。",
+    "precedingTruncated": "仅显示开头，前往对话查看全文。"
+  },
+  "engineFallback": {
+    "moved": {
+      "limit": "{{from}} 达到额度上限，已把同一条消息发到 {{to}} 的新对话",
+      "error": "{{from}} 出错，已把同一条消息发到 {{to}} 的新对话"
+    },
+    "skipped": {
+      "tools-ran": "{{from}} 未能回答，但已经执行过工具，所以没有转交给 {{to}}",
+      "unavailable": "{{from}} 未能回答，但现在无法使用 {{to}}，没能转交",
+      "start-failed": "无法开始 {{to}} 的新对话，没能转交"
+    }
+  },
+  "contextOverflow": "上下文（{{current}} 令牌）超出了模型上限（{{max}}）。请运行 /compact 或切换到更大的模型。",
+  "invalidSessionAddress": "该会话地址不存在，已转到会话列表。",
+  "codexWriterLock": {
+    "holder": {
+      "codex-app": "Codex 应用",
+      "vscode": "VS Code 中的 Codex 扩展",
+      "terminal": "终端中的 Codex",
+      "other": "另一个 Codex 程序"
+    },
+    "resend": "结束并重新发送",
+    "working": "正在结束…",
+    "rawError": "原始错误",
+    "confirmTitle": "结束{{program}}？",
+    "confirmMessage": "只会结束占用此对话的那个进程（{{program}}，PID {{pid}}），不会关闭整个应用或 VS Code。该进程正在做的工作会停止。对话释放后将重新发送你的消息。",
+    "outcome": {
+      "sent": "对话已释放，消息已重新发送。",
+      "expired": "消息已不再保留，无法重新发送。请重新输入并发送。",
+      "changed": "此时另一个进程（{{program}}）占用了对话。未结束任何进程——请确认后重试。",
+      "not-allowed": "Hammoc 的任务正占用此对话，因此未结束任何进程。请在其完成后重新发送。",
+      "kill-failed": "无法结束该进程。请手动退出该程序，然后再次点击按钮。",
+      "still-held": "已结束，但对话仍被占用。请完全退出该程序，然后再次点击按钮。",
+      "reacquired": "{{program}}在被结束后立即重新占用了对话（在后台重新启动）。请完全退出该程序（而不只是关闭窗口），然后再次点击按钮。",
+      "busy": "已在进行中。",
+      "no-answer": "服务器没有响应。请稍后重试。"
+    }
   }
 }

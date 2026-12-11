@@ -13,6 +13,7 @@
  */
 
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import {
   appendMarkdownSections,
   splitMarkdownByH2,
@@ -21,10 +22,12 @@ import {
   type MarkdownH2Section,
 } from '@hammoc/shared';
 import { ApiError } from '../services/api/client';
+import i18n from '../i18n';
 import {
   createClaudeMd,
   readClaudeMd,
   writeClaudeMd,
+  type ClaudeMdGeneration,
 } from '../services/api/claudeMdApi';
 
 interface ColumnError {
@@ -38,18 +41,34 @@ export interface ClaudeMdStaleBanner {
   freshContent: string;
   /** Mtime currently on disk — used by `applyOverwrite` to bypass STALE_WRITE. */
   freshMtime: string;
+  /** Content version of `freshContent` (RU-15.1 v2 #3) — the overwrite sends it beside `freshMtime`. */
+  freshVersion?: string;
+  /** The file was deleted on disk: reload empties the column, overwrite creates the file again. */
+  deleted?: boolean;
 }
 
 export interface ClaudeMdColumnState {
   /** Current draft content (may diverge from `mtime`-stamped disk content while editing). */
   content: string;
+  /**
+   * Text of the disk file at `mtime` / `version` — what was last read from it or written to it
+   * (RU-11.2 v2 #36). The draft holds an unsaved edit exactly when it differs from this; the disk
+   * content an outside change brings says nothing about that. Empty when `!exists`.
+   */
+  savedContent: string;
   /** ISO mtime of the on-disk file last successfully read or written. Empty when `!exists`. */
   mtime: string;
+  /**
+   * Content version of that same file (RU-15.1 v2 #3) — sent beside `mtime` so a save is refused
+   * when the content changed even though the mtime did not (coarse-mtime volume). Absent when
+   * `!exists` or the server sent none.
+   */
+  version?: string;
   /** False when the disk file does not yet exist — drives the AC4 empty-state CTA. */
   exists: boolean;
   /**
-   * Resolved absolute path of the file on disk. Populated from the read response
-   * (200 body) AND the 404 error details so the empty-state "Create CLAUDE.md?"
+   * Resolved absolute path of the file on disk. Populated from the read response —
+   * the `exists: false` answer carries it too — so the empty-state "Create CLAUDE.md?"
    * confirm dialog can display the canonical location even before the file exists
    * (AC4.c). Empty string when the server has not yet been queried.
    */
@@ -64,6 +83,7 @@ export interface ClaudeMdColumnState {
 
 const EMPTY_COLUMN: ClaudeMdColumnState = {
   content: '',
+  savedContent: '',
   mtime: '',
   exists: false,
   absolutePath: '',
@@ -145,219 +165,368 @@ function matchesClaudeMd(
   return null;
 }
 
-export const useClaudeMdStore = create<ClaudeMdStoreState>((set, get) => ({
-  user: { ...EMPTY_COLUMN },
-  project: { ...EMPTY_COLUMN },
+/** Does the column hold text the user has not saved? Without a file there is no editor to type in. */
+function hasUnsavedEdits(col: ClaudeMdColumnState): boolean {
+  return col.exists && col.content !== col.savedContent;
+}
 
-  async load(scope, projectSlug) {
-    set((s) => applyColumnPatch(s, scope, { isLoading: true, error: undefined }));
-    try {
-      const res = await readClaudeMd({ scope, projectSlug });
-      set((s) => ({
-        ...applyColumnPatch(s, scope, {
-          content: res.content ?? '',
+/**
+ * Does the column still show this file? The project column is replaced when another project
+ * loads into it, so a write for the project shown before must neither read nor patch it.
+ */
+function showsFile(state: ClaudeMdStoreState, scope: HarnessScope, projectSlug?: string): boolean {
+  return scope === 'user' || state.lastProjectSlug === undefined || state.lastProjectSlug === projectSlug;
+}
+
+/**
+ * The write on the wire per file (`user`, `project:<slug>`), resolving to the file generation
+ * (mtime + content version) it produced (undefined when it failed). Writes to one file run one at
+ * a time and the next one carries that generation — two saves sent on the same one would make the
+ * second meet the first as an outside change.
+ */
+const inFlight = new Map<string, Promise<ClaudeMdGeneration | undefined>>();
+
+function fileKey(scope: HarnessScope, projectSlug?: string): string {
+  return scope === 'user' ? 'user' : `project:${projectSlug ?? ''}`;
+}
+
+/** Run `write` once the write on the wire to the same file is done; it gets that write's generation. */
+async function serializeWrite(
+  key: string,
+  write: (prev: ClaudeMdGeneration | undefined) => Promise<ClaudeMdGeneration | undefined>,
+): Promise<ClaudeMdGeneration | undefined> {
+  let prevGen: ClaudeMdGeneration | undefined;
+  for (let prev = inFlight.get(key); prev; prev = inFlight.get(key)) {
+    prevGen = await prev.catch(() => undefined);
+    if (inFlight.get(key) === prev) inFlight.delete(key);
+  }
+  const p = write(prevGen);
+  inFlight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    if (inFlight.get(key) === p) inFlight.delete(key);
+  }
+}
+
+export const useClaudeMdStore = create<ClaudeMdStoreState>((set, get) => {
+  /**
+   * Save the column's text. The text and target file are taken now — by the time the write runs
+   * (after one still on the wire) the column may show another project. `unguarded` writes
+   * without an mtime: only for re-creating a file the user chose to keep after it was deleted.
+   */
+  async function saveColumn(
+    scope: HarnessScope,
+    projectSlug: string | undefined,
+    opts: { unguarded?: boolean } = {},
+  ): Promise<void> {
+    if (!showsFile(get(), scope, projectSlug)) return;
+    const col = get()[scope];
+    // No file to save into (deleted under a pending save): only the empty-state CTA or an
+    // explicit overwrite creates one.
+    if (!col.exists && !opts.unguarded) return;
+    const content = col.content;
+    const snapshot: ClaudeMdGeneration = { mtime: col.mtime, version: col.version };
+    set((s) => applyColumnPatch(s, scope, { error: undefined, saveAcked: false }));
+    await serializeWrite(fileKey(scope, projectSlug), async (prevGen) => {
+      const expected = opts.unguarded ? undefined : prevGen ?? snapshot;
+      try {
+        const res = await writeClaudeMd({ scope, projectSlug }, content, expected);
+        if (showsFile(get(), scope, projectSlug)) {
+          set((s) => applyColumnPatch(s, scope, {
+            mtime: res.mtime,
+            version: res.version,
+            savedContent: content,
+            exists: true,
+            staleBanner: null,
+            // Text typed during the round trip is not on disk yet (its own save follows).
+            saveAcked: s[scope].content === content,
+          }));
+        }
+        return { mtime: res.mtime, version: res.version };
+      } catch (err) {
+        if (!showsFile(get(), scope, projectSlug)) {
+          toast.error(i18n.t('settings:harness.lateSaveFailed', {
+            file: 'CLAUDE.md',
+            message: toColumnError(err).message,
+          }));
+          return undefined;
+        }
+        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+          // Re-read the disk version so the user can choose between
+          // reload (apply disk) or overwrite (keep draft, bypass guard).
+          try {
+            const fresh = await readClaudeMd({ scope, projectSlug });
+            set((s) => applyColumnPatch(s, scope, {
+              staleBanner: fresh.exists
+                ? { freshContent: fresh.content ?? '', freshMtime: fresh.mtime, freshVersion: fresh.version }
+                : { freshContent: '', freshMtime: '', deleted: true },
+              error: undefined,
+            }));
+          } catch {
+            // If even the re-read fails, fall through to error display.
+            set((s) => applyColumnPatch(s, scope, { error: toColumnError(err) }));
+          }
+          return undefined;
+        }
+        set((s) => applyColumnPatch(s, scope, { error: toColumnError(err) }));
+        return undefined;
+      }
+    });
+  }
+
+  /**
+   * Copy `content` into the target column's file. The column shows it at once; when the write
+   * fails it goes back to what the file holds — a retry must not stack the copy on itself.
+   */
+  async function copyInto(targetScope: HarnessScope, targetSlug: string | undefined, content: string): Promise<void> {
+    const target = get()[targetScope];
+    set((s) => applyColumnPatch(s, targetScope, { content, error: undefined }));
+    let failure: unknown;
+    await serializeWrite(fileKey(targetScope, targetSlug), async (prevGen) => {
+      const expected = target.exists || prevGen !== undefined
+        ? prevGen ?? { mtime: target.mtime, version: target.version }
+        : undefined;
+      try {
+        const res = await writeClaudeMd({ scope: targetScope, projectSlug: targetSlug }, content, expected);
+        set((s) => applyColumnPatch(s, targetScope, {
           mtime: res.mtime,
+          version: res.version,
+          savedContent: content,
           exists: true,
-          absolutePath: res.absolutePath ?? '',
+          saveAcked: true,
+          staleBanner: null,
+        }));
+        return { mtime: res.mtime, version: res.version };
+      } catch (err) {
+        failure = err;
+        set((s) => applyColumnPatch(s, targetScope, {
+          ...(s[targetScope].content === content ? { content: target.content } : {}),
+          error: toColumnError(err),
+        }));
+        return undefined;
+      }
+    });
+    if (failure !== undefined) throw failure;
+  }
+
+  return {
+    user: { ...EMPTY_COLUMN },
+    project: { ...EMPTY_COLUMN },
+
+    async load(scope, projectSlug) {
+      set((s) => applyColumnPatch(s, scope, { isLoading: true, error: undefined }));
+      try {
+        const res = await readClaudeMd({ scope, projectSlug });
+        if (!res.exists) {
+          // No file yet — the expected empty state (AC4), answered as a value (RU-10.2.2 v2 #32).
+          // `absolutePath` lets the create-confirm dialog show where the file will go (AC4.c).
+          set((s) => {
+            const lastProjectSlug = projectSlug ?? s.lastProjectSlug;
+            // Same rule as below: a file gone from under unsaved text asks before emptying it.
+            if (showsFile(s, scope, projectSlug) && hasUnsavedEdits(s[scope])) {
+              return {
+                ...applyColumnPatch(s, scope, {
+                  absolutePath: res.absolutePath,
+                  isLoading: false,
+                  error: undefined,
+                  staleBanner: { freshContent: '', freshMtime: '', deleted: true },
+                }),
+                lastProjectSlug,
+              };
+            }
+            return {
+              ...applyColumnPatch(s, scope, {
+                content: '',
+                savedContent: '',
+                mtime: '',
+                version: undefined,
+                exists: false,
+                absolutePath: res.absolutePath,
+                isLoading: false,
+                staleBanner: null,
+                error: undefined,
+              }),
+              lastProjectSlug,
+            };
+          });
+          return;
+        }
+        const disk = res.content ?? '';
+        set((s) => {
+          const col = s[scope];
+          const lastProjectSlug = projectSlug ?? s.lastProjectSlug;
+          // A read of the file the column already shows must not replace text the user has not
+          // saved (RU-11.2 v2 #36 — the workbench prefetch and the panel mount read it back to
+          // back; a bundle import reads it again). Keep the draft: take the new generation when
+          // the disk still holds what the draft started from, else let the user choose.
+          if (showsFile(s, scope, projectSlug) && hasUnsavedEdits(col) && col.content !== disk) {
+            return {
+              ...applyColumnPatch(s, scope, {
+                absolutePath: res.absolutePath ?? col.absolutePath,
+                isLoading: false,
+                error: undefined,
+                ...(disk === col.savedContent
+                  ? { mtime: res.mtime, version: res.version, staleBanner: null }
+                  : { staleBanner: { freshContent: disk, freshMtime: res.mtime, freshVersion: res.version } }),
+              }),
+              lastProjectSlug,
+            };
+          }
+          return {
+            ...applyColumnPatch(s, scope, {
+              content: disk,
+              savedContent: disk,
+              mtime: res.mtime,
+              version: res.version,
+              exists: true,
+              absolutePath: res.absolutePath ?? '',
+              isLoading: false,
+              staleBanner: null,
+              error: undefined,
+            }),
+            lastProjectSlug,
+          };
+        });
+      } catch (err) {
+        set((s) => applyColumnPatch(s, scope, { isLoading: false, error: toColumnError(err) }));
+      }
+    },
+
+    setDraft(scope, content) {
+      set((s) => applyColumnPatch(s, scope, { content, saveAcked: false }));
+    },
+
+    async save(scope, projectSlug) {
+      await saveColumn(scope, projectSlug);
+    },
+
+    async create(scope, projectSlug) {
+      set((s) => applyColumnPatch(s, scope, { isLoading: true, error: undefined }));
+      try {
+        const res = await createClaudeMd({ scope, projectSlug });
+        set((s) => applyColumnPatch(s, scope, {
+          content: '',
+          savedContent: '',
+          mtime: res.mtime,
+          version: res.version,
+          exists: true,
           isLoading: false,
           staleBanner: null,
           error: undefined,
-        }),
-        lastProjectSlug: projectSlug ?? s.lastProjectSlug,
-      }));
-    } catch (err) {
-      // 404 means the file doesn't exist yet — that's the expected empty-state
-      // (AC4), not an error condition. Surface it as `exists: false`. Note
-      // that the server attaches `details.absolutePath` to the 404 (AC4.c) so
-      // the create-confirm dialog can show the canonical location even though
-      // the file is not yet on disk.
-      if (err instanceof ApiError && err.code === 'HARNESS_FILE_NOT_FOUND') {
-        const details = err.details as { absolutePath?: string } | undefined;
-        set((s) => ({
-          ...applyColumnPatch(s, scope, {
-            content: '',
-            mtime: '',
-            exists: false,
-            absolutePath: details?.absolutePath ?? '',
-            isLoading: false,
-            staleBanner: null,
-            error: undefined,
-          }),
-          lastProjectSlug: projectSlug ?? s.lastProjectSlug,
         }));
+      } catch (err) {
+        set((s) => applyColumnPatch(s, scope, { isLoading: false, error: toColumnError(err) }));
+      }
+    },
+
+    applyReload(scope) {
+      const banner = get()[scope].staleBanner;
+      if (!banner) return;
+      set((s) => applyColumnPatch(s, scope, banner.deleted
+        ? { content: '', savedContent: '', mtime: '', version: undefined, exists: false, staleBanner: null, saveAcked: false }
+        : { content: banner.freshContent, savedContent: banner.freshContent, mtime: banner.freshMtime, version: banner.freshVersion, staleBanner: null, saveAcked: false }));
+    },
+
+    async applyOverwrite(scope, projectSlug) {
+      const banner = get()[scope].staleBanner;
+      if (!banner) return;
+      if (banner.deleted) {
+        // Keep the draft by creating the file again.
+        set((s) => applyColumnPatch(s, scope, { mtime: '', version: undefined, savedContent: '', staleBanner: null }));
+        await saveColumn(scope, projectSlug, { unguarded: true });
         return;
       }
-      set((s) => applyColumnPatch(s, scope, { isLoading: false, error: toColumnError(err) }));
-    }
-  },
-
-  setDraft(scope, content) {
-    set((s) => applyColumnPatch(s, scope, { content, saveAcked: false }));
-  },
-
-  async save(scope, projectSlug) {
-    const col = get()[scope];
-    set((s) => applyColumnPatch(s, scope, { error: undefined, saveAcked: false }));
-    try {
-      // expectedMtime is only sent when the file currently exists on disk —
-      // a fresh-create (after the empty-state CTA) sends no guard so it can
-      // succeed even if the file was made between mount and first save.
-      const expectedMtime = col.exists ? col.mtime : undefined;
-      const res = await writeClaudeMd({ scope, projectSlug }, col.content, expectedMtime);
+      // Bump our expected generation to the disk's current mtime AND content version so the
+      // next save bypasses the STALE_WRITE guard for that content only (RU-15.1 v2 #3: a write
+      // landing after it is still refused, even at the same mtime). The draft is preserved.
       set((s) => applyColumnPatch(s, scope, {
-        mtime: res.mtime,
-        exists: true,
-        staleBanner: null,
-        saveAcked: true,
-      }));
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
-        // Re-read the disk version so the user can choose between
-        // reload (apply disk) or overwrite (keep draft, bypass guard).
-        try {
-          const fresh = await readClaudeMd({ scope, projectSlug });
-          set((s) => applyColumnPatch(s, scope, {
-            staleBanner: { freshContent: fresh.content ?? '', freshMtime: fresh.mtime },
-            error: undefined,
-          }));
-        } catch {
-          // If even the re-read fails, fall through to error display.
-          set((s) => applyColumnPatch(s, scope, { error: toColumnError(err) }));
-        }
-        return;
-      }
-      set((s) => applyColumnPatch(s, scope, { error: toColumnError(err) }));
-    }
-  },
-
-  async create(scope, projectSlug) {
-    set((s) => applyColumnPatch(s, scope, { isLoading: true, error: undefined }));
-    try {
-      const res = await createClaudeMd({ scope, projectSlug });
-      set((s) => applyColumnPatch(s, scope, {
-        content: '',
-        mtime: res.mtime,
-        exists: true,
-        isLoading: false,
-        staleBanner: null,
-        error: undefined,
-      }));
-    } catch (err) {
-      set((s) => applyColumnPatch(s, scope, { isLoading: false, error: toColumnError(err) }));
-    }
-  },
-
-  applyReload(scope) {
-    const col = get()[scope];
-    if (!col.staleBanner) return;
-    set((s) => applyColumnPatch(s, scope, {
-      content: col.staleBanner!.freshContent,
-      mtime: col.staleBanner!.freshMtime,
-      staleBanner: null,
-      saveAcked: false,
-    }));
-  },
-
-  async applyOverwrite(scope, projectSlug) {
-    const col = get()[scope];
-    if (!col.staleBanner) return;
-    // Bump our expected mtime to the disk's current mtime so the next save
-    // bypasses the STALE_WRITE guard. The draft content is preserved.
-    set((s) => applyColumnPatch(s, scope, {
-      mtime: col.staleBanner!.freshMtime,
-      staleBanner: null,
-    }));
-    await get().save(scope, projectSlug);
-  },
-
-  async copyAppendSections(direction, sections, projectSlug) {
-    const targetScope: HarnessScope = direction === 'toUser' ? 'user' : 'project';
-    const target = get()[targetScope];
-    const targetSlug = targetScope === 'project' ? projectSlug : undefined;
-    const merged = appendMarkdownSections(target.exists ? target.content : '', sections);
-    set((s) => applyColumnPatch(s, targetScope, { content: merged, error: undefined }));
-    try {
-      const expectedMtime = target.exists ? target.mtime : undefined;
-      const res = await writeClaudeMd({ scope: targetScope, projectSlug: targetSlug }, merged, expectedMtime);
-      set((s) => applyColumnPatch(s, targetScope, {
-        mtime: res.mtime,
-        exists: true,
-        saveAcked: true,
+        mtime: banner.freshMtime,
+        version: banner.freshVersion,
+        savedContent: banner.freshContent,
         staleBanner: null,
       }));
-    } catch (err) {
-      set((s) => applyColumnPatch(s, targetScope, { error: toColumnError(err) }));
-      throw err;
-    }
-  },
+      await saveColumn(scope, projectSlug);
+    },
 
-  async copyOverwrite(direction, projectSlug) {
-    const targetScope: HarnessScope = direction === 'toUser' ? 'user' : 'project';
-    const source = get()[direction === 'toUser' ? 'project' : 'user'];
-    const target = get()[targetScope];
-    const targetSlug = targetScope === 'project' ? projectSlug : undefined;
-    set((s) => applyColumnPatch(s, targetScope, { content: source.content, error: undefined }));
-    try {
-      const expectedMtime = target.exists ? target.mtime : undefined;
-      const res = await writeClaudeMd({ scope: targetScope, projectSlug: targetSlug }, source.content, expectedMtime);
-      set((s) => applyColumnPatch(s, targetScope, {
-        mtime: res.mtime,
-        exists: true,
-        saveAcked: true,
-        staleBanner: null,
-      }));
-    } catch (err) {
-      set((s) => applyColumnPatch(s, targetScope, { error: toColumnError(err) }));
-      throw err;
-    }
-  },
+    async copyAppendSections(direction, sections, projectSlug) {
+      const targetScope: HarnessScope = direction === 'toUser' ? 'user' : 'project';
+      const target = get()[targetScope];
+      const targetSlug = targetScope === 'project' ? projectSlug : undefined;
+      const merged = appendMarkdownSections(target.exists ? target.content : '', sections);
+      await copyInto(targetScope, targetSlug, merged);
+    },
 
-  handleExternalChange(payload, projectSlug) {
-    const matched = matchesClaudeMd(payload, projectSlug);
-    if (!matched) return;
-    void (async () => {
-      // Re-read the disk version. If the user has unsaved changes, surface
-      // a staleBanner so they choose. Otherwise silently sync.
-      const col = get()[matched];
+    async copyOverwrite(direction, projectSlug) {
+      const targetScope: HarnessScope = direction === 'toUser' ? 'user' : 'project';
+      const source = get()[direction === 'toUser' ? 'project' : 'user'];
+      const targetSlug = targetScope === 'project' ? projectSlug : undefined;
+      await copyInto(targetScope, targetSlug, source.content);
+    },
+
+    handleExternalChange(payload, projectSlug) {
+      const matched = matchesClaudeMd(payload, projectSlug);
+      if (!matched) return;
       const slug = matched === 'project' ? projectSlug : undefined;
-      try {
-        if (payload.type === 'deleted') {
-          set((s) => applyColumnPatch(s, matched, {
-            content: '',
-            mtime: '',
-            exists: false,
-            staleBanner: null,
-          }));
+      void (async () => {
+        // Re-read the disk version. If the user has unsaved changes, surface
+        // a staleBanner so they choose. Otherwise silently sync. "Unsaved" is the draft against
+        // the text last read or written, not against the new disk (RU-11.2 v2 #36).
+        let fresh: { content: string; mtime: string; version?: string } | null = null;
+        try {
+          if (payload.type !== 'deleted') {
+            const res = await readClaudeMd({ scope: matched, projectSlug: slug });
+            // `exists: false` = deleted between the event and the read — same as a delete event.
+            if (res.exists) fresh = { content: res.content ?? '', mtime: res.mtime, version: res.version };
+          }
+        } catch {
           return;
         }
-        const fresh = await readClaudeMd({ scope: matched, projectSlug: slug });
-        const hasLocalEdits = col.content !== '' && col.exists && fresh.content !== col.content;
-        if (hasLocalEdits) {
+        // Judge the column as it is now: text typed during the read is a local edit too.
+        const state = get();
+        if (!showsFile(state, matched, slug)) return;
+        const col = state[matched];
+        if (fresh && hasUnsavedEdits(col) && col.content !== fresh.content) {
+          const disk = fresh;
+          set((s) => applyColumnPatch(s, matched, disk.content === col.savedContent
+            // The disk still holds what the draft started from: take its generation, keep the draft.
+            ? { mtime: disk.mtime, version: disk.version, staleBanner: null }
+            : { staleBanner: { freshContent: disk.content, freshMtime: disk.mtime, freshVersion: disk.version } }));
+        } else if (!fresh && hasUnsavedEdits(col)) {
           set((s) => applyColumnPatch(s, matched, {
-            staleBanner: { freshContent: fresh.content ?? '', freshMtime: fresh.mtime },
+            staleBanner: { freshContent: '', freshMtime: '', deleted: true },
           }));
-        } else {
+        } else if (fresh) {
           set((s) => applyColumnPatch(s, matched, {
-            content: fresh.content ?? '',
-            mtime: fresh.mtime,
+            content: fresh!.content,
+            savedContent: fresh!.content,
+            mtime: fresh!.mtime,
+            version: fresh!.version,
             exists: true,
             staleBanner: null,
           }));
+        } else {
+          set((s) => applyColumnPatch(s, matched, {
+            content: '',
+            savedContent: '',
+            mtime: '',
+            version: undefined,
+            exists: false,
+            staleBanner: null,
+          }));
         }
-      } catch {
-        // Drop the event silently — the next manual save will re-encounter the staleness.
-      }
-    })();
-  },
+      })();
+    },
 
-  reset() {
-    set({
-      user: { ...EMPTY_COLUMN },
-      project: { ...EMPTY_COLUMN },
-      lastProjectSlug: undefined,
-    });
-  },
-}));
+    reset() {
+      set({
+        user: { ...EMPTY_COLUMN },
+        project: { ...EMPTY_COLUMN },
+        lastProjectSlug: undefined,
+      });
+    },
+  };
+});
 
 // Re-export so callers do not have to thread @hammoc/shared imports just for the helper.
 export { splitMarkdownByH2 };

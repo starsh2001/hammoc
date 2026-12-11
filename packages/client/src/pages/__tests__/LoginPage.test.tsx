@@ -8,7 +8,17 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter } from 'react-router-dom';
 import { LoginPage } from '../LoginPage';
+import { PublicRoute } from '../../components/PublicRoute';
 import { useAuthStore } from '../../stores/authStore';
+import { ApiError } from '../../services/api/client';
+import { authApi } from '../../services/api/auth';
+
+vi.mock('../../services/api/auth', () => ({
+  authApi: { login: vi.fn(), logout: vi.fn(), status: vi.fn(), setup: vi.fn() },
+}));
+
+// Tests below swap the store's login for spies; keep the real action for the one that needs it.
+const realLogin = useAuthStore.getState().login;
 
 // Mock react-router-dom's useNavigate
 const mockNavigate = vi.fn();
@@ -36,6 +46,7 @@ describe('LoginPage', () => {
       isAuthenticated: false,
       isPasswordConfigured: true,
       isLoading: false,
+      isSubmitting: false,
       error: null,
       rateLimitInfo: null,
       checkAuth: vi.fn(),
@@ -72,7 +83,7 @@ describe('LoginPage', () => {
 
       // Find the outermost container with min-h-screen class
       const container = screen.getByAltText('Hammoc').closest('.min-h-screen');
-      expect(container?.className).toContain('dark:bg-[#1c2129]');
+      expect(container?.className).toContain('dark:bg-surface-page');
     });
 
     // Story 2.3 - rememberMe checkbox tests
@@ -244,9 +255,9 @@ describe('LoginPage', () => {
     });
   });
 
-  describe('loading state', () => {
-    it('should show loading spinner when isLoading', () => {
-      useAuthStore.setState({ isLoading: true, isPasswordConfigured: true });
+  describe('submitting state', () => {
+    it('should show loading spinner while submitting', () => {
+      useAuthStore.setState({ isSubmitting: true, isPasswordConfigured: true });
 
       renderLoginPage();
 
@@ -254,8 +265,8 @@ describe('LoginPage', () => {
       expect(screen.getByRole('status')).toBeInTheDocument();
     });
 
-    it('should disable input and button when loading', () => {
-      useAuthStore.setState({ isLoading: true, isPasswordConfigured: true });
+    it('should disable input and button while submitting', () => {
+      useAuthStore.setState({ isSubmitting: true, isPasswordConfigured: true });
 
       renderLoginPage();
 
@@ -263,12 +274,35 @@ describe('LoginPage', () => {
       expect(screen.getByRole('button')).toBeDisabled();
     });
 
-    it('should disable checkbox when loading', () => {
-      useAuthStore.setState({ isLoading: true, isPasswordConfigured: true });
+    it('should disable checkbox while submitting', () => {
+      useAuthStore.setState({ isSubmitting: true, isPasswordConfigured: true });
 
       renderLoginPage();
 
       expect(screen.getByLabelText('자동 로그인 유지')).toBeDisabled();
+    });
+
+    it('keeps "keep me signed in" switched off after a failed attempt behind its route guard (RU-06.2 v2 #14)', async () => {
+      // The guard swaps the screen for a spinner while the auth status is loading. A login that
+      // raised that flag unmounted the screen mid-attempt and a failure remounted it with the
+      // defaults — the retry then signed in with a permanent cookie the user had switched off.
+      vi.mocked(authApi.login).mockRejectedValue(new ApiError(401, 'INVALID_PASSWORD', 'wrong password'));
+      useAuthStore.setState({ login: realLogin, isSubmitting: false });
+
+      render(
+        <BrowserRouter>
+          <PublicRoute>
+            <LoginPage />
+          </PublicRoute>
+        </BrowserRouter>
+      );
+
+      await userEvent.click(screen.getByLabelText('자동 로그인 유지'));
+      await userEvent.type(screen.getByLabelText('패스워드'), 'typo{enter}');
+
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('wrong password'));
+      expect(screen.getByLabelText('자동 로그인 유지')).not.toBeChecked();
+      expect(authApi.login).toHaveBeenCalledWith({ password: 'typo', rememberMe: false });
     });
   });
 

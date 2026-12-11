@@ -9,7 +9,9 @@
     "networkError": "Network connection problem. Please check your internet connection.",
     "invalidPath": "Invalid path: {{path}}",
     "serviceUnavailable": "Claude service is unavailable. Please try again later.",
-    "aborted": "Operation cancelled."
+    "aborted": "Operation cancelled.",
+    "payloadTooLarge": "The request is too large ({{size}}). This action accepts up to {{limit}}.",
+    "payloadTooLargeNoSize": "The request is too large. This action accepts up to {{limit}}."
   },
   "auth": {
     "validation": {
@@ -22,7 +24,8 @@
       "success": "Login successful",
       "serverError": "Server error during login",
       "invalidPassword": "Invalid password.",
-      "rateLimitExceeded": "Too many login attempts. Please try again later."
+      "rateLimitExceeded": "Too many login attempts. Please try again later.",
+      "passwordNotConfigured": "No password has been set yet. Finish the first-run setup to choose one."
     },
     "password": {
       "alreadySet": "Password is already configured.",
@@ -35,17 +38,44 @@
     "logout": {
       "success": "Logout successful",
       "error": "Error during logout"
+    },
+    "setup": {
+      "codeRequired": "Enter the setup code shown where the Hammoc server is running.",
+      "codeInvalid": "The setup code is not correct. Use the code shown in the terminal (or log) where the Hammoc server is running."
+    },
+    "origin": {
+      "notAllowed": "This request came from a different site or port than Hammoc and was blocked. If you reach Hammoc through a reverse proxy, start it with --cors-origin set to that address."
     }
   },
   "project": {
     "validation": {
       "pathRequired": "Project path is required.",
       "slugRequired": "Project identifier is required.",
+      "invalidSessionId": "Invalid conversation ID.",
       "invalidPermissionMode": "Invalid Permission Mode: {{value}}",
+      "invalidProvider": "Invalid engine provider: {{value}}",
+      "invalidEffort": "Invalid Claude effort: {{value}}",
+      "invalidEngineFallback": "Engine fallback must be true, false or null.",
+      "invalidCodexApprovalPolicy": "Invalid Codex approval policy: {{value}}",
+      "invalidCodexSandboxPolicy": "Invalid Codex sandbox policy: {{value}}",
+      "invalidCodexModelOrEffort": "Codex model/effort override must be a non-empty string (use null to clear).",
+      "invalidCodexServiceTier": "Codex service tier override must be a non-empty string (use null to clear).",
+      "invalidCodexMaxAgentThreads": "Codex concurrent sub-agent limit must be an integer between {{min}} and {{max}} (use null to clear).",
       "invalidModelId": "Invalid model ID.",
       "invalidPathFormat": "Invalid path format.",
       "pathIsFile": "Path is a file, not a directory.",
-      "pathParameterRequired": "Path is required."
+      "pathSlugCollision": "This path maps to the same internal folder ({{slug}}) as the existing project \"{{path}}\". Choose a different path.",
+      "pathNotCreatable": "A project folder cannot be created at this path ({{code}}).",
+      "pathParameterRequired": "Path is required.",
+      "invalidMethodology": "Invalid or missing methodology.",
+      "invalidLoopMax": "Loop iteration cap must be an integer between {{min}} and {{max}}.",
+      "invalidArchivePaths": "Invalid archive path list.",
+      "invalidOnboardingDismissed": "The onboarding dismiss flag must be true, false, or null.",
+      "invalidSettingsBody": "The settings change must be a JSON object.",
+      "unknownSettingsKey": "Unknown project setting: {{key}}",
+      "invalidProjectFlag": "{{key}} must be true, false, or null.",
+      "invalidCodexHookNoticeDismissed": "codexHookNoticeDismissed must be a string of at most 128 characters or null",
+      "invalidHammocTools": "hammocToolsOverride must be a Hammoc tool selection ({preset: all | standard | off} or {preset: custom, bundles, allowIrreversible}) or null"
     },
     "error": {
       "createFailed": "Error creating project.",
@@ -56,6 +86,7 @@
       "validatePathFailed": "Error validating path.",
       "settingsLoadFailed": "Error loading settings.",
       "settingsSaveFailed": "Error saving settings.",
+      "externalChangeStale": "The value changed again after it was shown. Review the new value and answer again.",
       "systemPromptFailed": "Error fetching system prompt.",
       "openExplorerLocalOnly": "Opening file explorer is only available from localhost.",
       "openExplorerFailed": "Failed to open file explorer.",
@@ -66,7 +97,29 @@
       "pathNotFound": "Path not found.",
       "pathNotDirectory": "Path is not a directory.",
       "alreadyBmad": "Already a BMad project.",
-      "alreadyExists": "Project already exists."
+      "alreadyExists": "Project already exists.",
+      "methodologyBundlesFailed": "Error fetching methodology bundles.",
+      "alreadyInstalled": "A methodology is already installed on this project.",
+      "noMethodologyVersion": "No methodology version available.",
+      "methodologySetupFailed": "Error during methodology setup.",
+      "methodologyHomeRefused": "The project folder is your home folder, so no methodology is installed: its commands and skills would apply to every project.",
+      "methodologyTransitionFailed": "Error during methodology transition.",
+      "archiveMoveFailed": "Error archiving methodology files.",
+      "relocationUnfinished": "There is an unfinished project move, so this cannot be changed right now — finish undoing it from the banner on the project list.",
+      "invalidTransitionTarget": "Invalid methodology transition target.",
+      "noActiveMethodology": "No active methodology to switch from.",
+      "relocating": "This project is being moved to a new folder — try again when the move has finished.",
+      "runnerActive": "A script runner is still running in this project. Stop it or wait for it to finish, then delete the project.",
+      "selfProtectedDelete": "This project's folder holds Hammoc itself or its data ({{path}}), so its files cannot be deleted from Hammoc. Nothing was deleted — remove it from the list only, or delete the folder outside Hammoc."
+    },
+    "relocation": {
+      "invalidRequest": "Invalid relocation request.",
+      "failed": "The project relocation request failed.",
+      "forget": {
+        "not-found": "No such relocation record.",
+        "not-undoable": "Only a finished move can have its backup deleted.",
+        "blocked": "That move is running right now."
+      }
     }
   },
   "board": {
@@ -75,6 +128,7 @@
       "internal": "Internal server error",
       "issueNotFound": "Issue not found: {{value}}",
       "storyNotFound": "Story not found: {{value}}",
+      "storyStatusConflict": "Story {{value}} has moved on since this screen showed it — nothing was changed",
       "statusNotFound": "Status not found for story: {{value}}"
     },
     "validation": {
@@ -99,13 +153,23 @@
     },
     "error": {
       "saveNameFailed": "Error saving session name.",
+      "savePinFailed": "Error saving session pin state.",
+      "invalidOrigin": "The dashboard action name is invalid.",
+      "saveOriginFailed": "Error saving which dashboard action started the session.",
+      "markAllReadFailed": "Error marking sessions as read.",
       "projectNotFound": "Project not found.",
       "listError": "Error listing sessions.",
       "invalidPath": "Invalid path detected.",
       "parseError": "Error parsing session data.",
       "deleteError": "Error deleting session.",
-      "streamingDelete": "Cannot delete a session that is currently streaming.",
-      "nameError": "Error updating session name."
+      "streamingDelete": "Cannot delete a conversation while it is generating a response.",
+      "runnerHeldDelete": "Cannot delete a session a script run is holding — stop the run first.",
+      "awaitingAnswerDelete": "This conversation is waiting for an answer — stop it, then delete it.",
+      "stopTimeoutDelete": "The conversation was stopped but did not finish in time, so it was not deleted. Try again.",
+      "nameError": "Error updating session name.",
+      "cleanupError": "Failed to clean up phantom sessions",
+      "exportError": "Failed to export session",
+      "notFound": "Session not found"
     }
   },
   "fs": {
@@ -136,7 +200,8 @@
       "uploadLimitFileSize": "File size exceeds the 10MB limit.",
       "uploadLimitFileCount": "Too many files (max 10).",
       "uploadLimitUnexpectedFile": "Unexpected file field.",
-      "staleWrite": "The file was modified on disk since you opened it. Reload to see the changes, or overwrite to keep yours."
+      "staleWrite": "The file was modified on disk since you opened it. Reload to see the changes, or overwrite to keep yours.",
+      "invalidFileName": "This name can't be used for a file on the server's file system (characters such as : * ? \" < > |, a dot or space at the end of the name, or device names such as CON and NUL)."
     }
   },
   "systemBrowse": {
@@ -153,13 +218,15 @@
       "permissionDenied": "Permission denied.",
       "alreadyExists": "A folder with that name already exists.",
       "invalidName": "Invalid folder name.",
+      "projectFolder": "This folder is (or holds) a registered project — renaming it here would leave the project's sessions behind. Use Move location… on the project card instead.",
+      "relocating": "A project is being relocated here — try again when the move finishes.",
       "browseError": "Filesystem browse error."
     }
   },
   "harness": {
     "error": {
       "pathDenied": "Harness path traversal detected.",
-      "forbidden": "Read-only environment: permission denied.",
+      "forbidden": "This action is not allowed.",
       "fileNotFound": "Harness file not found.",
       "notAFile": "Harness path is not a file.",
       "rootMissing": "Harness root directory not found.",
@@ -178,8 +245,39 @@
       "agentNameConflict": "A sub-agent with that name already exists.",
       "staleWrite": "The harness file was modified on disk since you opened it. Reload to see the changes, or overwrite to keep yours.",
       "parseError": "Failed to parse YAML/JSONC source.",
-      "writeError": "Harness file write error.",
-      "secretOnShared": "A plaintext token was detected in a file that is tracked by git. Move the value to a `*.local.*` sibling so it is not committed."
+      "engineUnreadable": "The engine skips this file because it has comments or trailing commas, which JSON does not allow — nothing was changed. Rewrite it in the engine's format from the harness workbench first.",
+      "recordHeld": "An unfinished project move holds the turned-off local items at this project's place — nothing was changed. Undo the move from the project list first.",
+      "recordNotOwned": "The turned-off local items at this project's place are not known to be this project's — their owner record (~/.claude/local-disabled/<slug>/owner.json) cannot be read or names another folder. Nothing was changed. Repair or restore that file first.",
+      "writeError": "Could not process the harness file.",
+      "secretOnShared": "A plaintext token was detected in a file git does not ignore, so it can be committed. Move the value to a *.local.* sibling so it is not committed.",
+      "codexHookNotFound": "Codex does not report this hook for the project. Refresh and try again.",
+      "codexHookChanged": "The Codex hook changed since you reviewed it. Review the new content before approving.",
+      "codexConfigStale": "The Codex config was changed by something else. Refresh and try again.",
+      "codexUnavailable": "Codex could not be reached. Check the Codex CLI installation and try again.",
+      "codexWriteError": "Codex did not apply the change. Nothing is shown as approved."
+    },
+    "bundle": {
+      "error": {
+        "notMultipart": "Upload the bundle as a ZIP file (multipart/form-data, \"file\" field).",
+        "uploadTooLarge": "The bundle is larger than the {{limit}} upload limit.",
+        "uploadUnexpectedField": "Upload the ZIP file in the \"file\" field.",
+        "uploadFailed": "Failed to receive the uploaded bundle.",
+        "missingFile": "Choose a ZIP file to import.",
+        "secretAckMissing": "Confirm that plaintext secrets will be included before exporting them.",
+        "projectNotFound": "Project not found.",
+        "exportFailed": "Failed to export the bundle.",
+        "previewFailed": "Failed to read the bundle.",
+        "applyFailed": "Failed to apply the bundle.",
+        "pluginDepsFailed": "Failed to load the plugin dependencies.",
+        "tokenNotFound": "This import preview has expired. Choose the same ZIP file again to get a new preview.",
+        "tokenMismatch": "This import preview belongs to a different project. Choose the ZIP file again in this project.",
+        "incompatibleFuture": "This bundle was made by a newer version of Hammoc and cannot be applied. Update Hammoc and try again.",
+        "incompatibleInvalid": "The bundle is damaged or its manifest is not valid, so it cannot be applied.",
+        "unsafePath": "The bundle contains an unsafe path and was refused: {{path}}",
+        "tooLarge": "The bundle expands to more than {{limit}} and cannot be imported.",
+        "stale": "{{path}} changed after the preview. Choose the same ZIP file again to see a new preview.",
+        "settingsParse": "{{file}} is not valid JSON/JSONC. Fix it, then import again."
+      }
     },
     "claudeMd": {
       "error": {
@@ -189,7 +287,8 @@
     "snippets": {
       "error": {
         "fileExists": "A snippet with this name already exists at the target location.",
-        "bundledReadOnly": "Bundled snippets are read-only. Clone to project or global scope to customize."
+        "bundledReadOnly": "Bundled snippets are read-only. Clone to project or global scope to customize.",
+        "tooLarge": "Snippets can be at most 100KB. Shorten the body or split it into several snippets."
       }
     }
   },
@@ -225,46 +324,6 @@
       "branchExists": "Branch already exists."
     }
   },
-  "queue": {
-    "validation": {
-      "slugRequired": "projectSlug is required",
-      "itemsRequired": "items array must not be empty",
-      "invalidInput": "Invalid queue input: {{value}}"
-    },
-    "error": {
-      "alreadyRunning": "Queue is already running for this project",
-      "noRunningQueue": "No running queue for this project",
-      "sdkError": "SDK Error: {{value}}",
-      "pausewordDetected": "Pauseword \"{{value}}\" detected in response",
-      "sessionNotFound": "Session name \"{{value}}\" not found",
-      "sessionBusy": "Session is currently streaming — queue paused to avoid conflict"
-    },
-    "loop": {
-      "maxExceeded": "Loop max exceeded: {{max}} iterations without \"{{until}}\" — paused for review"
-    },
-    "pause": {
-      "userPaused": "User paused",
-      "waitingForPermission": "Waiting for {{value}}: {{toolName}}",
-      "userAnswer": "user answer",
-      "permissionApproval": "permission",
-      "pausewordDetected": "Pauseword \"{{value}}\" detected — paused for review"
-    }
-  },
-  "queueTemplate": {
-    "error": {
-      "listFailed": "Failed to list templates",
-      "createFailed": "Failed to create template",
-      "updateFailed": "Failed to update template",
-      "deleteFailed": "Failed to delete template",
-      "notFound": "Template not found",
-      "projectPathFailed": "Failed to resolve project path",
-      "bmadConfigNotFound": "BMad config not found for this project",
-      "prdNotFound": "PRD file not found"
-    },
-    "validation": {
-      "nameTemplateRequired": "name and template are required non-empty strings"
-    }
-  },
   "notification": {
     "permission": {
       "title": "Permission Required"
@@ -274,36 +333,234 @@
     },
     "complete": {
       "title": "Complete",
-      "lastMessage": "Last Response:",
-      "queueProgress": "Queue: {{current}}/{{total}} ({{pct}}%)"
+      "lastUserMessage": "Last Request:",
+      "lastMessage": "Last Response:"
     },
     "error": {
       "title": "Error",
       "configRequired": "Both Bot Token and Chat ID must be configured."
     },
-    "queueStart": {
-      "title": "Queue Started",
-      "body": "{{value}} items to execute"
+    "confirmation": {
+      "title": "Resume Confirmation Needed",
+      "runnerResume": "An AI asks to resume runner '{{run}}'. Open the conversation to approve or deny.",
+      "toolCallTitle": "Setting Change Confirmation Needed",
+      "toolCall": "An AI asks to make a change only a Bypass conversation may make ({{tool}}). Open the conversation to approve or deny.",
+      "narrowSandbox": "An AI in a Codex conversation without full access asks to change something that belongs to no project ({{tool}}). Open the conversation to approve or deny.",
+      "worktreeTitle": "Working-Folder Change Confirmation Needed",
+      "worktree": "An AI asks to change a project's working folder ({{tool}}) while other work runs there. Open the conversation to see what it affects, then approve or deny.",
+      "runLevelTitle": "Run Level Needed",
+      "runLevel": "An AI asks to start '{{launch}}'. Open the conversation to pick Auto or Bypass, or deny.",
+      "scheduleTitle": "Reservation Confirmation Needed",
+      "schedule": "An AI asks to reserve a prompt on a conversation of another project ('{{project}}'). Open the conversation to see when and with which permission, then approve or deny."
     },
-    "queueComplete": {
-      "title": "Queue Complete",
-      "body": "All items processed"
+    "runnerInterjection": {
+      "title": "Runner Stopped",
+      "body": "Runner '{{run}}' stopped because of {{cause}}. When you're done, press Resume in that conversation — the runner asks the AI for this step's result again and goes on.",
+      "conversation": "Conversation: {{title}}"
     },
-    "queuePaused": {
-      "title": "Queue Paused"
+    "interjectionCause": {
+      "person": "a message sent to the '{{title}}' conversation",
+      "personUntitled": "a message sent to its conversation",
+      "agent": "a message from the AI of the '{{title}}' conversation",
+      "agentUntitled": "a message from another conversation's AI",
+      "schedule": "the scheduled prompt '{{head}}'",
+      "scheduleUntitled": "a scheduled prompt",
+      "unknown": "a message that reached its conversation"
     },
-    "inputRequired": {
-      "title": "Input Required",
-      "body": "Waiting for user response"
+    "limitAutoResume": {
+      "scheduled": {
+        "title": "Auto-Resume Scheduled",
+        "body": "A usage limit stopped the work. It will resume automatically at {{time}}.",
+        "transientBody": "A temporary server error (e.g. 529 Overloaded) stopped the work. It will be retried automatically at {{time}}."
+      },
+      "skipped": {
+        "title": "Auto-Resume Not Scheduled",
+        "body": "A usage limit stopped the work, but automatic resume could not be scheduled: {{reason}}",
+        "reason": {
+          "retry-cap": "the limit of consecutive automatic retries ({{count}}) was reached.",
+          "unresolved": "the time the limit resets could not be determined.",
+          "refused": {
+            "cap": "there are already as many active schedules as allowed.",
+            "clamp-rejected": "the permissions now in effect do not allow it.",
+            "past-fire-time": "the resume time had already passed.",
+            "invalid-recurrence": "the resume time was not valid.",
+            "relocating": "the project is being moved."
+          }
+        }
+      },
+      "held": {
+        "title": "Auto-Resume Skipped",
+        "body": "'{{run}}' was not resumed automatically: it stopped because of {{cause}} and waits for you to resume it."
+      },
+      "heldMembers": {
+        "title": "Auto-Resume Left Tasks Stopped",
+        "body": "'{{run}}' resumed automatically, but these tasks stay stopped until you resume them in their conversations: {{members}}",
+        "member": "{{name}} ({{cause}})"
+      }
+    },
+    "diskSpace": {
+      "low": {
+        "title": "Low Disk Space",
+        "body": "Only {{free}} left on {{drive}} (warning threshold {{threshold}}). When a disk fills up, conversation records stop being saved and work can fail."
+      },
+      "critical": {
+        "title": "Disk Almost Full",
+        "body": "Only {{free}} left on {{drive}}. Conversation records may not be saved. Script runs will not start new work until it is back above {{threshold}}."
+      }
     },
     "test": {
       "message": "This is a test notification. Telegram notifications are working correctly!"
+    },
+    "backup": {
+      "succeeded": {
+        "title": "Backup Complete",
+        "body": "Session history backed up successfully."
+      },
+      "partial": {
+        "title": "Backup Partially Complete",
+        "body": "A snapshot was created, but some source files could not be read."
+      },
+      "failed": {
+        "title": "Backup Failed",
+        "body": "The backup did not complete."
+      },
+      "detail": {
+        "snapshot": "Snapshot: {{value}}",
+        "files": "Files: {{added}} new, {{changed}} changed",
+        "data": "Added: {{value}}",
+        "unreadable": "Unreadable files: {{count}}",
+        "unclassified": "Unclassified entries needing review: {{count}}",
+        "retryable": "Retrying may succeed.",
+        "notRetryable": "Retrying will not help — action is required."
+      },
+      "reason": {
+        "binary-missing": "Cause: restic is not installed.",
+        "version-unsupported": "Cause: the installed restic is too old.",
+        "connector-missing": "Cause: the network storage connector is not installed.",
+        "host-key-mismatch": "Cause: the SFTP server is not the one confirmed when the destination was saved. If the NAS was replaced or reinstalled, save the destination again to confirm its new identity; otherwise check your network first.",
+        "repository-missing": "Cause: the backup repository that was at the destination is not there now. Check that the disk or network share is connected, then try again.",
+        "credentials-rejected": "Cause: the repository password or access keys were rejected.",
+        "bucket-missing": "Cause: the destination bucket does not exist.",
+        "network": "Cause: the destination could not be reached.",
+        "permission-denied": "Cause: write permission to the destination was denied.",
+        "repo-locked": "Cause: the repository is locked. Hammoc never removes locks — release it at the destination yourself.",
+        "redaction-leak": "Cause: a secret was still present after redaction, so the backup was not started.",
+        "unknown": "Cause: unknown."
+      },
+      "failureStreak": {
+        "title": "Backup Keeps Failing",
+        "body": "The backup has failed {{count}} times in a row.",
+        "body_one": "The backup has failed {{count}} time in a row.",
+        "action": "Open the settings screen to check the cause."
+      },
+      "recovered": {
+        "title": "Backup Recovered",
+        "body": "After repeated failures, the backup has succeeded again."
+      },
+      "massLoss": {
+        "title": "Mass Session Loss Detected",
+        "body": "{{count}} recorded files disappeared within one backup interval.",
+        "body_one": "{{count}} recorded file disappeared within one backup interval.",
+        "range": "Interval: {{from}} → {{to}}",
+        "action": "If this was not intentional, restore from Settings → Backup → Restore."
+      },
+      "lossDetectionFailed": {
+        "title": "Mass Loss Check Did Not Run",
+        "body": "After a backup, the check for mass session loss could not run, so losses since {{since}} have not been checked.",
+        "action": "Compare snapshots in Settings → Backup to check them yourself."
+      }
+    },
+    "restore": {
+      "succeeded": {
+        "title": "Restore Complete",
+        "body": "The snapshot was restored successfully. Check the post-restore checklist on the settings screen."
+      },
+      "partial": {
+        "title": "Restore Partially Complete",
+        "body": "The restore finished, but some items could not be written back."
+      },
+      "failed": {
+        "title": "Restore Failed",
+        "body": "The restore did not complete."
+      },
+      "detail": {
+        "files": "Files restored: {{count}}",
+        "unwritable": "Items that could not be written: {{count}}"
+      }
+    },
+    "scheduledTurn": "Scheduled prompt '{{head}}' · {{time}}",
+    "serverTime": "{{time}} (server time — {{timezone}})",
+    "engineFallback": {
+      "engine": {
+        "claude": "Claude",
+        "codex": "Codex"
+      },
+      "moved": "The message went on to a {{engine}} conversation — the link opens it.",
+      "skipped": {
+        "tools-ran": "Not handed to {{engine}}: tools had already run in this turn.",
+        "unavailable": "Not handed to {{engine}}: it is not available right now.",
+        "start-failed": "Not handed to {{engine}}: the new conversation did not start."
+      }
+    },
+    "runner": {
+      "finished": {
+        "title": "Runner Finished",
+        "body": "'{{run}}' finished."
+      },
+      "errorPaused": {
+        "title": "Runner Stopped on an Error",
+        "body": "'{{run}}' stopped: {{reason}}. It waits for you to look and resume it.",
+        "noReason": "no reason was recorded"
+      },
+      "restoreFailed": {
+        "title": "Runners Not Restored",
+        "body": "{{count}} runner(s) could not be restored after the server restarted. They stay stopped until you release them in the runner hub."
+      }
+    },
+    "schedule": {
+      "failed": {
+        "title": "Scheduled Prompt Did Not Run",
+        "body": "'{{head}}' did not run: {{reason}}",
+        "bodyNoPrompt": "A reservation did not run: {{reason}}",
+        "reason": {
+          "project-unregistered": "its project is no longer registered.",
+          "project-retargeted": "the project it was booked for was removed, and another folder now uses its name.",
+          "clamp-refused": "permissions were narrowed after it was booked, so it was not run with the wider ones.",
+          "session-gone": "the conversation it was meant for no longer exists.",
+          "chain-cap": "the conversation already has {{count}} messages waiting, the most it can hold.",
+          "chain-cap_one": "the conversation already has {{count}} message waiting, the most it can hold.",
+          "chain-content-limit": "the prompt is longer than a waiting message can be.",
+          "relocating": "its project is being moved.",
+          "held-interjection-unrecorded": "the conversation is in use by the script run '{{run}}', and the message could not be passed into its step.",
+          "session-spawn-failed": "a new conversation could not be started ({{detail}}).",
+          "runner-not-restored": "the script run was not restored after Hammoc restarted, so it could not be resumed.",
+          "runner-resume-refused": "the script run refused to resume ({{detail}}).",
+          "unexpected": "an unexpected error occurred ({{detail}}).",
+          "missed-grace": "Hammoc was not running at the booked time, and it is now more than {{count}} hours late, so it was skipped.",
+          "missed-grace_one": "Hammoc was not running at the booked time, and it is now more than {{count}} hour late, so it was skipped."
+        }
+      }
+    },
+    "backupSetupInput": {
+      "title": "Backup Setup Is Waiting for You",
+      "body": "The backup setup assistant is waiting for you to enter a secret in its card. Open the conversation to fill it in."
+    },
+    "claudeSession": {
+      "soon": {
+        "title": "Claude Login Ends Soon",
+        "body": "Your Claude login ends at {{time}}. Log in again before then, or automatic work (runs, schedules, auto-resume) will stop."
+      },
+      "expired": {
+        "title": "Claude Login Has Ended",
+        "body": "Your Claude login ended at {{time}}. Automatic work (runs, schedules, auto-resume) cannot run until you log in again."
+      }
     }
   },
   "ws": {
     "error": {
-      "queueSessionLocked": "Cannot send messages to a session where a queue is running.",
-      "queueAlreadyRunning": "Queue is already running for this project",
+      "runnerSessionEditBranch": "This conversation is in use by script instance \"{{owner}}\" — editing a message into a new branch would cut the instance off from its own turns. Send a new message instead, or edit once the instance has ended.",
+      "interjectionUnrecorded": "Your message could not be recorded for the runner working in this conversation, so it was not sent. It is back in the input box — try again.",
+      "turnInProgress": "This session's turn is still running (it may be waiting on background tasks), so your message was not sent. The view has been restored to the live turn — use Stop to end it.",
       "maxImages": "You can attach up to {{value}} files.",
       "unsupportedImageFormat": "Unsupported attachment format: {{value}} (supported: PNG, JPEG, GIF, WebP, PDF)",
       "imageSizeExceeded": "Image size exceeds 10MB: {{value}}",
@@ -320,20 +577,69 @@
       "terminalNotFound": "Terminal not found",
       "ptySpawnError": "Failed to spawn terminal process",
       "chainContentTooLong": "Chain prompt content exceeds maximum length.",
-      "chainMaxExceeded": "Maximum 10 chain items allowed.",
+      "chainMaxExceeded": "Maximum {{max}} chain items allowed.",
       "rewindMissingParams": "sessionId and messageUuid are required for rewind",
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "Snippet file not found: {{name}}",
       "snippetParseError": "Snippet parse error: {{message}}",
       "snippetSizeExceeded": "Snippet file exceeds 100KB limit: {{name}}",
       "engineTerminated": "The engine process ended unexpectedly before completing the response. The session is preserved - sending another message will resume it.",
-      "rewindWhileStreaming": "Cannot rewind files while a response is streaming. Stop the current response first."
+      "steerUnanswered": "The engine took your interjected message but ended the turn without answering it. The message is already in the conversation — ask again if you still need an answer.",
+      "rewindWhileStreaming": "Cannot rewind files while a response is streaming. Stop the current response first.",
+      "rewindInProgress": "This conversation's files are being rewound — try again when the rewind has finished.",
+      "codexPdfNotSupported": "Codex sessions do not support PDF attachments. Attach images or text/code files instead.",
+      "textAttachmentSaveFailed": "Failed to save the attached text file into the project.",
+      "codexBranchNotSupported": "Codex sessions fork from the latest point only; branching from a past message and rewind are not supported.",
+      "codexNotInstalled": "Codex is not installed. Install it in Settings > Account > Codex.",
+      "codexPreparing": "Codex is being prepared (downloading the Hammoc-managed version). Try again in a moment.",
+      "codexNotAuthenticated": "Codex is not signed in. Sign in from Settings > Account > Codex.",
+      "claudeNotAuthenticated": "Claude is not connected. Log in or add an API key in Settings → Account.",
+      "codexProviderMismatch": "This session was created with a different engine ({{provider}}). The session engine cannot be changed.",
+      "codexInvalidPolicy": "Invalid Codex policy value in the request.",
+      "codexSummaryNotSupported": "Summary generation is not yet supported for Codex sessions.",
+      "codexModelRejectedHint": "Pick a model your account supports in the model selector and try again. The default (Codex config) is a model pinned in config.toml and may be rejected on this account.",
+      "restoreInProgress": "A restore is in progress — new turns are blocked until it finishes.",
+      "projectRelocating": "This project is being moved to a new folder — try again when the move has finished.",
+      "turnSettingsNotApplied": "This message runs with the previous model and permission mode: the running engine is still finishing earlier work in the background and refused the change ({{reason}}). Your choice applies to the messages you send after it has finished.",
+      "turnModelNotApplied": "This message runs with the previous model: the running engine is still finishing earlier work in the background and refused the change ({{reason}}). Your choice applies to the messages you send after it has finished.",
+      "turnPermissionModeNotApplied": "This message runs with the previous permission mode: the running engine is still finishing earlier work in the background and refused the change ({{reason}}). Your choice applies to the messages you send after it has finished.",
+      "permissionModeNextMessage": "This answer finishes in {{mode}} mode: the running engine refused the change ({{reason}}). Your choice applies from your next message.",
+      "resumeSessionAtRequiresResume": "resumeSessionAt, rewindToMessageUuid, and forkSession require resume=true and a valid sessionId"
+    },
+    "summary": {
+      "continuationHeader": "[Summary of what followed this point] The messages that came after this point in this conversation were replaced by the summary below and are not shown in this branch. Treat what it describes as having already happened, and continue from there."
+    },
+    "codexWriterLock": {
+      "holder": {
+        "codex-app": "the Codex app",
+        "vscode": "the Codex extension in VS Code",
+        "terminal": "Codex in a terminal",
+        "other": "another Codex program"
+      },
+      "held": "This conversation is open in {{program}}, which keeps it for writing, so it cannot be sent to. Closing its window may not be enough — it can keep running in the background. Quit that program completely and send again.",
+      "reacquired": "{{program}} took this conversation back right after it was ended (it starts again in the background). Quit that program completely — not just its window — and send again.",
+      "hammoc": "Another Hammoc task is still writing to this conversation. Send again when it has finished.",
+      "unknown": "Another Codex program on this computer is keeping this conversation for writing, so it cannot be sent to. Quit the Codex app, the Codex extension in VS Code and Codex in terminals completely (closing a window may not be enough) and send again."
+    },
+    "commandResult": {
+      "empty": "The command reported success but produced no output. A precondition it depends on was probably not met."
     }
   },
   "pathGuard": {
     "nullByte": "Invalid path: null byte detected",
     "absolutePath": "Invalid path: absolute paths are not allowed",
     "traversal": "Invalid path: path traversal detected"
+  },
+  "representative": {
+    "error": {
+      "openFailed": "Could not open the representative. Please try again.",
+      "summaryFailed": "Could not load the representative summary.",
+      "newsFailed": "Could not load the news.",
+      "newsNotFound": "This news item is no longer there.",
+      "newsReadFailed": "Could not mark the news as read.",
+      "disabled": "The assistant is turned off. Turn it on in Settings › Global Settings.",
+      "startFailed": "Could not hand the message to Hami. Please try again."
+    }
   },
   "dashboard": {
     "error": {
@@ -374,12 +680,88 @@
   "preferences": {
     "readError": "Failed to read preferences.",
     "writeError": "Failed to save preferences.",
+    "invalidAssistantEnabled": "The assistant switch must be on or off.",
+    "invalidHamiBubbles": "Bubbles must map each kind of Hami news to on or off.",
+    "invalidServerLogLevel": "The server log level must be one of ERROR, WARN, INFO, DEBUG or VERBOSE.",
+    "invalidClaudeTurnLimit": "{{key}} must be a number from {{min}} to {{max}}, or null.",
+    "invalidClaudeTurnLimitInteger": "{{key}} must be a whole number from {{min}} to {{max}}, or null.",
+    "invalidNumericPreference": "{{key}} must be a number from {{min}} to {{max}}, or null.",
+    "invalidNumericPreferenceInteger": "{{key}} must be a whole number from {{min}} to {{max}}, or null.",
+    "invalidNumericPreferenceAtLeast": "{{key}} must be a whole number of {{min}} or more, or null.",
+    "invalidNumericPreferenceOffOrAtLeast": "{{key}} must be {{off}} (off) or a whole number of {{min}} or more, or null.",
+    "invalidHammocTools": "hammocToolsDefault must be a Hammoc tool selection ({preset: all | standard | off} or {preset: custom, bundles, allowIrreversible}) or null.",
     "telegram": {
       "readError": "Failed to load Telegram settings.",
       "invalidBotToken": "Invalid Bot Token.",
       "invalidChatId": "Invalid Chat ID.",
       "writeError": "Failed to save Telegram settings.",
       "testError": "Server error while sending test notification."
+    }
+  },
+  "promptSchedule": {
+    "error": "Prompt schedule request failed.",
+    "invalidRequest": "Invalid prompt schedule request.",
+    "projectNotFound": "Target project not found.",
+    "createRefused": "The reservation was refused by the ledger.",
+    "notFound": "Reservation not found.",
+    "notActive": "The reservation is not active.",
+    "projectRelocating": "The target project is being moved to a new folder — try again when the move has finished."
+  },
+  "runner": {
+    "error": {
+      "projectNotFound": "Project not found: {{value}}",
+      "instanceNotFound": "Script instance not found: {{value}}",
+      "invalidRequest": "Invalid request.",
+      "invalidArgs": "Invalid script arguments.",
+      "invalidState": "The instance cannot do that in its current state. Refresh the list and try again.",
+      "isolationUnavailable": "Script execution is not supported on this server: {{detail}}",
+      "rejected": "The script runner refused the request: {{detail}}",
+      "scriptNotFound": "Script not found.",
+      "scriptExists": "A script with this name already exists.",
+      "invalidScriptName": "Invalid script name. Use letters, digits, '-' and '_', starting with a letter or digit.",
+      "staleWrite": "The script changed on disk since it was loaded.",
+      "internal": "Script runner internal error.",
+      "projectRelocating": "The project is being moved to a new folder — runs cannot start or resume until the move has finished.",
+      "runLevelRequired": "This project's permission setting would make the run wait for approvals. Choose Auto or Bypass to start it.",
+      "stopChanged": "The run changed after you confirmed. Check its current state again.",
+      "childProjectMismatch": "This conversation is held by another project's run, so a run cannot be started from it in this project.",
+      "refusal": {
+        "notRestoreFailure": "This restore failure has already been cleared. Refreshing the list.",
+        "notPausable": "Only a run in progress can be paused. Current state: {{state}}",
+        "notResumable": "Only a paused run or one that needs attention can be resumed. Current state: {{state}}",
+        "editedResumeNotStopped": "To resume with edited source, the run must be paused or need attention. Current state: {{state}}",
+        "sessionNotHeld": "This run no longer holds that conversation.",
+        "childNotDeletable": "A subtask cannot be deleted on its own. Delete its top-level run instead.",
+        "treeNotEnded": "A run can be deleted only after it and all its subtasks have ended and hold no conversation."
+      },
+      "args": {
+        "notObject": "Script arguments must be a JSON object.",
+        "unknownParameter": "The script has no argument named {{name}}.",
+        "missingParameter": "The required argument {{name}} is missing.",
+        "parameterType": "The argument {{name}} must be a {{type}}."
+      },
+      "label": {
+        "empty": "The run name is empty.",
+        "tooLong": "The run name can be at most {{max}} characters.",
+        "multiline": "The run name must be a single line."
+      }
+    },
+    "state": {
+      "created": "Getting ready",
+      "running": "In progress",
+      "paused": "Paused",
+      "error-paused": "Needs attention",
+      "awaiting-children": "Subtasks in progress",
+      "completed": "Completed",
+      "aborted": "Ended"
+    }
+  },
+  "storyCatalog": {
+    "error": {
+      "projectPathFailed": "Failed to resolve the project path",
+      "bmadConfigNotFound": "BMad configuration (.bmad-core/core-config.yaml) not found",
+      "configUnreadable": "Could not read the BMad configuration (.bmad-core/core-config.yaml): {{reason}}",
+      "prdNotFound": "No PRD content found to extract stories from"
     }
   }
 }

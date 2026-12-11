@@ -45,6 +45,12 @@ vi.mock('../../services/gitService.js', () => ({
   },
 }));
 
+const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }));
+
+vi.mock('../../utils/logger.js', () => ({
+  createLogger: () => ({ error: vi.fn(), warn: mockLogWarn, info: vi.fn(), debug: vi.fn(), verbose: vi.fn() }),
+}));
+
 vi.mock('../../middleware/pathGuard.js', () => ({
   validateProjectPath: vi.fn((projectRoot: string, requestedPath: string) => {
     if (requestedPath.includes('..')) {
@@ -769,5 +775,146 @@ describe('gitController write handlers - common error handling', () => {
     await gitController.createBranch(req, res);
 
     expect(res.status).toHaveBeenCalledWith(GIT_ERRORS.GIT_NOT_INITIALIZED.httpStatus);
+  });
+});
+
+// ── RU-12.1.2 v2 verdict regressions (Story 65.4) ──
+
+describe('RU-12.1.2 v2', () => {
+  function codedError(code: string): NodeJS.ErrnoException {
+    const err = new Error(code) as NodeJS.ErrnoException;
+    err.code = code;
+    return err;
+  }
+
+  // #4: a 401 makes the web client drop the Hammoc session and jump to the login screen.
+  it('#4 answers a Git remote auth failure without 401', async () => {
+    mockPush.mockRejectedValue(codedError('GIT_AUTH_FAILED'));
+    const req = createMockReq({ projectSlug: 'test-project' });
+    const res = createMockRes();
+
+    await gitController.push(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      error: { code: 'GIT_AUTH_FAILED', message: 'git.error.authFailed' },
+    });
+  });
+
+  // #18: diff went straight to the generic 500 for every service error.
+  it('#18 answers diff with 503 when Git is not installed', async () => {
+    mockGetDiff.mockRejectedValue(codedError('GIT_NOT_INSTALLED'));
+    const req = createMockReq({ projectSlug: 'test-project' }, { file: 'src/index.ts' });
+    const res = createMockRes();
+
+    await gitController.getDiff(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith({
+      error: { code: 'GIT_NOT_INSTALLED', message: 'git.error.notInstalled' },
+    });
+  });
+});
+
+describe("RU-12.1.2 v2 verify4 #19 git's reason reaches the response and the log", () => {
+  function gitFailure(message: string, details?: string): Error {
+    return Object.assign(new Error(message), details ? { details } : {});
+  }
+
+  it('a general failure keeps the translated message and adds git output as details', async () => {
+    mockCommit.mockRejectedValue(
+      gitFailure('Git commit failed: eslint: src/x.ts:3 no-unused-vars', 'eslint: src/x.ts:3 no-unused-vars'),
+    );
+    const req = createMockReq({ projectSlug: 'my-proj' }, {}, { message: 'msg' });
+    const res = createMockRes();
+
+    await gitController.commit(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(GIT_ERRORS.GIT_ERROR.httpStatus);
+    expect(res.json).toHaveBeenCalledWith({
+      error: {
+        code: GIT_ERRORS.GIT_ERROR.code,
+        message: 'git.error.operationFailed',
+        details: 'eslint: src/x.ts:3 no-unused-vars',
+      },
+    });
+    expect(mockLogWarn).toHaveBeenCalledWith(expect.stringMatching(/commit failed.*my-proj.*eslint: src\/x\.ts:3/));
+  });
+
+  it('a conflict keeps the conflict code and adds git output as details', async () => {
+    const reason = 'CONFLICT (content): Merge conflict in f.txt\nAutomatic merge failed; fix conflicts and then commit the result.';
+    mockPull.mockRejectedValue(gitFailure(`Git pull failed: ${reason}`, reason));
+    const req = createMockReq({ projectSlug: 'my-proj' });
+    const res = createMockRes();
+
+    await gitController.pull(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(GIT_ERRORS.GIT_CONFLICT.httpStatus);
+    expect(res.json).toHaveBeenCalledWith({
+      error: { code: GIT_ERRORS.GIT_CONFLICT.code, message: 'git.error.conflict', details: reason },
+    });
+  });
+
+  it('every operation passes the reason on (status, push, checkout, branch)', async () => {
+    mockGetStatus.mockRejectedValue(gitFailure('Git status failed: fatal: bad index', 'fatal: bad index'));
+    mockPush.mockRejectedValue(gitFailure('Git push failed: No remote is configured', 'No remote is configured'));
+    mockCheckout.mockRejectedValue(gitFailure('Git checkout failed: fatal: invalid reference: x', 'fatal: invalid reference: x'));
+    mockCreateBranch.mockRejectedValue(gitFailure('Git createBranch failed: fatal: bad ref', 'fatal: bad ref'));
+    const cases: Array<[(req: Request, res: Response) => Promise<void>, Record<string, unknown>, string]> = [
+      [gitController.getStatus, {}, 'fatal: bad index'],
+      [gitController.push, {}, 'No remote is configured'],
+      [gitController.checkout, { branch: 'x' }, 'fatal: invalid reference: x'],
+      [gitController.createBranch, { name: 'feat' }, 'fatal: bad ref'],
+    ];
+    for (const [handler, body, details] of cases) {
+      const res = createMockRes();
+      await handler(createMockReq({ projectSlug: 'p' }, {}, body), res);
+      expect(res.json).toHaveBeenCalledWith({
+        error: { code: GIT_ERRORS.GIT_ERROR.code, message: 'git.error.operationFailed', details },
+      });
+    }
+  });
+
+  it('a failure without git output answers as before, with no details field', async () => {
+    mockCommit.mockRejectedValue(new Error('something else'));
+    const res = createMockRes();
+
+    await gitController.commit(createMockReq({ projectSlug: 'p' }, {}, { message: 'msg' }), res);
+
+    expect(res.json).toHaveBeenCalledWith({
+      error: { code: GIT_ERRORS.GIT_ERROR.code, message: 'git.error.operationFailed' },
+    });
+  });
+});
+
+describe('RU-12.1.2 v2 verify12 new-A: the project folder is gone', () => {
+  function missingFolder(): NodeJS.ErrnoException {
+    const err = new Error('Project folder does not exist') as NodeJS.ErrnoException;
+    err.code = FILE_SYSTEM_ERRORS.DIRECTORY_NOT_FOUND.code;
+    return err;
+  }
+
+  it('answers every read and write with 404 DIRECTORY_NOT_FOUND and logs no git failure', async () => {
+    for (const mock of [mockGetStatus, mockGetLog, mockGetBranches, mockGetDiff, mockCommit, mockPull]) {
+      mock.mockRejectedValue(missingFolder());
+    }
+    const cases: Array<[(req: Request, res: Response) => Promise<void>, Record<string, string>, Record<string, unknown>]> = [
+      [gitController.getStatus, {}, {}],
+      [gitController.getLog, {}, {}],
+      [gitController.getBranches, {}, {}],
+      [gitController.getDiff, { file: 'src/index.ts' }, {}],
+      [gitController.commit, {}, { message: 'msg' }],
+      [gitController.pull, {}, {}],
+    ];
+
+    for (const [handler, query, body] of cases) {
+      const res = createMockRes();
+      await handler(createMockReq({ projectSlug: 'moved-away' }, query, body), res);
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.json).toHaveBeenCalledWith({
+        error: { code: FILE_SYSTEM_ERRORS.DIRECTORY_NOT_FOUND.code, message: 'fs.error.directoryNotFound' },
+      });
+    }
+    expect(mockLogWarn).not.toHaveBeenCalled();
   });
 });

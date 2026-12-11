@@ -17,6 +17,10 @@ vi.mock('../client.js', () => ({
   },
 }));
 
+vi.mock('../socketHeader.js', () => ({
+  socketIdHeader: () => ({ 'X-Hammoc-Socket-Id': 'socket-1' }),
+}));
+
 import { api } from '../client.js';
 import { fileSystemApi } from '../fileSystem.js';
 
@@ -74,7 +78,8 @@ describe('fileSystemApi', () => {
   });
 
   describe('writeFile', () => {
-    it('calls api.put with correct URL and body', async () => {
+    // RU-12.1.1 v2 #8: the saving socket rides along so only it is spared the echo.
+    it('calls api.put with correct URL, body and the saving socket id', async () => {
       const mockResponse = { success: true };
       vi.mocked(api.put).mockResolvedValue(mockResponse);
 
@@ -83,8 +88,28 @@ describe('fileSystemApi', () => {
       expect(api.put).toHaveBeenCalledWith(
         '/projects/my-project/fs/write?path=src%2Findex.ts',
         { content: 'new content' },
+        { headers: { 'X-Hammoc-Socket-Id': 'socket-1' } },
       );
       expect(result).toEqual(mockResponse);
+    });
+
+    it('RU-15.1 v2 #3: sends the read mtime and content version as the stale-write guard', async () => {
+      vi.mocked(api.put).mockResolvedValue({ success: true });
+
+      await fileSystemApi.writeFile('my-project', 'a.md', 'x', { mtime: 'm1', version: '1:abc' });
+      expect(api.put).toHaveBeenLastCalledWith(
+        '/projects/my-project/fs/write?path=a.md',
+        { content: 'x', expectedMtime: 'm1', expectedVersion: '1:abc' },
+        { headers: { 'X-Hammoc-Socket-Id': 'socket-1' } },
+      );
+
+      // A read without a version (older server, truncated file) keeps the mtime guard alone.
+      await fileSystemApi.writeFile('my-project', 'a.md', 'x', { mtime: 'm1', version: null });
+      expect(api.put).toHaveBeenLastCalledWith(
+        '/projects/my-project/fs/write?path=a.md',
+        { content: 'x', expectedMtime: 'm1' },
+        { headers: { 'X-Hammoc-Socket-Id': 'socket-1' } },
+      );
     });
   });
 

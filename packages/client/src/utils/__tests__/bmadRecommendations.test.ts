@@ -581,6 +581,154 @@ describe('computeNextSteps — Phase 3 (implementation)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Blocked / unrecognized-status stories (dead-zone guard)
+// ---------------------------------------------------------------------------
+
+describe('computeNextSteps — blocked stories', () => {
+  const baseOpts = { prdExists: true, archExists: true };
+
+  it('surfaces a non-standard status as a blocked story and still recommends the next step', () => {
+    const { phase, recommendations, blockedStories } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 5,
+            name: 'E5',
+            stories: [
+              { file: '5.1.story.md', status: 'Done' },
+              { file: '5.2.story.md', status: 'Done' },
+              { file: '5.8.asset-sound.md', status: 'Deferred — revisit after Epic 8', title: 'Assets & sound' },
+            ],
+            plannedStories: 3,
+          },
+        ],
+      }),
+    );
+
+    // A parked story must NOT flip the project to "completed"...
+    expect(phase.phase).toBe('implementation');
+
+    // ...it is surfaced as a blocked story, with its raw status as the reason.
+    expect(blockedStories).toHaveLength(1);
+    expect(blockedStories[0].storyNum).toBe('5.8');
+    expect(blockedStories[0].status).toContain('Deferred');
+    expect(blockedStories[0].title).toBe('Assets & sound');
+
+    // Every planned story is drafted, so no story number past the plan is
+    // invented — the parked list is the only thing left to act on.
+    expect(recommendations.find((r) => r.id === 'create-story')).toBeUndefined();
+    // No recommendation targets the blocked story itself.
+    expect(recommendations.every((r) => r.storyFile !== '5.8.asset-sound.md')).toBe(true);
+  });
+
+  it('still drafts the next planned story past a parked one', () => {
+    const { recommendations, blockedStories } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 5,
+            name: 'E5',
+            stories: [
+              { file: '5.1.story.md', status: 'Done' },
+              { file: '5.2.story.md', status: 'Deferred' },
+            ],
+            plannedStories: 3,
+          },
+        ],
+      }),
+    );
+    expect(blockedStories.map((b) => b.storyNum)).toEqual(['5.2']);
+    expect(recommendations.find((r) => r.id === 'create-story')!.taskCommand).toBe('%draft-story 5.3');
+  });
+
+  it('does not treat a blocked story as "completed" even when it is the only non-Done story', () => {
+    const { phase } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 1,
+            name: 'E1',
+            stories: [
+              { file: '1.1.story.md', status: 'Done' },
+              { file: '1.2.story.md', status: 'On Hold' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(phase.phase).toBe('implementation');
+  });
+
+  it('keeps recommending the actionable story while still flagging a parked one', () => {
+    const { recommendations, blockedStories } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 2,
+            name: 'E2',
+            stories: [
+              { file: '2.1.story.md', status: 'In Progress' },
+              { file: '2.2.story.md', status: 'Deferred' },
+            ],
+          },
+        ],
+      }),
+    );
+    const continueRec = recommendations.find((r) => r.id === 'continue-dev');
+    expect(continueRec).toBeDefined();
+    expect(continueRec!.variant).toBe('primary');
+    // create-story must not appear — an actionable story is still in flight.
+    expect(recommendations.find((r) => r.id === 'create-story')).toBeUndefined();
+    expect(blockedStories.map((b) => b.storyNum)).toEqual(['2.2']);
+  });
+
+  it('treats recognized statuses (Done/Draft/Approved/Review family) as not blocked', () => {
+    const { blockedStories } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 1,
+            name: 'E1',
+            stories: [
+              { file: '1.1.story.md', status: 'Done' },
+              { file: '1.2.story.md', status: 'Draft' },
+              { file: '1.3.story.md', status: 'Approved' },
+              { file: '1.4.story.md', status: 'Ready for Review (QA fixes applied)' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(blockedStories).toHaveLength(0);
+  });
+
+  it('returns no blocked stories outside the implementation phase', () => {
+    const { phase, blockedStories } = computeNextSteps(
+      makeData({
+        ...baseOpts,
+        epics: [
+          {
+            number: 1,
+            name: 'E1',
+            stories: [
+              { file: '1.1.story.md', status: 'Done' },
+              { file: '1.2.story.md', status: 'Done' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(phase.phase).toBe('completed');
+    expect(blockedStories).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Phase 4: completed recommendations
 // ---------------------------------------------------------------------------
 

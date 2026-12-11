@@ -19,8 +19,11 @@
  * involved).
  */
 
+import fs from 'fs/promises';
+import path from 'path';
 import { HARNESS_ERRORS, type HarnessScope } from '@hammoc/shared';
 import { harnessShareScopeService } from '../services/harnessShareScopeService.js';
+import { projectService } from '../services/projectService.js';
 
 export interface AssertNoSecretOnSharedInput {
   scope: HarnessScope;
@@ -55,10 +58,31 @@ export async function assertNoSecretOnShared(
   if (verdict !== 'shared') return;
 
   const err = new Error('plaintext secret detected on a git-tracked file') as NodeJS.ErrnoException
-    & { lines?: number[]; paths?: string[]; relativePath?: string };
+    & { lines?: number[]; paths?: string[]; relativePath?: string; localSiblingExists?: boolean };
   err.code = HARNESS_ERRORS.HARNESS_SECRET_ON_SHARED.code;
   err.relativePath = input.relativePath;
   if (input.detectedAt?.lines) err.lines = input.detectedAt.lines;
   if (input.detectedAt?.paths) err.paths = input.detectedAt.paths;
+  const siblingExists = await localSiblingExists(input.projectSlug, input.relativePath);
+  if (siblingExists !== undefined) err.localSiblingExists = siblingExists;
   throw err;
+}
+
+/**
+ * Whether the blocked file's `*.local.*` sibling (`.claude/settings.json` →
+ * `.claude/settings.local.json`) is already on disk — the dialog says a new file
+ * is made only when it is not (RU-11.3 v2 #22). `undefined` when it cannot tell.
+ */
+async function localSiblingExists(projectSlug: string, relativePath: string): Promise<boolean | undefined> {
+  const base = path.posix.basename(relativePath);
+  const dot = base.lastIndexOf('.');
+  if (dot < 0 || base.slice(0, dot).endsWith('.local')) return undefined;
+  const sibling = path.posix.join(path.posix.dirname(relativePath), `${base.slice(0, dot)}.local${base.slice(dot)}`);
+  try {
+    const projectRoot = await projectService.resolveOriginalPath(projectSlug);
+    await fs.access(path.join(projectRoot, sibling));
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? false : undefined;
+  }
 }

@@ -9,12 +9,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import type { SubscriptionRateLimit } from '@hammoc/shared';
-import { UsageStatusBar } from '../UsageStatusBar';
+import { UsageStatusBar, CodexUsageStatusBar } from '../UsageStatusBar';
 import { formatMinorCurrency } from '../../utils/formatters';
 
-// Passthrough translation so assertions are key-based, not locale-coupled.
+// Passthrough translation so assertions are key-based, not locale-coupled. The bars read the chat
+// store (read times — RU-06.2 v2 #26), whose import graph runs the i18n init, so the mock must
+// provide `initReactI18next` too.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
 const credit: NonNullable<SubscriptionRateLimit['credit']> = {
@@ -187,5 +190,53 @@ describe('UsageStatusBar', () => {
     );
     act(() => vi.advanceTimersByTime(4000));
     expect(screen.getByTestId('usage-credit-glow')).toBeInTheDocument();
+  });
+});
+
+describe('CodexUsageStatusBar (Story 44.5 — codex face)', () => {
+  it('renders glow dots for both windows with derived labels (300→5h, 10080→7d)', () => {
+    render(
+      <CodexUsageStatusBar
+        rateLimit={{
+          primary: { usedPercent: 12, windowMinutes: 300, resetsAt: 1785284347 },
+          secondary: { usedPercent: 3, windowMinutes: 10080, resetsAt: 1785284900 },
+          planType: 'plus',
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('codex-usage-status-bar')).toBeInTheDocument();
+    expect(screen.getAllByText(/5h/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/7d/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/12%/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/3%/).length).toBeGreaterThan(0);
+    // No credit face exists on the codex bar (measured: subscription accounts
+    // report {hasCredits:false} — the credit signal is Claude-only here).
+    expect(screen.queryByTestId('usage-credit-glow')).not.toBeInTheDocument();
+  });
+
+  it('labels a non-standard window duration honestly in minutes', () => {
+    render(
+      <CodexUsageStatusBar rateLimit={{ primary: { usedPercent: 50, windowMinutes: 90 } }} />,
+    );
+    expect(screen.getAllByText(/90m/).length).toBeGreaterThan(0);
+  });
+
+  it('handles a single-window snapshot (idle account: weekly-only primary — run13)', () => {
+    render(
+      <CodexUsageStatusBar
+        rateLimit={{ primary: { usedPercent: 0, windowMinutes: 10080, resetsAt: 1785284347 } }}
+      />,
+    );
+    expect(screen.getAllByText(/7d/).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(/5h/)).toHaveLength(0);
+  });
+
+  it('renders nothing without data (no auto-read on session entry — first turn seeds)', () => {
+    const { rerender } = render(<CodexUsageStatusBar rateLimit={null} />);
+    expect(screen.queryByTestId('codex-usage-status-bar')).not.toBeInTheDocument();
+
+    rerender(<CodexUsageStatusBar rateLimit={{ planType: 'plus' }} />);
+    expect(screen.queryByTestId('codex-usage-status-bar')).not.toBeInTheDocument();
   });
 });

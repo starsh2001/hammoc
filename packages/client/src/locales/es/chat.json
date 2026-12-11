@@ -11,11 +11,18 @@
     "panelToggle": "Alternar panel",
     "branchViewer": "Ver historial de ramas",
     "exitBranchViewer": "Salir del visor de ramas",
-    "export": "Exportar"
+    "hideIntermediateSteps": "Ocultar pasos intermedios",
+    "export": "Exportar",
+    "schedulePrompt": "Programar para esta sesión",
+    "sessionIdPending": "ID asignado al primer envío"
+  },
+  "schedule": {
+    "createSuccess": "Programación creada"
   },
   "sessionTitle": {
     "placeholder": "Ingresa nombre de sesión...",
-    "hint": "Haz clic para renombrar la sesión"
+    "hint": "Haz clic para renombrar la sesión",
+    "addName": "Definir nombre"
   },
   "agentIndicator": {
     "ariaLabel": "Agente actual: {{agent}}"
@@ -23,17 +30,23 @@
   "input": {
     "placeholder": "Escribe un mensaje...",
     "hint": "Enter para enviar, Shift+Enter para nueva línea",
-    "attachImage": "Adjuntar imagen",
+    "attachFile": "Adjuntar archivo",
     "sessionLocked": "Sesión bloqueada",
-    "abort": "Cancelar",
+    "abort": "Detener",
     "addToChain": "Agregar a la cadena",
     "send": "Enviar",
+    "sendWaiting": "Se enviará cuando la conversación esté lista",
     "lockedOtherBrowser": "En uso desde otro navegador — actualice para usar",
-    "queueControlled": "El ejecutor de cola tiene el control",
-    "chainFull": "Cadena máx. 10",
+    "chainFull": "Cadena máx. {{max}}",
     "chainAdd": "Agregar a cadena...",
+    "steer": "Dirigir el turno en curso",
+    "steerHint": "Envía ahora para dirigir el turno en curso...",
     "ariaLabel": "Entrada de mensaje",
     "promptChainTitle": "Cadena de prompts",
+    "startVoice": "Iniciar entrada de voz",
+    "stopVoice": "Detener entrada de voz",
+    "voiceDenied": "Acceso al micrófono denegado. Permite el uso del micrófono.",
+    "voiceError": "Falló la entrada de voz. Inténtalo de nuevo.",
     "historyHint": "Mensaje · ⬆ gesto para historial"
   },
   "history": {
@@ -47,13 +60,16 @@
     "on": "Activar modo cadena"
   },
   "validation": {
-    "onlyImages": "Solo se pueden adjuntar archivos de imagen o PDF (PNG, JPEG, GIF, WebP, PDF)",
+    "onlyImages": "Solo se pueden adjuntar archivos de imagen, PDF o texto/código",
     "unsupportedFormat": "Formato de imagen no soportado",
     "fileTooLarge": "No se pueden adjuntar imágenes de más de 10MB",
     "pdfTooLarge": "No se pueden adjuntar archivos PDF de más de 20MB",
     "attachmentsTooLarge": "El tamaño total de los adjuntos no puede exceder 20MB",
     "maxImagesExceeded": "Se pueden adjuntar hasta 5 archivos",
-    "failedToReadImage": "Error al leer el archivo: {{name}}"
+    "failedToReadImage": "Error al leer el archivo: {{name}}",
+    "codexPdfNotSupported": "Las sesiones de Codex no admiten archivos PDF adjuntos. Puedes adjuntar imágenes o archivos de texto y código.",
+    "binaryFileNotSupported": "{{name}} parece un archivo binario y no se puede adjuntar como texto",
+    "textEncodingNotSupported": "No se pudo decodificar {{name}} como texto UTF-8 o EUC-KR"
   },
   "errors": {
     "apiUnhealthy": "La API de Claude no responde. Tu mensaje podría no ser entregado.",
@@ -64,7 +80,7 @@
   },
   "interactive": {
     "defaultHeader": "Pregunta",
-    "responded": "Respondido",
+    "unanswered": "Sin respuesta",
     "approved": "Aprobado",
     "rejected": "Rechazado",
     "submitSelection": "Enviar selección",
@@ -72,6 +88,7 @@
     "other": "Otro",
     "otherOption": "Otro (escribe el tuyo)",
     "otherButton": "Otro...",
+    "showPreview": "Vista previa",
     "otherPlaceholder": "Escribe tu respuesta...",
     "otherInputLabel": "Escribe otra respuesta",
     "submitOther": "Enviar otra respuesta",
@@ -80,9 +97,15 @@
     "permissionRequest": "Solicitud de permiso: {{toolName}}",
     "sending": "Enviando",
     "approve": "Aprobar",
-    "reject": "Rechazar",
     "submitAll": "Enviar todas las respuestas",
-    "submitProgress": "Enviar ({{count}}/{{total}})"
+    "submitProgress": "Enviar ({{count}}/{{total}})",
+    "rejectStopsTurn": "Rechazar (detiene el turno)",
+    "rejectStopsTurnHint": "Rechazar detiene todo el turno — no hay rechazar-y-continuar. La respuesta parcial se conserva.",
+    "runLevelHint": "Con el permiso de esta conversación, la ejecución del script esperaría aprobaciones. Elige el nivel con el que se ejecuta sin ellas.",
+    "runAtAuto": "Ejecutar en Auto",
+    "runAtBypass": "Ejecutar en Bypass",
+    "ranAtAuto": "Iniciado en Auto",
+    "ranAtBypass": "Iniciado en Bypass"
   },
   "sessionListItem": {
     "ariaLabel": "Sesión: {{prompt}}",
@@ -93,15 +116,100 @@
     "waiting": "Esperando",
     "waitingStatus": "Conectado",
     "pendingQuestion": "Esperando selección",
-    "queueActive": "Ejecutor de cola activo",
-    "queue": "Cola",
     "messageCount": "{{count}} mensajes",
+    "messageCount_one": "{{count}} mensaje",
     "menu": "Menú de sesión",
     "rename": "Renombrar",
     "removeName": "Eliminar nombre",
+    "pin": "Fijar",
+    "unpin": "Desfijar",
+    "pinnedBadge": "Sesión fijada",
     "delete": "Eliminar sesión",
-    "deleteDisabledStreaming": "No se puede eliminar durante la transmisión",
-    "export": "Exportar"
+    "deleteDisabledStreaming": "No se puede eliminar mientras se genera una respuesta",
+    "deleteDisabledRunnerHeld": "No se puede eliminar mientras una ejecución de script retiene esta conversación",
+    "deleteAwaitingHint": "Esperando una respuesta: al eliminarla, primero se detiene",
+    "export": "Exportar",
+    "engineBadge": "Sesión con motor {{engine}}",
+    "backgroundTasks": "Tareas en segundo plano en ejecución: {{count}}",
+    "unread": "Respuesta sin leer",
+    "kickViewers": "Desconectar otros dispositivos",
+    "runnerChipTitle": "Sesión en uso por el ejecutor {{name}}"
+  },
+  "sessionGroup": {
+    "sessionCount": "{{count}} sesiones",
+    "sessionCount_one": "{{count}} sesión",
+    "unreadCount": "{{count}} sin leer",
+    "active": "Hay una sesión en ejecución",
+    "waiting": "Hay una sesión conectada",
+    "openDetail": "Abrir detalles de la tarea {{name}}",
+    "ariaLabel": "Ejecutor {{name}}, {{count}} sesiones",
+    "ariaLabel_one": "Ejecutor {{name}}, {{count}} sesión"
+  },
+  "runnerLock": {
+    "scriptName": "Ejecutor {{name}}",
+    "driving": "El ejecutor está trabajando en esta conversación. Lo que envíes entra de inmediato, y el ejecutor se detiene al terminar este paso.",
+    "holding": "Conversación vinculada al ejecutor. Puedes escribir en cualquier momento.",
+    "open": "Detalles de la tarea",
+    "showSummary": "Ver estado del trabajo",
+    "hideSummary": "Cerrar estado del trabajo",
+    "summaryLoading": "Cargando…",
+    "summaryUnavailable": "No se pudo cargar el estado del trabajo.",
+    "startedAt": "Inicio: {{time}}",
+    "summaryStale": "No se pudo actualizar; se muestra el último estado cargado.",
+    "label": "Ejecutor",
+    "pause": "Pausar",
+    "cancelPause": "Cancelar pausa",
+    "resume": "Reanudar",
+    "pausing": "Se pausará cuando termine la respuesta actual.",
+    "resuming": "Reanudando…",
+    "waiting": "Esperando tu confirmación en esta conversación.",
+    "userRespondingConversationOnly": "Respondiendo a tu mensaje. El siguiente turno del ejecutor en esta conversación llega después de esta respuesta; sus otras conversaciones siguen.",
+    "interjectionUnrecorded": "No se pudo registrar tu mensaje para el ejecutor de esta conversación, así que no se envió. Volvió al cuadro de entrada.",
+    "waitingForDisk": "Queda menos espacio que el umbral de parada en {{drives}}, así que el ejecutor espera antes de su siguiente tarea. Continúa por sí solo cuando se libera espacio.",
+    "waitingForTurnSlot": "Los {{cap}} turnos del ejecutor que el servidor puede correr a la vez están en uso, así que el ejecutor espera antes de su siguiente tarea. Continúa por sí solo cuando se libera uno.",
+    "actionNeeded": "Se detuvo por un error. Revísalo y decide si reanudar.",
+    "stoppedInConversation": "Se detuvo desde su conversación. Al reanudar, se retoma este paso.",
+    "statusLabel": "Estado",
+    "currentConversation": "Conversación",
+    "workPath": "Tarea",
+    "progressLabel": "Progreso",
+    "reasonLabel": "Por qué se detuvo",
+    "noCurrentWork": "Aún no hay notas de progreso.",
+    "finishedConversation": "La tarea de esta conversación terminó. La ejecución puede seguir con otras tareas.",
+    "movedOn": "El ejecutor está trabajando ahora en otra conversación. Puedes escribir aquí en cualquier momento.",
+    "loading": "Cargando el estado del trabajo del ejecutor…",
+    "unavailable": "No se pudo cargar el estado del trabajo del ejecutor. Puedes escribir aquí en cualquier momento.",
+    "paused": "En pausa. Al reanudar, continúa desde donde se detuvo.",
+    "resumeQueued": "Pausa cancelada. Continuará justo después de la respuesta actual.",
+    "autoResume": "Se detuvo por el límite de uso. Se reanudará automáticamente a las {{time}}.",
+    "autoResumeTransient": "Se detuvo por un error temporal del servidor. Se reintentará automáticamente a las {{time}}.",
+    "autoResumeUnknown": "La ejecución detenida se reanudará automáticamente a las {{time}}.",
+    "interjection": {
+      "pendingDirect": "El mensaje que interpusiste se está aplicando. El ejecutor se detendrá cuando termine este paso.",
+      "pendingQueued": "Tu mensaje se procesará cuando termine este paso, y el ejecutor se detendrá entonces.",
+      "paused": "El ejecutor se detuvo — {{cause}}. Cuando termines, pulsa Reanudar. Al reanudar, vuelve a pedir a la IA el resultado de este paso y continúa.",
+      "errorPaused": "También está detenida por {{cause}}. Al reanudar, vuelve a pedir a la IA el resultado de este paso y continúa.",
+      "heldBelow": "Subtareas detenidas por un mensaje: {{names}}. Pulsa Reanudar en la conversación de cada una."
+    },
+    "bannerStatus": {
+      "driving": "En ejecución",
+      "holding": "Inactiva",
+      "userResponding": "Respondiéndote",
+      "waitingForDisk": "Esperando espacio en disco",
+      "waitingForTurnSlot": "Esperando un turno libre",
+      "waiting": "Esperando confirmación",
+      "actionNeeded": "Requiere atención",
+      "stoppedInConversation": "Requiere atención",
+      "finishedConversation": "Tarea terminada aquí",
+      "movedOn": "Trabajando en otra conversación",
+      "loading": "Cargando",
+      "unavailable": "No disponible",
+      "pausing": "Pausando",
+      "paused": "En pausa",
+      "resumeQueued": "Reanudación programada",
+      "resuming": "Reanudando",
+      "autoResume": "Reanuda a las {{time}}"
+    }
   },
   "messageArea": {
     "ariaLabel": "Lista de mensajes",
@@ -111,7 +219,12 @@
     "complete": "Compactación de contexto completa — Regenerando respuesta...",
     "inProgress": "Compactando contexto... ({{percent}}%)",
     "inProgressNoPercent": "Compactando contexto...",
-    "boundary": "Conversación compactada"
+    "boundary": "Conversación compactada",
+    "line": {
+      "auto": "Compactando contexto (automático)...",
+      "manual": "Compactando contexto (manual)...",
+      "manualDone": "Contexto compactado (manual)"
+    }
   },
   "inputArea": {
     "ariaLabel": "Entrada de mensaje",
@@ -121,14 +234,30 @@
     "back": "Volver",
     "exitSelection": "Cancelar selección",
     "selectedCount": "{{count}} seleccionados",
+    "selectedCount_one": "{{count}} seleccionado",
     "selectAll": "Seleccionar todo",
     "deselectAll": "Deseleccionar todo",
     "delete": "Eliminar",
     "newSession": "Nueva sesión",
     "hideEmpty": "Ocultar sesiones vacías",
     "showEmpty": "Mostrar sesiones vacías",
+    "pinnedSection": "Sesiones fijadas",
+    "activeSection": "Activas",
+    "unreadSection": "Sin leer",
+    "waitingSection": "En espera",
+    "restSection": "Otras sesiones",
     "deleteEmptyCount": "Eliminar {{count}} sesiones vacías",
+    "deleteEmptyCount_one": "Eliminar {{count}} sesión vacía",
     "deleteEmpty": "Eliminar sesiones vacías",
+    "bulkMenu": "Acciones masivas",
+    "markAllRead": "Marcar todo como leído",
+    "markAllReadError": "No se pudieron marcar las sesiones como leídas.",
+    "kickAllViewers": "Desconectar dispositivos de todas las sesiones",
+    "kickSuccess": "Se desconectaron {{count}} conexiones.",
+    "kickSuccess_one": "Se desconectó {{count}} conexión.",
+    "kickError": "No se pudieron desconectar los dispositivos.",
+    "kickedNotice": "Otro dispositivo desconectó esta sesión.",
+    "deletedNotice": "Esta conversación se eliminó.",
     "selectionMode": "Modo de selección",
     "refresh": "Actualizar",
     "settings": "Configuración",
@@ -139,22 +268,29 @@
     "loading": "Cargando",
     "empty": {
       "title": "Sin sesiones",
-      "description": "Inicia una nueva sesión para chatear con Claude.",
+      "description": "Inicia una nueva sesión para empezar a conversar.",
       "action": "Iniciar nueva sesión"
     },
     "confirmDelete": {
       "title": "Eliminar sesión",
       "message": "¿Eliminar esta sesión? El archivo de sesión será eliminado permanentemente.",
       "confirm": "Eliminar",
+      "awaitingTitle": "Esperando una respuesta",
+      "awaitingMessage": "Esta conversación está esperando una respuesta. ¿Detenerla y eliminarla? El archivo de sesión se eliminará permanentemente.",
+      "awaitingConfirm": "Detener y eliminar",
       "cancel": "Cancelar"
     },
     "confirmBatchDelete": {
       "title": "Eliminar sesiones",
-      "message": "¿Eliminar {{count}} sesiones seleccionadas? Los archivos de sesión serán eliminados permanentemente."
+      "message": "¿Eliminar {{count}} sesiones seleccionadas? Los archivos de sesión serán eliminados permanentemente.",
+      "message_one": "¿Eliminar {{count}} sesión seleccionada? El archivo de sesión será eliminado permanentemente.",
+      "awaitingNote": "{{count}} de ellas están esperando una respuesta; se detendrán y se eliminarán también.",
+      "awaitingNote_one": "{{count}} de ellas está esperando una respuesta; se detendrá y se eliminará también."
     },
     "confirmEmptyDelete": {
       "title": "Eliminar sesiones vacías",
-      "message": "¿Eliminar {{count}} sesiones vacías? Los archivos de sesión serán eliminados permanentemente."
+      "message": "¿Eliminar {{count}} sesiones vacías? Los archivos de sesión serán eliminados permanentemente.",
+      "message_one": "¿Eliminar {{count}} sesión vacía? El archivo de sesión será eliminado permanentemente."
     },
     "searchPlaceholder": "Buscar sesiones...",
     "searchContent": "Buscar contenido",
@@ -162,7 +298,10 @@
     "searchNoResults": "No se encontraron resultados",
     "searching": "Buscando...",
     "searchError": "Error de búsqueda",
-    "searchContentCap": "Mostrando resultados de contenido limitados.",
+    "searchContentCap": "Busca primero las conversaciones más recientes",
+    "searchMore": "Buscar conversaciones anteriores",
+    "searchingMore": "Buscando conversaciones anteriores...",
+    "searchScanProgress": "{{scanned}} de {{scannable}} conversaciones buscadas",
     "clearSearch": "Limpiar búsqueda",
     "loadMore": "Cargar más",
     "loadingMore": "Cargando...",
@@ -176,10 +315,14 @@
     "assistantName": "Claude",
     "image": "Imagen adjunta {{index}}",
     "pdf": "PDF adjunto {{index}}",
-    "imageAttached": "Archivo adjunto"
+    "textFile": "Archivo de texto adjunto {{index}}",
+    "imageAttached": "Archivo adjunto",
+    "imageLoadFailed": "No se pudo cargar la imagen",
+    "imageUnreadableByCodex": "Codex no pudo procesar esta imagen",
+    "taskNotificationTitle": "Respuesta a un mensaje <task-notification> insertado por el SDK (p. ej., el resultado de Bash run_in_background)"
   },
   "streamingMessage": {
-    "ariaLabel": "Claude está respondiendo",
+    "ariaLabel": "{{assistantName}} está respondiendo",
     "assistantName": "Claude",
     "liveBadge": "Provisional",
     "provisionalAriaLabel": "Una lectura provisional de la pantalla — se reemplazará por la copia final"
@@ -220,27 +363,13 @@
   "starFavorites": {
     "maxReached": "Puedes agregar hasta 10 favoritos destacados"
   },
-  "confirmModal": {
-    "agentLaunch": {
-      "title": "Confirmar inicio del agente",
-      "message": "Hay una conversación activa. ¿Iniciar el agente en una nueva sesión?"
-    },
-    "newSession": {
-      "message": "Hay una respuesta en curso. ¿Iniciar una nueva sesión?",
-      "title": "Confirmar nueva sesión"
-    },
-    "switchSession": {
-      "message": "Hay una respuesta en curso. ¿Cambiar de sesión?",
-      "title": "Confirmar cambio de sesión"
-    }
-  },
   "chatPage": {
     "ariaLabel": "Página de chat",
     "loadingPlaceholder": "Cargando...",
     "errorPlaceholder": "Ocurrió un error",
     "empty": {
       "title": "Nueva sesión",
-      "description": "Inicia una nueva conversación con Claude."
+      "description": "Inicia una nueva conversación con {{engine}}."
     },
     "streaming": "Respondiendo...",
     "oldBranch": "Viendo una rama anterior (solo lectura)",
@@ -251,6 +380,7 @@
   "tool": {
     "executionTime": "Tiempo de ejecución: {{duration}}",
     "showResult": "Mostrar resultado",
+    "producedImage": "Imagen generada {{index}}",
     "plan": "Plan",
     "planEmpty": "Sin contenido de plan",
     "requestedPermissions": "Permisos solicitados:",
@@ -258,8 +388,13 @@
     "failedAria": "Herramienta fallida: {{name}}",
     "runningAria": "Herramienta ejecutándose: {{name}}",
     "completedAria": "Herramienta completada: {{name}}",
+    "noResultAria": "Herramienta sin resultado: {{name}}",
+    "noResult": "Sin resultado",
     "rejected": "Rechazado",
     "failed": "Fallido",
+    "failureReason": {
+      "stillRunningAtTurnEnd": "Seguía en ejecución cuando terminó el turno, así que se detuvo."
+    },
     "collapse": "Contraer",
     "showFullPath": "Mostrar ruta completa",
     "showDiff": "Mostrar diferencias",
@@ -268,13 +403,13 @@
     "yesBypass": "Sí (Bypass)",
     "approveAuto": "Aprobar en modo Automático",
     "yesAuto": "Sí (Auto)",
+    "approveEdits": "Aprobar en modo Edits",
+    "yesEdits": "Sí (Edits)",
     "approveAsk": "Aprobar en modo Preguntar",
     "yesAsk": "Sí (Ask)",
     "rejectContinuePlanning": "Rechazar (continuar planificando)",
     "allowTool": "Permitir ejecución de herramienta",
     "allow": "Permitir",
-    "denyTool": "Denegar ejecución de herramienta",
-    "deny": "Denegar",
     "resultFailed": "Resultado de herramienta: Fallido",
     "toolFailed": "Herramienta fallida",
     "showMore": "Mostrar más ({{count}})",
@@ -283,7 +418,10 @@
     "detailExpandAria": "Expandir detalles de herramienta",
     "detail": "Detalle",
     "collapseContent": "Contraer",
-    "expandContent": "Mostrar contenido completo"
+    "expandContent": "Mostrar contenido completo",
+    "openImage": "Abrir imagen",
+    "openInEditor": "Abrir en el editor",
+    "no": "No"
   },
   "permission": {
     "viewChanges": "Ver cambios del archivo: {{path}}",
@@ -301,15 +439,36 @@
     "cancelAll": "Cancelar todos los prompts pendientes",
     "cancelAllTitle": "Cancelar todo",
     "removePrompt": "Eliminar prompt {{index}}",
-    "removeTitle": "Eliminar"
+    "removeTitle": "Eliminar",
+    "failed": "Falló",
+    "failedCount": "{{count}} fallidos",
+    "failedCount_one": "{{count}} fallido",
+    "retryCount": "{{count}} reintentos",
+    "retryCount_one": "{{count}} reintento",
+    "failedAria": "Cadena de prompts: {{count}} elemento(s) sin enviar",
+    "attachmentsOnly": "{{count}} adjunto(s)",
+    "attachmentCount": "{{count}} adjunto(s)",
+    "retry": "Volver a enviar: {{prompt}}",
+    "retryTitle": "Volver a enviar",
+    "haltedItem": "Detenida: falló el elemento anterior",
+    "haltedTurn": "Detenida: falló el turno anterior",
+    "resume": "Continuar",
+    "resumeAria": "Continuar la cadena detenida",
+    "retryFailed": "Volver a enviar el elemento fallido"
   },
   "streaming": {
-    "ariaLabel": "Claude está generando una respuesta",
-    "srText": "Claude está pensando...",
+    "ariaLabel": "{{assistantName}} está generando una respuesta",
+    "srText": "{{assistantName}} está pensando...",
     "waiting": "Pensando...",
+    "forking": "Bifurcando la sesión...",
     "generating": "Generando...",
     "restoring": "Restaurando conversación...",
     "compactionHint": "es posible que se esté compactando el contexto",
+    "screenStalled": "La pantalla de Claude lleva un rato sin cambios",
+    "screenStallStop": "Detener",
+    "backgroundWaiting": "Tareas en segundo plano en ejecución ({{count}}) — {{time}}",
+    "backgroundStale": "Sin señales de las tareas en segundo plano ({{count}}) desde hace {{minutes}} min; puede que estén atascadas. Detener finaliza este turno.",
+    "backgroundStop": "Detener",
     "generationProgress": "{{time}} · ↓ {{tokens}} tokens",
     "thinking": "Pensando",
     "cliPhase": {
@@ -335,7 +494,7 @@
       "xhigh": "XHigh",
       "max": "Max"
     },
-    "default": "Default",
+    "default": "Predeterminado",
     "maxOpusOnly": "Max solo está disponible para Opus 4.6",
     "maxSubscriberOnly": "Max no está disponible para suscriptores de Claude.ai",
     "maxUnavailable": "Max N/D",
@@ -348,7 +507,7 @@
     "aliases": "Alias (Último)",
     "latestSonnet": "Último Sonnet",
     "latestOpus": "Último Opus",
-    "latestHaiku": "Último Haiku",
+    "latestHaiku": "Último Haiku · Sonnet en modo Plan",
     "claude4x": "Claude 4.x",
     "claude3x": "Claude 3.x",
     "mostCapable": "Más capaz",
@@ -358,7 +517,12 @@
     "oneMIncludedMax": "Incluido con Max",
     "oneMCreditsWarning": "Requiere créditos de uso",
     "oneMAria": "Alternar ventana de contexto de 1M",
-    "creditBadge": "Credit"
+    "creditBadge": "Credit",
+    "mythosClass": "Clase Mythos",
+    "codingAgentic": "Programación + agentes",
+    "speedIntelligence": "Velocidad + inteligencia",
+    "fastestLowestCost": "El más rápido · menor costo",
+    "oneMOptIn": "200K · 1M opcional"
   },
   "branch": {
     "prev": "Rama anterior",
@@ -368,11 +532,15 @@
   "message": {
     "taskStatus": "Tarea de Agent {{status}}",
     "taskStatusWithSummary": "Tarea de Agent {{status}}: {{summary}}",
+    "taskGoToCard": "Ir a la tarjeta del Agent",
     "toolSummary": "Resumen de herramientas",
     "toolCount": "{{count}} herramientas",
+    "toolCount_one": "{{count}} herramienta",
     "error": "Error: {{label}}",
     "cost": "Costo: ${{amount}}",
-    "turns": "Turnos: {{count}}"
+    "turns": "Turnos: {{count}}",
+    "errorGeneric": "Error",
+    "usageLimitReached": "Límite de uso alcanzado"
   },
   "rewind": {
     "button": "Rewind code",
@@ -381,6 +549,8 @@
     "confirm": "Rewind",
     "cancel": "Cancel",
     "success": "Code restored. {{count}} file(s) changed.",
+    "partialSuccess": "Código rebobinado: de {{count}} archivo(s), {{skipped}} no se restauraron — se encontró un enlace simbólico o físico (o una carpeta superior movida) en su ruta, así que se dejaron como estaban.",
+    "nothingRestored": "No se rebobinó nada: los {{count}} archivo(s) tienen un enlace simbólico o físico (o una carpeta superior movida) en su ruta, así que todos se dejaron como estaban.",
     "error": "Code rewind failed: {{error}}",
     "noCheckpoint": "No checkpoint available for this message.",
     "noChanges": "Code is already at this point.",
@@ -396,7 +566,8 @@
     "promptPlaceholder": "Ingrese un mensaje para iniciar la sesión bifurcada (dejar vacío para el predeterminado)",
     "dialogTitle": "Bifurcar sesión",
     "dialogConfirm": "Bifurcar",
-    "dialogCancel": "Cancelar"
+    "dialogCancel": "Cancelar",
+    "codexHeadNote": "Las sesiones de Codex se bifurcan desde el punto más reciente: la nueva sesión copia toda la conversación hasta ahora."
   },
   "summarize": {
     "button": "Resumir y continuar",
@@ -405,5 +576,453 @@
     "noMessages": "No hay mensajes para resumir",
     "tooFewMessages": "La conversación es demasiado corta para resumir",
     "editHint": "Resumen generado por IA. Revise y edite antes de aceptar."
+  },
+  "engineSelector": {
+    "aria": "Selección de motor",
+    "title": "Motor de esta sesión (fijo tras el primer mensaje)",
+    "claudeDescription": "Anthropic Claude — funciona con tu cuenta de Claude o una clave API",
+    "codexDescription": "OpenAI Codex — funciona con tu cuenta de ChatGPT o una clave API",
+    "codexNotInstalled": "Codex no está instalado",
+    "codexPreparing": "Preparando Codex…",
+    "codexNotAuthenticated": "No has iniciado sesión en Codex",
+    "codexGoToAccount": "Inicia sesión en Configuración → Cuenta",
+    "claudeNotAuthenticated": "Claude no está conectado",
+    "claudeGoToAccount": "Conectar en Ajustes → Cuenta",
+    "seedNotice": {
+      "codex-not-installed": "El motor predeterminado Codex no está instalado — comenzando en Claude.",
+      "codex-not-authenticated": "El motor predeterminado Codex no ha iniciado sesión — comenzando en Claude.",
+      "claude-not-connected": "El motor predeterminado Claude no está conectado — comenzando en Codex."
+    },
+    "recheck": "Volver a comprobar"
+  },
+  "codexControls": {
+    "sandboxTitle": "Política de sandbox",
+    "approvalTitle": "Política de aprobación",
+    "sandboxAria": "Política de sandbox: {{label}} — {{description}}",
+    "approvalAria": "Política de aprobación: {{label}} — {{description}}",
+    "sandbox": {
+      "read-only": {
+        "label": "Read",
+        "description": "Escrituras de archivos bloqueadas"
+      },
+      "workspace-write": {
+        "label": "Write",
+        "description": "Escritura permitida solo dentro del workspace"
+      },
+      "danger-full-access": {
+        "label": "Full",
+        "description": "Sin sandbox — acceso total al sistema"
+      }
+    },
+    "approval": {
+      "untrusted": {
+        "label": "Ask",
+        "description": "Pedir aprobación para toda acción no confiable"
+      },
+      "on-request": {
+        "label": "OnReq",
+        "description": "El modelo decide cuándo pedir aprobación"
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "La revisión automática de Codex decide las aprobaciones — rechaza acciones riesgosas"
+      },
+      "never": {
+        "label": "Never",
+        "description": "Omitir TODAS las aprobaciones — ejecuta sin preguntar"
+      }
+    },
+    "dangerConfirmTitle": "¿Desactivar el sandbox?",
+    "dangerConfirmMessage": "danger-full-access elimina el sandbox por completo — Codex puede modificar cualquier archivo y ejecutar cualquier comando en esta máquina. ¿Continuar?",
+    "dangerConfirmButton": "Usar acceso total",
+    "dangerCancelButton": "Cancelar"
+  },
+  "codexModel": {
+    "selectorAria": "Modelo Codex: {{label}}",
+    "selectAria": "Seleccionar modelo Codex",
+    "groupLabel": "Modelos Codex",
+    "defaultOption": "Default (Codex config)",
+    "defaultDescription": "Usar el modelo de la configuración del Codex CLI",
+    "defaultWithActive": "Predeterminado de Codex (activo: {{model}})",
+    "configDefaultTag": "predeterminado",
+    "effortLabel": "Nivel de razonamiento",
+    "effortGroupAria": "Seleccionar nivel de razonamiento",
+    "effortLevelAria": "Nivel de razonamiento {{level}}",
+    "effortDefaultHint": "Predeterminado: {{level}}",
+    "effortDefaultOption": "Predeterminado del modelo",
+    "speedLabel": "Velocidad",
+    "speedGroupAria": "Seleccionar nivel de velocidad de Codex",
+    "speedDefaultOption": "Predeterminado",
+    "speedDefaultDescription": "Velocidad de tu configuración de Codex",
+    "speedUsageNotice": "Los niveles de velocidad consumen tu uso más rápido.",
+    "speedAutoCleared": "El modelo seleccionado no ofrece el nivel de velocidad \"{{tier}}\": la velocidad volvió a Predeterminado.",
+    "speedActiveTitle": "{{label}} · velocidad: {{tier}}"
+  },
+  "slashConfirm": {
+    "title": "¿Ejecutar /{{command}}?",
+    "message": "Este comando surte efecto en el momento en que se envía; después no hay ningún paso de aprobación. Según el comando, puede conceder o revocar permisos de la cuenta, abrir una ventana del navegador en la máquina que ejecuta el servidor, o iniciar una ejecución de pago.",
+    "codeReviewMessage": "Solo el nivel \"ultra\" se ejecuta en la nube y se factura entre $5 y $25 USD por ejecución. Todos los demás niveles (sin argumento, low, medium, high, xhigh) se ejecutan en local y son gratuitos. Comprueba qué nivel escribiste antes de continuar.",
+    "confirm": "Ejecutar",
+    "notSent": "No se envió: ahora mismo no se puede enviar (puede haber una respuesta en curso). Tu mensaje sigue en el campo de entrada."
+  },
+  "backgroundTasks": {
+    "title": "Aún en ejecución en segundo plano ({{count}})",
+    "titleUnconfirmed": "Tareas en segundo plano sin aviso de finalización ({{count}})",
+    "titleMixed": "Tareas en segundo plano: {{running}} de {{count}} aún en ejecución",
+    "engineGone": "el proceso del motor de esta sesión ya no existe",
+    "kill": "Detener",
+    "killed": "Se detuvieron {{count}} proceso(s).",
+    "killNoProcess": "No se pudo atribuir ningún proceso a esta tarea: un agente interno del motor no tiene proceso propio.",
+    "killFailed": "No se pudo detener esta tarea.",
+    "noOutput": "Esta tarea no tiene un archivo de salida legible.",
+    "loadingOutput": "Cargando salida…",
+    "silentFor": "sin señal {{minutes}} min",
+    "liveness": {
+      "running": "en ejecución",
+      "silent": "sin señal",
+      "gone": "terminó con el motor",
+      "unknown": "sin rastro"
+    }
+  },
+  "autoResume": {
+    "scheduled": "Auto-reanudación programada para {{time}}.",
+    "timezoneNote": "(hora del servidor — {{timezone}})",
+    "cancelled": "Auto-reanudación cancelada.",
+    "cancel": "Cancelar",
+    "skippedUnresolved": "No se pudo determinar la hora de reinicio, así que no se programó la auto-reanudación.",
+    "skippedRefused": "No se programó la auto-reanudación: {{reason}}",
+    "skippedRefusedNoReason": "No se programó la auto-reanudación.",
+    "refusal": {
+      "cap": "ya hay tantas programaciones activas como se permite",
+      "clamp-rejected": "los permisos vigentes no lo permiten",
+      "past-fire-time": "la hora de reanudación ya había pasado",
+      "invalid-recurrence": "la hora de reanudación no era válida",
+      "relocating": "el proyecto se está moviendo"
+    },
+    "skippedRetryCap": "Se alcanzó el límite de reintentos consecutivos, así que los reintentos automáticos se detuvieron.",
+    "cancelFailed": "No se pudo cancelar la reanudación automática; sigue programada. ({{message}})"
+  },
+  "steerDropped": {
+    "card_one": "1 mensaje que añadiste durante el turno no se procesó.",
+    "card_other": "{{count}} mensajes que añadiste durante el turno no se procesaron.",
+    "restored": "Se devolvió al cuadro de entrada.",
+    "label": "No procesado"
+  },
+  "answerUndelivered": {
+    "card_one": "El turno terminó antes, así que esta respuesta no se entregó.",
+    "card_other": "El turno terminó antes, así que {{count}} respuestas no se entregaron."
+  },
+  "backupSetupCard": {
+    "storage": {
+      "title": "Configuración de copia — acceso al almacenamiento",
+      "nasTarget": "Contraseña de {{user}} en {{address}}",
+      "s3Target": "Claves del bucket {{bucket}} en {{endpoint}}",
+      "nasPassword": "Contraseña del NAS",
+      "accessKeyId": "ID de clave de acceso",
+      "secretAccessKey": "Clave de acceso secreta",
+      "privacy": "Lo que escribas aquí va directo a la configuración de Hammoc; la IA nunca lo ve.",
+      "save": "Guardar y comprobar conexión",
+      "saving": "Comprobando conexión…",
+      "failed": "La comprobación de conexión falló: {{reason}} Corrige los valores y guarda de nuevo, o deja que la IA lo revise.",
+      "notifyAi": "Avisar a la IA"
+    },
+    "password": {
+      "title": "Configuración de copia — contraseña del repositorio",
+      "why": "Esta contraseña abre tus copias. Si se pierde, nadie —ni siquiera Hammoc— podrá abrirlas. Guárdala junto con el ID de máquina y la ruta del repositorio.",
+      "reveal": "Mostrar",
+      "password": "Contraseña",
+      "machineId": "ID de máquina",
+      "repositoryPath": "Ruta del repositorio",
+      "copy": "Copiar {{label}}",
+      "stored": "Los he guardado en un lugar seguro.",
+      "confirm": "Confirmar"
+    },
+    "skip": "Omitir este paso",
+    "waitForAi": "Podrás enviarlo cuando termine la respuesta de la IA.",
+    "actionFailed": "No se pudo completar; inténtalo de nuevo.",
+    "destinationChanged": "El destino de la copia cambió mientras esta tarjeta estaba abierta. Revisa el destino que se muestra y vuelve a introducir sus credenciales.",
+    "copied": "Copiado",
+    "copyFailed": "No se pudo copiar",
+    "message": {
+      "credentialsSaved": "[Configuración de copia] Introduje el acceso al almacenamiento en la tarjeta y la comprobación de conexión fue correcta. Continúa, por favor.",
+      "credentialsFailed": "[Configuración de copia] Introduje el acceso al almacenamiento en la tarjeta, pero la comprobación de conexión falló (motivo: {{reason}}). Revísalo, por favor.",
+      "passwordStored": "[Configuración de copia] Guardé la contraseña del repositorio en un lugar seguro y lo confirmé en la tarjeta. Continúa, por favor.",
+      "skipped": "[Configuración de copia] Omití la tarjeta de entrada."
+    }
+  },
+  "engineNotice": {
+    "apiRetry": "Error de API — reintento {{attempt}}/{{max}}",
+    "modelFallback": "Respuesta rechazada — cambio de modelo {{from}} → {{to}}",
+    "modelRefusal": "El modelo rechazó responder · {{model}}",
+    "modelSwitch": "Modelo cambiado a {{model}}",
+    "handoff": "Este mensaje pasó a una nueva conversación de {{to}}",
+    "handoffOpen": "Abrir",
+    "autoReview": "Revisión automática {{status}} — {{target}}",
+    "autoReviewRated": "Revisión automática {{status}} (riesgo {{risk}} · autorización del usuario {{auth}}) — {{target}}",
+    "autoReviewStatus": {
+      "approved": "aprobada",
+      "denied": "denegada",
+      "timedOut": "agotada",
+      "aborted": "cancelada"
+    },
+    "autoReviewLevel": {
+      "unknown": "desconocido",
+      "low": "bajo",
+      "medium": "medio",
+      "high": "alto",
+      "critical": "crítico"
+    },
+    "details": "Detalles"
+  },
+  "confirmation": {
+    "runnerResume": {
+      "title": "¿Reanudar '{{run}}'?",
+      "cause": "Detenida por {{cause}}.",
+      "guide": "Reanuda cuando esté todo corregido. Al reanudar se vuelve a pedir a la IA el resultado de este paso y continúa.",
+      "guideEdited": "Continúa con el código corregido que envió la IA. Reanuda cuando esté todo corregido: se vuelve a pedir a la IA el resultado de este paso y continúa.",
+      "approve": "Reanudar",
+      "reasonWide": "Se inició con un nivel de permiso más amplio que el de la conversación que lo pide.",
+      "reasonNoCeiling": "Es una ejecución antigua sin registro de su nivel de permiso: sigue tal como se inició.",
+      "levelOne": "Sigue en {{level}}.",
+      "levelBoth": "Sigue en {{own}}; cuando termine, su ejecución raíz sigue en {{root}}."
+    },
+    "requester": {
+      "here": "La IA de esta conversación pidió reanudarla.",
+      "titled": "La IA de la conversación '{{title}}' pidió reanudarla.",
+      "untitled": "La IA de otra conversación pidió reanudarla."
+    },
+    "deny": "Rechazar",
+    "reasked": "La ejecución cambió desde que se pidió; revísala de nuevo.",
+    "openRun": "Detalles de la ejecución",
+    "openCause": "Conversación donde se detuvo",
+    "compare": "Ver código (comparar con el código actual)",
+    "compareFailed": "No se pudo cargar el código.",
+    "answerInConversation": "Incluye código corregido: respóndela en su conversación, donde puedes comparar el código.",
+    "offline": "Sin conexión, no se envió nada. Inténtalo de nuevo al reconectar.",
+    "result": {
+      "settling": "Reanudando…",
+      "approved": "Reanudada.",
+      "approvedSkipped": "Reanudada. Los miembros inferiores detenidos por un mensaje siguen detenidos: {{names}}",
+      "denied": "Rechazada.",
+      "alreadyHandled": "Ya se atendió.",
+      "gone": "La ejecución se eliminó o ya terminó.",
+      "failed": "No se pudo reanudar — {{reason}}",
+      "replaced": "Reemplazada por una solicitud más reciente.",
+      "settlingCall": "Procesando…",
+      "approvedCall": "Hecho — {{summary}}",
+      "approvedLaunch": "Iniciado en {{level}} — {{summary}}",
+      "goneCall": "Aquello sobre lo que actúa ya no existe — {{reason}}",
+      "failedCall": "No se pudo hacer — {{reason}}"
+    },
+    "requesterAsk": {
+      "here": "La IA de esta conversación lo pidió.",
+      "titled": "La IA de la conversación '{{title}}' lo pidió.",
+      "untitled": "La IA de otra conversación lo pidió."
+    },
+    "toolCall": {
+      "title": "¿Permitir '{{title}}'?",
+      "what": "{{tool}} ({{grade}})",
+      "whereGlobal": "Dónde: un ajuste de ningún proyecto (se aplica en todas partes)",
+      "whereProjects": "Dónde: {{projects}}",
+      "whereSessions": "Conversación: {{sessions}}",
+      "whereSession": "Conversación:",
+      "scheduleFires": "Se envía: {{when}} (zona horaria del servidor {{timezone}}) — {{rule}}",
+      "scheduleMode": "Permiso con el que se envía: {{mode}} — limitado al permiso de esta conversación.",
+      "scheduleTargetMode": "Permiso actual de esa conversación: {{target}}. Si al enviarse es más estrecho que {{mode}}, ese envío se rechaza: el permiso no se reduce.",
+      "scheduleRunnerHeld": "Una ejecución de script tiene ahora esa conversación: un envío se registra como interrupción y la ejecución se detiene al final de su paso.",
+      "whyOtherProject": "La IA solo puede reservar prompts directamente en conversaciones de su propio proyecto; una reserva en una conversación de otro proyecto la confirma una persona.",
+      "effectPermissionMode": "Cambia el permiso de {{current}} a {{next}}.",
+      "effectCodexPolicy": "Cambia la aprobación × sandbox de Codex de {{current}} a {{next}}.",
+      "effectOpaque": "Cambia un valor cuya ampliación no se puede juzgar, como reglas de permisos o interruptores.",
+      "effectCodeSurface": "Cambia lo que se ejecuta sin preguntar desde la próxima conversación, o una protección que bloquea herramientas.",
+      "effectRewind": "Es difícil de deshacer, y los archivos restaurados pueden incluir ajustes de permisos o de ejecución de código.",
+      "effectDeleteSurface": "Elimina una protección o algo que ejecuta código.",
+      "effectChange": "Un cambio corriente: no toca permisos ni nada que ejecute código.",
+      "effectDelete": "Lo elimina; puede que no se pueda deshacer.",
+      "whyNarrowSandbox": "Esta conversación de Codex (permiso {{ceiling}}) no tiene el sandbox de acceso completo, así que no puede cambiar por sí misma algo que no pertenece a ningún proyecto.",
+      "effectWorktree": "Borra, mueve o revierte archivos de la carpeta de trabajo: es difícil de deshacer y el trabajo en curso puede estar usándolos.",
+      "whyInProgress": "Hay otro trabajo en curso en este proyecto, así que la IA no lo hizo de inmediato.",
+      "busySessions": "Conversaciones respondiendo ahora:",
+      "busyRuns": "Ejecuciones de script en curso:",
+      "more": "y {{count}} más",
+      "runsBlock": "No se borrará mientras haya una ejecución en curso: detenla en la pantalla del ejecutor y luego permite.",
+      "why": "Esta conversación (permiso {{ceiling}}) no puede hacer este cambio: solo una conversación Bypass puede.",
+      "screen": "En la pantalla: {{place}}",
+      "request": "La solicitud tal como se envió",
+      "folded": "{{count}} caracteres",
+      "folded_one": "{{count}} carácter",
+      "showValue": "Mostrar",
+      "hideValue": "Ocultar",
+      "valueFailed": "No se pudo cargar el valor.",
+      "masked": "Los valores que parecen secretos están ocultos.",
+      "approve": "Permitir"
+    },
+    "toolTitles": {
+      "hammoc_board_issue_create": "Crear una incidencia del tablero",
+      "hammoc_board_update": "Editar una incidencia del tablero",
+      "hammoc_board_story_status": "Cambiar el estado de una historia en el tablero",
+      "hammoc_board_card_action": "Ejecutar una acción de tarjeta del tablero",
+      "hammoc_board_issue_delete": "Eliminar una incidencia del tablero",
+      "hammoc_board_attachment_delete": "Eliminar un adjunto de una incidencia del tablero",
+      "hammoc_board_issues_migrate": "Migrar archivos antiguos de incidencias del tablero",
+      "hammoc_project_methodology_install": "Instalar una metodología en un proyecto",
+      "hammoc_project_settings_update": "Cambiar la configuración general de un proyecto",
+      "hammoc_project_permission_settings_update": "Cambiar la configuración de permisos de un proyecto",
+      "hammoc_project_methodology_transition": "Cambiar la metodología de un proyecto",
+      "hammoc_project_delete": "Eliminar un proyecto",
+      "hammoc_project_relocation_backup_delete": "Eliminar la copia para deshacer el traslado de un proyecto",
+      "hammoc_session_rename": "Renombrar una conversación",
+      "hammoc_session_pin": "Fijar o desfijar una conversación",
+      "hammoc_session_mark_all_read": "Marcar como leídas las conversaciones de un proyecto",
+      "hammoc_task_kill": "Detener una tarea en segundo plano",
+      "hammoc_chain_reorder": "Reordenar los prompts en espera de una conversación",
+      "hammoc_session_permission_mode": "Cambiar el modo de permisos de una conversación",
+      "hammoc_chain_remove": "Quitar un elemento de la cola de prompts de una conversación",
+      "hammoc_chain_clear": "Vaciar la cola de prompts de una conversación",
+      "hammoc_session_delete": "Eliminar conversaciones",
+      "hammoc_session_cleanup_phantom": "Limpiar sesiones fantasma",
+      "hammoc_session_send": "Enviar un mensaje a una conversación",
+      "hammoc_session_steer": "Intervenir en el turno en curso de una conversación",
+      "hammoc_session_edit_branch": "Editar un mensaje de una conversación en una nueva rama",
+      "hammoc_session_rewind_files": "Revertir los archivos que cambió una conversación",
+      "hammoc_session_fork": "Bifurcar una conversación en una nueva",
+      "hammoc_runner_script_create": "Guardar un nuevo script del ejecutor",
+      "hammoc_runner_script_update": "Cambiar un script del ejecutor guardado",
+      "hammoc_runner_pause": "Pausar una ejecución de script",
+      "hammoc_runner_resume": "Reanudar una ejecución de script",
+      "hammoc_runner_release_session": "Liberar una conversación de su ejecución de script",
+      "hammoc_runner_restore_failure_release": "Liberar los bloqueos de conversación de una restauración fallida",
+      "hammoc_snippet_update": "Cambiar un fragmento",
+      "hammoc_snippet_copy": "Copiar un fragmento a otro ámbito",
+      "hammoc_runner_script_delete": "Eliminar un script del ejecutor guardado",
+      "hammoc_runner_instance_delete": "Eliminar una ejecución de script terminada",
+      "hammoc_snippet_delete": "Eliminar un fragmento",
+      "hammoc_schedule_cancel_any": "Cancelar la programación de prompt de otra sesión",
+      "hammoc_settings_update": "Cambiar la configuración global general",
+      "hammoc_notification_settings_update": "Activar o desactivar las notificaciones",
+      "hammoc_notification_test": "Enviar una notificación de prueba",
+      "hammoc_accounts_reconcile": "Conciliar el registro de cuentas guardadas",
+      "hammoc_codex_install": "Instalar la versión de Codex CLI que fija Hammoc",
+      "hammoc_backup_targets_update": "Cambiar lo que incluye la próxima copia de seguridad",
+      "hammoc_backup_capacity_refresh": "Medir ahora el tamaño del repositorio de copias",
+      "hammoc_backup_capacity_threshold": "Fijar el umbral de aviso del tamaño de la copia",
+      "hammoc_backup_cancel": "Cancelar la copia de seguridad o restauración en curso",
+      "hammoc_backup_loss_alert_ack": "Confirmar una alerta de borrado masivo de la copia",
+      "hammoc_backup_binary_rescan": "Volver a buscar el ejecutable de restic",
+      "hammoc_backup_disconnect": "Desconectar el destino de la copia de seguridad",
+      "hammoc_settings_permission_update": "Cambiar la configuración global de permisos",
+      "hammoc_settings_cli_path": "Fijar el ejecutable de Claude CLI que ejecuta Hammoc",
+      "hammoc_backup_binary_path": "Fijar el ejecutable de restic para las copias",
+      "hammoc_codex_reset_credit_use": "Usar un crédito de reinicio del límite de Codex",
+      "hammoc_harness_claude_md_write": "Escribir un CLAUDE.md (proyecto o global)",
+      "hammoc_harness_body_update": "Cambiar el cuerpo de una skill, comando o agente",
+      "hammoc_harness_secret_env_ref": "Reemplazar los secretos de un comando o agente por referencias de entorno",
+      "hammoc_harness_bundled_skill_toggle": "Activar o desactivar una skill incluida en Hammoc",
+      "hammoc_harness_output_style_apply": "Aplicar un estilo de salida",
+      "hammoc_harness_output_styles_list": "Ver los estilos de salida y cuál está aplicado",
+      "hammoc_harness_gitignore_local_pattern": "Dejar fuera de git los archivos locales del harness de un proyecto",
+      "hammoc_harness_bmad_config_update": "Cambiar el core-config.yaml de un proyecto BMad",
+      "hammoc_harness_tokenizer_set": "Fijar el tokenizador aproximado de observabilidad",
+      "hammoc_harness_lint_rules_update": "Activar o desactivar reglas de lint del harness",
+      "hammoc_harness_permissions_update": "Cambiar las reglas de permisos de un archivo de configuración de Claude Code",
+      "hammoc_harness_tool_bundles_update": "Cambiar qué paquetes de herramientas de Hammoc están activos",
+      "hammoc_harness_item_write": "Crear un comando o agente, o cambiar cualquier frontmatter",
+      "hammoc_harness_item_copy": "Copiar una skill, comando o agente a otro ámbito",
+      "hammoc_harness_skill_file_write": "Escribir un archivo en la carpeta de una skill",
+      "hammoc_harness_item_delete": "Eliminar un comando o agente",
+      "hammoc_harness_hook_write": "Crear, editar o activar / desactivar un hook de Claude",
+      "hammoc_harness_hook_copy": "Copiar un hook de Claude a otro ámbito",
+      "hammoc_harness_mcp_server_write": "Crear, editar o activar / desactivar un servidor MCP",
+      "hammoc_harness_mcp_server_copy": "Copiar un servidor MCP a otro ámbito",
+      "hammoc_harness_plugin_toggle": "Activar o desactivar un plugin instalado",
+      "hammoc_harness_context_builder_write": "Guardar o desactivar el constructor de contexto de un proyecto",
+      "hammoc_harness_codex_hook_revoke": "Revocar la aprobación de un hook de proyecto de Codex",
+      "hammoc_harness_hook_delete": "Eliminar un hook de Claude",
+      "hammoc_harness_mcp_server_delete": "Eliminar un servidor MCP",
+      "hammoc_harness_transcript_retention_set": "Cambiar cuánto tiempo se conservan las conversaciones de Claude",
+      "hammoc_methodology_action_run": "Ejecutar una acción del panel de metodología",
+      "hammoc_schedule_create": "Crear una programación de prompt"
+    },
+    "screens": {
+      "account": "Configuración — Configuración de cuenta",
+      "codex-account": "Configuración — Configuración de cuenta — Cuenta de ChatGPT (Codex)",
+      "backup": "Configuración — Copia de seguridad",
+      "rewind-button": "Pantalla de conversación — el botón Rebobinar de un mensaje",
+      "harness": "Configuración — Banco de trabajo del Harness",
+      "harness-code": "Configuración — Banco de trabajo del Harness (hooks · MCP · plugins · constructor de contexto)",
+      "tool-bundles": "Configuración — Banco de trabajo del Harness — tarjeta Herramientas de Hammoc",
+      "snippets": "Configuración — Banco de trabajo del Harness — Fragmentos",
+      "project-settings": "Configuración del proyecto",
+      "methodology-install": "Lista de proyectos — Instalar metodología",
+      "relocation-backup": "Lista de proyectos — el diálogo ⋮ Mover ubicación… de la tarjeta del proyecto (Eliminar copia)",
+      "settings-file": "el propio archivo de configuración (ninguna pantalla de Hammoc edita las reglas de permisos)",
+      "schedules": "Configuración — Programación",
+      "permission-mode-selector": "Pantalla de conversación — el selector de modo de permisos de la conversación",
+      "global-settings": "Configuración — Configuración global",
+      "global-permissions": "Configuración — Configuración global (permisos y seguridad)",
+      "cli-path": "Configuración — Configuración avanzada — ruta de Claude CLI",
+      "notifications": "Configuración — Notificaciones"
+    },
+    "runLevel": {
+      "title": "Elige el nivel con que trabaja esta ejecución",
+      "launchScript": "Inicia el script '{{name}}'.",
+      "launchAdHoc": "Inicia un script temporal — {{label}}.",
+      "launchAdHocUnnamed": "Inicia un script temporal.",
+      "launchConversation": "Inicia una conversación nueva: \"{{head}}\"",
+      "launchBoard": "Ejecuta '{{action}}' en la tarjeta {{item}} del tablero.",
+      "launchFork": "Hace fork de la conversación '{{name}}'.",
+      "launchMethodology": "Ejecuta la acción del panel '{{action}}'.",
+      "project": "Proyecto: {{project}}",
+      "why": "Con el permiso de esta conversación ({{mode}}) la ejecución se detendría en cada aprobación: elige el nivel con que trabaja.",
+      "auto": "Ejecutar con Auto",
+      "bypass": "Ejecutar con Bypass"
+    },
+    "answerInConversationValues": "Incluye un valor largo: respóndela en su conversación, donde puedes leerlo."
+  },
+  "decisions": {
+    "openConversation": "Ir a la conversación",
+    "untitled": "Conversación sin título",
+    "runnerOwned": "En manos de un ejecutor",
+    "askedAt": "Solicitado {{time}}",
+    "omitted": "{{count}} más sin mostrar",
+    "answerInConversation": "Responde a esta solicitud en su conversación.",
+    "precedingTruncated": "Solo se muestra el comienzo; abre la conversación para ver el resto."
+  },
+  "engineFallback": {
+    "moved": {
+      "limit": "{{from}} llegó a su límite: el mismo mensaje fue a una conversación nueva con {{to}}",
+      "error": "{{from}} falló: el mismo mensaje fue a una conversación nueva con {{to}}"
+    },
+    "skipped": {
+      "tools-ran": "{{from}} no pudo responder, pero ya se había ejecutado una herramienta, así que no se pasó a {{to}}",
+      "unavailable": "{{from}} no pudo responder y ahora no se puede usar {{to}}",
+      "start-failed": "No se pudo iniciar una conversación nueva con {{to}}, así que el mensaje no se pasó"
+    }
+  },
+  "contextOverflow": "El contexto ({{current}} tokens) supera el límite del modelo ({{max}}). Ejecuta /compact o cambia a un modelo más grande.",
+  "invalidSessionAddress": "Esa dirección de conversación no existe; se muestra la lista de sesiones.",
+  "codexWriterLock": {
+    "holder": {
+      "codex-app": "la app de Codex",
+      "vscode": "la extensión de Codex en VS Code",
+      "terminal": "Codex en una terminal",
+      "other": "otro programa de Codex"
+    },
+    "resend": "Cerrar y reenviar",
+    "working": "Cerrando…",
+    "rawError": "Error original",
+    "confirmTitle": "¿Cerrar {{program}}?",
+    "confirmMessage": "Solo se cerrará el proceso que tiene esta conversación ({{program}}, PID {{pid}}), no toda la app ni VS Code. Lo que esté haciendo se detendrá. Cuando la conversación quede libre, tu mensaje se volverá a enviar.",
+    "outcome": {
+      "sent": "La conversación quedó libre y el mensaje se volvió a enviar.",
+      "expired": "El mensaje ya no se conserva, así que no se puede reenviar. Escríbelo de nuevo y envíalo.",
+      "changed": "Ahora otro proceso ({{program}}) tiene la conversación. No se cerró nada; revísalo e inténtalo de nuevo.",
+      "not-allowed": "Una tarea de Hammoc tiene la conversación, así que no se cerró nada. Vuelve a enviar cuando termine.",
+      "kill-failed": "No se pudo cerrar el proceso. Cierra ese programa tú mismo y vuelve a pulsar el botón.",
+      "still-held": "Se cerró, pero la conversación sigue ocupada. Cierra ese programa por completo y vuelve a pulsar el botón.",
+      "reacquired": "{{program}} volvió a tomar la conversación justo después de cerrarlo (se reinicia en segundo plano). Ciérralo por completo, no solo su ventana, y vuelve a pulsar el botón.",
+      "busy": "Ya está en curso.",
+      "no-answer": "El servidor no respondió. Inténtalo de nuevo en un momento."
+    }
   }
 }

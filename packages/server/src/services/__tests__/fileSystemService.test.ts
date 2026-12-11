@@ -8,14 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs/promises';
 import os from 'os';
-import { fileSystemService } from '../fileSystemService.js';
-import { preferencesService } from '../preferencesService.js';
-
-// Mock preferencesService to return home dir as allowed root (default behavior)
-vi.spyOn(preferencesService, 'readPreferences').mockResolvedValue({
-  allowedReadPaths: [os.homedir()],
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-} as any);
+import { fileSystemService, isValidEntryName } from '../fileSystemService.js';
 
 let tmpDir: string;
 
@@ -29,9 +22,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // Reset allowed roots cache between tests
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (fileSystemService as any)._cachedAllowedRoots = null;
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
@@ -102,12 +92,16 @@ describe('fileSystemService.readFile', () => {
     }
   });
 
-  it('throws PATH_TRAVERSAL for paths outside allowed roots', async () => {
+  it('reads files outside the project root (read access is unrestricted)', async () => {
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-service-outside-'));
     try {
-      await fileSystemService.readFile(tmpDir, '/etc/passwd');
-      expect.fail('Should have thrown');
-    } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).toBe('PATH_TRAVERSAL');
+      const outsidePath = path.join(outsideDir, 'note.txt');
+      await fs.writeFile(outsidePath, 'outside content');
+
+      const result = await fileSystemService.readFile(tmpDir, outsidePath);
+      expect(result.content).toBe('outside content');
+    } finally {
+      await fs.rm(outsideDir, { recursive: true, force: true });
     }
   });
 });
@@ -444,5 +438,615 @@ describe('fileSystemService.searchFiles', () => {
     // recursion re-entered the cycle at least twice.
     const cycled = result.results.filter(r => r.path.includes('loop/loop'));
     expect(cycled.length).toBe(0);
+  });
+});
+
+// RU-12.1.1 v2 verdict findings — each case fails on the code before the fix.
+describe('fileSystemService — RU-12.1.1 v2 findings', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // #1: the grid's background menu sent '.', and the root passed every check.
+  it('#1 never deletes the project root, even with force', async () => {
+    for (const force of [false, true]) {
+      await expect(fileSystemService.deleteEntry(tmpDir, '.', force)).rejects.toMatchObject({ code: 'PROTECTED_PATH' });
+      await expect(fileSystemService.deleteEntry(tmpDir, 'src/..', force)).rejects.toMatchObject({ code: 'PROTECTED_PATH' });
+    }
+    await expect(fs.readFile(path.join(tmpDir, 'readme.md'), 'utf-8')).resolves.toContain('# Test Project');
+  });
+
+  // #10: a save that fails mid-write must leave the original on disk.
+  it('#10 a failed save leaves the original file intact and no temp file behind', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    const realWriteFile = fs.writeFile.bind(fs);
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (file, data, options) => {
+      // The disk fills up after a few bytes.
+      await realWriteFile(file as string, String(data).slice(0, 3), options as Parameters<typeof fs.writeFile>[2]);
+      throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    });
+
+    await expect(fileSystemService.writeFile(tmpDir, 'readme.md', 'a brand new body')).rejects.toMatchObject({ code: 'FS_WRITE_ERROR' });
+    vi.restoreAllMocks();
+
+    expect(await fs.readFile(target, 'utf-8')).toBe('# Test Project\n\nSome content here.');
+    expect((await fs.readdir(tmpDir)).sort()).toEqual(['readme.md', 'src']);
+  });
+
+  it('#10 a save still replaces the content and keeps a hard-linked file shared', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    const twin = path.join(tmpDir, 'twin.md');
+    await fs.link(target, twin);
+
+    await fileSystemService.writeFile(tmpDir, 'readme.md', 'v2');
+
+    expect(await fs.readFile(target, 'utf-8')).toBe('v2');
+    expect(await fs.readFile(twin, 'utf-8')).toBe('v2');
+  });
+
+  // 신규-1 (verify v2): the replace-by-rename save must not hand the file to the server's user.
+  async function statWithOwner(target: string, uid: number, gid: number) {
+    const realStat = fs.stat.bind(fs);
+    const real = await fs.realpath(target); // the save stats the file at its real path
+    return vi.spyOn(fs, 'stat').mockImplementation(async (p, opts) => {
+      const stats = await realStat(p as string, opts as never);
+      if (path.resolve(p as string) === real) Object.assign(stats, { uid, gid });
+      return stats;
+    });
+  }
+
+  it('#10 a save keeps the owner and group of a file the server can hand back', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    await statWithOwner(target, 4242, 4343);
+    const chown = vi.spyOn(fs, 'chown').mockResolvedValue(undefined);
+
+    await fileSystemService.writeFile(tmpDir, 'readme.md', 'v2');
+
+    expect(chown).toHaveBeenCalledWith(expect.stringMatching(/hammoc-save~$/), 4242, 4343);
+    expect(await fs.readFile(target, 'utf-8')).toBe('v2');
+  });
+
+  it('#10 a save writes in place when the server cannot give the file back to its owner', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    await statWithOwner(target, 4242, 4343);
+    vi.spyOn(fs, 'chown').mockRejectedValue(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }));
+    const rename = vi.spyOn(fs, 'rename');
+
+    await fileSystemService.writeFile(tmpDir, 'readme.md', 'v2');
+
+    expect(rename).not.toHaveBeenCalled();
+    expect(await fs.readFile(target, 'utf-8')).toBe('v2');
+    expect((await fs.readdir(tmpDir)).sort()).toEqual(['readme.md', 'src']);
+  });
+
+  it('#10 a writable file in a folder that refuses new files still saves', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    const realWriteFile = fs.writeFile.bind(fs);
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (file, data, options) => {
+      if (String(file).endsWith('hammoc-save~')) {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      }
+      return realWriteFile(file as string, data as string, options as Parameters<typeof fs.writeFile>[2]);
+    });
+
+    await fileSystemService.writeFile(tmpDir, 'readme.md', 'v2');
+
+    expect(await fs.readFile(target, 'utf-8')).toBe('v2');
+  });
+
+  // #11: an entry that appears between the existence check and the write.
+  it('#11 creating a file never truncates one that appeared after the check', async () => {
+    const target = path.join(tmpDir, 'late.txt');
+    await fs.writeFile(target, 'written by someone else');
+    const realStat = fs.stat.bind(fs);
+    let hidden = false;
+    vi.spyOn(fs, 'stat').mockImplementation(async (p, opts) => {
+      if (!hidden && path.resolve(p as string) === path.resolve(target)) {
+        hidden = true; // the check runs a moment before the other writer
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      }
+      return realStat(p as string, opts as never);
+    });
+
+    await expect(fileSystemService.createEntry(tmpDir, 'late.txt', 'file')).rejects.toMatchObject({ code: 'FILE_ALREADY_EXISTS' });
+    vi.restoreAllMocks();
+    expect(await fs.readFile(target, 'utf-8')).toBe('written by someone else');
+  });
+
+  it('#11 two renames onto the same name: one wins, the other is refused, nothing is lost', async () => {
+    await fs.writeFile(path.join(tmpDir, 'a.txt'), 'A');
+    await fs.writeFile(path.join(tmpDir, 'b.txt'), 'B');
+
+    const results = await Promise.allSettled([
+      fileSystemService.renameEntry(tmpDir, 'a.txt', 'c.txt'),
+      fileSystemService.renameEntry(tmpDir, 'b.txt', 'c.txt'),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: 'RENAME_TARGET_EXISTS' });
+    const left = await Promise.all(['a.txt', 'b.txt', 'c.txt'].map((n) => fs.readFile(path.join(tmpDir, n), 'utf-8').catch(() => null)));
+    expect(left.filter((c) => c !== null).sort()).toEqual(['A', 'B']);
+  });
+
+  // #12: two saves carrying the same last-seen mtime.
+  it('#12 of two concurrent saves from the same version, only one succeeds', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    const past = new Date('2026-01-01T00:00:00.000Z');
+    await fs.utimes(target, past, past);
+    const seen = (await fs.stat(target)).mtime.toISOString();
+
+    const results = await Promise.allSettled([
+      fileSystemService.writeFile(tmpDir, 'readme.md', 'from screen one', { expectedMtime: seen }),
+      fileSystemService.writeFile(tmpDir, 'readme.md', 'from screen two', { expectedMtime: seen }),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: 'STALE_WRITE' });
+  });
+
+  // #13: only meaningful where the filesystem ignores case.
+  it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+    '#13 renames a file to a different case of the same name',
+    async () => {
+      const result = await fileSystemService.renameEntry(tmpDir, 'readme.md', 'README.md');
+      expect(result.newPath).toBe('README.md');
+      expect(await fs.readdir(tmpDir)).toContain('README.md');
+      expect(await fs.readdir(tmpDir)).not.toContain('readme.md');
+    },
+  );
+
+  it('#13 still refuses a rename onto a different existing file', async () => {
+    await fs.writeFile(path.join(tmpDir, 'other.md'), 'other');
+    await expect(fileSystemService.renameEntry(tmpDir, 'readme.md', 'other.md')).rejects.toMatchObject({ code: 'RENAME_TARGET_EXISTS' });
+  });
+
+  // #14: a dangling link in a copied folder made the whole copy fail.
+  it('#14 copies a folder that holds a link whose target is gone', async () => {
+    const gone = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-service-gone-'));
+    try {
+      await fs.symlink(gone, path.join(tmpDir, 'src', 'dead'), 'junction');
+    } catch (err) {
+      await fs.rm(gone, { recursive: true, force: true });
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+    await fs.rm(gone, { recursive: true, force: true });
+
+    await fileSystemService.copyEntry(tmpDir, 'src', 'src-copy');
+
+    // The link pointed outside the project, so it is left out; the rest is copied.
+    expect(await fs.readFile(path.join(tmpDir, 'src-copy', 'index.ts'), 'utf-8')).toBe('console.log("hello");');
+    expect(await fs.readdir(path.join(tmpDir, 'src-copy'))).toEqual(['index.ts']);
+  });
+
+  // #14: the root compared as registered, link targets as real paths. Copying a
+  // link needs symlink privilege, which a plain Windows account lacks — skipped there.
+  it('#14 keeps an inner link when the project is registered under another spelling', async () => {
+    const alias = `${tmpDir}-alias`;
+    try {
+      await fs.symlink(path.join(tmpDir, 'src'), path.join(tmpDir, 'probe'), 'dir');
+      await fs.unlink(path.join(tmpDir, 'probe'));
+      await fs.symlink(tmpDir, alias, 'dir');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+    try {
+      await fs.mkdir(path.join(tmpDir, 'pkg'));
+      await fs.symlink(path.join(tmpDir, 'src'), path.join(tmpDir, 'pkg', 'src-link'), 'dir');
+
+      await fileSystemService.copyEntry(alias, 'pkg', 'pkg-copy');
+
+      expect(await fs.readdir(path.join(tmpDir, 'pkg-copy'))).toEqual(['src-link']);
+    } finally {
+      await fs.unlink(alias).catch(() => {});
+    }
+  });
+
+  // #20: a search nobody waits for any more stops walking.
+  it('#20 stops searching once the caller aborts', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const result = await fileSystemService.searchFiles(tmpDir, 'index', 100, false, abort.signal);
+    expect(result.results).toEqual([]);
+  });
+
+  // #23: names that are streams or devices on a Windows server.
+  it('#23 knows which names cannot be files on a Windows server', () => {
+    for (const name of ['notes:v2.txt', 'a?b', 'a*b', 'a|b', 'a"b', 'a<b>', 'CON', 'nul.txt', 'com1.log', 'tab\there']) {
+      expect(isValidEntryName(name, 'win32')).toBe(false);
+    }
+    for (const name of ['notes-v2.txt', 'console.txt', 'nullable.ts', '.env', 'CONTRIBUTING.md']) {
+      expect(isValidEntryName(name, 'win32')).toBe(true);
+    }
+    expect(isValidEntryName('notes:v2.txt', 'linux')).toBe(true);
+    expect(isValidEntryName('..', 'linux')).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('#23 refuses an upload whose name would become a hidden stream', async () => {
+    const temp = path.join(tmpDir, 'multer-temp');
+    await fs.writeFile(temp, 'secret notes');
+
+    await expect(
+      fileSystemService.uploadFiles(tmpDir, 'src', [{ originalname: 'notes:v2.txt', path: temp, size: 12 }]),
+    ).rejects.toMatchObject({ code: 'INVALID_FILE_NAME' });
+    await expect(
+      fileSystemService.createEntry(tmpDir, 'src/a:b', 'file'),
+    ).rejects.toMatchObject({ code: 'INVALID_FILE_NAME' });
+    expect(await fs.readdir(path.join(tmpDir, 'src'))).toEqual(['index.ts']);
+  });
+
+  // #30: a trailing dot or space survives on disk but no ordinary Win32 path can reach it.
+  it('#30 refuses names ending in a dot or space and device names with a space on a Windows server only', () => {
+    const refused = ['trail.', 'trail ', 'a..', '...', 'CON ', 'nul .txt', 'con .log', ' '];
+    for (const name of refused) {
+      expect(isValidEntryName(name, 'win32')).toBe(false);
+      expect(isValidEntryName(name, 'linux')).toBe(true);
+    }
+    for (const name of ['.env', 'a.b', 'foo. bar', 'console.txt', 'nullable.ts', 'CONTRIBUTING.md', 'com1x.log']) {
+      expect(isValidEntryName(name, 'win32')).toBe(true);
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('#30 every way of making an entry refuses a name Windows tools cannot reach', async () => {
+    const temp = path.join(tmpDir, 'multer-temp');
+    await fs.writeFile(temp, 'uploaded');
+    const before = await fs.readdir(path.join(tmpDir, 'src'));
+    const refused = { code: 'INVALID_FILE_NAME' };
+
+    await expect(fileSystemService.createEntry(tmpDir, 'src/notes.', 'file')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.createEntry(tmpDir, 'src/dirdot.', 'directory')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.createEntry(tmpDir, 'src/nul .txt', 'file')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.renameEntry(tmpDir, 'readme.md', 'src/renamed.')).rejects.toMatchObject(refused);
+    await expect(
+      fileSystemService.uploadFiles(tmpDir, 'src', [{ originalname: 'up ', path: temp, size: 8 }]),
+    ).rejects.toMatchObject(refused);
+    await expect(fileSystemService.copyEntry(tmpDir, 'readme.md', 'src/cp.')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.copyEntry(tmpDir, 'readme.md', 'src/cp:stream')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.writeFile(tmpDir, 'src/wr.', 'x')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.writeFile(tmpDir, 'src/wr:stream', 'x')).rejects.toMatchObject(refused);
+    await expect(fileSystemService.writeFile(tmpDir, 'src/index.ts:stream', 'x')).rejects.toMatchObject(refused);
+
+    expect(await fs.readdir(path.join(tmpDir, 'src'))).toEqual(before);
+  });
+
+  it.runIf(process.platform === 'win32')('#30 an entry already on disk under such a name can still be saved, renamed and deleted', async () => {
+    await fs.writeFile(path.join(tmpDir, 'saved.'), 'old');
+    await fs.writeFile(path.join(tmpDir, 'moved.'), 'keep');
+    await fs.writeFile(path.join(tmpDir, 'gone.'), 'bye');
+    await fs.mkdir(path.join(tmpDir, 'dirdot.'));
+    await fs.writeFile(path.join(tmpDir, 'dirdot.', 'inner.txt'), 'inner');
+
+    await fileSystemService.writeFile(tmpDir, 'saved.', 'new');
+    expect((await fileSystemService.readFile(tmpDir, 'saved.')).content).toBe('new');
+
+    await fileSystemService.renameEntry(tmpDir, 'moved.', 'moved.txt');
+    expect(await fs.readFile(path.join(tmpDir, 'moved.txt'), 'utf-8')).toBe('keep');
+
+    await fileSystemService.deleteEntry(tmpDir, 'gone.');
+    await fileSystemService.deleteEntry(tmpDir, 'dirdot.', true);
+    const names = await fs.readdir(tmpDir);
+    expect(names).not.toContain('gone.');
+    expect(names).not.toContain('dirdot.');
+  });
+});
+
+// RU-15.1 v2 #3 (hole 2): on a coarse-mtime volume (FAT32 / exFAT 2 s, some SMB)
+// an external write in the same tick keeps the mtime, and the mtime-only check
+// let the editor's save overwrite it. Each case fails on the code before the fix.
+describe('fileSystemService — RU-15.1 v2 #3 content version guard', () => {
+  it('RU-15.1 v2 #3 a write that kept the mtime is refused by the content version the editor read', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    const read = await fileSystemService.readFile(tmpDir, 'readme.md');
+    expect(read.version).toEqual(expect.any(String));
+    const before = await fs.stat(target);
+
+    await fs.writeFile(target, 'written by another tool');
+    await fs.utimes(target, before.atime, before.mtime); // the coarse clock shows the same tick
+    expect((await fs.stat(target)).mtime.toISOString()).toBe(read.mtime);
+    const theirs = (await fileSystemService.readFile(tmpDir, 'readme.md')).version;
+    expect(theirs).not.toBe(read.version);
+
+    await expect(
+      fileSystemService.writeFile(tmpDir, 'readme.md', 'from the editor', { expectedMtime: read.mtime, expectedVersion: read.version }),
+    ).rejects.toMatchObject({ code: 'STALE_WRITE', currentMtime: read.mtime, currentVersion: theirs });
+    expect(await fs.readFile(target, 'utf-8')).toBe('written by another tool');
+  });
+
+  it('RU-15.1 v2 #3 read and write name the same version, and a save on the written version goes through', async () => {
+    const read = await fileSystemService.readFile(tmpDir, 'readme.md');
+    const written = await fileSystemService.writeFile(tmpDir, 'readme.md', 'v2 ✓', { expectedMtime: read.mtime, expectedVersion: read.version });
+    expect(written.version).toEqual(expect.any(String));
+    expect(written.version).not.toBe(read.version);
+    expect((await fileSystemService.readFile(tmpDir, 'readme.md')).version).toBe(written.version);
+
+    await expect(
+      fileSystemService.writeFile(tmpDir, 'readme.md', 'v3', { expectedMtime: written.mtime, expectedVersion: written.version }),
+    ).resolves.toMatchObject({ success: true });
+    expect(await fs.readFile(path.join(tmpDir, 'readme.md'), 'utf-8')).toBe('v3');
+  });
+
+  it('RU-15.1 v2 #3 a caller without a version keeps the mtime comparison', async () => {
+    const target = path.join(tmpDir, 'readme.md');
+    const read = await fileSystemService.readFile(tmpDir, 'readme.md');
+    const before = await fs.stat(target);
+    await fs.writeFile(target, 'written by another tool');
+    await fs.utimes(target, before.atime, before.mtime);
+    // Same mtime, no version: the older contract cannot tell, and does not refuse.
+    await expect(fileSystemService.writeFile(tmpDir, 'readme.md', 'older client', { expectedMtime: read.mtime })).resolves.toMatchObject({ success: true });
+
+    const past = new Date('2026-01-01T00:00:00.000Z');
+    await fs.utimes(target, past, past);
+    await expect(fileSystemService.writeFile(tmpDir, 'readme.md', 'older client', { expectedMtime: read.mtime })).rejects.toMatchObject({ code: 'STALE_WRITE' });
+  });
+
+  it('RU-15.1 v2 #3 a file deleted since the read is stale, and binary or truncated reads carry no version', async () => {
+    const read = await fileSystemService.readFile(tmpDir, 'readme.md');
+    await fs.rm(path.join(tmpDir, 'readme.md'));
+    await expect(
+      fileSystemService.writeFile(tmpDir, 'readme.md', 'x', { expectedVersion: read.version }),
+    ).rejects.toMatchObject({ code: 'STALE_WRITE', currentMtime: '' });
+
+    await fs.writeFile(path.join(tmpDir, 'large.txt'), 'A'.repeat(1024 * 1024 + 100));
+    expect((await fileSystemService.readFile(tmpDir, 'large.txt')).version).toBeUndefined();
+    await fs.writeFile(path.join(tmpDir, 'image.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d]));
+    expect((await fileSystemService.readFile(tmpDir, 'image.png')).version).toBeUndefined();
+  });
+});
+
+// RU-12.1.1 v2 #7 — link policy (owner decision 2026-10-27): a link inside the
+// project whose real location is outside it is neither followed nor offered.
+describe('fileSystemService link policy (#7)', () => {
+  let outside: string;
+
+  beforeEach(async () => {
+    outside = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-service-outside-'));
+    await fs.writeFile(path.join(outside, 'secret.txt'), 'secret');
+    // Junctions need no symlink privilege on Windows; elsewhere they are plain dir links.
+    await fs.symlink(outside, path.join(tmpDir, 'vendor'), 'junction');
+    await fs.symlink(path.join(tmpDir, 'src'), path.join(tmpDir, 'pkg-link'), 'junction');
+  });
+
+  afterEach(async () => {
+    await fs.rm(outside, { recursive: true, force: true });
+  });
+
+  it('#7 refuses writes, creates, deletes, renames, copies and uploads through a link that leaves the project', async () => {
+    const denied = { code: 'PATH_TRAVERSAL' };
+    await expect(fileSystemService.writeFile(tmpDir, 'vendor/secret.txt', 'changed')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.createEntry(tmpDir, 'vendor/new.txt', 'file')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.deleteEntry(tmpDir, 'vendor/secret.txt')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.renameEntry(tmpDir, 'readme.md', 'vendor/readme.md')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.renameEntry(tmpDir, 'vendor/secret.txt', 'stolen.txt')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.copyEntry(tmpDir, 'readme.md', 'vendor/readme.md')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.copyEntry(tmpDir, 'vendor', 'vendor-copy')).rejects.toMatchObject(denied);
+    const temp = path.join(tmpDir, 'multer-temp');
+    await fs.writeFile(temp, 'payload');
+    await expect(
+      fileSystemService.uploadFiles(tmpDir, 'vendor', [{ originalname: 'up.txt', path: temp, size: 7 }]),
+    ).rejects.toMatchObject(denied);
+
+    expect((await fs.readdir(outside)).sort()).toEqual(['secret.txt']);
+    expect(await fs.readFile(path.join(outside, 'secret.txt'), 'utf-8')).toBe('secret');
+    expect(await fs.readFile(path.join(tmpDir, 'readme.md'), 'utf-8')).toContain('# Test Project');
+  });
+
+  it('#7 refuses project reads through the link; the outside file stays readable by its own path', async () => {
+    const denied = { code: 'PATH_TRAVERSAL' };
+    await expect(fileSystemService.readFile(tmpDir, 'vendor/secret.txt')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.readFileRaw(tmpDir, 'vendor/secret.txt')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.readFile(tmpDir, path.join(tmpDir, 'vendor', 'secret.txt'))).rejects.toMatchObject(denied);
+    await expect(fileSystemService.listDirectory(tmpDir, 'vendor')).rejects.toMatchObject(denied);
+    await expect(fileSystemService.listDirectoryTree(tmpDir, 'vendor')).rejects.toMatchObject(denied);
+
+    const direct = await fileSystemService.readFile(tmpDir, path.join(outside, 'secret.txt'));
+    expect(direct.content).toBe('secret');
+  });
+
+  it('#7 leaves the outward link out of the list, tree and search, and keeps following links within the project', async () => {
+    const listed = (await fileSystemService.listDirectory(tmpDir, '.')).entries.map((e) => e.name);
+    expect(listed).not.toContain('vendor');
+    expect(listed).toContain('pkg-link');
+
+    const tree = (await fileSystemService.listDirectoryTree(tmpDir, '.')).tree.map((e) => e.name);
+    expect(tree).not.toContain('vendor');
+    expect(tree).toContain('pkg-link');
+
+    expect((await fileSystemService.searchFiles(tmpDir, 'secret')).results).toEqual([]);
+
+    await fileSystemService.writeFile(tmpDir, 'pkg-link/index.ts', 'export {};');
+    expect(await fs.readFile(path.join(tmpDir, 'src', 'index.ts'), 'utf-8')).toBe('export {};');
+    expect((await fileSystemService.readFile(tmpDir, 'pkg-link/index.ts')).content).toBe('export {};');
+  });
+
+  // A dangling file link: a write through it would create its target outside.
+  // A file link needs symlink privilege, which a plain Windows account lacks — skipped there.
+  it('#7 refuses a save through a dangling link that points outside the project', async () => {
+    try {
+      await fs.symlink(path.join(outside, 'planted.md'), path.join(tmpDir, 'notes.md'), 'file');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') return;
+      throw err;
+    }
+    await expect(fileSystemService.writeFile(tmpDir, 'notes.md', 'mine')).rejects.toMatchObject({ code: 'PATH_TRAVERSAL' });
+    expect(await fs.readdir(outside)).toEqual(['secret.txt']);
+  });
+});
+
+// RU-12.1.1 v2 #28 (owner answer 2026-11-06): a UTF-16 text file with a
+// byte-order mark opens as text and saves back in the same encoding and mark.
+describe('fileSystemService — RU-12.1.1 v2 #28 UTF-16 text with a byte-order mark', () => {
+  const le = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+  const be = (text: string) => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, 'utf16le').swap16()]);
+  const original = 'hi 한글\r\n';
+
+  it.each([['le', le], ['be', be]] as const)('#28 UTF-16 %s opens as its text and an unchanged save keeps the bytes', async (name, encode) => {
+    const target = path.join(tmpDir, `${name}.txt`);
+    await fs.writeFile(target, encode(original));
+
+    const read = await fileSystemService.readFile(tmpDir, `${name}.txt`);
+    expect(read).toMatchObject({ isBinary: false, isTruncated: false, content: original, version: expect.any(String) });
+
+    await fileSystemService.writeFile(tmpDir, `${name}.txt`, read.content!, { expectedMtime: read.mtime, expectedVersion: read.version });
+    expect(await fs.readFile(target)).toEqual(encode(original));
+  });
+
+  it.each([['le', le], ['be', be]] as const)('#28 UTF-16 %s: an edited save keeps the encoding, and saves on the written version go through', async (name, encode) => {
+    const target = path.join(tmpDir, `${name}.txt`);
+    await fs.writeFile(target, encode(original));
+    const read = await fileSystemService.readFile(tmpDir, `${name}.txt`);
+
+    const written = await fileSystemService.writeFile(tmpDir, `${name}.txt`, 'edited 편집', { expectedMtime: read.mtime, expectedVersion: read.version });
+    expect(await fs.readFile(target)).toEqual(encode('edited 편집'));
+    expect(await fileSystemService.readFile(tmpDir, `${name}.txt`)).toMatchObject({ content: 'edited 편집', version: written.version });
+
+    await expect(
+      fileSystemService.writeFile(tmpDir, `${name}.txt`, 'again', { expectedMtime: written.mtime, expectedVersion: written.version }),
+    ).resolves.toMatchObject({ success: true });
+    expect(await fs.readFile(target)).toEqual(encode('again'));
+  });
+
+  it('#28 a conflict names the version of the decoded text, and overwriting with it goes through in the same encoding', async () => {
+    const target = path.join(tmpDir, 'le.txt');
+    await fs.writeFile(target, le(original));
+    const read = await fileSystemService.readFile(tmpDir, 'le.txt');
+    await fs.writeFile(target, le('theirs'));
+    const theirs = await fileSystemService.readFile(tmpDir, 'le.txt');
+
+    const conflict = await fileSystemService
+      .writeFile(tmpDir, 'le.txt', 'mine', { expectedMtime: read.mtime, expectedVersion: read.version })
+      .catch((error: { code: string; currentMtime: string; currentVersion: string }) => error);
+    expect(conflict).toMatchObject({ code: 'STALE_WRITE', currentVersion: theirs.version });
+
+    const { currentMtime, currentVersion } = conflict as { currentMtime: string; currentVersion: string };
+    await expect(
+      fileSystemService.writeFile(tmpDir, 'le.txt', 'mine', { expectedMtime: currentMtime, expectedVersion: currentVersion }),
+    ).resolves.toMatchObject({ success: true });
+    expect(await fs.readFile(target)).toEqual(le('mine'));
+  });
+
+  it('#28 a hard-linked file and a folder that refuses new files keep the encoding too', async () => {
+    const target = path.join(tmpDir, 'le.txt');
+    await fs.writeFile(target, le(original));
+    await fs.link(target, path.join(tmpDir, 'twin.txt'));
+    await fileSystemService.writeFile(tmpDir, 'le.txt', 'linked');
+    expect(await fs.readFile(target)).toEqual(le('linked'));
+    expect(await fs.readFile(path.join(tmpDir, 'twin.txt'))).toEqual(le('linked'));
+
+    await fs.writeFile(path.join(tmpDir, 'be.txt'), be(original));
+    const realWriteFile = fs.writeFile.bind(fs);
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (file, data, options) => {
+      if (String(file).endsWith('hammoc-save~')) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return realWriteFile(file as string, data as string, options as Parameters<typeof fs.writeFile>[2]);
+    });
+    await fileSystemService.writeFile(tmpDir, 'be.txt', 'in place');
+    vi.restoreAllMocks();
+    expect(await fs.readFile(path.join(tmpDir, 'be.txt'))).toEqual(be('in place'));
+  });
+
+  it('#28 a UTF-16 file over 1MB opens its decoded beginning', async () => {
+    await fs.writeFile(path.join(tmpDir, 'large.txt'), le('가'.repeat(600 * 1024)));
+    const read = await fileSystemService.readFile(tmpDir, 'large.txt');
+    expect(read).toMatchObject({ isBinary: false, isTruncated: true });
+    expect(read.content).toBe('가'.repeat(512 * 1024 - 1));
+  });
+
+  it('#28 a broken UTF-16 file or NULs without a mark stay binary', async () => {
+    await fs.writeFile(path.join(tmpDir, 'odd.txt'), Buffer.from([0xff, 0xfe, 0x41, 0x00, 0x42]));
+    await fs.writeFile(path.join(tmpDir, 'nomark.txt'), Buffer.from('hi', 'utf16le'));
+    expect(await fileSystemService.readFile(tmpDir, 'odd.txt')).toMatchObject({ isBinary: true, content: null });
+    expect(await fileSystemService.readFile(tmpDir, 'nomark.txt')).toMatchObject({ isBinary: true, content: null });
+  });
+});
+
+// RU-12.1.1 v2 verify10 (#28 UTF-8 BOM branch): UTF-8 with its byte-order mark
+// follows the UTF-16 rule — the mark stays out of the text (the editor drew it
+// as a dot) and goes back on every save, even one that replaces the whole text.
+describe('fileSystemService — RU-12.1.1 v2 #28 UTF-8 text with a byte-order mark', () => {
+  const mark = Buffer.from([0xef, 0xbb, 0xbf]);
+  const bom = (text: string) => Buffer.concat([mark, Buffer.from(text, 'utf8')]);
+
+  it('#28 opens without the mark, and an unchanged save keeps the bytes', async () => {
+    const target = path.join(tmpDir, 'bom.txt');
+    await fs.writeFile(target, bom('hi\n'));
+    const read = await fileSystemService.readFile(tmpDir, 'bom.txt');
+    expect(read).toMatchObject({ isBinary: false, isTruncated: false, content: 'hi\n' });
+
+    await fileSystemService.writeFile(tmpDir, 'bom.txt', read.content!, { expectedMtime: read.mtime, expectedVersion: read.version });
+    expect(await fs.readFile(target)).toEqual(bom('hi\n'));
+  });
+
+  it('#28 a save that replaces the whole text keeps the mark, and the next save on its version goes through', async () => {
+    const target = path.join(tmpDir, 'bom.txt');
+    await fs.writeFile(target, bom('hi\n'));
+    const read = await fileSystemService.readFile(tmpDir, 'bom.txt');
+
+    const written = await fileSystemService.writeFile(tmpDir, 'bom.txt', 'replaced 바꿈', { expectedMtime: read.mtime, expectedVersion: read.version });
+    expect(await fs.readFile(target)).toEqual(bom('replaced 바꿈'));
+    expect(await fileSystemService.readFile(tmpDir, 'bom.txt')).toMatchObject({ content: 'replaced 바꿈', version: written.version });
+
+    await expect(
+      fileSystemService.writeFile(tmpDir, 'bom.txt', 'again', { expectedMtime: written.mtime, expectedVersion: written.version }),
+    ).resolves.toMatchObject({ success: true });
+    expect(await fs.readFile(target)).toEqual(bom('again'));
+  });
+
+  it('#28 a text that still opens with U+FEFF gets no second mark, and its version names what the next read sees', async () => {
+    const target = path.join(tmpDir, 'bom.txt');
+    await fs.writeFile(target, bom('hi'));
+    const written = await fileSystemService.writeFile(tmpDir, 'bom.txt', '﻿old tab');
+    expect(await fs.readFile(target)).toEqual(bom('old tab'));
+    expect(await fileSystemService.readFile(tmpDir, 'bom.txt')).toMatchObject({ content: 'old tab', version: written.version });
+  });
+
+  it('#28 a UTF-8 file over 1MB opens its beginning without the mark', async () => {
+    await fs.writeFile(path.join(tmpDir, 'large.txt'), bom('a'.repeat(1024 * 1024 + 10)));
+    const read = await fileSystemService.readFile(tmpDir, 'large.txt');
+    expect(read).toMatchObject({ isBinary: false, isTruncated: true });
+    expect(read.content).toBe('a'.repeat(1024 * 1024 - 3));
+  });
+
+  it('#28 UTF-8 without a mark reads and saves as before', async () => {
+    const target = path.join(tmpDir, 'plain.txt');
+    await fs.writeFile(target, 'plain\n');
+    const read = await fileSystemService.readFile(tmpDir, 'plain.txt');
+    expect(read.content).toBe('plain\n');
+    await fileSystemService.writeFile(tmpDir, 'plain.txt', 'edited', { expectedVersion: read.version });
+    expect(await fs.readFile(target)).toEqual(Buffer.from('edited', 'utf8'));
+  });
+
+  // verify11 new-A: a save can change how the file is read next. The version it
+  // returns names the next read's text, so the next save from that tab is no
+  // false "changed on disk" conflict.
+  it.each([['plain.txt', 'plain\n'], ['empty.txt', '']] as const)(
+    '#28 verify11 new-A: U+FEFF-led text saved into %s — the written version matches the next read and the next save goes through',
+    async (name, original) => {
+      const target = path.join(tmpDir, name);
+      await fs.writeFile(target, original);
+      const read = await fileSystemService.readFile(tmpDir, name);
+
+      const written = await fileSystemService.writeFile(tmpDir, name, '﻿pasted', { expectedMtime: read.mtime, expectedVersion: read.version });
+      expect(await fs.readFile(target)).toEqual(bom('pasted'));
+      expect(await fileSystemService.readFile(tmpDir, name)).toMatchObject({ content: 'pasted', version: written.version });
+
+      await expect(
+        fileSystemService.writeFile(tmpDir, name, '﻿pasted more', { expectedMtime: written.mtime, expectedVersion: written.version }),
+      ).resolves.toMatchObject({ success: true });
+      expect(await fs.readFile(target)).toEqual(bom('pasted more'));
+    },
+  );
+
+  it('#28 verify11 new-A: a UTF-16 save that turns the file binary still lets the next save on its version through', async () => {
+    const target = path.join(tmpDir, 'le.txt');
+    await fs.writeFile(target, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('hi', 'utf16le')]));
+    const read = await fileSystemService.readFile(tmpDir, 'le.txt');
+
+    const written = await fileSystemService.writeFile(tmpDir, 'le.txt', 'a\u0000b', { expectedMtime: read.mtime, expectedVersion: read.version });
+    expect(await fileSystemService.readFile(tmpDir, 'le.txt')).toMatchObject({ isBinary: true });
+    await expect(
+      fileSystemService.writeFile(tmpDir, 'le.txt', 'ab', { expectedMtime: written.mtime, expectedVersion: written.version }),
+    ).resolves.toMatchObject({ success: true });
   });
 });

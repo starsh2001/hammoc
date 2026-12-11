@@ -53,6 +53,9 @@ vi.mock('../../services/chatService.js', () => ({
 vi.mock('../../services/sessionService.js', () => {
   class MockSessionService {
     saveSessionId = vi.fn().mockResolvedValue(undefined);
+    // Resume ground-truth guard inputs (chat:send) — default: no record on disk.
+    sessionFileExists = vi.fn().mockReturnValue(false);
+    getSessionIndexEntry = vi.fn().mockResolvedValue(null);
     getSessionId = vi.fn().mockResolvedValue(null);
     encodeProjectPath = vi.fn().mockReturnValue('mock-project-slug');
     getSessionFilePath = vi.fn().mockReturnValue('/mock/session.jsonl');
@@ -85,16 +88,8 @@ vi.mock('../../config/index.js', () => ({
 vi.mock('../../services/notificationService.js', () => ({
   notificationService: {
     notifyInputRequired: vi.fn(), notifyComplete: vi.fn(), notifyError: vi.fn(),
-    notifyQueueStart: vi.fn(), notifyQueueComplete: vi.fn(), notifyQueueError: vi.fn(),
-    notifyQueueInputRequired: vi.fn(), reload: vi.fn(),
+    reload: vi.fn(),
   },
-}));
-
-vi.mock('../../controllers/queueController.js', () => ({
-  getOrCreateQueueService: vi.fn().mockReturnValue({
-    isRunning: false, start: vi.fn(), pause: vi.fn(), resume: vi.fn(), abort: vi.fn(),
-  }),
-  getQueueInstances: vi.fn().mockReturnValue(new Map()),
 }));
 
 vi.mock('../../utils/networkUtils.js', () => ({
@@ -112,7 +107,8 @@ const { MockSDKErrorCode } = vi.hoisted(() => ({
   } as const,
 }));
 
-vi.mock('../../utils/errors.js', () => ({
+vi.mock('../../utils/errors.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/errors.js')>()),
   SDKErrorCode: MockSDKErrorCode,
   parseSDKError: vi.fn().mockImplementation((err: unknown) => {
     if (err instanceof Error) return Object.assign(err, { code: MockSDKErrorCode.UNKNOWN });
@@ -141,6 +137,7 @@ vi.mock('../../services/ptyService.js', () => ({
 
 vi.mock('../../services/projectService.js', () => ({
   projectService: {
+    setSessionUnread: vi.fn().mockResolvedValue(false),
     resolveProjectPath: vi.fn().mockResolvedValue('/mock/path'),
     findProjectByPath: vi.fn().mockResolvedValue({ projectSlug: 'test-project' }),
     resolveOriginalPath: vi.fn().mockResolvedValue('/mock/path'),
@@ -148,7 +145,7 @@ vi.mock('../../services/projectService.js', () => ({
 }));
 
 vi.mock('../../services/dashboardService.js', () => ({
-  dashboardService: { getProjectStatus: vi.fn().mockResolvedValue({}) },
+  dashboardService: { invalidate: vi.fn(), getProjectStatus: vi.fn().mockResolvedValue({}) },
 }));
 
 vi.mock('../../services/summarizeService.js', () => ({
@@ -158,14 +155,24 @@ vi.mock('../../services/summarizeService.js', () => ({
 const mockReloadFromJSONL = vi.fn();
 vi.mock('../../services/sessionBufferManager.js', () => ({
   sessionBufferManager: {
+    setCanonicalReplacedListener: vi.fn(),
     create: vi.fn().mockReturnValue({ sessionId: 'test', messages: [], streaming: false }),
     get: vi.fn(),
     setMessages: vi.fn(),
     addMessage: vi.fn(),
     setStreaming: vi.fn(),
     reloadFromJSONL: (...args: unknown[]) => mockReloadFromJSONL(...args),
+    loadOnce: vi.fn(), // RU-01.2.1 v2 #59 (undefined = no first load)
     rekey: vi.fn(),
     destroy: vi.fn(),
+    // Story 57.2 edition bookkeeping
+    stampSend: vi.fn().mockReturnValue(undefined),
+    lastSent: vi.fn().mockReturnValue(undefined),
+    socketEdition: vi.fn().mockReturnValue(undefined),
+    forgetSocket: vi.fn(),
+    // Story 57.3: no buffer -> no record / no edition (behaviour unchanged).
+    socketRecord: vi.fn().mockReturnValue(undefined),
+    stampSocketSend: vi.fn().mockReturnValue(undefined),
   },
 }));
 
@@ -181,6 +188,7 @@ const mockParseJSONLFile = vi.fn();
 vi.mock('../../services/historyParser.js', () => ({
   parseJSONLFile: (...args: unknown[]) => mockParseJSONLFile(...args),
   transformToHistoryMessages: vi.fn().mockReturnValue([]),
+  judgeModelSwitch1M: vi.fn(),
 }));
 
 vi.mock('../../utils/logger.js', () => ({
@@ -351,6 +359,8 @@ describe('messages:switch-branch handler', () => {
     const error = await errorPromise;
     expect(error.code).toBe('STREAMING_ACTIVE');
     expect(error.message).toBe('Cannot switch branches during streaming');
+    // RU-03.1 v2 #1: a refused branch switch is not the running turn's failure.
+    expect((error as { turnUnaffected?: boolean }).turnUnaffected).toBe(true);
   });
 
   it('should reject invalid branchSelections (non-integer value)', async () => {

@@ -14,8 +14,8 @@ interface ResizableHandleProps {
   width: number;
   /** Width change callback — called on drag/keyboard input */
   onWidthChange: (width: number) => void;
-  /** Minimum width (default: 280px) */
-  minWidth?: number;
+  /** Minimum width (px) — the quick panel passes QUICK_PANEL_MIN_WIDTH */
+  minWidth: number;
   /** Maximum width ratio (default: 0.6 = 60% of screen) */
   maxWidthRatio?: number;
   /** Which side the panel is on */
@@ -25,7 +25,7 @@ interface ResizableHandleProps {
 function ResizableHandle({
   width,
   onWidthChange,
-  minWidth = 280,
+  minWidth,
   maxWidthRatio = 0.6,
   panelSide = 'right',
 }: ResizableHandleProps) {

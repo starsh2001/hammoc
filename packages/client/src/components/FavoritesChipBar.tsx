@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Star } from 'lucide-react';
 import type { SlashCommand, CommandFavoriteEntry } from '@hammoc/shared';
 import { isGlobalCommandSource } from '../utils/commandScope';
+import { commandFullNameHint } from '../utils/commandLabel';
 
 interface FavoritesChipBarProps {
   /** Favorite command entries (ordered, with scope) */
@@ -32,7 +33,7 @@ interface FavoritesChipBarProps {
   activeAgent?: SlashCommand | null;
   /** Execute star favorite command immediately (Story 9.12) */
   onExecuteStarFavorite?: (command: string) => void;
-  /** Disable all chip buttons (e.g., during queue runner execution) */
+  /** Disable all chip buttons */
   disabled?: boolean;
 }
 
@@ -80,14 +81,29 @@ export function FavoritesChipBar({
   const hasProjectFavorites = projectFavorites.length > 0;
   const hasGlobalFavorites = globalFavorites.length > 0;
 
+  // The short name is not unique — a nested or plugin command shares it with a
+  // root command (RU-03.3 v2 #35). Count short names across every chip drawn here
+  // so a chip whose short name collides shows its full invocation instead.
+  const shortNameCounts = new Map<string, number>();
+  for (const r of resolvedFavorites) {
+    const short = getChipLabel(r.entry.command, r.cmd);
+    shortNameCounts.set(short, (shortNameCounts.get(short) ?? 0) + 1);
+  }
+
   const renderChip = (cmd: SlashCommand, entry: CommandFavoriteEntry, isGlobal: boolean) => {
-    const label = getChipLabel(entry.command, cmd);
+    const shortLabel = getChipLabel(entry.command, cmd);
+    const fullNameHint = commandFullNameHint(cmd);
+    const label =
+      fullNameHint && (shortNameCounts.get(shortLabel) ?? 0) > 1 ? fullNameHint : shortLabel;
+    // Same accessible-name rule as the favorites rows (commandAccessibleLabel):
+    // the full invocation rides along whenever the short name does not spell it.
+    const accessibleLabel = fullNameHint ? `${shortLabel} (${fullNameHint})` : shortLabel;
     const scopeLabel = isGlobal ? '(global)' : '(project)';
 
     const baseClasses = `px-2 py-1 rounded-full text-xs whitespace-nowrap flex-shrink-0 transition-colors min-h-[28px] flex items-center gap-1`;
     const colorClasses = isGlobal
       ? `bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-700 ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-purple-100 dark:hover:bg-purple-800/40 cursor-pointer'}`
-      : `bg-gray-100 dark:bg-[#253040] text-gray-700 dark:text-gray-200 ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-200 dark:hover:bg-[#2d3a4a] cursor-pointer'}`;
+      : `bg-gray-100 dark:bg-surface-subtle text-gray-700 dark:text-gray-200 ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-200 dark:hover:bg-surface-hover cursor-pointer'}`;
 
     return (
       <button
@@ -95,8 +111,8 @@ export function FavoritesChipBar({
         type="button"
         role="button"
         disabled={disabled}
-        title={`${label} ${scopeLabel}`}
-        aria-label={t('favorites.executePrefix', { label })}
+        title={`${accessibleLabel} ${scopeLabel}`}
+        aria-label={t('favorites.executePrefix', { label: accessibleLabel })}
         onClick={() => onExecute(entry.command)}
         className={`${baseClasses} ${colorClasses}`}
         data-testid={`favorite-chip-${entry.command}`}
@@ -122,7 +138,7 @@ export function FavoritesChipBar({
         aria-label={t('favorites.editButton')}
         data-testid="chip-bar-star-button"
         className={`flex-shrink-0 w-7 h-7 flex items-center justify-center rounded
-                   transition-colors ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-100 dark:hover:bg-[#253040]'}`}
+                   transition-colors ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-100 dark:hover:bg-surface-subtle'}`}
       >
         <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" aria-hidden="true" />
       </button>

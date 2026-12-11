@@ -145,28 +145,31 @@ describe('harnessAgentService', () => {
       expect(res.malformed[0].reason).toBe('name-mismatch');
     });
 
-    it('name failing the regex → malformed invalid-name-pattern', async () => {
-      await writeProjectAgent(projectRoot, 'BAD.md', buildAgent({ name: 'BAD' }));
+    // RU-10.1.1 verify26 new-A: upper case is the engine's — a leading `-` is not.
+    it('name the engine refuses → malformed invalid-name-pattern', async () => {
+      await writeProjectAgent(projectRoot, 'bad.md', buildAgent({ name: '-bad' }));
       const res = await harnessAgentService.listCards('slug');
       expect(res.malformed).toHaveLength(1);
       expect(res.malformed[0].reason).toBe('invalid-name-pattern');
     });
 
-    it('invalid model enum → malformed invalid-model', async () => {
+    // RU-10.1.1 verify6 #19: any model name / color name is what the engine takes;
+    // only a value that is not text is malformed.
+    it('non-text model → malformed invalid-model', async () => {
       await writeProjectAgent(
         projectRoot,
         'agent-x.md',
-        buildAgent({ name: 'agent-x', model: 'gpt5' }),
+        buildAgent({ name: 'agent-x', model: '123' }),
       );
       const res = await harnessAgentService.listCards('slug');
       expect(res.malformed[0].reason).toBe('invalid-model');
     });
 
-    it('invalid color enum → malformed invalid-color', async () => {
+    it('non-text color → malformed invalid-color', async () => {
       await writeProjectAgent(
         projectRoot,
         'agent-y.md',
-        buildAgent({ name: 'agent-y', color: 'orange' }),
+        buildAgent({ name: 'agent-y', color: '[a, b]' }),
       );
       const res = await harnessAgentService.listCards('slug');
       expect(res.malformed[0].reason).toBe('invalid-color');
@@ -377,14 +380,14 @@ describe('harnessAgentService', () => {
       expect(content).toContain('system body');
     });
 
-    it('rejects when name fails the regex', async () => {
+    it('rejects a name the engine refuses (RU-10.1.1 verify26 new-A)', async () => {
       await expect(
         harnessAgentService.createAgent({
           scope: 'project',
           projectSlug: 'slug',
-          name: 'BAD',
+          name: '-bad',
           frontmatter: {
-            name: 'BAD',
+            name: '-bad',
             description: 'd',
             model: 'sonnet',
             color: 'blue',
@@ -663,6 +666,61 @@ Refers to \${CLAUDE_PLUGIN_ROOT}/scripts here.
           expectedMtime: '1970-01-01T00:00:00Z',
         }),
       ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code });
+    });
+  });
+
+  // RU-15.1 v2 #3: on a coarse-mtime volume (FAT32 / exFAT 2 s) an external write in the same
+  // tick keeps the mtime; the mtime-only check let every save path overwrite it.
+  describe('RU-15.1 v2 #3 — same-mtime external writes', () => {
+    const EXTERNAL = buildAgent({ name: 'same', description: 'external', body: 'external body' });
+
+    async function readThenExternalWrite() {
+      await writeUserAgent(userRoot, 'same.md', buildAgent({ name: 'same', body: 'v1 body' }));
+      const card = (await harnessAgentService.listCards('slug')).cards.find((c) => c.name === 'same' && c.scope === 'user')!;
+      const read = await harnessAgentService.readAgent(card);
+      expect(read.version).toMatch(/^\d+:[0-9a-f]{32}$/);
+      expect(card.version).toBe(read.version);
+      const keptAt = new Date(read.mtime);
+      await fs.writeFile(card.absoluteFile, EXTERNAL, 'utf-8');
+      await fs.utimes(card.absoluteFile, keptAt, keptAt); // the coarse clock shows the same tick
+      const now = await harnessAgentService.readAgent(card);
+      expect(now.mtime).toBe(read.mtime);
+      return {
+        card,
+        read,
+        now,
+        stale: { code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code, currentMtime: read.mtime, currentVersion: now.version },
+      };
+    }
+
+    it('update (frontmatter / body / raw) is refused by the content version read', async () => {
+      const { card, read, now, stale } = await readThenExternalWrite();
+      const guard = { expectedMtime: read.mtime, expectedVersion: read.version };
+      await expect(harnessAgentService.updateAgent(card, {
+        frontmatter: { name: 'same', description: 'mine', model: 'sonnet', color: 'blue' }, ...guard,
+      })).rejects.toMatchObject(stale);
+      await expect(harnessAgentService.updateAgent(card, { body: 'mine', ...guard })).rejects.toMatchObject(stale);
+      await expect(harnessAgentService.updateAgent(card, { raw: buildAgent({ name: 'same', body: 'mine' }), ...guard })).rejects.toMatchObject(stale);
+      expect(await fs.readFile(card.absoluteFile, 'utf-8')).toBe(EXTERNAL);
+
+      const saved = await harnessAgentService.updateAgent(card, { body: 'mine', expectedMtime: now.mtime, expectedVersion: now.version });
+      expect(saved.version).toBe((await harnessAgentService.readAgent(card)).version);
+    });
+
+    it('replaceSecretWithEnvRef is refused by the content version read', async () => {
+      const { card, read, stale } = await readThenExternalWrite();
+      await expect(
+        harnessAgentService.replaceSecretWithEnvRef({ scope: 'user', name: 'same', expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject(stale);
+      expect(await fs.readFile(card.absoluteFile, 'utf-8')).toBe(EXTERNAL);
+    });
+
+    it('delete is refused by the content version read', async () => {
+      const { card, read, stale } = await readThenExternalWrite();
+      await expect(
+        harnessAgentService.deleteAgent({ scope: 'user', name: 'same', expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject(stale);
+      expect(await fs.readFile(card.absoluteFile, 'utf-8')).toBe(EXTERNAL);
     });
   });
 

@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { X, FolderTree, FolderPlus, Pencil, ChevronRight, Loader2, AlertCircle } from 'lucide-react';
 
 import { systemBrowseApi } from '../../services/api/systemBrowse.js';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape.js';
 import {
   DirectoryPickerTree,
   type DirectoryPickerTreeHandle,
@@ -77,6 +78,23 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
   const [initError, setInitError] = useState<string | null>(null);
 
   const treeRef = useRef<DirectoryPickerTreeHandle>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  // Keys start at the focused element, and this dialog hears Esc/Enter only on
+  // its own box — a sibling of the parent dialog's box, not inside it. Left on
+  // the parent's "Browse" button, focus sent Esc to the parent instead (the new
+  // project dialog closed with this one; the relocation dialog, which ignores
+  // Esc while this is open, closed nothing). So take focus on open, and hand it
+  // back to whatever held it (the opener) on close, or it drops to the body and
+  // the parent's own Esc goes dead (RU-09.2.1 v2 #28).
+  useEffect(() => {
+    if (!isOpen) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    boxRef.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [isOpen]);
 
   // Open sequence: learn home via a one-off browse(), then start expanded at home.
   const initialize = useCallback(async () => {
@@ -119,12 +137,23 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
     setSelectedPath(null);
   }, [currentPath]);
 
+  // Esc must not depend on where focus is: a finished inline name input leaves
+  // focus on the body, where this box's own key handler never hears it (and
+  // neither does the parent's — no window closed). On the shared Escape stack the
+  // topmost open layer — this dialog, opened last — takes a body Esc too
+  // (RU-09.2.1 v2 #32).
+  useOverlayEscape(isOpen, onClose);
+
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       // Consume Esc/Enter so the parent NewProjectDialog neither closes nor submits
-      // while this nested modal is open (nested-modal key isolation).
+      // while this nested modal is open (nested-modal key isolation). Stopping the
+      // key here also keeps it off the document-level Escape stack (no double close).
       if (e.key === 'Escape') {
         e.stopPropagation();
+        // An inline rename/new-folder input already used this Esc to cancel
+        // itself — the topmost layer is that input, not this dialog.
+        if (e.defaultPrevented) return;
         e.preventDefault();
         onClose();
       } else if (e.key === 'Enter') {
@@ -167,7 +196,8 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
       aria-labelledby="directory-browser-title"
     >
       <div
-        className="w-full bg-white dark:bg-[#263240] shadow-xl flex flex-col
+        ref={boxRef}
+        className="w-full bg-white dark:bg-surface-raised shadow-xl flex flex-col outline-none
                    rounded-t-2xl max-h-[90vh]
                    sm:rounded-lg sm:max-w-lg sm:mx-4
                    animate-slide-up sm:animate-none"
@@ -175,7 +205,7 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
         tabIndex={-1}
       >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex items-center justify-between p-4 border-b border-gray-300 dark:border-surface-line flex-shrink-0">
           <h2
             id="directory-browser-title"
             className="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2"
@@ -185,7 +215,7 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
           </h2>
           <button
             onClick={onClose}
-            className="p-2 hover:bg-gray-100 dark:hover:bg-[#253040] rounded-lg min-w-[44px] min-h-[44px] flex items-center justify-center"
+            className="p-2 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded-lg min-w-[44px] min-h-[44px] flex items-center justify-center"
             aria-label={t('directoryBrowser.closeAria')}
           >
             <X className="w-5 h-5 text-gray-500" />
@@ -193,14 +223,14 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
         </div>
 
         {/* Breadcrumb + toolbar */}
-        <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-200 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-200 dark:border-surface-line flex-shrink-0">
           <nav
             aria-label={t('directoryBrowser.breadcrumbAria')}
             className="flex items-center gap-0.5 overflow-x-auto flex-1 min-w-0 text-sm"
           >
             <button
               onClick={() => setCurrentPath(null)}
-              className={`px-1.5 py-0.5 rounded whitespace-nowrap hover:bg-gray-100 dark:hover:bg-[#253040] ${
+              className={`px-1.5 py-0.5 rounded whitespace-nowrap hover:bg-gray-100 dark:hover:bg-surface-subtle ${
                 isDriveRootsView
                   ? 'font-semibold text-gray-900 dark:text-white'
                   : 'text-blue-600 dark:text-blue-400'
@@ -215,7 +245,7 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
                   <ChevronRight className="w-3 h-3 text-gray-400 flex-shrink-0" aria-hidden="true" />
                   <button
                     onClick={() => setCurrentPath(crumb.path)}
-                    className={`px-1.5 py-0.5 rounded whitespace-nowrap hover:bg-gray-100 dark:hover:bg-[#253040] ${
+                    className={`px-1.5 py-0.5 rounded whitespace-nowrap hover:bg-gray-100 dark:hover:bg-surface-subtle ${
                       isLast
                         ? 'font-semibold text-gray-900 dark:text-white'
                         : 'text-blue-600 dark:text-blue-400'
@@ -232,20 +262,20 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
             <button
               onClick={() => treeRef.current?.beginCreate()}
               disabled={newFolderDisabled}
-              className="flex items-center gap-1 px-2 py-1.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] rounded-lg disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px]"
+              className="flex items-center gap-1 px-2 py-1.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded-lg disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px]"
               title={t('directoryBrowser.newFolder')}
             >
               <FolderPlus className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden sm:inline">{t('directoryBrowser.newFolder')}</span>
+              <span className="hidden sm:inline!">{t('directoryBrowser.newFolder')}</span>
             </button>
             <button
               onClick={() => treeRef.current?.beginRename()}
               disabled={renameDisabled}
-              className="flex items-center gap-1 px-2 py-1.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] rounded-lg disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px]"
+              className="flex items-center gap-1 px-2 py-1.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded-lg disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px]"
               title={t('directoryBrowser.rename')}
             >
               <Pencil className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden sm:inline">{t('directoryBrowser.rename')}</span>
+              <span className="hidden sm:inline!">{t('directoryBrowser.rename')}</span>
             </button>
           </div>
         </div>
@@ -281,7 +311,7 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
         </div>
 
         {/* Footer: selected-path preview + actions */}
-        <div className="flex flex-col gap-2 p-4 border-t border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex flex-col gap-2 p-4 border-t border-gray-300 dark:border-surface-line flex-shrink-0">
           <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
             <span className="font-medium">{t('directoryBrowser.selectedLabel')}</span>{' '}
             <span className="font-mono text-gray-700 dark:text-gray-200">
@@ -291,7 +321,7 @@ export function DirectoryBrowserDialog({ isOpen, onClose, onSelect }: DirectoryB
           <div className="flex justify-end gap-2">
             <button
               onClick={onClose}
-              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] rounded-lg min-h-[44px] min-w-[80px]"
+              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded-lg min-h-[44px] min-w-[80px]"
             >
               {t('button.cancel')}
             </button>

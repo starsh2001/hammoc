@@ -20,13 +20,13 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  OBSERVABILITY_TOKENIZER_DEFAULT,
   OBSERVABILITY_TOKENIZER_OPTIONS,
   type ObservabilityTokenizer,
 } from '@hammoc/shared';
 import { observabilityService } from '../services/observabilityService.js';
 import { tokenCountService } from '../services/tokenCountService.js';
-import { preferencesService } from '../services/preferencesService.js';
+import { readTokenizerPref, saveTokenizerPref } from '../services/observabilityTokenizerPref.js';
+import { projectService } from '../services/projectService.js';
 
 const projectSlugSchema = z.string().min(1, 'projectSlug is required');
 
@@ -35,6 +35,7 @@ const mcpCallsQuerySchema = z.object({
   tool: z.string().optional(),
   sessionId: z.string().optional(),
   sinceDays: z.coerce.number().int().positive().optional(),
+  recentSessions: z.coerce.number().int().positive().optional(),
 });
 
 const exactCountBodySchema = z.object({
@@ -89,6 +90,12 @@ export const observabilityController = {
     }
     try {
       const result = await observabilityService.query(projectSlug, parsed.data);
+      // The session choices carry the user-given names, so a picked conversation reads as
+      // the session list shows it (RU-11.3 v2 #30). No names = short ids; the calls still answer.
+      if (result.sessions?.length) {
+        const names = await projectService.readSessionNamesBySlug(projectSlug).catch(() => ({} as Record<string, string>));
+        result.sessions = result.sessions.map((s) => (names[s.sessionId] ? { ...s, name: names[s.sessionId] } : s));
+      }
       res.json(result);
     } catch (error) {
       handleError(req, res, error);
@@ -129,11 +136,7 @@ export const observabilityController = {
   /** GET …/tokenizer-pref — current global approximation tokenizer (AC-B4). */
   async getTokenizerPref(req: Request, res: Response): Promise<void> {
     try {
-      const prefs = await preferencesService.readPreferences();
-      res.json({
-        tokenizer: prefs.observabilityTokenizer ?? OBSERVABILITY_TOKENIZER_DEFAULT,
-        options: [...OBSERVABILITY_TOKENIZER_OPTIONS],
-      });
+      res.json(await readTokenizerPref());
     } catch (error) {
       handleError(req, res, error);
     }
@@ -149,8 +152,7 @@ export const observabilityController = {
       return;
     }
     try {
-      await preferencesService.writePreferences({ observabilityTokenizer: parsed.data.tokenizer });
-      res.json({ tokenizer: parsed.data.tokenizer, options: [...OBSERVABILITY_TOKENIZER_OPTIONS] });
+      res.json(await saveTokenizerPref(parsed.data.tokenizer));
     } catch (error) {
       handleError(req, res, error);
     }

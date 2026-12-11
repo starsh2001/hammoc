@@ -2,7 +2,7 @@
  * Story 28.3: MCP server editor modal.
  *
  * Two-mode editor: a Form view that exposes type-aware fields (stdio:
- * command/args; sse/http/ws: url; http: headers; all: env) and a Raw view that
+ * command/args; sse/http/ws: url; http/sse: headers; all: env) and a Raw view that
  * dumps the `mcpServers.<name>` object as pretty JSON. Saves run on a 300ms
  * debounce and surface STALE_WRITE conflicts via a banner that reloads the
  * latest disk contents.
@@ -14,6 +14,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
 import { Loader2, X, Eye, EyeOff } from 'lucide-react';
 import type { Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -28,7 +29,7 @@ import type {
 } from '@hammoc/shared';
 import { useTheme } from '../../../hooks/useTheme';
 import { ApiError } from '../../../services/api/client';
-import { readMcp, updateMcp } from '../../../services/api/harnessMcpsApi';
+import { deleteMcp, readMcp, updateMcp } from '../../../services/api/harnessMcpsApi';
 import { useHarnessMcpStore } from '../../../stores/harnessMcpStore';
 import { useSecretOnSharedDialogStore } from '../../../stores/secretOnSharedDialogStore';
 import { getSocket } from '../../../services/socket';
@@ -36,8 +37,10 @@ import {
   getActionLabelKey,
   routeToLocal,
   appendGitignorePattern,
+  describeSiblingNotIgnorable,
   REQUIRED_LOCAL_PATTERN,
 } from '../../../services/secretOnSharedRouter';
+import { EditorDeleteConfirm } from './EditorDeleteConfirm';
 
 const LazyCodeMirror = lazy(() => import('@uiw/react-codemirror'));
 const lazyJsonExt = (): Promise<Extension> =>
@@ -46,6 +49,12 @@ const lazyJsonExt = (): Promise<Extension> =>
 interface Props {
   card: HarnessMcpCard;
   projectSlug: string;
+  /**
+   * Source to open on instead of the card's active one — the scope a server was just added
+   * to, which a higher-priority scope holding the same name would otherwise hide
+   * (RU-11.1.2 v2 verify9 신규-A).
+   */
+  initialScope?: HarnessMcpSource['scope'];
   onClose(): void;
 }
 
@@ -54,6 +63,12 @@ type EditorMode = 'form' | 'raw';
 interface SaveState {
   isSaving: boolean;
   mtime: string;
+  /**
+   * RU-15.1 v2 #3: content version of the file as last read or written — sent with the
+   * mtime so a write that kept the mtime (coarse-mtime volume) is still caught. Absent
+   * from an older server: the mtime alone then guards, as before.
+   */
+  version?: string;
   staleBanner: boolean;
   /**
    * Story 28.3 AC5: 외부 변경 감지(또는 STALE_WRITE) 시 디스크에서 다시 읽은 내용.
@@ -72,13 +87,123 @@ function basename(p: string): string {
 const ENV_REF_RE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
 const PLAIN_SECRET_LEN = 32;
 
-export function McpEditor({ card, projectSlug, onClose }: Props) {
+/**
+ * The server fields the form owns — the server's form save replaces these and keeps the rest.
+ * `enabled` is not one: the form has no switch for it (RU-10.1.2 v2 #30).
+ */
+const FORM_FIELDS = ['type', 'command', 'args', 'url', 'headers', 'env'] as const;
+
+/** An absent value, an empty list and an empty object say the same thing to the engine. */
+function isEmptyFormValue(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return !!value && typeof value === 'object' && Object.keys(value).length === 0;
+}
+
+/** Whether the entry's field and the form's field mean the same — the server's form save rule. */
+function sameFormMeaning(field: (typeof FORM_FIELDS)[number], written: unknown, sent: unknown): boolean {
+  if (field === 'type') return (written ?? 'stdio') === (sent ?? 'stdio');
+  if (field === 'args' || field === 'headers' || field === 'env') {
+    if (isEmptyFormValue(written) && isEmptyFormValue(sent)) return true;
+  }
+  return JSON.stringify(written) === JSON.stringify(sent);
+}
+
+const SERVER_TYPES: readonly HarnessMcpServerType[] = ['stdio', 'sse', 'http', 'ws'];
+
+/** The engine sends headers on http and sse servers (RU-11.1.2 #7). */
+function takesHeaders(type: HarnessMcpServerType): boolean {
+  return type === 'http' || type === 'sse';
+}
+
+interface FormDrafts {
+  type: HarnessMcpServerType;
+  command: string;
+  args: string;
+  url: string;
+  headers: Record<string, string>;
+  env: Record<string, string>;
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'),
+  );
+}
+
+function draftsFromConfig(cfg: HarnessMcpServerConfig): FormDrafts {
+  return {
+    type: SERVER_TYPES.includes(cfg.type as HarnessMcpServerType) ? (cfg.type as HarnessMcpServerType) : 'stdio',
+    command: typeof cfg.command === 'string' ? cfg.command : '',
+    args: Array.isArray(cfg.args) ? cfg.args.filter((a) => typeof a === 'string').join('\n') : '',
+    url: typeof cfg.url === 'string' ? cfg.url : '',
+    headers: stringRecord(cfg.headers),
+    env: stringRecord(cfg.env),
+  };
+}
+
+function configFromDrafts(d: FormDrafts): HarnessMcpServerConfig {
+  const cfg: HarnessMcpServerConfig = {};
+  if (d.type !== 'stdio') cfg.type = d.type;
+  if (d.type === 'stdio') {
+    if (d.command.trim()) cfg.command = d.command;
+    const args = d.args.split(/\r?\n/).filter((s) => s.trim() !== '');
+    if (args.length > 0) cfg.args = args;
+  } else {
+    if (d.url.trim()) cfg.url = d.url;
+    if (takesHeaders(d.type) && Object.keys(d.headers).length > 0) {
+      cfg.headers = { ...d.headers };
+    }
+  }
+  if (Object.keys(d.env).length > 0) cfg.env = { ...d.env };
+  return cfg;
+}
+
+function parseRawEntry(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The raw text with the form's fields written into it the way the server's form save
+ * merges them — the entry's other fields stay (RU-11.1.2 #5).
+ */
+function patchRawEntry(raw: string, cfg: HarnessMcpServerConfig): string {
+  const entry = parseRawEntry(raw);
+  if (!entry) return raw;
+  // The form shows what the text already says — the text stays as written.
+  if (JSON.stringify(configFromDrafts(draftsFromConfig(entry as HarnessMcpServerConfig))) === JSON.stringify(cfg)) {
+    return raw;
+  }
+  const next: Record<string, unknown> = { ...entry };
+  for (const field of FORM_FIELDS) {
+    // A field whose meaning the form keeps stays as the text writes it (RU-10.1.2 v2 #30).
+    if (sameFormMeaning(field, entry[field], cfg[field])) continue;
+    if (cfg[field] !== undefined) next[field] = cfg[field];
+    else delete next[field];
+  }
+  return JSON.stringify(next, null, 2);
+}
+
+export function McpEditor({ card, projectSlug, initialScope, onClose }: Props) {
   const { t } = useTranslation('settings');
+  // Escape closes it like × (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const { resolvedTheme } = useTheme();
   const reload = useHarnessMcpStore((s) => s.load);
+  // A deleted server, like a toggled one, is gone from the next user message (RU-11.1.2 #25).
+  const announceWritten = useHarnessMcpStore((s) => s.showFreshSpawnBanner);
 
   const [selectedSource, setSelectedSource] = useState<HarnessMcpSource>(
-    () => card.sources.find((s) => s.scope === card.activeScope) ?? card.sources[0],
+    () =>
+      (initialScope !== undefined ? card.sources.find((s) => s.scope === initialScope) : undefined) ??
+      card.sources.find((s) => s.scope === card.activeScope) ??
+      card.sources[0],
   );
   const [data, setData] = useState<HarnessMcpReadResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -117,6 +242,54 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
   const [pendingTypeChange, setPendingTypeChange] = useState<HarnessMcpServerType | null>(null);
   const [jsonExt, setJsonExt] = useState<Extension | null>(null);
 
+  // Reads and writes run one at a time, each with the file generation the one before it
+  // left — an edit typed while a save is in flight no longer goes out with the mtime
+  // that save replaced (RU-11.1.2 #9), and a source's read lands after the writes queued
+  // for the source before it.
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const generationRef = useRef<{ mtime: string; version?: string }>({ mtime: '' });
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A save waiting out the debounce — sent at once on close, a mode or a source switch (#8).
+  const pendingSaveRef = useRef<(() => Promise<void>) | null>(null);
+
+  const enqueue = useCallback((run: () => Promise<void>): Promise<void> => {
+    const next = writeChainRef.current.then(run);
+    writeChainRef.current = next.catch(() => {});
+    return next;
+  }, []);
+
+  const adoptSaved = useCallback((res: { mtime: string; version?: string }) => {
+    generationRef.current = { mtime: res.mtime, version: res.version };
+    setSave({ isSaving: false, mtime: res.mtime, version: res.version, staleBanner: false, freshFromDisk: null });
+  }, []);
+
+  const applyDrafts = useCallback((d: FormDrafts) => {
+    setTypeDraft(d.type);
+    setCommandDraft(d.command);
+    setArgsDraft(d.args);
+    setUrlDraft(d.url);
+    setHeadersDraft(d.headers);
+    setEnvDraft(d.env);
+  }, []);
+
+  const cancelPendingSave = useCallback(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    pendingSaveRef.current = null;
+  }, []);
+
+  const flushPendingSave = useCallback(() => {
+    const pending = pendingSaveRef.current;
+    cancelPendingSave();
+    if (pending) void enqueue(pending);
+  }, [cancelPendingSave, enqueue]);
+
+  const scheduleSave = useCallback((run: () => Promise<void>) => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    pendingSaveRef.current = run;
+    saveTimer.current = setTimeout(flushPendingSave, DEBOUNCE_MS);
+  }, [flushPendingSave]);
+
   // Lazy-load the json grammar once.
   useEffect(() => {
     let alive = true;
@@ -128,50 +301,48 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
     };
   }, []);
 
-  // Fetch entry whenever the user picks a different source.
+  // Fetch entry whenever the user picks a different source. A read for a source the user
+  // has since left is dropped (RU-11.1.2 #15).
   useEffect(() => {
+    let cancelled = false;
     setIsLoading(true);
     setError(null);
-    readMcp(card.name, {
-      scope: selectedSource.scope,
-      projectSlug: selectedSource.projectSlug ?? projectSlug,
-      pluginKey: selectedSource.pluginKey,
-      fileKind: selectedSource.sourceFileKind,
-    })
-      .then((res) => {
+    void enqueue(async () => {
+      if (cancelled) return;
+      try {
+        const res = await readMcp(card.name, {
+          scope: selectedSource.scope,
+          projectSlug: selectedSource.projectSlug ?? projectSlug,
+          pluginKey: selectedSource.pluginKey,
+          fileKind: selectedSource.sourceFileKind,
+        });
+        if (cancelled) return;
         setData(res);
-        const cfg = res.config;
-        setTypeDraft(cfg.type ?? 'stdio');
-        setCommandDraft(cfg.command ?? '');
-        setArgsDraft((cfg.args ?? []).join('\n'));
-        setUrlDraft(cfg.url ?? '');
-        setHeadersDraft({ ...(cfg.headers ?? {}) });
-        setEnvDraft({ ...(cfg.env ?? {}) });
+        applyDrafts(draftsFromConfig(res.config));
         setRawDraft(res.raw);
-        setSave({ isSaving: false, mtime: res.mtime, staleBanner: false, freshFromDisk: null });
-      })
-      .catch((err) => setError(err instanceof ApiError ? err.message : (err as Error).message))
-      .finally(() => setIsLoading(false));
-  }, [card.name, projectSlug, selectedSource]);
-
-  const buildConfig = useCallback((): HarnessMcpServerConfig => {
-    const cfg: HarnessMcpServerConfig = {};
-    if (typeDraft !== 'stdio') cfg.type = typeDraft;
-    if (typeDraft === 'stdio') {
-      if (commandDraft.trim()) cfg.command = commandDraft;
-      const args = argsDraft.split(/\r?\n/).map((s) => s).filter((s) => s.trim() !== '');
-      if (args.length > 0) cfg.args = args;
-    } else {
-      if (urlDraft.trim()) cfg.url = urlDraft;
-      if (typeDraft === 'http' && Object.keys(headersDraft).length > 0) {
-        cfg.headers = { ...headersDraft };
+        adoptSaved(res);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : (err as Error).message);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
-    }
-    if (Object.keys(envDraft).length > 0) cfg.env = { ...envDraft };
-    return cfg;
-  }, [typeDraft, commandDraft, argsDraft, urlDraft, headersDraft, envDraft]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [adoptSaved, applyDrafts, card.name, enqueue, projectSlug, selectedSource]);
 
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buildConfig = useCallback(
+    (): HarnessMcpServerConfig => configFromDrafts({
+      type: typeDraft,
+      command: commandDraft,
+      args: argsDraft,
+      url: urlDraft,
+      headers: headersDraft,
+      env: envDraft,
+    }),
+    [typeDraft, commandDraft, argsDraft, urlDraft, headersDraft, envDraft],
+  );
 
   // Story 30.7 (Task C.4): when the server hard-blocks the save with
   // `HARNESS_SECRET_ON_SHARED`, open the cross-panel dialog with the mcp
@@ -197,11 +368,17 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
       const result = await routeToLocal({
         domain: 'mcp',
         projectSlug: selectedSource.projectSlug ?? projectSlug,
-        card: { name: card.name, expectedMtime: save.mtime },
+        card: { name: card.name, expectedMtime: generationRef.current.mtime },
         payload: { mcpConfig: cfgForRoute },
       });
       if (result.ok) {
+        // The server now lives in this project's local entry, which takes over from the shared
+        // one; this editor is bound to the shared source and holds the secret, so it closes —
+        // like the hook move — without sending a change still waiting out the debounce
+        // (RU-11.1.2 v2 #46).
+        cancelPendingSave();
         void reload(projectSlug);
+        onClose();
         return;
       }
       if (result.reason === 'gitignorePatternMissing') {
@@ -211,9 +388,14 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
         });
         return;
       }
+      if (result.reason === 'siblingNotIgnorable') {
+        const { key, params } = describeSiblingNotIgnorable(result.siblingRelativePath, result.cause);
+        setError(t(key, params));
+        return;
+      }
       setError(t('harness.tools.secretOnShared.routing.apiErrorToast'));
     },
-    [card.name, projectSlug, reload, save.mtime, selectedSource.projectSlug, selectedSource.scope, t],
+    [cancelPendingSave, card.name, onClose, projectSlug, reload, selectedSource.projectSlug, selectedSource.scope, t],
   );
 
   const handleSecretOnSharedError = useCallback((err: unknown, cfgForRoute: HarnessMcpServerConfig): boolean => {
@@ -250,11 +432,25 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
     return true;
   }, [performMoveToLocal, selectedSource.scope, selectedSource.sourceFileKind]);
 
+  // Disk has been updated under us. Fetch the fresh content but **do not**
+  // auto-apply it to drafts or auto-bump the mtime — the user must explicitly
+  // pick Reload (overwrite their drafts with disk) or Overwrite (force-save
+  // their drafts over disk).
+  const showDiskVersion = useCallback(async (source: HarnessMcpSource) => {
+    const fresh = await readMcp(card.name, {
+      scope: source.scope,
+      projectSlug: source.projectSlug ?? projectSlug,
+      pluginKey: source.pluginKey,
+      fileKind: source.sourceFileKind,
+    });
+    setSave((s) => ({ ...s, staleBanner: true, freshFromDisk: fresh }));
+  }, [card.name, projectSlug]);
+
   const scheduleFormSave = useCallback(
     (cfg: HarnessMcpServerConfig) => {
       if (isReadOnly) return;
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(async () => {
+      const source = selectedSource;
+      scheduleSave(async () => {
         // Validate at the boundary to keep the inline error consistent with the
         // save attempt — the server applies the same checks via Zod.
         const type = cfg.type ?? 'stdio';
@@ -262,44 +458,35 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
         if (type !== 'stdio' && !cfg.url) return;
         setSave((s) => ({ ...s, isSaving: true, staleBanner: false }));
         try {
+          const { mtime, version } = generationRef.current;
           const res = await updateMcp(
             card.name,
             {
-              scope: selectedSource.scope as 'project' | 'user',
-              projectSlug: selectedSource.projectSlug ?? projectSlug,
+              scope: source.scope as 'project' | 'user' | 'local',
+              projectSlug: source.projectSlug ?? projectSlug,
             },
-            { config: cfg, expectedMtime: save.mtime },
+            { config: cfg, expectedMtime: mtime, ...(version !== undefined ? { expectedVersion: version } : {}) },
           );
-          setSave({ isSaving: false, mtime: res.mtime, staleBanner: false, freshFromDisk: null });
+          adoptSaved(res);
           void reload(projectSlug);
         } catch (err) {
           setSave((s) => ({ ...s, isSaving: false }));
           if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
-            // Disk has been updated under us. Fetch the fresh content but
-            // **do not** auto-apply it to drafts or auto-bump save.mtime —
-            // the user must explicitly pick Reload (overwrite their drafts
-            // with disk) or Overwrite (force-save their drafts over disk).
-            const fresh = await readMcp(card.name, {
-              scope: selectedSource.scope,
-              projectSlug: selectedSource.projectSlug ?? projectSlug,
-              pluginKey: selectedSource.pluginKey,
-              fileKind: selectedSource.sourceFileKind,
-            });
-            setSave((s) => ({ ...s, staleBanner: true, freshFromDisk: fresh }));
+            await showDiskVersion(source);
           } else if (!handleSecretOnSharedError(err, cfg)) {
             setError(err instanceof ApiError ? err.message : (err as Error).message);
           }
         }
-      }, DEBOUNCE_MS);
+      });
     },
-    [card.name, handleSecretOnSharedError, isReadOnly, projectSlug, reload, save.mtime, selectedSource],
+    [adoptSaved, card.name, handleSecretOnSharedError, isReadOnly, projectSlug, reload, scheduleSave, selectedSource, showDiskVersion],
   );
 
   const scheduleRawSave = useCallback(
     (next: string) => {
       if (isReadOnly) return;
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(async () => {
+      const source = selectedSource;
+      scheduleSave(async () => {
         try {
           JSON.parse(next);
           setRawParseError(false);
@@ -309,15 +496,16 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
         }
         setSave((s) => ({ ...s, isSaving: true, staleBanner: false }));
         try {
+          const { mtime, version } = generationRef.current;
           const res = await updateMcp(
             card.name,
             {
-              scope: selectedSource.scope as 'project' | 'user',
-              projectSlug: selectedSource.projectSlug ?? projectSlug,
+              scope: source.scope as 'project' | 'user' | 'local',
+              projectSlug: source.projectSlug ?? projectSlug,
             },
-            { raw: next, expectedMtime: save.mtime },
+            { raw: next, expectedMtime: mtime, ...(version !== undefined ? { expectedVersion: version } : {}) },
           );
-          setSave({ isSaving: false, mtime: res.mtime, staleBanner: false, freshFromDisk: null });
+          adoptSaved(res);
           void reload(projectSlug);
         } catch (err) {
           setSave((s) => ({ ...s, isSaving: false }));
@@ -328,14 +516,8 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
           if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
             // See scheduleFormSave: stash the fresh disk content so the
             // staleBanner can offer Reload / Overwrite — do not silently
-            // bump save.mtime.
-            const fresh = await readMcp(card.name, {
-              scope: selectedSource.scope,
-              projectSlug: selectedSource.projectSlug ?? projectSlug,
-              pluginKey: selectedSource.pluginKey,
-              fileKind: selectedSource.sourceFileKind,
-            });
-            setSave((s) => ({ ...s, staleBanner: true, freshFromDisk: fresh }));
+            // bump the mtime.
+            await showDiskVersion(source);
           } else {
             // Raw mode: parse the JSON back to a config so the router can
             // forward it via the {scope:'local'} sibling-save path. If the
@@ -353,17 +535,13 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
             setError(err instanceof ApiError ? err.message : (err as Error).message);
           }
         }
-      }, DEBOUNCE_MS);
+      });
     },
-    [card.name, handleSecretOnSharedError, isReadOnly, projectSlug, reload, save.mtime, selectedSource],
+    [adoptSaved, card.name, handleSecretOnSharedError, isReadOnly, projectSlug, reload, scheduleSave, selectedSource, showDiskVersion],
   );
 
-  useEffect(
-    () => () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-    },
-    [],
-  );
+  // Closing the editor (×, backdrop, Esc) sends the change still waiting out the debounce (#8).
+  useEffect(() => () => flushPendingSave(), [flushPendingSave]);
 
   // Subscribe to external-change events so disk edits made while the editor
   // is open surface the reload/overwrite choice immediately, not just on
@@ -388,7 +566,15 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
       })
         .then((fresh) => {
           setSave((s) => {
-            if (!s.mtime || fresh.mtime === s.mtime) return s;
+            if (!s.mtime) return s;
+            // In the engine's `~/.claude.json` the version names this scope's section and the
+            // engine rewrites other keys all the time — the same axis the server guards a save
+            // on (SR-C v2 verify 신규-A). Elsewhere a change that kept the mtime still shows
+            // in the content version (RU-15.1 v2 #3).
+            const moved = selectedSource.sourceFileKind === 'claude.json' && s.version !== undefined
+              ? fresh.version !== s.version
+              : fresh.mtime !== s.mtime || fresh.version !== s.version;
+            if (!moved) return s;
             return { ...s, staleBanner: true, freshFromDisk: fresh };
           });
         })
@@ -406,58 +592,59 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
   const applyReloadFromDisk = useCallback(() => {
     const fresh = save.freshFromDisk;
     if (!fresh) return;
+    cancelPendingSave();
     setData(fresh);
-    const cfg = fresh.config;
-    setTypeDraft(cfg.type ?? 'stdio');
-    setCommandDraft(cfg.command ?? '');
-    setArgsDraft((cfg.args ?? []).join('\n'));
-    setUrlDraft(cfg.url ?? '');
-    setHeadersDraft({ ...(cfg.headers ?? {}) });
-    setEnvDraft({ ...(cfg.env ?? {}) });
+    applyDrafts(draftsFromConfig(fresh.config));
     setRawDraft(fresh.raw);
     setRawParseError(false);
-    setSave({ isSaving: false, mtime: fresh.mtime, staleBanner: false, freshFromDisk: null });
-  }, [save.freshFromDisk]);
+    adoptSaved(fresh);
+  }, [adoptSaved, applyDrafts, cancelPendingSave, save.freshFromDisk]);
 
   const commitOverwrite = useCallback(async () => {
     if (isReadOnly) return;
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    setSave((s) => ({ ...s, isSaving: true }));
-    try {
-      const body = mode === 'raw'
-        ? { raw: rawDraft }
-        : { config: buildConfig() };
-      // No expectedMtime → server skips the STALE_WRITE check and our
-      // drafts win over whatever showed up on disk.
-      const res = await updateMcp(
-        card.name,
-        {
-          scope: selectedSource.scope as 'project' | 'user',
-          projectSlug: selectedSource.projectSlug ?? projectSlug,
-        },
-        body,
-      );
-      setSave({ isSaving: false, mtime: res.mtime, staleBanner: false, freshFromDisk: null });
-      void reload(projectSlug);
-    } catch (err) {
-      setSave((s) => ({ ...s, isSaving: false }));
-      let cfgForRoute: HarnessMcpServerConfig | null = null;
-      if (mode === 'raw') {
-        try {
-          cfgForRoute = JSON.parse(rawDraft) as HarnessMcpServerConfig;
-        } catch {
-          cfgForRoute = null;
-        }
-      } else {
-        cfgForRoute = buildConfig();
+    cancelPendingSave();
+    const source = selectedSource;
+    const body = mode === 'raw'
+      ? { raw: rawDraft }
+      : { config: buildConfig() };
+    let cfgForRoute: HarnessMcpServerConfig | null = null;
+    if (mode === 'raw') {
+      try {
+        cfgForRoute = JSON.parse(rawDraft) as HarnessMcpServerConfig;
+      } catch {
+        cfgForRoute = null;
       }
-      if (!cfgForRoute || !handleSecretOnSharedError(err, cfgForRoute)) {
-        setError(err instanceof ApiError ? err.message : (err as Error).message);
-      }
+    } else {
+      cfgForRoute = buildConfig();
     }
+    setSave((s) => ({ ...s, isSaving: true }));
+    await enqueue(async () => {
+      try {
+        // No expectedMtime → server skips the STALE_WRITE check and our
+        // drafts win over whatever showed up on disk.
+        const res = await updateMcp(
+          card.name,
+          {
+            scope: source.scope as 'project' | 'user' | 'local',
+            projectSlug: source.projectSlug ?? projectSlug,
+          },
+          body,
+        );
+        adoptSaved(res);
+        void reload(projectSlug);
+      } catch (err) {
+        setSave((s) => ({ ...s, isSaving: false }));
+        if (!cfgForRoute || !handleSecretOnSharedError(err, cfgForRoute)) {
+          setError(err instanceof ApiError ? err.message : (err as Error).message);
+        }
+      }
+    });
   }, [
+    adoptSaved,
     buildConfig,
+    cancelPendingSave,
     card.name,
+    enqueue,
     handleSecretOnSharedError,
     isReadOnly,
     mode,
@@ -467,13 +654,70 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
     selectedSource,
   ]);
 
+  // Story 28.3 AC1(d): delete the server from the source picked — a turned-off one from its
+  // backup, which the server resolves (RU-11.1.2 #25). A change still waiting out the
+  // debounce is dropped, and the delete waits for the writes in flight so it carries the
+  // generation they left.
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const handleDelete = useCallback(async () => {
+    if (isReadOnly) return;
+    setDeleteConfirmOpen(false);
+    cancelPendingSave();
+    const source = selectedSource;
+    setSave((s) => ({ ...s, isSaving: true }));
+    await enqueue(async () => {
+      try {
+        const { mtime, version } = generationRef.current;
+        await deleteMcp(
+          card.name,
+          {
+            scope: source.scope as 'project' | 'user' | 'local',
+            projectSlug: source.projectSlug ?? projectSlug,
+          },
+          { expectedMtime: mtime, ...(version !== undefined ? { expectedVersion: version } : {}) },
+        );
+        void reload(projectSlug);
+        announceWritten();
+        onClose();
+      } catch (err) {
+        setSave((s) => ({ ...s, isSaving: false }));
+        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+          // The file moved since it was read — show the disk version; delete again after a reload.
+          await showDiskVersion(source);
+        } else {
+          setError(err instanceof ApiError ? err.message : (err as Error).message);
+        }
+      }
+    });
+  }, [announceWritten, cancelPendingSave, card.name, enqueue, isReadOnly, onClose, projectSlug, reload, selectedSource, showDiskVersion]);
+
+  // Both views edit one entry: each opens with what the other changed, and a save still
+  // waiting goes out first (RU-11.1.2 #5).
+  const switchMode = (next: EditorMode) => {
+    if (next === mode) return;
+    flushPendingSave();
+    if (next === 'raw') {
+      setRawDraft((prev) => patchRawEntry(prev, buildConfig()));
+    } else {
+      const entry = parseRawEntry(rawDraft);
+      if (entry) applyDrafts(draftsFromConfig(entry as HarnessMcpServerConfig));
+    }
+    setMode(next);
+  };
+
+  const switchSource = (next: HarnessMcpSource) => {
+    // Edits to the source being left are saved to it before the next one is read.
+    flushPendingSave();
+    setSelectedSource(next);
+  };
+
   // Type switching warns when changing would discard fields.
   const handleTypeRequest = (next: HarnessMcpServerType) => {
     if (next === typeDraft) return;
     const cur = typeDraft;
     const losingStdio = cur === 'stdio' && next !== 'stdio' && (commandDraft || argsDraft.trim());
     const losingNetwork = cur !== 'stdio' && next === 'stdio' && urlDraft;
-    const losingHeaders = cur === 'http' && next !== 'http' && Object.keys(headersDraft).length > 0;
+    const losingHeaders = takesHeaders(cur) && !takesHeaders(next) && Object.keys(headersDraft).length > 0;
     if (losingStdio || losingNetwork || losingHeaders) {
       setPendingTypeChange(next);
       return;
@@ -484,13 +728,12 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
   const applyTypeChange = (next: HarnessMcpServerType) => {
     if (next === 'stdio') {
       setUrlDraft('');
-      setHeadersDraft({});
     }
     if (next !== 'stdio') {
       setCommandDraft('');
       setArgsDraft('');
     }
-    if (next !== 'http') {
+    if (!takesHeaders(next)) {
       setHeadersDraft({});
     }
     setTypeDraft(next);
@@ -500,6 +743,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
         ...(next !== 'stdio' ? { type: next } : {}),
         ...(next === 'stdio' ? {} : { url: urlDraft }),
       };
+      if (takesHeaders(next) && Object.keys(headersDraft).length > 0) cfg.headers = { ...headersDraft };
       if (Object.keys(envDraft).length > 0) cfg.env = { ...envDraft };
       scheduleFormSave(cfg);
     }, 0);
@@ -522,10 +766,10 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="mcp-editor-title"
-        className="bg-white dark:bg-[#263240] rounded-2xl shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col mx-4 ring-1 ring-gray-200 dark:ring-gray-700"
+        className="bg-white dark:bg-surface-raised rounded-2xl shadow-2xl max-w-3xl w-full min-w-0 max-h-[85vh] flex flex-col mx-4 ring-1 ring-gray-200 dark:ring-gray-700"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-[#3a4d5e]/50 flex-shrink-0">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-surface-line/50 flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <h2
               id="mcp-editor-title"
@@ -541,9 +785,9 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                   const next = card.sources.find(
                     (s) => s.scope === scope && (s.pluginKey ?? '') === pluginKey,
                   );
-                  if (next) setSelectedSource(next);
+                  if (next) switchSource(next);
                 }}
-                className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
+                className="min-w-0 text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100"
               >
                 {card.sources.map((src) => (
                   <option
@@ -561,7 +805,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
           <div className="flex items-center gap-2">
             <ModeToggle
               mode={mode}
-              onChange={(next) => setMode(next)}
+              onChange={switchMode}
               disabled={rawParseError}
               t={t}
             />
@@ -569,7 +813,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
               type="button"
               aria-label={t('harness.mcp.editor.close', { defaultValue: 'Close' })}
               onClick={onClose}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040]"
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle"
             >
               <X className="w-4 h-4" />
             </button>
@@ -648,7 +892,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                   }}
                   className="px-2 py-1 text-xs rounded-md text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-800/40"
                 >
-                  {t('common.button.cancel', { ns: 'common', defaultValue: 'Cancel' })}
+                  {t('button.cancel', { ns: 'common' })}
                 </button>
                 <button
                   type="button"
@@ -788,7 +1032,7 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
                 </>
               )}
 
-              {typeDraft === 'http' && (
+              {takesHeaders(typeDraft) && (
                 <KeyValueRows
                   label={t('harness.mcp.editor.headers')}
                   rows={headersDraft}
@@ -857,6 +1101,33 @@ export function McpEditor({ card, projectSlug, onClose }: Props) {
             </section>
           )}
         </div>
+
+        {!isReadOnly && (
+          <div className="flex items-center px-5 py-3 border-t border-gray-100 dark:border-surface-line/50 flex-shrink-0">
+            <button
+              type="button"
+              data-testid="mcp-editor-delete"
+              onClick={() => setDeleteConfirmOpen(true)}
+              disabled={save.isSaving || isLoading || !data}
+              className="px-3 py-1.5 text-sm rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 disabled:opacity-50"
+            >
+              {t('harness.mcp.editor.delete.label')}
+            </button>
+          </div>
+        )}
+
+        {deleteConfirmOpen && (
+          <EditorDeleteConfirm
+            message={t('harness.mcp.editor.delete.confirm', {
+              name: card.name,
+              scope: t(`harness.mcp.scopeBadge.${selectedSource.scope}`),
+            })}
+            submitLabel={t('harness.mcp.editor.delete.submit')}
+            cancelLabel={t('button.cancel', { ns: 'common' })}
+            onCancel={() => setDeleteConfirmOpen(false)}
+            onConfirm={() => void handleDelete()}
+          />
+        )}
 
         {pendingTypeChange && (
           <TypeChangeConfirm
@@ -935,6 +1206,8 @@ function TypeChangeConfirm({
   onConfirm(): void;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
+  // Opened over the editor — Escape cancels this, not the editor (RU-11.3 v2 #25).
+  useOverlayEscape(true, onCancel);
   return (
     <div
       className="absolute inset-0 z-10 flex items-center justify-center bg-black/40"
@@ -943,7 +1216,7 @@ function TypeChangeConfirm({
       <div
         role="dialog"
         aria-modal="true"
-        className="bg-white dark:bg-[#263240] rounded-xl shadow-xl max-w-md w-full mx-4 ring-1 ring-gray-200 dark:ring-gray-700 p-4"
+        className="bg-white dark:bg-surface-raised rounded-xl shadow-xl max-w-md w-full mx-4 ring-1 ring-gray-200 dark:ring-gray-700 p-4"
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">
@@ -997,6 +1270,10 @@ function KeyValueRows({
   const entries = Object.entries(rows);
   const [draftKey, setDraftKey] = useState('');
   const [draftValue, setDraftValue] = useState('');
+  // The name an add was refused for — it already has a row (RU-11.1.2 v2 #43).
+  const [duplicateKey, setDuplicateKey] = useState<string | null>(null);
+  const hasRow = (key: string) => Object.prototype.hasOwnProperty.call(rows, key);
+  const duplicateShown = duplicateKey !== null && hasRow(duplicateKey);
 
   const updateValue = (key: string, value: string) => {
     onChange({ ...rows, [key]: value });
@@ -1007,11 +1284,19 @@ function KeyValueRows({
     onChange(next);
   };
   const addRow = () => {
-    if (!draftKey.trim()) return;
-    if (rows[draftKey] !== undefined) return;
-    onChange({ ...rows, [draftKey]: draftValue });
+    // The name is what the engine gets — surrounding spaces would make a second,
+    // look-alike key (RU-11.1.2 v2 #43).
+    const key = draftKey.trim();
+    if (!key) return;
+    if (hasRow(key)) {
+      // Never overwrite the existing value — say why nothing was added and point at its row.
+      setDuplicateKey(key);
+      return;
+    }
+    onChange({ ...rows, [key]: draftValue });
     setDraftKey('');
     setDraftValue('');
+    setDuplicateKey(null);
   };
 
   return (
@@ -1029,14 +1314,20 @@ function KeyValueRows({
                 type="text"
                 value={k}
                 disabled
-                className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 text-xs font-mono w-1/3 disabled:opacity-100"
+                data-duplicate={duplicateShown && duplicateKey === k ? 'true' : undefined}
+                className={
+                  'px-2 py-1 rounded border bg-gray-50 dark:bg-gray-800 text-xs font-mono w-1/3 disabled:opacity-100 '
+                  + (duplicateShown && duplicateKey === k
+                    ? 'border-red-500 ring-1 ring-red-500 dark:border-red-400 dark:ring-red-400'
+                    : 'border-gray-300 dark:border-gray-600')
+                }
               />
               <input
                 type={isMasked ? 'password' : 'text'}
                 value={v}
                 disabled={isReadOnly}
                 onChange={(e) => updateValue(k, e.target.value)}
-                className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100 disabled:opacity-60"
+                className="flex-1 min-w-0 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100 disabled:opacity-60"
               />
               <button
                 type="button"
@@ -1075,7 +1366,10 @@ function KeyValueRows({
           <input
             type="text"
             value={draftKey}
-            onChange={(e) => setDraftKey(e.target.value)}
+            onChange={(e) => {
+              setDraftKey(e.target.value);
+              setDuplicateKey(null);
+            }}
             placeholder={t(`harness.mcp.editor.${prefix}Key`, { defaultValue: 'Key' }) as string}
             className="px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100 w-1/3"
           />
@@ -1084,16 +1378,23 @@ function KeyValueRows({
             value={draftValue}
             onChange={(e) => setDraftValue(e.target.value)}
             placeholder={t(`harness.mcp.editor.${prefix}Value`, { defaultValue: 'Value' }) as string}
-            className="flex-1 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100"
+            className="flex-1 min-w-0 px-2 py-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono text-gray-900 dark:text-gray-100"
           />
+          {/* Only the value input gives way on a narrow editor — the button keeps one line (RU-11.1.2 v2 #36). */}
           <button
             type="button"
             onClick={addRow}
-            className="px-2 py-1 text-xs rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800"
+            data-testid={`mcp-editor-${prefix}-add`}
+            className="shrink-0 whitespace-nowrap px-2 py-1 text-xs rounded border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-800"
           >
             {t('harness.mcp.editor.addRow', { defaultValue: '+ Add' })}
           </button>
         </div>
+      )}
+      {!isReadOnly && duplicateShown && (
+        <p role="alert" data-testid={`mcp-editor-${prefix}-duplicate`} className="text-xs text-red-600 dark:text-red-400">
+          {t('harness.mcp.editor.duplicateKey', { key: duplicateKey })}
+        </p>
       )}
     </div>
   );

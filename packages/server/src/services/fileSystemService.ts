@@ -7,12 +7,18 @@
 import fs, { constants as fsConstants } from 'fs/promises';
 import { createReadStream } from 'fs';
 import type { ReadStream } from 'fs';
+import { randomBytes } from 'crypto';
 import path from 'path';
-import os from 'os';
-import { validateProjectPath, validateReadPath } from '../middleware/pathGuard.js';
-import { preferencesService } from './preferencesService.js';
+import {
+  isInsideProjectOnDisk,
+  realProjectRootOf,
+  validateProjectPathOnDisk,
+  validateReadPathOnDisk,
+} from '../middleware/pathGuard.js';
 import { fileWatcherService } from './fileWatcherService.js';
-import { isBinaryFile, getMimeType, MAX_FILE_SIZE, isProtectedPath } from '../utils/pathUtils.js';
+import { detectTextEncoding, getMimeType, MAX_FILE_SIZE, isProtectedPath, textEncodingOfBytes } from '../utils/pathUtils.js';
+import { decodeText, encodeText, type TextEncoding } from '../utils/textEncoding.js';
+import { contentVersion, isStaleWrite, readTextGeneration, type ExpectedVersion } from '../utils/contentVersion.js';
 import type {
   FileReadResponse,
   DirectoryListResponse,
@@ -28,40 +34,148 @@ import type {
   FileUploadResponse,
 } from '@hammoc/shared';
 
+/** Names that are paths, not file names, on a Windows server (device names, alternate data streams). */
+// eslint-disable-next-line no-control-regex -- control characters are invalid in Windows file names
+const WINDOWS_INVALID_NAME_CHARS = /[<>:"|?*\u0000-\u001f]/;
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\..*)?$/i;
+const WINDOWS_TRAILING_DOT_OR_SPACE = /[. ]$/;
+
+/**
+ * Whether a single entry name can name a regular file on this server's filesystem.
+ * On Windows `notes:v2.txt` is the `v2.txt` stream of `notes` and `nul.txt` is the
+ * null device — a write "succeeds" and the content is nowhere to be seen.
+ * A name ending in a dot or space does land on disk (Node writes through `\\?\`),
+ * but every ordinary Win32 path strips that ending, so cmd, PowerShell and git
+ * cannot find the entry and `git add -A` fails on it.
+ */
+export function isValidEntryName(name: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (!name || name === '.' || name === '..') return false;
+  if (platform !== 'win32') return true;
+  return !WINDOWS_INVALID_NAME_CHARS.test(name)
+    && !WINDOWS_RESERVED_NAMES.test(name)
+    && !WINDOWS_TRAILING_DOT_OR_SPACE.test(name);
+}
+
+function assertValidEntryName(relativePath: string): void {
+  if (!isValidEntryName(path.basename(relativePath))) {
+    const err = new Error('Invalid file name');
+    (err as NodeJS.ErrnoException).code = 'INVALID_FILE_NAME';
+    throw err;
+  }
+}
+
+/** Lock key for a path — the filesystem compares names case-insensitively on Windows and macOS. */
+function pathLockKey(absolutePath: string): string {
+  const resolved = path.resolve(absolutePath);
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Replace an existing file's content without a moment where the file on disk is
+ * truncated: the new content goes to a sibling temp file first and is renamed over
+ * the original, so a failed or interrupted save leaves the original intact.
+ * A symlinked file is replaced at its target (the link stays a link). A file with
+ * other hard links keeps its inode (in-place write), and so does a file Windows will
+ * not let us replace (held open by another process without delete sharing).
+ * The replacement must be the same file to everyone else: it takes the original's
+ * owner, group and mode, and when the server may not create a sibling in the folder
+ * or give the file back to its owner, the save writes in place as it always did.
+ * The temp name ends in `~`, which chokidar's atomic mode never reports.
+ */
+async function replaceFileContent(absolutePath: string, content: Buffer): Promise<void> {
+  let target: string;
+  let existing;
+  try {
+    target = await fs.realpath(absolutePath);
+    existing = await fs.stat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    // A new file (or a link to a missing target) — there is no original to protect.
+    await fs.writeFile(absolutePath, content);
+    return;
+  }
+  if (existing.nlink > 1) {
+    await fs.writeFile(target, content);
+    return;
+  }
+  const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(6).toString('hex')}.hammoc-save~`);
+  try {
+    try {
+      await fs.writeFile(temp, content, { flag: 'wx' });
+    } catch (error) {
+      if (!isPermissionError(error)) throw error;
+      // A writable file in a folder that takes no new entries.
+      await fs.writeFile(target, content);
+      return;
+    }
+    if (!(await takeOwnership(temp, existing))) {
+      await fs.writeFile(target, content);
+      return;
+    }
+    // After chown, which clears set-id bits.
+    if (process.platform !== 'win32') await fs.chmod(temp, existing.mode & 0o7777);
+    try {
+      await fs.rename(temp, target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') throw error;
+      await fs.writeFile(target, content);
+    }
+  } finally {
+    await fs.rm(temp, { force: true }).catch(() => { /* already renamed into place */ });
+  }
+}
+
+function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EACCES' || code === 'EPERM';
+}
+
+/**
+ * Give the temp file the original's owner and group. False when the server may not
+ * (another user's file, a group it is not in) — renaming it over would hand the file
+ * to the server's user.
+ */
+async function takeOwnership(temp: string, original: { uid: number; gid: number }): Promise<boolean> {
+  const created = await fs.stat(temp);
+  if (created.uid === original.uid && created.gid === original.gid) return true;
+  try {
+    await fs.chown(temp, original.uid, original.gid);
+    return true;
+  } catch (error) {
+    if (isPermissionError(error)) return false;
+    throw error;
+  }
+}
 
 /**
  * FileSystemService - Read files and list directories within project roots
  */
 class FileSystemService {
-  private _cachedAllowedRoots: string[] | null = null;
-  private _cachedAllowedRootsExpiry = 0;
-  private static readonly CACHE_TTL_MS = 30_000; // 30 seconds
+  /** Tail of the mutation queue per path (see {@link withPathLocks}). */
+  private pathLocks = new Map<string, Promise<void>>();
 
   /**
-   * Get allowed read roots from preferences with caching.
-   * Default: ~/.claude (least-privilege; user can expand via preferences).
+   * Run a check-then-act mutation exclusively for the given paths within this
+   * process, so two requests cannot both pass a check (stale mtime, target absent)
+   * before either acts. Locks are taken in one synchronous step, so two callers
+   * that share several paths queue in a single order and cannot deadlock.
    */
-  private async getAllowedReadRoots(): Promise<string[]> {
-    const now = Date.now();
-    if (this._cachedAllowedRoots && now < this._cachedAllowedRootsExpiry) {
-      return this._cachedAllowedRoots;
-    }
-
-    let roots: string[];
+  private async withPathLocks<T>(absolutePaths: string[], fn: () => Promise<T>): Promise<T> {
+    const keys = [...new Set(absolutePaths.map(pathLockKey))];
+    const prior = keys.map((key) => this.pathLocks.get(key));
+    let release!: () => void;
+    const done = new Promise<void>((resolve) => { release = resolve; });
+    for (const key of keys) this.pathLocks.set(key, done);
     try {
-      const prefs = await preferencesService.readPreferences();
-      if (prefs.allowedReadPaths && prefs.allowedReadPaths.length > 0) {
-        roots = prefs.allowedReadPaths;
-      } else {
-        roots = [path.join(os.homedir(), '.claude')];
+      await Promise.all(prior);
+      return await fn();
+    } finally {
+      release();
+      for (const key of keys) {
+        if (this.pathLocks.get(key) === done) this.pathLocks.delete(key);
       }
-    } catch {
-      roots = [path.join(os.homedir(), '.claude')];
     }
-
-    this._cachedAllowedRoots = roots;
-    this._cachedAllowedRootsExpiry = now + FileSystemService.CACHE_TTL_MS;
-    return roots;
   }
 
   /**
@@ -73,9 +187,8 @@ class FileSystemService {
    * @returns FileReadResponse
    */
   async readFile(projectRoot: string, relativePath: string): Promise<FileReadResponse> {
-    // 1. Validate path (allows read access to whitelisted directories)
-    const allowedRoots = await this.getAllowedReadRoots();
-    const absolutePath = validateReadPath(projectRoot, relativePath, allowedRoots);
+    // 1. Validate path (read access allows any local file)
+    const absolutePath = await validateReadPathOnDisk(projectRoot, relativePath);
 
     // 2. Check file exists and get stats
     let stat;
@@ -100,12 +213,14 @@ class FileSystemService {
     const mimeType = getMimeType(absolutePath);
     const mtime = stat.mtime.toISOString();
 
-    // 3. Check if binary
+    // 3. Check if binary — a file with a UTF-16 byte-order mark is text in that encoding
+    let encoding: TextEncoding = 'utf-8';
     if (size > 0) {
-      const binary = await isBinaryFile(absolutePath);
-      if (binary) {
+      const detected = await detectTextEncoding(absolutePath);
+      if (detected === null) {
         return { content: null, isBinary: true, isTruncated: false, size, mimeType, mtime };
       }
+      encoding = detected;
     }
 
     // 4. Read content (truncate if > 1MB)
@@ -114,16 +229,26 @@ class FileSystemService {
       try {
         const buffer = Buffer.alloc(MAX_FILE_SIZE);
         await handle.read(buffer, 0, MAX_FILE_SIZE, 0);
-        const content = buffer.toString('utf-8');
+        const content = decodeText(buffer, encoding);
         return { content, isBinary: false, isTruncated: true, size, mimeType, mtime };
       } finally {
         await handle.close();
       }
     }
 
-    // 5. Normal read
-    const content = await fs.readFile(absolutePath, 'utf-8');
-    return { content, isBinary: false, isTruncated: false, size, mimeType, mtime };
+    // 5. Normal read — the whole text, so it carries the content version the next
+    // save is checked against (RU-15.1 v2 #3). The mtime and the text come from one
+    // handle so the two name the same file generation.
+    const generation = await readTextGeneration(absolutePath, encoding);
+    return {
+      content: generation.content,
+      isBinary: false,
+      isTruncated: false,
+      size,
+      mimeType,
+      mtime: generation.mtime,
+      version: contentVersion(generation.content),
+    };
   }
 
   /**
@@ -134,7 +259,7 @@ class FileSystemService {
    */
   async listDirectory(projectRoot: string, relativePath: string): Promise<DirectoryListResponse> {
     // 1. Validate path stays within project root
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    const absolutePath = await validateProjectPathOnDisk(projectRoot, relativePath);
 
     // 2. Check directory exists
     let stat;
@@ -156,7 +281,7 @@ class FileSystemService {
     }
 
     // 3. Read directory entries
-    const dirEntries = await fs.readdir(absolutePath);
+    const dirEntries = await this.readProjectDir(absolutePath, await realProjectRootOf(projectRoot));
     const entries = [];
 
     for (const name of dirEntries) {
@@ -186,7 +311,7 @@ class FileSystemService {
    * @returns DirectoryTreeResponse
    */
   async listDirectoryTree(projectRoot: string, relativePath: string): Promise<DirectoryTreeResponse> {
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    const absolutePath = await validateProjectPathOnDisk(projectRoot, relativePath);
 
     let stat;
     try {
@@ -206,8 +331,25 @@ class FileSystemService {
       throw err;
     }
 
-    const tree = await this.buildTree(absolutePath);
+    const tree = await this.buildTree(absolutePath, await realProjectRootOf(projectRoot));
     return { path: relativePath, tree };
+  }
+
+  /**
+   * The names in a project directory, without the links whose real location is
+   * outside the project (link policy, RU-12.1.1 v2 #7) — the list, the tree and
+   * search do not offer what the explorer refuses to open. Only a link can lead
+   * out of a directory that is itself inside the project.
+   */
+  private async readProjectDir(absolutePath: string, realRoot: string): Promise<string[]> {
+    const names: string[] = [];
+    for (const entry of await fs.readdir(absolutePath, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() && !(await isInsideProjectOnDisk(path.join(absolutePath, entry.name), realRoot))) {
+        continue;
+      }
+      names.push(entry.name);
+    }
+    return names;
   }
 
   /** Directories too large to recurse into (listed as entries but with empty children in tree, skipped in search). */
@@ -218,8 +360,8 @@ class FileSystemService {
   /**
    * Recursively build a tree of DirectoryTreeEntry from the filesystem.
    */
-  private async buildTree(absolutePath: string): Promise<DirectoryTreeEntry[]> {
-    const dirEntries = await fs.readdir(absolutePath);
+  private async buildTree(absolutePath: string, realRoot: string): Promise<DirectoryTreeEntry[]> {
+    const dirEntries = await this.readProjectDir(absolutePath, realRoot);
     const results: DirectoryTreeEntry[] = [];
 
     for (const name of dirEntries) {
@@ -230,7 +372,7 @@ class FileSystemService {
         if (entryStat.isDirectory()) {
           const children = FileSystemService.SKIP_DIRS.has(name)
             ? []
-            : await this.buildTree(entryPath);
+            : await this.buildTree(entryPath, realRoot);
           results.push({ name, type: 'directory', children });
         } else {
           results.push({ name, type: 'file' });
@@ -261,12 +403,21 @@ class FileSystemService {
    * @param query Search query (case-insensitive name match)
    * @param maxResults Maximum number of results to return
    * @param includeHidden Whether to search inside SKIP_DIRS
+   * @param signal Aborted when the caller no longer wants the answer (the client
+   *   typed on, or went away) — the walk stops instead of running to the end
    * @returns FileSearchResponse
    */
-  async searchFiles(projectRoot: string, query: string, maxResults: number = 100, includeHidden: boolean = false): Promise<FileSearchResponse> {
+  async searchFiles(
+    projectRoot: string,
+    query: string,
+    maxResults: number = 100,
+    includeHidden: boolean = false,
+    signal?: AbortSignal,
+  ): Promise<FileSearchResponse> {
     const lowerQuery = query.toLowerCase();
     const results: FileSearchResult[] = [];
     const visited = new Set<string>();
+    const realRoot = await realProjectRootOf(projectRoot);
     // Seed visited with the project root's realpath so any symlink that loops
     // back to the root is rejected on first encounter.
     try {
@@ -275,7 +426,7 @@ class FileSystemService {
       // If realpath fails, fall through — the regular traversal still runs and
       // the visited set accumulates from here on.
     }
-    await this.searchRecursive(projectRoot, '', lowerQuery, results, maxResults, includeHidden, visited);
+    await this.searchRecursive(projectRoot, '', lowerQuery, results, maxResults, includeHidden, visited, realRoot, signal);
     return { query, results };
   }
 
@@ -287,8 +438,10 @@ class FileSystemService {
     maxResults: number,
     includeHidden: boolean,
     visited: Set<string>,
+    realRoot: string,
+    signal: AbortSignal | undefined,
   ): Promise<void> {
-    if (results.length >= maxResults) return;
+    if (results.length >= maxResults || signal?.aborted) return;
 
     const currentAbsolute = relativePath
       ? path.join(absoluteBase, relativePath)
@@ -296,13 +449,13 @@ class FileSystemService {
 
     let dirEntries: string[];
     try {
-      dirEntries = await fs.readdir(currentAbsolute);
+      dirEntries = await this.readProjectDir(currentAbsolute, realRoot);
     } catch {
       return;
     }
 
     for (const name of dirEntries) {
-      if (results.length >= maxResults) return;
+      if (results.length >= maxResults || signal?.aborted) return;
 
       try {
         const entryAbsolute = path.join(currentAbsolute, name);
@@ -326,7 +479,7 @@ class FileSystemService {
           }
           if (visited.has(realEntry)) continue;
           visited.add(realEntry);
-          await this.searchRecursive(absoluteBase, entryRelative, query, results, maxResults, includeHidden, visited);
+          await this.searchRecursive(absoluteBase, entryRelative, query, results, maxResults, includeHidden, visited, realRoot, signal);
         }
       } catch {
         continue;
@@ -337,22 +490,26 @@ class FileSystemService {
   /**
    * Write content to a file within a project root.
    * Creates the file if it doesn't exist, overwrites if it does.
-   * When expectedMtime is provided and matches a pre-existing file, the on-disk
-   * mtime is compared first — a mismatch throws STALE_WRITE so the caller can
-   * surface a conflict UI instead of silently overwriting external changes.
+   * When the caller names the file generation it last read (`expectedMtime` and/or
+   * `expectedVersion`), the file on disk is compared first — a different mtime or,
+   * when given, different content throws STALE_WRITE so the caller can surface a
+   * conflict UI instead of silently overwriting external changes. The version
+   * catches a write that kept the mtime (coarse-mtime volumes — RU-15.1 v2 #3).
    * @param projectRoot Absolute path to the project root
    * @param relativePath Relative path to the file
    * @param content File content to write
-   * @param expectedMtime ISO 8601 mtime the caller last observed; omit to force overwrite
+   * @param expected What the caller last read (ISO 8601 mtime, content version); omit both to force overwrite
+   * @param originSocketId Socket of the browser that saved — the only one spared the change event
    * @returns FileWriteResponse
    */
   async writeFile(
     projectRoot: string,
     relativePath: string,
     content: string,
-    expectedMtime?: string,
+    expected: ExpectedVersion = {},
+    originSocketId?: string,
   ): Promise<FileWriteResponse> {
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    const absolutePath = await validateProjectPathOnDisk(projectRoot, relativePath);
 
     // Check parent directory exists
     const parentDir = path.dirname(absolutePath);
@@ -377,16 +534,47 @@ class FileSystemService {
       throw err;
     }
 
-    // Stale-write guard: if caller supplied an expected mtime and the file exists,
-    // compare before overwriting. New-file writes skip the check.
-    if (expectedMtime) {
+    // A new file takes its name under the same rule as create. A file already on
+    // disk stays saveable whatever its name — it has to remain recoverable here.
+    await fs.lstat(absolutePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') assertValidEntryName(relativePath);
+    });
+
+    // The check and the write run as one step per path — two saves carrying the
+    // same generation would otherwise both pass the check and both "succeed".
+    return this.withPathLocks([absolutePath], () =>
+      this.writeChecked(absolutePath, content, expected, originSocketId));
+  }
+
+  private async writeChecked(
+    absolutePath: string,
+    content: string,
+    expected: ExpectedVersion,
+    originSocketId: string | undefined,
+  ): Promise<FileWriteResponse> {
+    // The save writes the file back in the encoding it is stored in, and the
+    // check below decodes it the way the read did. A file that cannot be read
+    // here (gone, not text) is written as utf-8, as before.
+    const encoding = (await detectTextEncoding(absolutePath).catch(() => null)) ?? 'utf-8';
+
+    // Stale-write guard: if the caller named the generation it last read, compare
+    // the file on disk before overwriting. An empty mtime names no generation (a
+    // file the caller knows is gone). Unguarded writes skip the check.
+    const guard: ExpectedVersion = {
+      ...(expected.expectedMtime ? { expectedMtime: expected.expectedMtime } : {}),
+      ...(expected.expectedVersion !== undefined ? { expectedVersion: expected.expectedVersion } : {}),
+    };
+    if (guard.expectedMtime !== undefined || guard.expectedVersion !== undefined) {
       try {
-        const existing = await fs.stat(absolutePath);
-        const currentMtime = existing.mtime.toISOString();
-        if (currentMtime !== expectedMtime) {
-          const err = new Error('File changed on disk since it was last read') as NodeJS.ErrnoException & { currentMtime: string };
+        const current = await readTextGeneration(absolutePath, encoding);
+        if (isStaleWrite(current, guard)) {
+          const err = new Error('File changed on disk since it was last read') as NodeJS.ErrnoException & {
+            currentMtime: string;
+            currentVersion: string;
+          };
           err.code = 'STALE_WRITE';
-          err.currentMtime = currentMtime;
+          err.currentMtime = current.mtime;
+          err.currentVersion = contentVersion(current.content);
           throw err;
         }
       } catch (error) {
@@ -398,16 +586,24 @@ class FileSystemService {
           throw err;
         }
         if ((error as NodeJS.ErrnoException).code === 'STALE_WRITE') throw error;
-        // Any other stat failure falls through to the write (best-effort)
+        // Any other read failure falls through to the write (best-effort)
       }
     }
 
     try {
-      await fs.writeFile(absolutePath, content, 'utf-8');
+      const bytes = encodeText(content, encoding);
+      await replaceFileContent(absolutePath, bytes);
       const stat = await fs.stat(absolutePath);
       // Suppress the watcher echo for this self-write before any chokidar event fires
-      fileWatcherService.noteLocalWrite(absolutePath);
-      return { success: true, size: stat.size, mtime: stat.mtime.toISOString() };
+      fileWatcherService.noteLocalWrite(absolutePath, originSocketId);
+      // The version names what this save wrote, not what a stat after it saw: a
+      // write landing in between then fails the next save's version check. It is
+      // the version of the written bytes as the next read decodes them — the
+      // encoding named from those bytes, which a save can change (a text opening
+      // with U+FEFF turns plain UTF-8 into UTF-8 with its mark), and a leading
+      // U+FEFF that a byte-order mark absorbed is not in that read either.
+      const nextEncoding = textEncodingOfBytes(absolutePath, bytes, bytes.length) ?? 'utf-8';
+      return { success: true, size: stat.size, mtime: stat.mtime.toISOString(), version: contentVersion(decodeText(bytes, nextEncoding)) };
     } catch {
       const err = new Error('File system write error');
       (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
@@ -423,7 +619,8 @@ class FileSystemService {
    * @returns FileCreateResponse
    */
   async createEntry(projectRoot: string, relativePath: string, type: 'file' | 'directory'): Promise<FileCreateResponse> {
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    const absolutePath = await validateProjectPathOnDisk(projectRoot, relativePath);
+    assertValidEntryName(relativePath);
 
     // Check if already exists
     try {
@@ -468,13 +665,20 @@ class FileSystemService {
     }
 
     try {
+      // Both create exclusively — an entry that appeared after the check above
+      // fails here instead of being truncated to an empty file.
       if (type === 'directory') {
         await fs.mkdir(absolutePath);
       } else {
-        await fs.writeFile(absolutePath, '', 'utf-8');
+        await fs.writeFile(absolutePath, '', { encoding: 'utf-8', flag: 'wx' });
       }
       return { success: true, type, path: relativePath };
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        const err = new Error('Entry already exists');
+        (err as NodeJS.ErrnoException).code = 'FILE_ALREADY_EXISTS';
+        throw err;
+      }
       const err = new Error('File system write error');
       (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
       throw err;
@@ -490,7 +694,7 @@ class FileSystemService {
    * @returns FileDeleteResponse
    */
   async deleteEntry(projectRoot: string, relativePath: string, force: boolean = false): Promise<FileDeleteResponse> {
-    const absolutePath = validateProjectPath(projectRoot, relativePath);
+    const absolutePath = await validateProjectPathOnDisk(projectRoot, relativePath);
 
     // Check existence
     let stat;
@@ -504,6 +708,14 @@ class FileSystemService {
       }
       const err = new Error('File system write error');
       (err as NodeJS.ErrnoException).code = 'FS_WRITE_ERROR';
+      throw err;
+    }
+
+    // The project root itself is never deletable, force or not — the path guard
+    // admits the root (it is inside itself) and no protected-name rule covers it.
+    if (path.resolve(absolutePath) === path.resolve(projectRoot)) {
+      const err = new Error('The project root cannot be deleted');
+      (err as NodeJS.ErrnoException).code = 'PROTECTED_PATH';
       throw err;
     }
 
@@ -537,12 +749,27 @@ class FileSystemService {
    * @returns FileRenameResponse
    */
   async renameEntry(projectRoot: string, relativePath: string, newRelativePath: string): Promise<FileRenameResponse> {
-    const sourceAbsolute = validateProjectPath(projectRoot, relativePath);
-    const targetAbsolute = validateProjectPath(projectRoot, newRelativePath);
+    const sourceAbsolute = await validateProjectPathOnDisk(projectRoot, relativePath);
+    const targetAbsolute = await validateProjectPathOnDisk(projectRoot, newRelativePath);
+    assertValidEntryName(newRelativePath);
 
+    // The target-absent check and the rename run as one step per path — two
+    // renames onto the same name would otherwise both pass and the first moved
+    // entry would be overwritten by the second.
+    return this.withPathLocks([sourceAbsolute, targetAbsolute], () =>
+      this.renameChecked(sourceAbsolute, targetAbsolute, relativePath, newRelativePath));
+  }
+
+  private async renameChecked(
+    sourceAbsolute: string,
+    targetAbsolute: string,
+    relativePath: string,
+    newRelativePath: string,
+  ): Promise<FileRenameResponse> {
     // Check source exists
+    let sourceStat;
     try {
-      await fs.stat(sourceAbsolute);
+      sourceStat = await fs.stat(sourceAbsolute, { bigint: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         const err = new Error('Source not found');
@@ -556,7 +783,14 @@ class FileSystemService {
 
     // Check target doesn't exist
     try {
-      await fs.stat(targetAbsolute);
+      const targetStat = await fs.stat(targetAbsolute, { bigint: true });
+      // On a case-insensitive filesystem `readme.md` → `README.md` finds the source
+      // itself under the new spelling: that is a rename of the name's case, not a clash.
+      const caseOnlyRename = sourceAbsolute !== targetAbsolute
+        && sourceAbsolute.toLowerCase() === targetAbsolute.toLowerCase()
+        && targetStat.dev === sourceStat.dev
+        && targetStat.ino === sourceStat.ino;
+      if (caseOnlyRename) return this.renameNow(sourceAbsolute, targetAbsolute, relativePath, newRelativePath);
       // If stat succeeds, target exists
       const err = new Error('Target already exists');
       (err as NodeJS.ErrnoException).code = 'RENAME_TARGET_EXISTS';
@@ -595,6 +829,15 @@ class FileSystemService {
       throw err;
     }
 
+    return this.renameNow(sourceAbsolute, targetAbsolute, relativePath, newRelativePath);
+  }
+
+  private async renameNow(
+    sourceAbsolute: string,
+    targetAbsolute: string,
+    relativePath: string,
+    newRelativePath: string,
+  ): Promise<FileRenameResponse> {
     try {
       await fs.rename(sourceAbsolute, targetAbsolute);
       return { success: true, oldPath: relativePath, newPath: newRelativePath };
@@ -613,8 +856,9 @@ class FileSystemService {
    * @returns FileCopyResponse
    */
   async copyEntry(projectRoot: string, sourcePath: string, destinationPath: string): Promise<FileCopyResponse> {
-    const sourceAbsolute = validateProjectPath(projectRoot, sourcePath);
-    const destAbsolute = validateProjectPath(projectRoot, destinationPath);
+    const sourceAbsolute = await validateProjectPathOnDisk(projectRoot, sourcePath);
+    const destAbsolute = await validateProjectPathOnDisk(projectRoot, destinationPath);
+    assertValidEntryName(destinationPath);
 
     // Check source exists
     let sourceStat;
@@ -687,17 +931,13 @@ class FileSystemService {
 
     // Use force: false to atomically prevent overwriting (no TOCTOU race)
     // Skip symlinks that point outside the project root to prevent data exfiltration
-    const normalizedRoot = projectRoot.replace(/\\/g, '/').replace(/\/$/, '');
+    // (the link policy — a dangling link is judged by where it points; it is copied
+    // as a link if it stays inside).
+    const realRoot = await realProjectRootOf(projectRoot);
     const symlinkFilter = async (src: string): Promise<boolean> => {
       const srcStat = await fs.lstat(src);
-      if (srcStat.isSymbolicLink()) {
-        const realTarget = await fs.realpath(src);
-        const normalizedTarget = realTarget.replace(/\\/g, '/');
-        if (!normalizedTarget.startsWith(normalizedRoot + '/') && normalizedTarget !== normalizedRoot) {
-          return false;
-        }
-      }
-      return true;
+      if (!srcStat.isSymbolicLink()) return true;
+      return isInsideProjectOnDisk(src, realRoot);
     };
 
     try {
@@ -731,7 +971,7 @@ class FileSystemService {
     const tempPaths = files.map(f => f.path);
 
     try {
-      const targetAbsolute = validateProjectPath(projectRoot, targetDir);
+      const targetAbsolute = await validateProjectPathOnDisk(projectRoot, targetDir);
 
       // Check target directory exists
       try {
@@ -764,8 +1004,11 @@ class FileSystemService {
         // Sanitize filename: strip directory components to prevent path traversal
         const safeName = path.basename(file.originalname);
         const relativePath = targetDir === '.' ? safeName : `${targetDir}/${safeName}`;
+        // A name another OS allows can be a stream or a device here — refuse it
+        // rather than "upload" into somewhere the file never shows up.
+        assertValidEntryName(relativePath);
         // Validate each file path stays within project root and use the validated absolute path
-        const destPath = validateProjectPath(projectRoot, relativePath);
+        const destPath = await validateProjectPathOnDisk(projectRoot, relativePath);
 
         // Reject duplicate destinations within the same batch
         if (destPathSet.has(destPath)) {
@@ -824,8 +1067,7 @@ class FileSystemService {
    * @returns Object with stream, size, and mimeType
    */
   async readFileRaw(projectRoot: string, relativePath: string): Promise<{ stream: ReadStream; size: number; mimeType: string }> {
-    const allowedRoots = await this.getAllowedReadRoots();
-    const absolutePath = validateReadPath(projectRoot, relativePath, allowedRoots);
+    const absolutePath = await validateReadPathOnDisk(projectRoot, relativePath);
 
     let stat;
     try {

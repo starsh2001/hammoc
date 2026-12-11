@@ -18,9 +18,11 @@
  *   - Component counts are reimplemented here (not extracted from 28.1) so the
  *     stable service is untouched and because the input is a *market repo
  *     source dir*, not an installPath. De-dup is an optional later cleanup.
- *   - All catalog file reads go through `harnessService.read` (traversal
- *     guard). Only the market repo source-dir enumeration uses direct `fs`,
- *     and refuses any path outside `~/.claude`.
+ *   - Catalog file reads under `~/.claude` go through `harnessService.read`
+ *     (traversal guard). A local-directory market is read from the
+ *     `installLocation` Claude Code recorded for it. The market repo
+ *     source-dir enumeration uses direct `fs` and refuses any path outside
+ *     that market's directory.
  */
 
 import path from 'path';
@@ -53,11 +55,15 @@ interface MarketplacePluginMetaRaw {
   version?: string;
   author?: { name?: string; email?: string } | string;
   category?: string;
-  source?: string;
+  /**
+   * A relative path string (`./plugins/x`) or, in Claude Code's object form,
+   * a remote source (`{ source: 'github', repo: 'owner/repo' }`, `{ source: 'url', … }`).
+   */
+  source?: unknown;
 }
 
 interface MarketplaceMetaFile {
-  plugins?: MarketplacePluginMetaRaw[];
+  plugins?: unknown;
 }
 
 interface InstalledEntryRaw {
@@ -78,12 +84,63 @@ function isFileNotFound(err: unknown): boolean {
 
 /**
  * AC1.c: type from `source` path prefix. `./external_plugins/...` → external
- * MCP wrapper; everything else (`./plugins/...`) → standard.
+ * MCP wrapper; everything else (`./plugins/...`) → standard. An object-form
+ * source (a plugin fetched from its own repo/URL) has no path prefix and is a
+ * standard plugin (RU-10.2.2 v2 #9 — it used to throw and fail the catalog).
  */
-function decideTypeFromSource(source: string | undefined): HarnessPluginType {
-  const s = (source ?? '').replace(/^\.\//, '');
+function decideTypeFromSource(source: unknown): HarnessPluginType {
+  if (typeof source !== 'string') return 'standard';
+  const s = source.replace(/^\.\//, '');
   return s.startsWith('external_plugins/') ? 'external-mcp' : 'standard';
 }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * The folder of a market registered from a local directory — where Claude Code
+ * recorded it (`installLocation`, RU-10.2.2 v2 #12). undefined for a cloned market
+ * (github/git/url), whose folder is `plugins/marketplaces/<name>/`. The plugin panel
+ * reads market metadata through the same rule (RU-10.1.2 v2 #22).
+ */
+export function directoryMarketLocation(knownEntry: unknown): string | undefined {
+  return isRecord(knownEntry)
+    && isRecord(knownEntry.source) && knownEntry.source.source === 'directory'
+    && typeof knownEntry.installLocation === 'string'
+    && path.isAbsolute(knownEntry.installLocation)
+    ? knownEntry.installLocation
+    : undefined;
+}
+
+/**
+ * Read a market's `.claude-plugin/marketplace.json`. A clone under
+ * `~/.claude/plugins/marketplaces/<name>/` goes through `harnessService.read`
+ * (traversal guard on the name); a market whose `installLocation` Claude Code
+ * recorded (a local directory) is read from there.
+ */
+export async function readMarketManifest(marketName: string, installLocation: string | undefined): Promise<string> {
+  if (!installLocation) {
+    const res = await harnessService.read({
+      scope: 'user',
+      relativePath: `plugins/marketplaces/${marketName}/.claude-plugin/marketplace.json`,
+    });
+    return res.content ?? '';
+  }
+  try {
+    return await fs.readFile(path.join(installLocation, '.claude-plugin', 'marketplace.json'), 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      const notFound = new Error('marketplace.json not found') as NodeJS.ErrnoException;
+      notFound.code = HARNESS_ERRORS.HARNESS_FILE_NOT_FOUND.code;
+      throw notFound;
+    }
+    throw err;
+  }
+}
+
+/** Install scopes bound to one project directory (`projectPath`) rather than the user. */
+const PROJECT_BOUND_SCOPES = new Set(['project', 'local']);
 
 function samePath(a: string, b: string): boolean {
   const na = path.resolve(a);
@@ -172,24 +229,41 @@ async function countMcpServers(file: string): Promise<number> {
 
 class MarketplaceService {
   /**
-   * Build the unified catalog. Never throws on per-market or installed-file
-   * problems — they degrade into `errors[]` / `formatWarning` (AC5/AC6).
+   * Build the unified catalog. Never throws on per-market, installed-file or
+   * registry-file problems — they degrade into `errors[]` / `formatWarning` /
+   * `registryWarning` (AC5/AC6).
    */
   async listCatalog(currentProjectSlug?: string): Promise<HarnessMarketplaceCatalogResponse> {
     const currentProjectPath = await this.resolveCurrentProjectPath(currentProjectSlug);
     const userRoot = path.resolve(getUserHarnessRoot());
 
-    // Step 1: known_marketplaces.json (absent or malformed → empty catalog).
+    // Step 1: known_marketplaces.json. Absent or blank → no markets, an empty
+    // catalog with no signal. Unreadable (bad JSON, not an object) → still an
+    // empty catalog, but flagged: the registry is what lists the markets, so the
+    // panel must not read it as "no markets registered — add one" (RU-10.2.2 v2 #28).
     let known: KnownMarketplacesFile = {};
+    let content: string;
     try {
       const res = await harnessService.read({
         scope: 'user',
         relativePath: 'plugins/known_marketplaces.json',
       });
-      known = this.safeParse<KnownMarketplacesFile>(res.content ?? '', {});
+      content = (res.content ?? '').trim();
     } catch (err) {
       if (!isFileNotFound(err)) throw err;
       return { marketplaces: [], entries: [], errors: [] };
+    }
+    if (content) {
+      let parsedKnown: unknown;
+      try {
+        parsedKnown = JSON.parse(content);
+      } catch {
+        return { marketplaces: [], entries: [], errors: [], registryWarning: { reason: 'parseError' } };
+      }
+      if (!isRecord(parsedKnown)) {
+        return { marketplaces: [], entries: [], errors: [], registryWarning: { reason: 'unexpectedShape' } };
+      }
+      known = parsedKnown as KnownMarketplacesFile;
     }
     const marketplaces = Object.keys(known).filter((k) => k && typeof k === 'string');
 
@@ -198,13 +272,17 @@ class MarketplaceService {
     const errors: HarnessMarketplaceCatalogError[] = [];
 
     for (const marketName of marketplaces) {
+      // RU-10.2.2 v2 #12: a market registered from a local directory is read
+      // where Claude Code recorded it (`installLocation`), not from a clone
+      // under `plugins/marketplaces/` that does not exist for it.
+      // Cloned markets (github/git/url) keep reading the clone dir.
+      const installLocation = directoryMarketLocation(known[marketName]);
+      const marketDir = installLocation
+        ?? path.join(userRoot, 'plugins', 'marketplaces', marketName);
+
       let raw: string;
       try {
-        const res = await harnessService.read({
-          scope: 'user',
-          relativePath: `plugins/marketplaces/${marketName}/.claude-plugin/marketplace.json`,
-        });
-        raw = res.content ?? '';
+        raw = await readMarketManifest(marketName, installLocation);
       } catch (err) {
         errors.push({
           marketplace: marketName,
@@ -215,16 +293,26 @@ class MarketplaceService {
         continue;
       }
 
-      let meta: MarketplaceMetaFile;
+      // RU-10.2.2 v2 #10: a manifest that parses but has the wrong shape
+      // (`null`, `plugins` not an array) is this market's error, not the
+      // catalog's.
+      let plugins: unknown[];
       try {
-        meta = JSON.parse(raw) as MarketplaceMetaFile;
+        const meta = JSON.parse(raw) as MarketplaceMetaFile | null;
+        if (!isRecord(meta)) throw new Error('marketplace.json is not an object');
+        if (meta.plugins !== undefined && !Array.isArray(meta.plugins)) {
+          throw new Error('marketplace.json plugins is not an array');
+        }
+        plugins = (meta.plugins as unknown[] | undefined) ?? [];
       } catch {
         errors.push({ marketplace: marketName, code: HARNESS_ERRORS.HARNESS_PARSE_ERROR.code });
         continue;
       }
 
-      for (const plugin of meta.plugins ?? []) {
-        if (!plugin?.name) continue;
+      for (const item of plugins) {
+        if (!isRecord(item)) continue;
+        const plugin = item as MarketplacePluginMetaRaw;
+        if (typeof plugin.name !== 'string' || !plugin.name) continue;
         const entry: HarnessMarketplaceCatalogEntry = {
           key: `${plugin.name}@${marketName}`,
           name: plugin.name,
@@ -234,10 +322,10 @@ class MarketplaceService {
           author: plugin.author,
           category: plugin.category,
           pluginType: decideTypeFromSource(plugin.source),
-          source: plugin.source,
+          ...(typeof plugin.source === 'string' ? { source: plugin.source } : {}),
           installed: false, // filled in step 4
         };
-        const counts = await this.countComponentsForSource(userRoot, marketName, plugin.source);
+        const counts = await this.countComponentsForSource(marketDir, plugin.source);
         if (counts) entry.componentCounts = counts;
         entries.push(entry);
       }
@@ -284,6 +372,11 @@ class MarketplaceService {
     } catch {
       return { installedKeys, formatWarning: { reason: 'parseError' } };
     }
+    // RU-10.2.2 v2 #10: valid JSON that is not an object (`null`, an array)
+    // degrades like any other wrong shape instead of throwing.
+    if (!isRecord(parsed)) {
+      return { installedKeys, formatWarning: { reason: 'unexpectedShape' } };
+    }
 
     let formatWarning: HarnessMarketplaceFormatWarning | undefined;
     if (typeof parsed.version === 'number' && !KNOWN_INSTALLED_VERSIONS.has(parsed.version)) {
@@ -296,7 +389,9 @@ class MarketplaceService {
         const arr = Array.isArray(value) ? value : [value];
         const installed = arr.some((e) => {
           if (!e || typeof e !== 'object') return false;
-          if (e.scope === 'project') {
+          // RU-10.2.2 v2 #11: `local` installs belong to one repository just
+          // like `project` ones — only the project they were made in sees them.
+          if (typeof e.scope === 'string' && PROJECT_BOUND_SCOPES.has(e.scope)) {
             return (
               !!currentProjectPath
               && typeof e.projectPath === 'string'
@@ -319,21 +414,20 @@ class MarketplaceService {
   }
 
   /**
-   * Best-effort component tally from the cloned market repo source dir
-   * (`<userRoot>/plugins/marketplaces/<market>/<source>/`). Returns undefined
-   * when the dir is missing or resolves outside `~/.claude` (type badge still
-   * renders without counts).
+   * Best-effort component tally from the market repo source dir
+   * (`<marketDir>/<source>/`). Returns undefined when the dir is missing or
+   * resolves outside the market dir (type badge still renders without counts).
    */
   private async countComponentsForSource(
-    userRoot: string,
-    marketName: string,
-    source: string | undefined,
+    marketDir: string,
+    source: unknown,
   ): Promise<HarnessPluginComponentCounts | undefined> {
     if (!source || typeof source !== 'string') return undefined;
+    const root = path.resolve(marketDir);
     const rel = source.replace(/^\.\//, '');
-    const abs = path.resolve(userRoot, 'plugins', 'marketplaces', marketName, rel);
-    // Refuse anything outside ~/.claude (defends against `..` in source).
-    if (abs !== userRoot && !abs.startsWith(userRoot + path.sep)) return undefined;
+    const abs = path.resolve(root, rel);
+    // Refuse anything outside the market dir (defends against `..` in source).
+    if (abs !== root && !abs.startsWith(root + path.sep)) return undefined;
     try {
       const stat = await fs.stat(abs);
       if (!stat.isDirectory()) return undefined;
@@ -359,13 +453,6 @@ class MarketplaceService {
     }
   }
 
-  private safeParse<T>(content: string, fallback: T): T {
-    try {
-      return JSON.parse(content) as T;
-    } catch {
-      return fallback;
-    }
-  }
 }
 
 export const marketplaceService = new MarketplaceService();

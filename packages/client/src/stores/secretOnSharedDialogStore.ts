@@ -28,7 +28,7 @@ export interface SecretOnSharedDialogPayload {
    * Stable identifier of the panel that opened the dialog — the dialog
    * dispatches the user's action back to that panel via this id.
    */
-  origin: 'agent' | 'command' | 'hook' | 'mcp';
+  origin: 'agent' | 'command' | 'hook' | 'mcp' | 'outputStyle';
   /**
    * Story 30.7 (Task C.0): caller-supplied i18n key for the 1st action
    * button. When present, the workbench mount forwards this to
@@ -38,6 +38,19 @@ export interface SecretOnSharedDialogPayload {
    * (`action.moveToLocal`).
    */
   actionLabelKey?: string;
+  /**
+   * i18n key of what the action changes beyond this PC, shown as a warning
+   * above the buttons — picking the action is the consent (RU-11.3 v2 #5: a
+   * moved shared hook stops applying to teammates).
+   */
+  consequenceKey?: string;
+  /** hook: the card is a turned-off one — the move goes to this PC's local backup (RU-11.3 v2 #22). */
+  disabledByBackup?: boolean;
+  /**
+   * hook / output style: whether `.claude/settings.local.json` is already there
+   * (the server's 409 `details`) — the dialog calls it a new file only when not.
+   */
+  localSiblingExists?: boolean;
   /**
    * Caller-supplied callback invoked when the user picks "Move to local".
    * The panel knows how to compute and route the save to the
@@ -68,20 +81,3 @@ export const useSecretOnSharedDialogStore = create<State>((set) => ({
   },
 }));
 
-/**
- * Helper for panel code: derives the `*.local.<ext>` sibling for a given
- * shared file. e.g. `.claude/settings.json` → `.claude/settings.local.json`.
- * Returns null when the path has no dot-extension to insert before.
- */
-export function deriveLocalSiblingPath(targetPath: string): string | null {
-  const lastSlash = targetPath.lastIndexOf('/');
-  const dir = lastSlash >= 0 ? targetPath.slice(0, lastSlash + 1) : '';
-  const file = lastSlash >= 0 ? targetPath.slice(lastSlash + 1) : targetPath;
-  const dot = file.lastIndexOf('.');
-  if (dot < 0) return null;
-  const stem = file.slice(0, dot);
-  const ext = file.slice(dot);
-  // Already a `*.local.*` file — caller mis-routed.
-  if (stem.endsWith('.local')) return null;
-  return `${dir}${stem}.local${ext}`;
-}

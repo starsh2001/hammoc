@@ -55,6 +55,7 @@ const h = vi.hoisted(() => {
     getSessionsDir: () => state.sessionsDir,
     getProjectDir: () => state.sessionsDir,
     getSessionFilePath: (_s: string, id: string) => path.join(state.sessionsDir, `${id}.jsonl`),
+    relinkOrphanedRecords: async () => 0,
   };
   return { disposers, ptys, cliSessionPool, state, sessionService };
 });

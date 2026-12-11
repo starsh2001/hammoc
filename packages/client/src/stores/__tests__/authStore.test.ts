@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { useAuthStore } from '../authStore';
+import { useAuthStore, resetAuthCheckCache } from '../authStore';
 import { ApiError } from '../../services/api/client';
 
 // Mock the auth API
@@ -13,6 +13,7 @@ vi.mock('../../services/api/auth', () => ({
     login: vi.fn(),
     logout: vi.fn(),
     status: vi.fn(),
+    setup: vi.fn(),
   },
 }));
 
@@ -23,10 +24,15 @@ describe('useAuthStore', () => {
     // Reset store state
     useAuthStore.setState({
       isAuthenticated: false,
+      isPasswordConfigured: null,
       isLoading: false,
+      isSubmitting: false,
       error: null,
       rateLimitInfo: null,
+      isServerUnreachable: false,
+      passwordBelowPolicy: false,
     });
+    resetAuthCheckCache();
     vi.clearAllMocks();
   });
 
@@ -69,6 +75,23 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isLoading).toBe(false);
     });
 
+    it('records "no password yet" instead of a wrong-password error (RU-06.2 v2 #18)', async () => {
+      // The server's password vanished (or was never set) while this login screen was open —
+      // the route guard must send the user to first-run setup, not show "wrong password".
+      useAuthStore.setState({ isPasswordConfigured: true });
+      vi.mocked(authApi.login).mockRejectedValue(
+        new ApiError(409, 'PASSWORD_NOT_CONFIGURED', 'No password has been set yet.')
+      );
+
+      const result = await useAuthStore.getState().login('anything');
+
+      expect(result).toBe(false);
+      expect(useAuthStore.getState().isPasswordConfigured).toBe(false);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().error).toBeNull();
+      expect(useAuthStore.getState().isSubmitting).toBe(false);
+    });
+
     it('should set rateLimitInfo on 429 response', async () => {
       const rateLimitDetails = { retryAfter: 30, remainingAttempts: 0 };
       vi.mocked(authApi.login).mockRejectedValue(
@@ -89,7 +112,9 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isLoading).toBe(false);
     });
 
-    it('should set isLoading during login', async () => {
+    it('marks the submission in flight without touching the auth-status loading flag (RU-06.2 v2 #14)', async () => {
+      // Route guards swap their children for a spinner while `isLoading` is up — a login that
+      // raised it unmounted the login screen mid-attempt and reset its local choices.
       let resolveLogin: (value: { success: boolean }) => void;
       vi.mocked(authApi.login).mockImplementation(
         () =>
@@ -98,17 +123,15 @@ describe('useAuthStore', () => {
           })
       );
 
-      // Start login
       const loginPromise = useAuthStore.getState().login('password');
 
-      // Check loading state
-      expect(useAuthStore.getState().isLoading).toBe(true);
+      expect(useAuthStore.getState().isSubmitting).toBe(true);
+      expect(useAuthStore.getState().isLoading).toBe(false);
 
-      // Resolve login
       resolveLogin!({ success: true });
       await loginPromise;
 
-      // Check loading state after completion
+      expect(useAuthStore.getState().isSubmitting).toBe(false);
       expect(useAuthStore.getState().isLoading).toBe(false);
     });
 
@@ -203,13 +226,39 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isLoading).toBe(false);
     });
 
-    it('should set isAuthenticated to false on error', async () => {
+    it('should flag server unreachable on error instead of clearing auth', async () => {
       vi.mocked(authApi.status).mockRejectedValue(new Error('Network error'));
 
       await useAuthStore.getState().checkAuth();
 
+      expect(useAuthStore.getState().isServerUnreachable).toBe(true);
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
       expect(useAuthStore.getState().isLoading).toBe(false);
+    });
+
+    it('should stay retryable after an unreachable failure', async () => {
+      vi.mocked(authApi.status).mockRejectedValueOnce(new Error('Network error'));
+
+      await useAuthStore.getState().checkAuth();
+      expect(useAuthStore.getState().isServerUnreachable).toBe(true);
+
+      // Server comes back: the failed probe must not be cached as "checked".
+      vi.mocked(authApi.status).mockResolvedValue({ authenticated: true, passwordConfigured: true });
+
+      await useAuthStore.getState().checkAuth();
+
+      expect(authApi.status).toHaveBeenCalledTimes(2);
+      expect(useAuthStore.getState().isServerUnreachable).toBe(false);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
+    it('should not refetch once a real server answer is cached', async () => {
+      vi.mocked(authApi.status).mockResolvedValue({ authenticated: true, passwordConfigured: true });
+
+      await useAuthStore.getState().checkAuth();
+      await useAuthStore.getState().checkAuth();
+
+      expect(authApi.status).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -224,6 +273,100 @@ describe('useAuthStore', () => {
 
       expect(useAuthStore.getState().error).toBeNull();
       expect(useAuthStore.getState().rateLimitInfo).toBeNull();
+    });
+  });
+
+  // A password chosen under the old, shorter minimum still signs in, flagged.
+  describe('passwordBelowPolicy', () => {
+    it('takes the flag from the login response', async () => {
+      vi.mocked(authApi.login).mockResolvedValue({ success: true, passwordBelowPolicy: true });
+
+      await useAuthStore.getState().login('abcd');
+
+      expect(useAuthStore.getState().passwordBelowPolicy).toBe(true);
+    });
+
+    it('takes the flag from status only for a signed-in session', async () => {
+      vi.mocked(authApi.status).mockResolvedValue({
+        authenticated: true,
+        passwordConfigured: true,
+        passwordBelowPolicy: true,
+      });
+      await useAuthStore.getState().checkAuth();
+      expect(useAuthStore.getState().passwordBelowPolicy).toBe(true);
+
+      vi.mocked(authApi.status).mockResolvedValue({
+        authenticated: false,
+        passwordConfigured: true,
+        passwordBelowPolicy: true,
+      });
+      await useAuthStore.getState().recheckAuth();
+      expect(useAuthStore.getState().passwordBelowPolicy).toBe(false);
+    });
+
+    it('clears the flag on logout', async () => {
+      useAuthStore.setState({ isAuthenticated: true, passwordBelowPolicy: true });
+      vi.mocked(authApi.logout).mockResolvedValue({ success: true });
+
+      await useAuthStore.getState().logout();
+
+      expect(useAuthStore.getState().passwordBelowPolicy).toBe(false);
+    });
+  });
+
+  describe('recheckAuth (RU-06.2 v2 #11)', () => {
+    it('drops an answer that left before a login succeeded', async () => {
+      // App resume fires a re-check; on a recovering network it lags behind the user's login.
+      let answerStatus: (value: { authenticated: boolean; passwordConfigured: boolean }) => void;
+      vi.mocked(authApi.status).mockImplementation(
+        () => new Promise((resolve) => { answerStatus = resolve; }),
+      );
+      vi.mocked(authApi.login).mockResolvedValue({ success: true });
+
+      const recheck = useAuthStore.getState().recheckAuth();
+      await useAuthStore.getState().login('password');
+      answerStatus!({ authenticated: false, passwordConfigured: true });
+      await recheck;
+
+      // The server session is valid — the stale "not signed in" must not sign the user out.
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
+    it('still applies an answer when nothing decided the auth state meanwhile', async () => {
+      useAuthStore.setState({ isAuthenticated: true });
+      vi.mocked(authApi.status).mockResolvedValue({ authenticated: false, passwordConfigured: true });
+
+      await useAuthStore.getState().recheckAuth();
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    });
+  });
+
+  describe('setupPassword', () => {
+    it('sends the setup code with the new password', async () => {
+      vi.mocked(authApi.setup).mockResolvedValue({ success: true });
+
+      const result = await useAuthStore.getState().setupPassword('correct-horse-battery', 'correct-horse-battery', 'ABCD-EFGH');
+
+      expect(result).toBe(true);
+      expect(authApi.setup).toHaveBeenCalledWith({
+        password: 'correct-horse-battery',
+        confirmPassword: 'correct-horse-battery',
+        setupCode: 'ABCD-EFGH',
+      });
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
+    it('surfaces a throttled setup as a countdown', async () => {
+      const details = { retryAfter: 60, remainingAttempts: 0 };
+      vi.mocked(authApi.setup).mockRejectedValue(
+        new ApiError(429, 'RATE_LIMIT_EXCEEDED', 'Too many attempts', details)
+      );
+
+      const result = await useAuthStore.getState().setupPassword('a', 'a', 'WRONG');
+
+      expect(result).toBe(false);
+      expect(useAuthStore.getState().rateLimitInfo).toEqual(details);
     });
   });
 });

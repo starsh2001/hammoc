@@ -9,6 +9,8 @@ import { Plus, Minus, Terminal, X, ShieldAlert } from 'lucide-react';
 import { useTerminal } from '../../hooks/useTerminal';
 import { useTerminalStore } from '../../stores/terminalStore';
 import { TerminalEmulator } from './TerminalEmulator';
+import { measureTerminalSize } from './terminalSize';
+import { EmptyStateIcon } from '../EmptyStateIcon';
 
 interface TerminalTabProps {
   projectSlug: string;
@@ -46,6 +48,14 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
 
   const tabsRef = useRef<HTMLDivElement>(null);
 
+  // The new shell starts at the size of the screen that will show it (RU-12.2 v2
+  // verify20 #39) — measured on the terminal area the emulator will fill.
+  const terminalAreaRef = useRef<HTMLDivElement>(null);
+  const handleCreate = useCallback(() => {
+    const area = terminalAreaRef.current;
+    create(area ? measureTerminalSize(area, fontSize) : undefined);
+  }, [create, fontSize]);
+
   // Project change detection + restore existing server sessions
   useEffect(() => {
     clearTerminalsForProjectChange(projectSlug);
@@ -61,6 +71,14 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
       }
     }
   }, [terminals.size, activeTerminalId, setActiveTerminalId]);
+
+  // Tabs keep their own width and the row scrolls sideways when they overflow
+  // (RU-12.2 v2 #43), so bring the active tab into view whenever it changes.
+  useEffect(() => {
+    tabsRef.current
+      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTerminalId]);
 
   // Build terminal entries array for tab bar (needed by useCallback hooks below)
   const terminalEntries = Array.from(terminals.entries());
@@ -166,7 +184,7 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+      <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-surface-line flex-shrink-0">
         <div className="flex items-center gap-3">
           {/* Shell info */}
           {activeSession && (
@@ -183,7 +201,7 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
           <div className="flex items-center gap-0.5 mr-2">
             <button
               onClick={decreaseFontSize}
-              className="p-1 text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040] rounded transition-colors"
+              className="p-1 text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded transition-colors"
               aria-label={t('terminal.fontDecrease')}
               title={t('terminal.fontDecreaseTooltip')}
             >
@@ -191,7 +209,7 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
             </button>
             <button
               onClick={resetFontSize}
-              className="px-1 py-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040] rounded transition-colors min-w-[2rem] text-center"
+              className="px-1 py-0.5 text-xs tabular-nums text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded transition-colors min-w-[2rem] text-center"
               aria-label={t('terminal.fontReset')}
               title={t('terminal.fontResetTooltip')}
             >
@@ -199,7 +217,7 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
             </button>
             <button
               onClick={increaseFontSize}
-              className="p-1 text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040] rounded transition-colors"
+              className="p-1 text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded transition-colors"
               aria-label={t('terminal.fontIncrease')}
               title={t('terminal.fontIncreaseTooltip')}
             >
@@ -209,12 +227,12 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
 
           {/* New terminal button */}
           <button
-            onClick={create}
+            onClick={handleCreate}
             disabled={terminals.size >= MAX_TERMINALS}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
               terminals.size >= MAX_TERMINALS
                 ? 'opacity-50 cursor-not-allowed text-gray-500 dark:text-gray-400'
-                : 'text-gray-600 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040]'
+                : 'text-gray-600 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle'
             }`}
           >
             <Plus className="w-3.5 h-3.5" />
@@ -223,12 +241,14 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
         </div>
       </div>
 
-      {/* Terminal session tabs (only when multiple terminals) */}
+      {/* Terminal session tabs. Tabs do not shrink and labels do not wrap, so a row
+          wider than the screen scrolls sideways instead of folding "bash 1" onto two
+          lines (RU-12.2 v2 #43 — same rule as the project tab row). */}
       {terminals.size > 0 && (
         <div
           ref={tabsRef}
           role="tablist"
-          className="flex items-center gap-1 px-2 py-1 border-b border-gray-300 dark:border-[#3a4d5e] flex-shrink-0 overflow-x-auto"
+          className="flex items-center gap-1 px-2 py-1 border-b border-gray-300 dark:border-surface-line flex-shrink-0 overflow-x-auto"
           onKeyDown={handleTabKeyDown}
         >
           {terminalEntries.map(([id, session]) => {
@@ -246,21 +266,21 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
                     switchTerminal(id);
                   }
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded cursor-pointer transition-colors ${
+                className={`flex flex-shrink-0 items-center gap-1.5 px-2.5 py-1 text-xs rounded cursor-pointer transition-colors ${
                   isActive
                     ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-b-2 border-blue-500'
-                    : 'text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040]'
+                    : 'text-gray-500 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle'
                 }`}
               >
                 <Terminal className="w-3 h-3" />
-                <span>{getTerminalLabel(id, session.shell)}</span>
+                <span className="whitespace-nowrap">{getTerminalLabel(id, session.shell)}</span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     closeById(id);
                   }}
-                  className="ml-1 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-[#2d3a4a]"
-                  aria-label={`Close ${getTerminalLabel(id, session.shell)}`}
+                  className="ml-1 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-surface-hover"
+                  aria-label={t('terminal.closeTabAria', { name: getTerminalLabel(id, session.shell) })}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -271,14 +291,12 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
       )}
 
       {/* Terminal emulator area */}
-      <div className="flex-1 min-h-0">
+      <div ref={terminalAreaRef} className="flex-1 min-h-0">
         {activeTerminalId ? (
           <TerminalEmulator terminalId={activeTerminalId} />
         ) : (
           <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-            <div className="p-4 bg-gray-100 dark:bg-[#263240] rounded-2xl mb-4">
-              <Terminal className="w-10 h-10 text-gray-500 dark:text-gray-400" />
-            </div>
+            <EmptyStateIcon icon={Terminal} className="mb-4" />
             <p className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
               {t('terminal.emptyMessage')}
             </p>
@@ -286,7 +304,7 @@ export function TerminalTab({ projectSlug }: TerminalTabProps) {
               {t('terminal.emptyHelpText')}
             </p>
             <button
-              onClick={create}
+              onClick={handleCreate}
               className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 rounded-lg transition-colors"
             >
               <Plus className="w-4 h-4" />

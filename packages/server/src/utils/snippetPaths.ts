@@ -18,12 +18,20 @@
  * regardless of input form. Reads accept both `<name>.md` and the legacy
  * extension-less `<name>` (snippetResolver supports both for back-compat) so
  * existing bundled and user files continue to load.
+ *
+ * Links (RU-10.2.2 v2 #8, owner decision 2026-10-27 — the harness link policy of
+ * RU-10.1.1 #10): a project-scope snippet path is followed only while its real location
+ * stays inside the project — a link committed to someone else's repository, or planted by a
+ * conversation that may only write inside the project, must not let a snippet read or write
+ * reach a file outside it. User-scope links (`~/.hammoc/snippets`, managed by the owner —
+ * dotfiles managers) are followed.
  */
 
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'node:url';
 import { projectService } from '../services/projectService.js';
+import { assertProjectPathOnDisk } from './harnessPaths.js';
 
 /** Hammoc home root override for tests. Mirrors `HAMMOC_HARNESS_HOME_OVERRIDE`. */
 const HOME_OVERRIDE_ENV = 'HAMMOC_HOME_OVERRIDE';
@@ -72,6 +80,26 @@ export async function getProjectSnippetsDir(projectSlug: string): Promise<string
   }
   const projectRoot = await projectService.resolveOriginalPath(projectSlug);
   return path.join(projectRoot, SNIPPETS_SUBDIR);
+}
+
+/** The project root of a project snippets folder (`<projectRoot>/.hammoc/snippets`). */
+function projectRootOf(snippetsDir: string): string {
+  return path.dirname(path.dirname(snippetsDir));
+}
+
+/**
+ * RU-10.2.2 v2 #8: the project snippets folder, or null when it leads outside the project
+ * through a link (`.hammoc` or `.hammoc/snippets` linked elsewhere) — the listing shows
+ * nothing from there, the same way every read and write through it is denied.
+ */
+export async function getProjectSnippetsDirOnDisk(projectSlug: string): Promise<string | null> {
+  const dir = await getProjectSnippetsDir(projectSlug);
+  try {
+    await assertProjectPathOnDisk(dir, projectRootOf(dir));
+  } catch {
+    return null;
+  }
+  return dir;
 }
 
 export interface ResolvedSnippetPath {
@@ -125,6 +153,13 @@ export async function resolveSnippetPath(ref: SnippetPathRef): Promise<ResolvedS
     throw makePathDeniedError('snippet path escapes root');
   }
   const legacyAbsolutePath = path.resolve(resolvedRoot, ref.name);
+  if (ref.scope === 'project') {
+    // The text check above cannot see links (RU-10.2.2 v2 #8). Both file forms are
+    // checked: every reader and writer may land on either. HARNESS_PATH_DENIED on failure.
+    const projectRoot = projectRootOf(resolvedRoot);
+    await assertProjectPathOnDisk(absolutePath, projectRoot);
+    await assertProjectPathOnDisk(legacyAbsolutePath, projectRoot);
+  }
   return { resolvedRoot, absolutePath, legacyAbsolutePath, readOnly };
 }
 

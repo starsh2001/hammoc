@@ -21,6 +21,8 @@ vi.mock('../../../services/api/client', () => ({
 vi.mock('../../../services/api/preferences', () => ({
   preferencesApi: {
     getSystemPromptTemplate: vi.fn().mockResolvedValue({ sections: { common: '', sdk: '' }, variables: [] }),
+    // Story 44.6: the sibling Codex editor fetches its template on mount
+    getCodexInstructions: vi.fn().mockResolvedValue({ sections: { identity: '', bmad: '' }, variables: [] }),
     update: vi.fn().mockResolvedValue({}),
     get: vi.fn().mockResolvedValue({}),
   },
@@ -28,6 +30,7 @@ vi.mock('../../../services/api/preferences', () => ({
 vi.mock('../../../services/api/projects', () => ({
   projectsApi: {
     getSystemPrompt: vi.fn().mockResolvedValue({ sections: { common: '', engineSpecific: '' }, resolved: '', variables: [] }),
+    getCodexInstructions: vi.fn().mockResolvedValue({ isBmadProject: false, assembled: '', resolved: '', variables: [] }),
   },
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));

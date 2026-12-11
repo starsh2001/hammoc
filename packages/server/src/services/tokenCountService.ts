@@ -26,7 +26,6 @@
  */
 
 import fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -38,8 +37,10 @@ import {
   type ExactTokenCountResponse,
 } from '@hammoc/shared';
 import { createLogger } from '../utils/logger.js';
+import { readLiveClaudeAccessToken } from '../utils/claudeCredentialStore.js';
 import { claudeMdService } from './claudeMdService.js';
 import { harnessSkillService } from './harnessSkillService.js';
+import { harnessPluginService } from './harnessPluginService.js';
 import { contextBuilderService } from './contextBuilderService.js';
 import { projectService } from './projectService.js';
 
@@ -74,21 +75,15 @@ function samePath(a: string, b: string): boolean {
 /**
  * Construct an Anthropic client for count_tokens (spike #2). Priority:
  * `ANTHROPIC_API_KEY` → the Claude Code OAuth access token from
- * `~/.claude/.credentials.json` (verified live). Returns null when neither is
+ * `~/.claude/.credentials.json` (verified live), or the macOS keychain when there
+ * is no file. Returns null when neither is
  * available — the caller degrades gracefully.
  */
 function getAnthropicClient(): Anthropic | null {
   if (process.env.ANTHROPIC_API_KEY) return new Anthropic();
-  try {
-    const credPath = path.join(os.homedir(), '.claude', '.credentials.json');
-    const cred = JSON.parse(readFileSync(credPath, 'utf8')) as {
-      claudeAiOauth?: { accessToken?: string };
-    };
-    const token = cred?.claudeAiOauth?.accessToken;
-    if (token) return new Anthropic({ authToken: token });
-  } catch {
-    // no credentials — fall through.
-  }
+  // The credentials file, or the macOS keychain when there is no file (RU-06.1 v2 #5).
+  const token = readLiveClaudeAccessToken();
+  if (token) return new Anthropic({ authToken: token });
   return null;
 }
 
@@ -126,8 +121,9 @@ class TokenCountService {
   }
 
   /**
-   * Enumerate measured harness elements (AC-B1.a). Missing CLAUDE.md files and a
-   * disabled/empty context builder are omitted (they contribute no tokens).
+   * Enumerate measured harness elements (AC-B1.a). Missing CLAUDE.md files, a
+   * disabled/empty context builder and the skills of a turned-off plugin are
+   * omitted (they contribute no tokens).
    */
   async listTokenAttribution(projectSlug: string): Promise<TokenAttributionItem[]> {
     const items: TokenAttributionItem[] = [];
@@ -140,14 +136,10 @@ class TokenCountService {
 
     // each skill's SKILL.md (active source only)
     try {
-      const { cards } = await harnessSkillService.listCards(projectSlug);
-      for (const card of cards) {
-        const root = card.sources[0]?.absoluteRoot;
-        if (!root) continue;
-        const skillMd = path.join(root, 'SKILL.md');
+      for (const { name, skillMd } of await this.contextSkillFiles(projectSlug)) {
         try {
           const text = await fs.readFile(skillMd, 'utf8');
-          items.push(this.makeItem('skill', `skill: ${card.name}`, text, skillMd));
+          items.push(this.makeItem('skill', `skill: ${name}`, text, skillMd));
         } catch {
           // SKILL.md unreadable — skip this card.
         }
@@ -172,17 +164,20 @@ class TokenCountService {
     const text = await this.resolveElementText(projectSlug, req.kind, req.path);
     if (text == null) return { tokens: 0, cached: false, failed: true };
 
+    // RU-10.2.2 v2 #14: the response names the hash of the text actually
+    // counted, so a client whose list was built from older text files the
+    // number under the right key instead of the stale one it sent.
     const key = sha256(text);
     await this.loadCache();
     const hit = this.cache.get(key);
-    if (hit !== undefined) return { tokens: hit, cached: true };
+    if (hit !== undefined) return { tokens: hit, cached: true, contentHash: key };
 
     const tokens = await this.callCountTokens(text);
-    if (tokens == null) return { tokens: 0, cached: false, failed: true };
+    if (tokens == null) return { tokens: 0, cached: false, failed: true, contentHash: key };
 
     this.cache.set(key, tokens);
     void this.persistCache();
-    return { tokens, cached: false };
+    return { tokens, cached: false, contentHash: key };
   }
 
   // -------------------------------------------------------------------------
@@ -247,11 +242,7 @@ class TokenCountService {
   private async readSkillTextByPath(projectSlug: string, elementPath?: string): Promise<string | null> {
     if (!elementPath) return null;
     try {
-      const { cards } = await harnessSkillService.listCards(projectSlug);
-      for (const card of cards) {
-        const root = card.sources[0]?.absoluteRoot;
-        if (!root) continue;
-        const skillMd = path.join(root, 'SKILL.md');
+      for (const { skillMd } of await this.contextSkillFiles(projectSlug)) {
         if (samePath(skillMd, elementPath)) {
           return await fs.readFile(skillMd, 'utf8');
         }
@@ -260,6 +251,36 @@ class TokenCountService {
       // fall through.
     }
     return null;
+  }
+
+  /**
+   * The SKILL.md files that reach a session's context — one per skill card, from
+   * the highest-priority source that is actually loaded. The skill panel lists
+   * every installed plugin's skills whether the plugin is on or not; a turned-off
+   * plugin's skill is not loaded (RU-10.2.2 v2 #30), so the card's sources are
+   * walked in priority order and the first one that is not a turned-off plugin is
+   * the one counted — a card whose leading source is an off plugin still counts
+   * through a later enabled plugin of the same skill name (verify14 신규-A); a
+   * card with no loaded source is left out. Whether a plugin is on is the plugin
+   * panel's rule (`enabledResolver`), not re-implemented. A project or user skill
+   * that shadows a plugin skill of the same name still counts.
+   */
+  private async contextSkillFiles(projectSlug: string): Promise<{ name: string; skillMd: string }[]> {
+    const { cards } = await harnessSkillService.listCards(projectSlug);
+    let pluginEnabled: ((key: string) => boolean) | undefined;
+    const files: { name: string; skillMd: string }[] = [];
+    for (const card of cards) {
+      for (const source of card.sources) {
+        if (!source?.absoluteRoot) continue;
+        if (source.scope === 'plugin') {
+          pluginEnabled ??= await harnessPluginService.enabledResolver(projectSlug);
+          if (!source.pluginKey || !pluginEnabled(source.pluginKey)) continue;
+        }
+        files.push({ name: card.name, skillMd: path.join(source.absoluteRoot, 'SKILL.md') });
+        break;
+      }
+    }
+    return files;
   }
 
   /**

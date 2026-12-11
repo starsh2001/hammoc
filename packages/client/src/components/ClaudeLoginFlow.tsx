@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ExternalLink, Copy, Check, RefreshCw, LogIn, AlertCircle } from 'lucide-react';
 import type { AccountInfo } from '@hammoc/shared';
-import { useClaudeLogin } from '../hooks/useClaudeLogin';
+import { claudeLoginFailureKey, useClaudeLogin } from '../hooks/useClaudeLogin';
 
 interface Props {
   onComplete?: (account: AccountInfo | null) => void;
@@ -41,7 +41,7 @@ export function ClaudeLoginFlow({ onComplete, onError, autoStart, className }: P
   );
 
   const {
-    phase, url, code, errorMsg, setCode,
+    phase, url, code, errorMsg, errorReason, setCode,
     start, submitCode,
   } = useClaudeLogin({ onComplete: handleComplete, onError: handleError, autoStart });
 
@@ -108,7 +108,7 @@ export function ClaudeLoginFlow({ onComplete, onError, autoStart, className }: P
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-sm font-medium
-                         bg-blue-500 hover:bg-blue-600 text-white transition-colors break-all"
+                         bg-blue-500 hover:bg-blue-600 text-white transition-colors"
             >
               <ExternalLink className="w-4 h-4 shrink-0" />
               {t('loginFlow.url.open')}
@@ -118,11 +118,11 @@ export function ClaudeLoginFlow({ onComplete, onError, autoStart, className }: P
               onClick={copyUrl}
               aria-label={t('loginFlow.url.copy')}
               className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-md text-xs
-                         text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-[#455568]
-                         hover:bg-gray-50 dark:hover:bg-[#263240] transition-colors"
+                         text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-surface-line-strong
+                         hover:bg-gray-50 dark:hover:bg-surface-raised transition-colors"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? t('loginFlow.url.copied') : t('loginFlow.url.copy')}
+              <span>{copied ? t('loginFlow.url.copied') : t('loginFlow.url.copy')}</span>
             </button>
           </div>
         </div>
@@ -143,8 +143,8 @@ export function ClaudeLoginFlow({ onComplete, onError, autoStart, className }: P
               }}
               placeholder={t('loginFlow.code.placeholder')}
               autoFocus
-              className="flex-1 px-3 py-2 rounded-md text-sm bg-white dark:bg-[#1c2129]
-                         border border-gray-300 dark:border-[#455568] text-gray-900 dark:text-white
+              className="flex-1 px-3 py-2 rounded-md text-sm bg-white dark:bg-surface-page
+                         border border-gray-300 dark:border-surface-line-strong text-gray-900 dark:text-white
                          focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button
@@ -164,9 +164,14 @@ export function ClaudeLoginFlow({ onComplete, onError, autoStart, className }: P
         <div className="space-y-2">
           <div className="flex items-start gap-2 p-3 rounded-md bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
             <AlertCircle className="w-4 h-4 mt-0.5 text-red-500 shrink-0" />
-            <p className="text-sm text-red-600 dark:text-red-400 break-words">
-              {errorMsg || t('loginFlow.errorToast')}
-            </p>
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm text-red-600 dark:text-red-400 break-words">
+                {t(claudeLoginFailureKey(errorReason))}
+              </p>
+              {errorMsg && (
+                <p className="text-xs text-red-500/80 dark:text-red-400/70 break-words">{errorMsg}</p>
+              )}
+            </div>
           </div>
           <button
             type="button"

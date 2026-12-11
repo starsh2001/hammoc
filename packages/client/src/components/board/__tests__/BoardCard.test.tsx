@@ -142,6 +142,16 @@ describe('BoardCard', () => {
       expect(badge).toBeInTheDocument();
       expect(badge.className).toContain('bg-red-100');
     });
+
+    it.each([
+      ['Blocked — waiting on the owner: alpha checklist (2026-10-05)', 'Blocked'],
+      ['Deferred — scope revision first · after Epic 10 (2026-10-06)', 'Deferred'],
+    ])('shows only the status name of an annotated Status line %j', (status, label) => {
+      render(<BoardCard item={{ ...storyItem, status }} />);
+      const badge = screen.getByText(label);
+      expect(badge).toHaveAttribute('title', status);
+      expect(screen.queryByText(status)).not.toBeInTheDocument();
+    });
   });
 
   describe('Context menu integration', () => {
@@ -175,5 +185,41 @@ describe('BoardCard', () => {
       render(<BoardCard item={storyItem} onWorkflowAction={vi.fn()} />);
       expect(screen.queryByLabelText('카드 메뉴')).not.toBeInTheDocument();
     });
+  });
+});
+
+// Story BS-42: linked GroveSpec node chips + "linked work done"
+describe('BoardCard — GroveSpec links', () => {
+  const linked: BoardItem = {
+    ...issueItem,
+    status: 'In Progress',
+    linkedGrovespecNodes: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-5'],
+  };
+
+  it('shows at most 3 chips and a "+N" overflow', () => {
+    render(<BoardCard item={linked} />);
+    const chips = screen.getByTestId('grovespec-link-chips');
+    expect(chips).toHaveTextContent('TASK-1');
+    expect(chips).toHaveTextContent('TASK-3');
+    expect(chips).not.toHaveTextContent('TASK-4');
+    expect(chips).toHaveTextContent('+2');
+  });
+
+  it('renders no chips for an issue without links', () => {
+    render(<BoardCard item={issueItem} />);
+    expect(screen.queryByTestId('grovespec-link-chips')).not.toBeInTheDocument();
+  });
+
+  it('shows "연결 작업 완료" on an In Progress card only when complete', () => {
+    const { rerender } = render(
+      <BoardCard item={linked} getGrovespecLinks={() => ({ nodes: [], complete: true })} />,
+    );
+    expect(screen.getByText('연결 작업 완료')).toBeInTheDocument();
+    rerender(<BoardCard item={linked} getGrovespecLinks={() => ({ nodes: [], complete: false })} />);
+    expect(screen.queryByText('연결 작업 완료')).not.toBeInTheDocument();
+    rerender(
+      <BoardCard item={{ ...linked, status: 'Open' }} getGrovespecLinks={() => ({ nodes: [], complete: true })} />,
+    );
+    expect(screen.queryByText('연결 작업 완료')).not.toBeInTheDocument();
   });
 });

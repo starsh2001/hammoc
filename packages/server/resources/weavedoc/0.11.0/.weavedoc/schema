@@ -1,0 +1,154 @@
+# WeaveDoc format schema — the single source of truth for artifact formats.
+# Both bin/weavedoc.mjs (the checker) and FORMATS.md (human prose) defer to THIS file.
+# Kept flat with |-separated lists so it parses with no yq/jq dependency.
+# `*.fm.optional` lists are DESCRIPTIVE: validate does not reject unknown frontmatter keys, so they
+# document what a writer may add rather than gating anything. Every other key here is read by
+# bin/weavedoc.mjs via the schema map. If you add a key, wire it or say here that it is descriptive —
+# a declared-but-unread key looks exactly like an enforced one, and `repeat` sat unwired that way.
+
+# An UNTOUCHED template placeholder: a required value that is nothing but one brace group, the
+# shape every shipped template writes (`tone: {the project tone, copied here, …}`). Read by the
+# required-field checks for project/material/truth/plan so the rule has ONE spelling. Deliberately
+# narrow: only a value that is entirely `{…}`. A value that merely CONTAINS braces is real content
+# (a claim quoting a config fragment), and a list of placeholders (`tags: [{tag1}, {tag2}]`) opens
+# with `[`, so neither is touched. Escape: put any character outside the braces.
+fm.placeholder: ^[{][^{}]*[}]$
+material.fm.required: id|title|origin|role|topics|format|source_path|added|status|summary
+material.fm.optional: stage|corrects|url|retrieved_at|dated|answer_basis
+material.fm.enum.origin: file|user-answer|prior-doc|conversation|research
+material.fm.enum.status: collected|converted|verified|used|retracted
+material.fm.enum.stage: plan|applied
+# What a material may ANSWER with (RAG mine, P1). Absent = truths: the material answers only through
+# its cards — every material older than this field reads that way, because nothing records which of
+# its lines a past ruling already rejected. `fragments`: its own fragments may ground an answer,
+# subject to the current-effect reader (retracted · corrects · [displaced]). Written by gather when a
+# material is first converted; map never changes it (an extraction mode is not an answer right).
+material.fm.enum.answer_basis: fragments|truths
+material.fm.required_when.research: url|retrieved_at
+# Schema v3 (2026-08-13, approved plan §2.1): a truth card that exists IS canonical. The v2 fields
+# status/conflict_with/resolution/superseded are gone — state lives outside the card (open
+# disagreements in .weavedoc-state/conflicts.json, everything else in Git), and a card carrying a
+# v2 field is a structural error the frontmatter census reports, not a quietly-ignored extra.
+truth.fm.required: id|claim|source|tags
+truth.fm.optional: location|provenance|derived_from|assumptions|as_of|corroborated_by
+truth.fm.enum.provenance: stated|adopted|derived
+questions.enum.status: open|proposed|answered
+verify.fm.required: status|round|verified_at
+verify.fm.optional: consecutive_passes
+# not-run: the file exists only because a ruling's current effect had to be recorded before any
+# verify ran (weavedoc displace). It requires round 0 and an empty verified_at, grants no
+# verification, and the first verify opens it as round 1 keeping every section's lines.
+verify.fm.enum.status: passed|failed|escalated|stale|in-progress|not-run
+# RECOGNITION, NOT ROLE — and the header's "wire it or say here that it is descriptive" rule applies
+# to the half as much as to the whole. These four (`verify.sections`, `review.sections`,
+# `humanqueue.enum.*`, `questions.enum.status`) are read to decide which words a reader RECOGNISES.
+# What each word MEANS is hardcoded in the consumers: `open`/`ruled` for the queue, the three
+# ownership words for status's split, `open`/`proposed` for a waiting question, and the literal
+# `Human queue` heading for the queue's own section. FORMATS states the reason — section headers and
+# enum values are fixed English — so this file is where that fixed vocabulary is WRITTEN DOWN, not a
+# rename knob. Renaming a value leaves its entries recognised and unrouted: ownership is not enforced
+# on them and `status` shows them as untagged. `gaps.sections`/`gaps.enum.kind` are the exception:
+# those two ARE positional role contracts, wired end to end (see PARSER-MODEL.md §5).
+verify.sections: Verified units|Human queue|Adjudications
+# The verdict word an entry in `## Verified units` must END with to mean "this unit is covered".
+# Read by `weavedoc scope`, which counts the mine's unverified set from it. One spelling, because
+# the section's LAYOUT is deliberately free (table or bullets) and the verdict is the only thing a
+# machine can read across both; an entry ending in anything else covers nothing and `scope` names it.
+verify.units.verified: verified
+# The queue's two state words, and its ONLY two: `open` waits, `ruled` closes — the one closing word,
+# because an entry leaves the queue only by a user ruling. Nothing is read as an alias of either: a
+# bracketed word outside this list (`resolved`, `done`, `x`) closes nothing — `validate` rejects it
+# (HQ-STATE) and `status` keeps the entry among the untagged until it is retagged (ISSUE-11, 0.7.14).
+humanqueue.enum.state: open|ruled
+humanqueue.enum.ownership: user-only|recommended|machine
+coverage.section.optional: legacy
+# A `## mNNN` section's extraction mode, one `- mode: <word>` line inside the section (the heading
+# grammar is untouched — a title may follow the id). Absent = full: every section written before this
+# key is a full extraction. `selected` = map extracted only the facts it was asked for; it never
+# counts as full extraction and never changes the material's answer_basis. Written only by map.
+coverage.mode.enum: full|selected
+changelog.line.kinds: added|superseded|edited|removed|confirmed
+project.fm.optional: required_tags|tone|gap_density
+plan.fm.required: doc_id|doc_type|tone|status
+plan.fm.optional: authority|continues|cited_truths|scope_tags|audience|publication_labels|stale_reason
+plan.fm.enum.status: planned|drafting|reviewing|done|stale
+# `audience: external` requires publication_labels (WD-CFG-001): an external document ships with
+# its labels or not at all.
+plan.fm.enum.audience: internal|external
+project.fm.required: version|language|roles
+review.fm.optional: round|consecutive_passes|reviewed_kind|reviewed_digest|review_context_digest|review_legacy
+review.enum.reviewed_kind: draft|final
+review.enum.kind: contradiction|unsupported|missing-required
+# review.sections is READ but its EXISTENCE is not enforced, and the split is deliberate. fid_body
+# reads the list to know which headings END the violations section: a heading that names a sibling
+# section closes it at any level, anything else is a sub-heading and stays inside. Without that list
+# both obvious terminators are wrong in opposite directions — stopping at the same level lets a file
+# whose other sections are `##` run the section to EOF, stopping at any heading lets a sub-heading end
+# it early and the gate reads empty. Requiring the sections to EXIST is the separate question, and it
+# stays off: it would fail any review.md written before the template grew its fourth section, and a
+# format tightening with a migration cost belongs to the user. (verify.sections IS enforced for
+# existence: it was, by the audit lane, and removing that lane orphaned it — that is a repair.)
+review.sections: Fidelity violations|Findings|Adjudications|Human queue
+config.enum.completeness: off|required
+config.enum.detection: standard|deep
+# WHO decides, as opposed to how hard we check — orthogonal to conflicts.detection and
+# review.strength/scale, which are the `how hard` axis (verify reads no knob since 0.9.0). The word used to have a second meaning: project.md carried `authority` as a v2
+# role-rank list, legacy-inert since schema v3. That corpse was retired in the same bundle that
+# named this axis `authority` (0.6.14) — one user, one mine, and that mine's frontmatter never
+# carried the line, so there was nobody left to stay compatible for. One word, one meaning.
+# ABSENCE IS LEGAL and means `standard`: the axis is younger than the mine, and a written value
+# differs from an absent one in the way that matters — whether anyone chose it. A document may
+# override the mine's level in its plan.md frontmatter (plan.fm.optional above), same three values.
+config.enum.authority: strict|standard|delegated
+gaps.sections: Open|Accepted
+gaps.enum.kind: declared|reference|enumeration|symmetry
+# Machine-owned verification sidecar (WD-COR-003). Append-only TSV in truths/: one row per unit
+# per attest — id<TAB>sha256<TAB>verdict<TAB>round<TAB>standard<TAB>date. LAST row per id wins, so
+# re-verification is an append and the round history stays. `## Verified units` markdown rows
+# without a digest stay readable as `legacy-unbound`: preserved history that binds no bytes and
+# never counts digest-bound verified. Truth digest = whole file raw bytes; material digest =
+# converted.md minus its frontmatter `status:` line (lifecycle must not invalidate verification).
+verify.ledger.file: verify-ledger.tsv
+# Verdicts ATTESTABLE by `weavedoc attest`. Migration additionally writes `legacy-unbound` rows
+# (digest column `-`) for pre-digest history — readers count those as legacy, never stale/bound.
+verify.ledger.verdicts: verified|failed
+# Origin tokens migration writes into a legacy-unbound row's `standard` column (v0.3.2): they
+# record WHICH v1 record minted the row. `scope` reads them — an m-id legacy row is material
+# evidence ONLY with the material origin (an origin-less m row is a pre-0.3.2 cross-lane mint
+# from the truths ledger: shown, ignored, the material falls back to its own frontmatter).
+# t-id rows accept `-` too: the truths lane was always the right lane, so 0.3.1 rows stay valid.
+verify.ledger.origin.material: v1-material-frontmatter
+verify.ledger.origin.truths: v1-truths-ledger
+# Machine-owned INTAKE ledger — the same device as the verification sidecar above, applied to the
+# lane it was never applied to: how a material ENTERED the mine. Append-only TSV in materials/:
+# id<TAB>sha256<TAB>declaration<TAB>sources<TAB>note<TAB>date, LAST row per id wins. The digest is a
+# tree digest over every `source.*` in the material folder (raw-source-model.mjs), so adding,
+# removing, renaming or editing an original moves it. Written ONLY by `weavedoc intake`; a material
+# with no row is `MAT-UNDECLARED`, a WARNING and never a block — every mine that predates this
+# ledger has none, and a check that reddens every existing project is a check nobody reads.
+intake.ledger.file: intake-ledger.tsv
+# Declarations `weavedoc intake` writes — `declared` (handed over, digest-bound), `anchored`
+# (--anchor-existing: a person vouching for bytes already in place), `no-source` (the ruled
+# exception: a material with no original to bind to). The retired migrator additionally wrote
+# `legacy-unbound` rows, exactly as it did for the verify sidecar. DESCRIPTIVE per the header
+# rule — nothing reads this key (measured, 0.6.17); the row filter carries the full four-word
+# enum where it reads (FORMATS `declaration`). A cold review caught this list naming two of
+# intake's three words, which is exactly the look-enforced-while-unread hazard the header names.
+intake.ledger.declarations: declared|anchored|no-source
+# The token the retired migrator wrote into a backfilled row's `note` column — the intake twin of
+# verify.ledger.origin.*: it records that the row was minted by migration, not by a declaration.
+intake.ledger.origin.backfill: pre-intake-ledger
+# Artifact schema version this runtime reads and writes (WD-MIG-002). A project declares its own
+# in project.md AND config.yaml `version:` — two records of one fact, checked for agreement. A
+# project NEWER than this is fail-closed (guessing at a future format is how corruption ships).
+# OLDER is fail-closed too — this runtime is v3-only and carries no migrator (retired 0.6.15; the
+# one known mine migrated once): a v2 mine is refused toward the pinned bridge runtime v0.6.14
+# (commit ccdd8f8), a v1 mine toward the v0.5.21 bridge (commit a1c3687) for v1→v2 first.
+schema.version: 3
+# Config contract (WD-CFG-001) — every knob has a type/range; verify/review are section-aware
+# (a flat first-match reader can never see review.strength behind verify.strength). Unknown
+# top-level keys are a NAMED WARNING, never a failure: extension vs typo is not machine-decidable.
+config.toplevel: version|language|paths|fidelity|conflicts|verify|review|gaps|authority
+config.enum.scale: skip|light|standard|full
+config.strength.range: 1|2|3
+config.repeat.scales: skip|light|standard|full

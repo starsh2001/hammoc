@@ -152,7 +152,7 @@ describe('snippetStore (Story 29.2)', () => {
     expect(mockedUpdate).toHaveBeenCalledWith(
       { scope: 'project', name: 'commit-and-done', projectSlug: 'slug' },
       'new body',
-      '2026-05-07T00:00:00.000Z',
+      expect.objectContaining({ mtime: '2026-05-07T00:00:00.000Z' }),
       { workingDirectory: '/tmp/proj' },
     );
     expect(mockedList).toHaveBeenCalled();
@@ -246,5 +246,123 @@ describe('snippetStore (Story 29.2)', () => {
       .open({ scope: 'project', name: 'commit-and-done', projectSlug: 'slug' });
     useSnippetStore.getState().forceOverwriteNext('2026-05-07T99:99:99.000Z');
     expect(useSnippetStore.getState().active?.mtime).toBe('2026-05-07T99:99:99.000Z');
+  });
+});
+
+describe('snippetStore — RU-11.2 v2 regressions', () => {
+  const st = () => useSnippetStore.getState();
+  const A = { scope: 'project' as const, name: 'a', projectSlug: 'slug' };
+  const B = { scope: 'project' as const, name: 'b', projectSlug: 'slug' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    st().reset();
+    mockedList.mockResolvedValue(sampleListResponse([]));
+  });
+
+  it('#11 a late open answer for a closed snippet does not replace the one opened after it', async () => {
+    let finishA!: (v: SnippetReadResponse) => void;
+    mockedRead
+      .mockImplementationOnce(() => new Promise((r) => { finishA = r; }))
+      .mockResolvedValueOnce(sampleReadResponse({ name: 'b', content: 'B body', mtime: 'mb' }));
+    const openA = st().open(A);
+    st().closeActive();
+    await st().open(B);
+    finishA(sampleReadResponse({ name: 'a', content: 'A body', mtime: 'ma' }));
+    await openA;
+    expect(st().active?.name).toBe('b');
+    expect(st().active?.draft).toBe('B body');
+  });
+
+  it('#11 a late save answer for a closed snippet does not stamp the one opened after it', async () => {
+    mockedRead.mockResolvedValueOnce(sampleReadResponse({ name: 'a', content: 'A body', mtime: 'ma' }));
+    await st().open(A);
+    st().setActiveDraft('A edited');
+    let finishSave!: (v: SnippetWriteResponse) => void;
+    mockedUpdate.mockImplementationOnce(() => new Promise((r) => { finishSave = r; }));
+    const saving = st().save();
+    st().closeActive();
+    mockedRead.mockResolvedValueOnce(sampleReadResponse({ name: 'b', content: 'B body', mtime: 'mb' }));
+    await st().open(B);
+    finishSave({ success: true, size: 1, mtime: 'ma2' });
+    await saving;
+    expect(st().active?.name).toBe('b');
+    expect(st().active?.content).toBe('B body');
+    expect(st().active?.mtime).toBe('mb');
+  });
+
+  it('#12 a save during a slow save waits for it and carries the mtime it produced', async () => {
+    mockedRead.mockResolvedValueOnce(sampleReadResponse({ name: 'a', content: 'v0', mtime: 'm0' }));
+    await st().open(A);
+    st().setActiveDraft('v1');
+    let finishFirst!: (v: SnippetWriteResponse) => void;
+    mockedUpdate
+      .mockImplementationOnce(() => new Promise((r) => { finishFirst = r; }))
+      .mockResolvedValueOnce({ success: true, size: 2, mtime: 'm2' });
+    const first = st().save();
+    st().setActiveDraft('v2');
+    const second = st().save();
+    await Promise.resolve();
+    expect(mockedUpdate).toHaveBeenCalledTimes(1);
+    finishFirst({ success: true, size: 2, mtime: 'm1' });
+    const [r1, r2] = await Promise.all([first, second]);
+    expect(r1.ok && r2.ok).toBe(true);
+    expect(mockedUpdate.mock.calls[1][1]).toBe('v2');
+    expect(mockedUpdate.mock.calls[1][2]).toMatchObject({ mtime: 'm1' });
+    expect(st().active?.mtime).toBe('m2');
+    expect(st().saveAcked).toBe(true);
+    expect(st().isSaving).toBe(false);
+  });
+});
+
+// RU-15.1 v2 #3 (hole 2): on a coarse-mtime volume an outside write in the same tick keeps
+// the mtime — the content version the editor read is what refuses the save.
+describe('snippetStore — RU-15.1 v2 #3 content version guard', () => {
+  const st = () => useSnippetStore.getState();
+  const A = { scope: 'project' as const, name: 'a', projectSlug: 'slug' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    st().reset();
+    mockedList.mockResolvedValue(sampleListResponse([]));
+  });
+
+  it('RU-15.1 v2 #3 a save sends the read mtime and version; the next one carries what the write returned', async () => {
+    mockedRead.mockResolvedValueOnce(sampleReadResponse({ name: 'a', content: 'v0', mtime: 'm0', version: '2:v0' }));
+    await st().open(A);
+    st().setActiveDraft('v1');
+    mockedUpdate
+      .mockResolvedValueOnce({ success: true, size: 2, mtime: 'm1', version: '2:v1' })
+      .mockResolvedValueOnce({ success: true, size: 2, mtime: 'm2', version: '2:v2' });
+
+    await st().save();
+    expect(mockedUpdate).toHaveBeenLastCalledWith(A, 'v1', { mtime: 'm0', version: '2:v0' }, undefined);
+    expect(st().active).toMatchObject({ mtime: 'm1', version: '2:v1' });
+
+    st().setActiveDraft('v2');
+    await st().save();
+    expect(mockedUpdate).toHaveBeenLastCalledWith(A, 'v2', { mtime: 'm1', version: '2:v1' }, undefined);
+  });
+
+  it('RU-15.1 v2 #3 overwrite after a conflict resends the conflict mtime and version', async () => {
+    mockedRead.mockResolvedValueOnce(sampleReadResponse({ name: 'a', content: 'v0', mtime: 'm0', version: '2:v0' }));
+    await st().open(A);
+    st().setActiveDraft('mine');
+    mockedUpdate
+      .mockRejectedValueOnce(new ApiError(409, 'HARNESS_STALE_WRITE', 'stale', { currentMtime: 'm0', currentVersion: '6:theirs' }))
+      .mockResolvedValueOnce({ success: true, size: 4, mtime: 'm5', version: '4:mine' });
+
+    const failed = await st().save();
+    expect(failed.ok).toBe(false);
+    const details = (failed as { ok: false; error: { details?: Record<string, string> } }).error.details!;
+    st().forceOverwriteNext(details.currentMtime, details.currentVersion);
+    await st().save();
+    expect(mockedUpdate).toHaveBeenLastCalledWith(A, 'mine', { mtime: 'm0', version: '6:theirs' }, undefined);
+  });
+
+  it('RU-15.1 v2 #3 remove passes the read mtime and version as the delete guard', async () => {
+    mockedDelete.mockResolvedValueOnce({ success: true });
+    await st().remove({ scope: 'project', projectSlug: 'slug', name: 'a', expectedMtime: 'm0', expectedVersion: '2:v0' });
+    expect(mockedDelete).toHaveBeenCalledWith(A, { mtime: 'm0', version: '2:v0' }, undefined);
   });
 });

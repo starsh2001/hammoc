@@ -15,12 +15,16 @@
  * [Source: docs/stories/34.1.story.md#Task 8; packages/server/src/routes/__tests__/snippets.test.ts:30-56]
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
+
+// The rename route asks which folders are registered projects (RU-09.1.2 v2 #4).
+const { mockScanProjects } = vi.hoisted(() => ({ mockScanProjects: vi.fn(async () => [] as Array<{ originalPath: string }>) }));
+vi.mock('../../services/projectService.js', () => ({ projectService: { scanProjects: mockScanProjects } }));
 
 import systemBrowseRoutes from '../systemBrowse.js';
 
@@ -103,6 +107,27 @@ describe('System Browse routes (Story 34.1, supertest)', () => {
       .send({ path: path.join(tmpDir, 'x'), newName: 'y' });
     expect(conflict.status).toBe(409);
     expect(conflict.body.error.code).toBe('ALREADY_EXISTS');
+  });
+
+  // RU-09.1.2 v2 #4: a registered project's folder (or one above it) is the relocation's to rename
+  it('POST /browse/rename refuses a registered project folder and the folders above it (409 PROJECT_FOLDER)', async () => {
+    const project = path.join(tmpDir, 'workspace', 'app');
+    await fs.mkdir(project, { recursive: true });
+    await fs.mkdir(path.join(tmpDir, 'other'));
+    mockScanProjects.mockResolvedValue([{ originalPath: project }]);
+    try {
+      for (const target of [project, path.join(tmpDir, 'workspace')]) {
+        const refused = await request(app).post('/api/system/browse/rename').send({ path: target, newName: 'moved' });
+        expect(refused.status).toBe(409);
+        expect(refused.body.error).toEqual({ code: 'PROJECT_FOLDER', message: 'systemBrowse.error.projectFolder' });
+      }
+      expect((await fs.stat(project)).isDirectory()).toBe(true);
+
+      const unrelated = await request(app).post('/api/system/browse/rename').send({ path: path.join(tmpDir, 'other'), newName: 'other2' });
+      expect(unrelated.status).toBe(200);
+    } finally {
+      mockScanProjects.mockResolvedValue([]);
+    }
   });
 
   // ⑤ Non-existent path → consistent 404

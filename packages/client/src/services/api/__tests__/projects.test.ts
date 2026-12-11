@@ -30,6 +30,23 @@ describe('projectsApi', () => {
   });
 
   describe('list', () => {
+    // RU-09.1.1 v2 #90: the hidden copy the server lists under an old name for a 1.9.0 screen is
+    // not a second project here — this screen knows the name from `legacySlugs`.
+    it('keeps one item per project: drops the copies listed under another item\'s old name (#90)', async () => {
+      const project = { originalPath: '/root/projects/upg-main', projectSlug: '-root-projects-upg-main', sessionCount: 1, lastModified: '2026-12-09T00:00:00Z', isBmadProject: false };
+      vi.mocked(api.get).mockResolvedValue({
+        projects: [
+          { ...project, legacySlugs: ['root-projects-upg-main'] },
+          { originalPath: '/x/y', projectSlug: '-x-y', sessionCount: 0, lastModified: '2026-12-08T00:00:00Z', isBmadProject: false },
+          { ...project, projectSlug: 'root-projects-upg-main', hidden: true },
+        ],
+      });
+
+      const result = await projectsApi.list();
+
+      expect(result.projects.map((p) => p.projectSlug)).toEqual(['-root-projects-upg-main', '-x-y']);
+    });
+
     it('should call GET /projects and return project list', async () => {
       const mockResponse = {
         projects: [
@@ -245,6 +262,38 @@ describe('projectsApi', () => {
         { path: '/test' },
         { signal: controller.signal }
       );
+    });
+  });
+
+  // Story 43.4 - methodology install API
+  describe('methodologyBundles', () => {
+    it('should call GET /projects/methodology-bundles', async () => {
+      const mockResponse = { bundles: [{ methodology: 'bmad', versions: ['4.44.3'] }] };
+      vi.mocked(api.get).mockResolvedValue(mockResponse);
+
+      const result = await projectsApi.methodologyBundles();
+
+      expect(api.get).toHaveBeenCalledWith('/projects/methodology-bundles');
+      expect(result).toEqual(mockResponse);
+    });
+  });
+
+  describe('setupMethodology', () => {
+    it('should call POST /projects/:slug/setup-methodology with methodology + version', async () => {
+      const mockResponse = {
+        project: { projectSlug: 's' },
+        methodology: 'bmad',
+        installedVersion: '4.44.3',
+      };
+      vi.mocked(api.post).mockResolvedValue(mockResponse);
+
+      const result = await projectsApi.setupMethodology('my-slug', 'bmad', '4.44.3');
+
+      expect(api.post).toHaveBeenCalledWith('/projects/my-slug/setup-methodology', {
+        methodology: 'bmad',
+        version: '4.44.3',
+      });
+      expect(result).toEqual(mockResponse);
     });
   });
 });

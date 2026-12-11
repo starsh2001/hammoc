@@ -6,6 +6,7 @@
 
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useState } from 'react';
 import type { BrowseResponse } from '@hammoc/shared';
 import { DirectoryBrowserDialog } from '../DirectoryBrowserDialog.js';
 
@@ -105,6 +106,95 @@ describe('DirectoryBrowserDialog', () => {
     fireEvent.keyDown(screen.getByText('디렉토리 선택'), { key: 'Escape' });
 
     expect(onClose).toHaveBeenCalled();
+  });
+
+  // RU-09.2.1 v2 #28: keys start at the focused element. Left on the parent's
+  // "Browse" button, focus sent Esc to the parent dialog instead of this one.
+  describe('focus (RU-09.2.1 v2 #28)', () => {
+    function Harness({ onClose, onParentKey }: { onClose: () => void; onParentKey: (key: string) => void }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <div onKeyDown={(e) => onParentKey(e.key)}>
+            <button type="button" onClick={() => setOpen(true)}>browse</button>
+          </div>
+          <DirectoryBrowserDialog isOpen={open} onClose={() => { onClose(); setOpen(false); }} onSelect={vi.fn()} />
+        </>
+      );
+    }
+
+    function openFromButton(onClose = vi.fn(), onParentKey = vi.fn()) {
+      render(<Harness onClose={onClose} onParentKey={onParentKey} />);
+      const opener = screen.getByRole('button', { name: 'browse' });
+      opener.focus(); // a mouse click focuses the button in Chrome; fireEvent.click does not
+      fireEvent.click(opener);
+      return opener;
+    }
+
+    it('takes focus into the dialog on open, even while it is still loading', () => {
+      openFromButton();
+      expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('Esc pressed where focus is closes only this dialog, not the parent', () => {
+      const onClose = vi.fn();
+      const onParentKey = vi.fn();
+      openFromButton(onClose, onParentKey);
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onParentKey).not.toHaveBeenCalled();
+    });
+
+    it('hands focus back to the opener on close', async () => {
+      const opener = openFromButton();
+      await waitFor(() => expect(screen.getByText('projects')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: '취소' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(opener);
+    });
+  });
+
+  // RU-09.2.1 v2 #32: an inline name input unmounts with focus on it — focus fell
+  // to the body, where this dialog's own key handler never heard Esc; and an Esc
+  // that cancelled the input also closed the whole dialog.
+  describe('Esc after an inline name input (RU-09.2.1 v2 #32)', () => {
+    async function openReady(onClose = vi.fn()) {
+      render(<DirectoryBrowserDialog isOpen onClose={onClose} onSelect={vi.fn()} />);
+      await waitFor(() => expect(screen.getByText('projects')).toBeInTheDocument());
+      return onClose;
+    }
+
+    it('keeps focus in the dialog after a new folder is confirmed', async () => {
+      vi.mocked(systemBrowseApi.mkdir).mockResolvedValue(undefined as never);
+      await openReady();
+      fireEvent.click(screen.getByRole('button', { name: '새 폴더' }));
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'fresh' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(systemBrowseApi.mkdir).toHaveBeenCalledWith(HOME, 'fresh'));
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('closes on an Esc pressed while focus is on the body', async () => {
+      const onClose = await openReady();
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.activeElement).toBe(document.body);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('Esc inside the rename input cancels only the input; the next Esc closes', async () => {
+      const onClose = await openReady();
+      fireEvent.click(screen.getByText('docs')); // select → rename enabled
+      fireEvent.click(screen.getByRole('button', { name: '이름 바꾸기' }));
+      const input = screen.getByRole('textbox');
+      fireEvent.keyDown(input, { key: 'Escape' });
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('closes on backdrop click', async () => {

@@ -7,6 +7,8 @@
 
 import { Router } from 'express';
 import { projectController } from '../controllers/projectController.js';
+import { guardedExternalChangeController } from '../controllers/guardedExternalChangeController.js';
+import { projectRelocationController } from '../controllers/projectRelocationController.js';
 
 const router = Router();
 
@@ -19,8 +21,27 @@ router.post('/', projectController.create);
 // GET /api/projects/bmad-versions - List available BMad method versions
 router.get('/bmad-versions', projectController.bmadVersions);
 
+// GET /api/projects/methodology-bundles - List installable methodologies + versions (Story 43.4)
+// Registered before /:projectSlug routes so the literal path is not shadowed by the slug param.
+router.get('/methodology-bundles', projectController.methodologyBundles);
+
 // POST /api/projects/:projectSlug/setup-bmad - Setup BMad for existing project
 router.post('/:projectSlug/setup-bmad', projectController.setupBmad);
+
+// POST /api/projects/:projectSlug/setup-methodology - Install a methodology into existing project (Story 43.4)
+router.post('/:projectSlug/setup-methodology', projectController.setupMethodology);
+
+// GET /api/projects/:projectSlug/methodology-transition/preview?target=<m> - Transition file-picker preview (Story 43.5)
+router.get('/:projectSlug/methodology-transition/preview', projectController.transitionPreview);
+
+// POST /api/projects/:projectSlug/transition-methodology - Switch active methodology + archive outgoing files (Story 43.5)
+router.post('/:projectSlug/transition-methodology', projectController.transitionMethodology);
+
+// Story BS-35: POST /api/projects/:projectSlug/relocate/plan - Preview a move (no side effects)
+router.post('/:projectSlug/relocate/plan', projectRelocationController.plan);
+
+// Story BS-35: POST /api/projects/:projectSlug/relocate - Move the project (answers before the move runs)
+router.post('/:projectSlug/relocate', projectRelocationController.apply);
 
 // DELETE /api/projects/:projectSlug - Delete a project
 router.delete('/:projectSlug', projectController.delete);
@@ -31,8 +52,16 @@ router.get('/:projectSlug/settings', projectController.getSettings);
 // PATCH /api/projects/:projectSlug/settings - Update project settings
 router.patch('/:projectSlug/settings', projectController.updateSettings);
 
+// Story 62.2: a person's accept / discard of protected values changed outside Hammoc
+router.post('/:projectSlug/settings/external-change', guardedExternalChangeController.resolveSettings);
+router.get('/:projectSlug/sessions/:sessionId/permission-external-change', guardedExternalChangeController.readSessionPermission);
+router.post('/:projectSlug/sessions/:sessionId/permission-external-change', guardedExternalChangeController.resolveSessionPermission);
+
 // GET /api/projects/:projectSlug/system-prompt - Get default system prompt
 router.get('/:projectSlug/system-prompt', projectController.getSystemPrompt);
+
+// GET /api/projects/:projectSlug/codex-instructions - Codex instructions preview (Story 44.6)
+router.get('/:projectSlug/codex-instructions', projectController.getCodexInstructions);
 
 // POST /api/projects/:projectSlug/open-explorer - Open project in system file explorer (localhost only)
 router.post('/:projectSlug/open-explorer', projectController.openExplorer);

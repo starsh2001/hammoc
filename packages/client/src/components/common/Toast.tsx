@@ -31,12 +31,12 @@ export function Toast({ toast, onClose }: ToastProps) {
       aria-live="polite"
     >
       {icons[toast.type]}
-      <span className="flex-grow text-sm text-gray-800 dark:text-gray-200">
+      <span className="flex-grow min-w-0 wrap-anywhere text-sm text-gray-800 dark:text-gray-200">
         {toast.message}
       </span>
       <button
         onClick={() => onClose(toast.id)}
-        className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] transition-colors"
+        className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle transition-colors"
         aria-label={t('toast.closeAria')}
       >
         <X className="w-4 h-4 text-gray-500" aria-hidden="true" />

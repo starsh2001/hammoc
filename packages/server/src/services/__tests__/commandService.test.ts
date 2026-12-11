@@ -8,8 +8,9 @@ import fs from 'fs/promises';
 import type { ProjectInfo } from '@hammoc/shared';
 
 // Hoist mock to avoid initialization issues
-const { mockScanProjects } = vi.hoisted(() => ({
+const { mockScanProjects, mockLookupEngineCommands } = vi.hoisted(() => ({
   mockScanProjects: vi.fn(),
+  mockLookupEngineCommands: vi.fn(),
 }));
 
 // Mock fs/promises
@@ -26,6 +27,13 @@ vi.mock('../projectService', () => ({
   projectService: {
     scanProjects: mockScanProjects,
   },
+}));
+
+// Story BS-19: never start a real engine from a unit test. `null` is the
+// lookup-failed answer, so an un-stubbed test asserts the DISK-ONLY palette —
+// i.e. exactly today's output, which is what AC2 promises never gets worse.
+vi.mock('../chatService', () => ({
+  lookupEngineCommands: mockLookupEngineCommands,
 }));
 
 import { commandService } from '../commandService.js';
@@ -81,6 +89,7 @@ describe('CommandService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockScanProjects.mockResolvedValue([mockProject]);
+    mockLookupEngineCommands.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -135,6 +144,9 @@ describe('CommandService', () => {
         name: 'compact',
         description: 'Compact conversation context',
         category: 'builtin',
+        // BS-19 AC3 branch ①: Hammoc's own UI owns compaction. Flagged, not
+        // removed — the entry has to stay so the favorites chip resolves.
+        hiddenFromPalette: true,
       });
       expect(result[1]).toEqual({
         command: '/BMad:agents:pm',
@@ -886,5 +898,515 @@ agent:
   icon: "🏃"
 \`\`\`
 `;
+  });
+
+  /**
+   * Story BS-19 — the palette's roster is the ENGINE's answer, decorated with the
+   * disk scan's display metadata.
+   *
+   * Every guard below goes through `getCommandsWithStarCommands`, not `getCommands`:
+   * the REST endpoint only calls the former, and the latter has no production caller
+   * at all. Hanging the guards on `getCommands` (which every older test in this file
+   * does) would let a split implementation go fully green while the palette does not
+   * change by one entry.
+   */
+  describe('BS-19: engine roster composition', () => {
+    /** Roster entries as the engine really shapes them: NO leading slash. */
+    const rosterEntry = (name: string, extra: Partial<{ description: string; argumentHint: string; aliases: string[] }> = {}) => ({
+      name,
+      description: extra.description ?? `${name} from the engine`,
+      argumentHint: extra.argumentHint ?? '',
+      ...(extra.aliases ? { aliases: extra.aliases } : {}),
+    });
+
+    /** A BMad project with one agent, one task, and one global skill on disk. */
+    function setupDisk() {
+      mockFs.stat.mockImplementation(async (p: unknown) => {
+        const s = String(p).replace(/\\/g, '/');
+        if (s.endsWith('.bmad-core')) return { isDirectory: () => true } as import('fs').Stats;
+        if (s.includes('/.claude/skills/')) return { isDirectory: () => true } as import('fs').Stats;
+        return { isDirectory: () => false } as import('fs').Stats;
+      });
+      mockFs.readFile.mockImplementation(async (filePath: unknown) => {
+        const p = String(filePath).replace(/\\/g, '/');
+        if (p.endsWith('core-config.yaml')) return coreConfigContent;
+        if (p.endsWith('pm.md')) return agentMdContent;
+        if (p.includes('/skills/frontend-design/')) return '---\nname: frontend-design\ndescription: disk description for frontend-design\n---\n';
+        if (p.includes('/skills/legacy-skill/')) return '---\nname: legacy-skill\ndescription: a skill the user switched off\n---\n';
+        return '';
+      });
+      mockFs.readdir.mockImplementation(async (dirPath: unknown, opts?: unknown) => {
+        const p = String(dirPath).replace(/\\/g, '/');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (opts) return [] as any;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (p.endsWith('.bmad-core/agents')) return ['pm.md'] as any;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (p.endsWith('.bmad-core/tasks')) return ['create-doc.md'] as any;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (p === '/Users/test/.claude/skills') return ['frontend-design', 'legacy-skill'] as any;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return [] as any;
+      });
+    }
+
+    it('lets the disk supply category, icon, scope and display name to roster entries', async () => {
+      setupDisk();
+      mockLookupEngineCommands.mockResolvedValue([
+        rosterEntry('compact'),
+        rosterEntry('BMad:agents:pm'),
+        rosterEntry('BMad:tasks:create-doc'),
+        rosterEntry('frontend-design:frontend-design', { description: '(frontend-design) engine description' }),
+        rosterEntry('security-review', { argumentHint: '[scope]' }),
+        rosterEntry('usage', { aliases: ['cost', 'stats'] }),
+        // Hammoc's own bundled plugin skills (AC5): colon-shaped and with no disk
+        // twin, which is the ONLY shape that reaches the roster-only defaults with a
+        // prefix on it. Every other roster-only entry here is bare, and the one other
+        // colon-shaped entry has a disk twin — so without this fixture the prefix
+        // survival and the `scope='plugin'` default are both unasserted.
+        rosterEntry('hammoc:board-standup'),
+        // `legacy-skill` is on disk but ABSENT from the roster: the user switched it
+        // off, so its file survives while the engine will not run it.
+      ]);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+      const byCommand = new Map(commands.map((c) => [c.command, c]));
+
+      // Roster entry ⨯ disk match → the disk's display metadata is inherited.
+      expect(byCommand.get('/BMad:agents:pm')).toMatchObject({
+        category: 'agent',
+        icon: '📋',
+        name: 'PM',
+      });
+      // …and the roster-only DEFAULTS must not leak into a merged entry. A BMad
+      // command is colon-shaped without being a plugin, so a default applied on
+      // "scope happens to be empty" rather than "there is no disk twin" would move
+      // every BMad favorite out of the project colour group.
+      expect(byCommand.get('/BMad:agents:pm')?.scope).toBeUndefined();
+      // Roster-only entry → the documented defaults.
+      expect(byCommand.get('/security-review')).toMatchObject({
+        category: 'builtin',
+        name: 'security-review',
+        argumentHint: '[scope]',
+      });
+      expect(byCommand.get('/usage')?.aliases).toEqual(['cost', 'stats']);
+      // AC5: the prefix is part of the name the engine answers to — stripping it to
+      // make the row read nicer would type a command that does not exist.
+      expect(byCommand.get('/hammoc:board-standup')).toMatchObject({
+        category: 'builtin',
+        scope: 'plugin',
+      });
+      // A skill the user turned off must not come back from disk.
+      expect(byCommand.has('/legacy-skill')).toBe(false);
+      // EVERY entry carries a leading slash — this is the string the composer types,
+      // and the engine hands its names over without one.
+      for (const cmd of commands) expect(cmd.command.startsWith('/')).toBe(true);
+    });
+
+    it('collapses the plugin-prefixed duplicate onto the disk name', async () => {
+      setupDisk();
+      mockLookupEngineCommands.mockResolvedValue([
+        rosterEntry('frontend-design'),
+        rosterEntry('frontend-design:frontend-design', { description: '(frontend-design) engine description' }),
+      ]);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+      const matches = commands.filter((c) => c.command.includes('frontend-design'));
+
+      expect(matches).toHaveLength(1);
+      // Canonical = the DISK spelling: favorites are stored as this exact string, so
+      // choosing the prefixed form would silently drop the user's chip.
+      expect(matches[0].command).toBe('/frontend-design');
+      expect(matches[0].command.startsWith('/')).toBe(true);
+      expect(matches[0].scope).toBe('global');
+      // Engine descriptions of plugin commands carry an "(plugin) " prefix in the
+      // text, which reads wrong under the unprefixed name.
+      expect(matches[0].description).toBe('disk description for frontend-design');
+    });
+
+    it('flags hidden commands instead of removing them', async () => {
+      setupDisk();
+      mockLookupEngineCommands.mockResolvedValue([
+        rosterEntry('compact'),
+        rosterEntry('model'),
+        rosterEntry('fast', { argumentHint: '[on|off]' }),
+        rosterEntry('security-review'),
+        rosterEntry('debug', { argumentHint: '[issue description]' }),
+        rosterEntry('loop'),
+      ]);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+      const flag = (c: string) => commands.find((x) => x.command === c)?.hiddenFromPalette;
+
+      // Branch ①: Hammoc's own UI owns these. Still in the LIST, because the
+      // favorites chip for /compact is resolved by looking this list up by name.
+      expect(flag('/compact')).toBe(true);
+      expect(flag('/model')).toBe(true);
+      // Scheduling belongs to Hammoc; the engine scheduler /loop needs is withheld.
+      expect(flag('/loop')).toBe(true);
+      // Branch ②: measured direct dispatch that answers "not available in the Agent SDK".
+      expect(flag('/fast')).toBe(true);
+      // Not hidden: the engine's own debug logging is a different control path from
+      // Hammoc's logging settings, so branch ① does not apply.
+      expect(flag('/debug')).toBeUndefined();
+      expect(flag('/security-review')).toBeUndefined();
+    });
+
+    it('keeps star commands and the missing-directory warning on the roster path', async () => {
+      setupDisk();
+      mockFs.readFile.mockImplementation(async (filePath: unknown) => {
+        const p = String(filePath).replace(/\\/g, '/');
+        if (p.endsWith('core-config.yaml')) return coreConfigContent;
+        if (p.endsWith('pm.md')) return `# Agent PM
+\`\`\`yaml
+agent:
+  id: pm
+  title: Product Manager
+  icon: "📋"
+commands:
+  - help: Show numbered list of commands
+\`\`\`
+`;
+        return '';
+      });
+      mockLookupEngineCommands.mockResolvedValue([rosterEntry('BMad:agents:pm')]);
+
+      const result = await commandService.getCommandsWithStarCommands('test-slug');
+
+      // Neither field has anything to do with the roster, and every other guard in
+      // this story looks only at the command array — so folding the response
+      // assembly into the composition helper would drop the BMad `*` menu and the
+      // warning toast with nothing turning red.
+      expect(result.starCommands['pm']).toHaveLength(1);
+      expect(result.warnings).toEqual(['MISSING_CLAUDE_COMMANDS']);
+    });
+
+    it('narrows the palette to what the engine can run when the BMad mirror is missing', async () => {
+      setupDisk();
+      // BMad agents/tasks are synthesized from `.bmad-core`, but the engine only
+      // enumerates the mirror under `.claude/commands/<prefix>/…` — the very
+      // directory whose absence raises MISSING_CLAUDE_COMMANDS. So in this project
+      // shape the lookup SUCCEEDS and simply has no BMad names in it.
+      mockLookupEngineCommands.mockResolvedValue([
+        rosterEntry('compact'),
+        rosterEntry('frontend-design'),
+      ]);
+
+      const result = await commandService.getCommandsWithStarCommands('test-slug');
+
+      // Roster authority applies here as everywhere: the entries drop out, and with
+      // them any favorites chip pointing at one. That is intended — without the
+      // mirror those names were never runnable as engine commands — but it is worth
+      // pinning, because the AGENTS/TASKS grouping this story protects is invisible
+      // in exactly this shape and the next reader would otherwise call it a bug.
+      expect(result.commands.map((c) => c.command)).toEqual(['/compact', '/frontend-design']);
+      // …and the warning that detects the missing mirror is raised in the same
+      // response, so the narrowing always arrives with the reason for it attached.
+      expect(result.warnings).toEqual(['MISSING_CLAUDE_COMMANDS']);
+    });
+
+    it('falls back to the disk list when the lookup is rejected', async () => {
+      setupDisk();
+      mockLookupEngineCommands.mockResolvedValue(null);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+
+      // Pinned to TODAY's output, not to whatever the new code produces: deriving
+      // the expectation from the new implementation would let the built-in seed be
+      // deleted, and that only shows up on this very path.
+      expect(commands.map((c) => c.command)).toEqual([
+        '/compact',
+        '/BMad:agents:pm',
+        '/BMad:tasks:create-doc',
+        '/frontend-design',
+        '/legacy-skill',
+      ]);
+      expect(commands.find((c) => c.command === '/BMad:agents:pm')).toMatchObject({
+        category: 'agent',
+        icon: '📋',
+      });
+      expect(commands.find((c) => c.command === '/frontend-design')?.scope).toBe('global');
+      // The seed's single element backs a live favorites chip.
+      expect(commands.some((c) => c.command === '/compact')).toBe(true);
+    });
+
+    it('falls back the same way when the lookup succeeds with an empty roster', async () => {
+      setupDisk();
+      // The lookup layer folds this into failure; assert the palette end-to-end too,
+      // because a rejection-only stub leaves this path untested and the symptom
+      // (an entirely empty palette) only appears here.
+      mockLookupEngineCommands.mockResolvedValue(null);
+      const rejected = await commandService.getCommandsWithStarCommands('test-slug');
+
+      mockLookupEngineCommands.mockResolvedValue([]);
+      const empty = await commandService.getCommandsWithStarCommands('test-slug');
+
+      expect(empty.commands.map((c) => c.command)).toEqual(rejected.commands.map((c) => c.command));
+      expect(empty.commands.length).toBeGreaterThan(1);
+    });
+
+    it('re-scans the disk on every call — only the roster is cached', async () => {
+      setupDisk();
+      mockLookupEngineCommands.mockResolvedValue([rosterEntry('compact')]);
+
+      await commandService.getCommandsWithStarCommands('test-slug');
+      const afterFirst = mockFs.readdir.mock.calls.length;
+      await commandService.getCommandsWithStarCommands('test-slug');
+
+      // `.claude/commands` and skills are what the user is editing right now, so
+      // caching them would make workbench edits appear a TTL late.
+      expect(mockFs.readdir.mock.calls.length).toBeGreaterThan(afterFirst);
+    });
+
+    // RU-03.3 v2 #16 — the prefix-stripped key alone folded DIFFERENT commands.
+    describe('distinct commands that share a stripped name (RU-03.3 v2 #16)', () => {
+      const diskCommand = (command: string, scope: 'project' | 'global' | 'plugin') => ({
+        command,
+        name: command.split(':').pop()!.replace(/^\//, ''),
+        description: `${command} on disk`,
+        category: 'command' as const,
+        scope,
+      });
+
+      it('keeps a project /deploy and a plugin ops:deploy as two entries, in either roster order', async () => {
+        setupDisk();
+        const scan = vi.spyOn(commandService, 'scanClaudeCommands').mockResolvedValue([
+          diskCommand('/deploy', 'project'),
+          diskCommand('/ops:deploy', 'plugin'),
+        ]);
+        for (const roster of [['deploy', 'ops:deploy'], ['ops:deploy', 'deploy']]) {
+          mockLookupEngineCommands.mockResolvedValue(roster.map((name) => rosterEntry(name)));
+          const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+          const deploys = commands.filter((c) => c.command.endsWith('deploy'));
+          expect(deploys.map((c) => c.command).sort()).toEqual(['/deploy', '/ops:deploy']);
+          expect(deploys.find((c) => c.command === '/ops:deploy')?.scope).toBe('plugin');
+        }
+        scan.mockRestore();
+      });
+
+      it('keeps two plugins\' review-pr apart', async () => {
+        setupDisk();
+        mockLookupEngineCommands.mockResolvedValue([rosterEntry('a:review-pr'), rosterEntry('b:review-pr')]);
+        const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+        expect(commands.filter((c) => c.command.endsWith('review-pr')).map((c) => c.command)).toEqual(['/a:review-pr', '/b:review-pr']);
+      });
+
+      // The two tests above hand the merge a disk list. This one goes through the
+      // REAL plugin scan: the scan used to name a plugin's `commands/deploy.md` as a
+      // bare `/deploy`, so the plugin entry collided with the project one on disk
+      // and both roster names folded onto a single row.
+      it('keeps them apart through the real plugin scan of installed_plugins.json', async () => {
+        mockScanProjects.mockResolvedValue([mockProject]);
+        const dirs: Record<string, string[]> = {
+          '/Users/test/my-project/.claude/commands': ['deploy.md'],
+          '/Users/test/.claude/plugins/ops/commands': ['deploy.md'],
+          '/Users/test/.claude/plugins/a/commands': ['review-pr.md'],
+          '/Users/test/.claude/plugins/b/commands': ['review-pr.md'],
+        };
+        const norm = (p: unknown) => String(p).replace(/\\/g, '/');
+        mockFs.stat.mockImplementation(async (p: unknown) => {
+          if (norm(p) in dirs) return { isDirectory: () => true } as import('fs').Stats;
+          throw new Error('ENOENT');
+        });
+        mockFs.readdir.mockImplementation(async (p: unknown, opts?: unknown) => {
+          const names = dirs[norm(p)] ?? [];
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          if (!opts) return names as any;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return names.map((name) => ({ name, isFile: () => true, isDirectory: () => false })) as any;
+        });
+        mockFs.readFile.mockImplementation(async (p: unknown) => {
+          if (norm(p).endsWith('/.claude/plugins/installed_plugins.json')) {
+            return JSON.stringify({
+              version: 2,
+              plugins: {
+                'ops@market': [{ scope: 'user', installPath: '/Users/test/.claude/plugins/ops' }],
+                'a@market': [{ scope: 'user', installPath: '/Users/test/.claude/plugins/a' }],
+                'b@market': [{ scope: 'user', installPath: '/Users/test/.claude/plugins/b' }],
+              },
+            });
+          }
+          return '';
+        });
+
+        for (const roster of [['deploy', 'ops:deploy'], ['ops:deploy', 'deploy']]) {
+          mockLookupEngineCommands.mockResolvedValue([...roster, 'a:review-pr', 'b:review-pr'].map((name) => rosterEntry(name)));
+          const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+          const byCommand = new Map(commands.map((c) => [c.command, c]));
+          expect(commands.filter((c) => c.command.endsWith('deploy')).map((c) => c.command).sort()).toEqual(['/deploy', '/ops:deploy']);
+          expect(byCommand.get('/deploy')?.scope).toBe('project');
+          expect(byCommand.get('/ops:deploy')?.scope).toBe('plugin');
+          expect(commands.filter((c) => c.command.endsWith('review-pr')).map((c) => c.command)).toEqual(['/a:review-pr', '/b:review-pr']);
+        }
+
+        // With no roster the disk list is the palette: it must type the name the
+        // engine invokes the plugin command under.
+        mockLookupEngineCommands.mockResolvedValue(null);
+        const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+        expect(commands.map((c) => c.command).filter((c) => /deploy|review-pr/.test(c))).toEqual([
+          '/deploy',
+          '/ops:deploy',
+          '/a:review-pr',
+          '/b:review-pr',
+        ]);
+      });
+
+      it('still folds a prefixed twin onto the bare name the roster also lists', async () => {
+        setupDisk();
+        mockLookupEngineCommands.mockResolvedValue([rosterEntry('create-board-issue'), rosterEntry('hammoc:create-board-issue')]);
+        const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+        expect(commands.filter((c) => c.command.endsWith('create-board-issue')).map((c) => c.command)).toEqual(['/create-board-issue']);
+      });
+    });
+
+    // RU-03.3 v2 #17 — with no roster the disk list IS the palette.
+    it('lists a skill present in both the project and the global directory once (no roster)', async () => {
+      setupDisk();
+      const scan = vi.spyOn(commandService, 'scanClaudeSkills').mockResolvedValue([
+        { command: '/shared-skill', name: 'shared-skill', description: 'project copy', category: 'skill', scope: 'project' },
+        { command: '/shared-skill', name: 'shared-skill', description: 'global copy', category: 'skill', scope: 'global' },
+      ]);
+      mockLookupEngineCommands.mockResolvedValue(null);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+      scan.mockRestore();
+      const shared = commands.filter((c) => c.command === '/shared-skill');
+      expect(shared).toHaveLength(1);
+      expect(shared[0].scope).toBe('project');
+    });
+  });
+
+  // RU-03.3 v2 #32 — `fs.readFile(…, 'utf-8')` keeps a UTF-8 BOM as a leading
+  // U+FEFF, and the palette parser used to require `---` as the very first
+  // character, so a BOM file read as "no frontmatter": folder name, default
+  // description, and `user-invocable: false` ignored.
+  describe('UTF-8 BOM frontmatter (RU-03.3 v2 #32)', () => {
+    const BOM = '﻿';
+    const norm = (p: unknown) => String(p).replace(/\\/g, '/');
+
+    describe('parseSkillFrontmatter', () => {
+      it('reads the fields of a BOM file (LF and CRLF)', () => {
+        expect(commandService.parseSkillFrontmatter(`${BOM}---\nname: a\ndescription: d\n---\nbody\n`)).toEqual({ name: 'a', description: 'd' });
+        expect(commandService.parseSkillFrontmatter(`${BOM}---\r\nname: a\r\ndescription: d\r\n---\r\nbody\r\n`)).toEqual({ name: 'a', description: 'd' });
+      });
+
+      it('keeps the no-frontmatter answers: plain file, missing block, empty block, broken YAML', () => {
+        expect(commandService.parseSkillFrontmatter('---\nname: a\n---\n')).toEqual({ name: 'a' });
+        expect(commandService.parseSkillFrontmatter('# no frontmatter\n')).toBeNull();
+        expect(commandService.parseSkillFrontmatter(`${BOM}# no frontmatter\n`)).toBeNull();
+        expect(commandService.parseSkillFrontmatter('---\n---\nbody\n')).toBeNull();
+        expect(commandService.parseSkillFrontmatter(`${BOM}---\n---\nbody\n`)).toBeNull();
+        expect(commandService.parseSkillFrontmatter('---\nname: [bad\n---\n')).toBeNull();
+      });
+
+      it('treats a BOM block whose YAML is not a mapping as no frontmatter', () => {
+        expect(commandService.parseSkillFrontmatter(`${BOM}---\njust a line\n---\n`)).toBeNull();
+        expect(commandService.parseSkillFrontmatter(`${BOM}---\n- a\n---\n`)).toBeNull();
+      });
+    });
+
+    /** Global skills on disk, keyed by folder name. */
+    function setupSkills(skills: Record<string, string>) {
+      mockFs.stat.mockImplementation(async (p: unknown) => {
+        const s = norm(p);
+        if (s.endsWith('.bmad-core')) throw new Error('ENOENT');
+        if (s.startsWith('/Users/test/.claude/skills/')) return { isDirectory: () => true } as import('fs').Stats;
+        throw new Error('ENOENT');
+      });
+      mockFs.readdir.mockImplementation(async (p: unknown) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (norm(p) === '/Users/test/.claude/skills') return Object.keys(skills) as any;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return [] as any;
+      });
+      mockFs.readFile.mockImplementation(async (p: unknown) => {
+        const m = /\/Users\/test\/\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(norm(p));
+        if (m && m[1] in skills) return skills[m[1]];
+        throw new Error('ENOENT');
+      });
+    }
+
+    it('scans BOM skills with their name, description and user-invocable flag', async () => {
+      setupSkills({
+        'bom-sk': `${BOM}---\nname: renamed-sk\ndescription: My BOM skill\n---\n`,
+        'bom-hidden': `${BOM}---\nname: bom-hidden\nuser-invocable: false\n---\n`,
+        'bom-crlf': `${BOM}---\r\ndescription: CRLF BOM skill\r\n---\r\n`,
+        'plain-sk': '---\ndescription: Plain skill\n---\n',
+      });
+
+      const result = await commandService.scanClaudeSkills('/fake/project');
+      expect(result.map((s) => [s.command, s.description])).toEqual([
+        ['/renamed-sk', 'My BOM skill'],
+        ['/bom-crlf', 'CRLF BOM skill'],
+        ['/plain-sk', 'Plain skill'],
+      ]);
+    });
+
+    it('keeps a hidden BOM skill out of the palette and lists a renamed one by its name (no roster)', async () => {
+      mockScanProjects.mockResolvedValue([{ ...mockProject, isBmadProject: false }]);
+      setupSkills({
+        'bom-sk': `${BOM}---\nname: renamed-sk\ndescription: My BOM skill\n---\n`,
+        'bom-hidden': `${BOM}---\nuser-invocable: false\n---\n`,
+      });
+      mockLookupEngineCommands.mockResolvedValue(null);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+      const cmds = commands.map((c) => c.command);
+      expect(cmds).toContain('/renamed-sk');
+      expect(cmds).not.toContain('/bom-sk');
+      expect(cmds).not.toContain('/bom-hidden');
+    });
+
+    it('merges the BOM skill file description onto the engine roster entry', async () => {
+      mockScanProjects.mockResolvedValue([{ ...mockProject, isBmadProject: false }]);
+      setupSkills({ 'bom-sk': `${BOM}---\nname: bom-sk\ndescription: My BOM skill\n---\n` });
+      mockLookupEngineCommands.mockResolvedValue([{ name: 'bom-sk', description: 'engine text', argumentHint: '' }]);
+
+      const { commands } = await commandService.getCommandsWithStarCommands('test-slug');
+      expect(commands.find((c) => c.command === '/bom-sk')).toMatchObject({
+        description: 'My BOM skill',
+        category: 'skill',
+        scope: 'global',
+      });
+    });
+
+    it('reads the description of BOM commands in project, global and plugin directories', async () => {
+      const dirs: Record<string, string[]> = {
+        '/fake/project/.claude/commands': ['pbom.md'],
+        '/Users/test/.claude/commands': ['bomcmd.md', 'plaincmd.md'],
+        '/Users/test/.claude/plugins/ops/commands': ['deploy.md'],
+      };
+      const files: Record<string, string> = {
+        '/fake/project/.claude/commands/pbom.md': `${BOM}---\ndescription: Project BOM command\n---\nbody\n`,
+        '/Users/test/.claude/commands/bomcmd.md': `${BOM}---\r\ndescription: Global BOM command\r\n---\r\nbody\r\n`,
+        '/Users/test/.claude/commands/plaincmd.md': '---\ndescription: Plain command desc\n---\nbody\n',
+        '/Users/test/.claude/plugins/ops/commands/deploy.md': `${BOM}---\ndescription: Plugin BOM command\n---\nbody\n`,
+        '/Users/test/.claude/plugins/installed_plugins.json': JSON.stringify({
+          version: 2,
+          plugins: { 'ops@market': [{ scope: 'user', installPath: '/Users/test/.claude/plugins/ops' }] },
+        }),
+      };
+      mockFs.stat.mockImplementation(async (p: unknown) => {
+        if (norm(p) in dirs) return { isDirectory: () => true } as import('fs').Stats;
+        throw new Error('ENOENT');
+      });
+      mockFs.readdir.mockImplementation(async (p: unknown) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (dirs[norm(p)] ?? []).map((name) => ({ name, isFile: () => true, isDirectory: () => false })) as any;
+      });
+      mockFs.readFile.mockImplementation(async (p: unknown) => {
+        const s = norm(p);
+        if (s in files) return files[s];
+        throw new Error('ENOENT');
+      });
+
+      const result = await commandService.scanClaudeCommands('/fake/project');
+      expect(Object.fromEntries(result.map((c) => [c.command, c.description]))).toEqual({
+        '/pbom': 'Project BOM command',
+        '/bomcmd': 'Global BOM command',
+        '/plaincmd': 'Plain command desc',
+        '/ops:deploy': 'Plugin BOM command',
+      });
+    });
   });
 });

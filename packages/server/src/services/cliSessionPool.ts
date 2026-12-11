@@ -22,6 +22,7 @@ import os from 'os';
 import path from 'path';
 import { existsSync, statSync, accessSync, constants as fsConstants } from 'fs';
 import { createLogger } from '../utils/logger.js';
+import { noteEngineLaunched } from './orphanEngineCleanup.js';
 import { resolveBundledBinaryPath } from '../utils/bundledBinaryModelSupport.js';
 
 const log = createLogger('cliSessionPool');
@@ -84,6 +85,15 @@ interface SpawnClaudeOptions {
    * `pty.spawn` that would bypass the pool's PATH/signal handling.
    */
   extraEnv?: Record<string, string>;
+  /**
+   * RU-06.1 v2 verify15 new-A: inherited variables this spawn must NOT carry, removed the same
+   * way as the "inside claude" signal vars (before `extraEnv` is merged). The disposable login
+   * PTY drops `ANTHROPIC_API_KEY`: an inherited key the engine has not seen before makes it
+   * paint a "use this API key?" choice right after the trust prompt, which the login flow would
+   * answer blindly (stalling the login and recording an answer the user never gave). Chat
+   * spawns pass nothing, so their environment is unchanged.
+   */
+  removeEnv?: readonly string[];
 }
 
 class CliSessionPool {
@@ -161,14 +171,24 @@ class CliSessionPool {
    * Build the spawn environment: process.env minus undefined values and minus
    * the "inside claude" signal vars, with Windows PATH normalized. Story BS-7:
    * `extraEnv` is merged LAST (after PATH normalization, so a caller could even
-   * override PATH if ever needed) — the login flow passes `{ BROWSER: 'none' }`.
+   * override PATH if ever needed) — the login flow passes `{ BROWSER: 'none' }`. `removeEnv`
+   * names inherited variables to drop (RU-06.1 v2 verify15 new-A — the login PTY drops the API key).
    */
-  private buildEnv(extraEnv?: Record<string, string>): Record<string, string> {
+  private buildEnv(extraEnv?: Record<string, string>, removeEnv?: readonly string[]): Record<string, string> {
     const base = Object.fromEntries(
       Object.entries(process.env).filter((e): e is [string, string] => e[1] != null),
     );
     for (const signal of CLAUDE_ENV_SIGNALS) {
       delete base[signal];
+    }
+    if (removeEnv?.length) {
+      // Windows variable names are case-insensitive, so a key stored as e.g. `Anthropic_Api_Key`
+      // is the same variable to the engine and must go too.
+      const fold = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
+      const drop = new Set(removeEnv.map(fold));
+      for (const key of Object.keys(base)) {
+        if (drop.has(fold(key))) delete base[key];
+      }
     }
     const normalized = this.normalizePathForWindows(base);
     // Disable the CLI's self-updater by default. Hammoc pins the bundled SDK binary version
@@ -250,7 +270,7 @@ class CliSessionPool {
    * a watcher disposer via `registerDisposer`.
    */
   spawnClaude(opts: SpawnClaudeOptions): CliPtyHandle {
-    const env = this.buildEnv(opts.extraEnv);
+    const env = this.buildEnv(opts.extraEnv, opts.removeEnv);
     const bin = this.resolveClaudeBinary(env, opts.binaryPathOverride);
     const handle = randomUUID();
 
@@ -262,9 +282,54 @@ class CliSessionPool {
       env,
     });
 
+    this.guardPtyWrites(ptyProcess, handle);
     this.sessions.set(handle, { pty: ptyProcess, handle, createdAt: Date.now() });
-    log.info(`CLI PTY spawned: handle=${handle} bin=${bin} args=[${opts.args.join(' ')}] cwd=${opts.cwd ?? '(inherit)'}`);
+    noteEngineLaunched(); // recorded as this server's engine (orphan cleanup's identity)
+    // Redact bearer credentials (e.g. the Hammoc MCP session token riding the inline
+    // --mcp-config JSON) — the args line is info-level and server logs get shared for
+    // diagnostics, so a live token must never land in them verbatim.
+    const loggedArgs = opts.args.join(' ').replace(/Bearer\s+[A-Za-z0-9_\-.~+/=]+/g, 'Bearer ***');
+    log.info(`CLI PTY spawned: handle=${handle} bin=${bin} args=[${loggedArgs}] cwd=${opts.cwd ?? '(inherit)'}`);
     return { handle, pty: ptyProcess };
+  }
+
+  /**
+   * Wrap a freshly-spawned PTY's `write` so a write to an already-dead claude TUI
+   * can never bubble to `process.on('uncaughtException')`.
+   *
+   * Root cause of the 2026-09-01 runaway log (~200M identical lines / 22GB): the
+   * engine keeps injecting keystrokes (chunked prompt, permission/question
+   * auto-answers) from `setTimeout`/`onData` callbacks. Once the TUI has exited,
+   * every `pty.write` throws EPIPE synchronously; nothing at the call site catches
+   * it, so it reached the global uncaughtException handler — which logged a warning
+   * and returned, but the timer kept firing, re-throwing every event-loop tick in an
+   * infinite log loop.
+   *
+   * The guard makes writes to a dead PTY a no-op and absorbs the EPIPE/EIO/EBADF a
+   * write can still hit when the pipe closes between the liveness check and the
+   * syscall. Centralizing it here protects every caller (engine injection +
+   * `interrupt`) by construction, instead of patching ~15 raw `pty.write` sites.
+   */
+  private guardPtyWrites(ptyProcess: pty.IPty, handle: string): void {
+    let alive = true;
+    ptyProcess.onExit(() => {
+      alive = false;
+    });
+    const rawWrite = ptyProcess.write.bind(ptyProcess);
+    (ptyProcess as { write: (data: string) => void }).write = (data: string): void => {
+      if (!alive) return;
+      try {
+        rawWrite(data);
+      } catch (err) {
+        alive = false; // stop every subsequent write to this dead pipe at the source
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'EPIPE' || code === 'EIO' || code === 'EBADF') {
+          log.debug(`CLI PTY write after close ignored (${code}): handle=${handle}`);
+          return;
+        }
+        throw err;
+      }
+    };
   }
 
   /** Attach the watcher teardown so dispose() tears down PTY + watcher together. */

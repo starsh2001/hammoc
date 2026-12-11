@@ -177,7 +177,8 @@ ACTIVATION-NOTICE: ...
       const card = res.cards.find((c) => c.scope === 'plugin' && c.relativePath === 'plugcmd.md');
       expect(card).toBeDefined();
       expect(card!.pluginKey).toBe(PLUGIN_KEY);
-      expect(card!.slashName).toBe('/plugcmd');
+      // Invoked as `/<plugin>:<command>`, like the chat palette (RU-10.1.1 v2 verify20 신규-A).
+      expect(card!.slashName).toBe('/sample-plugin:plugcmd');
     });
 
     it('paletteVisibleCount excludes BMad mirror collisions', async () => {
@@ -353,6 +354,59 @@ ACTIVATION-NOTICE: ...
       await expect(fs.stat(path.join(projectRoot, '.claude', 'commands'))).resolves.toMatchObject({
         isDirectory: expect.any(Function),
       });
+    });
+  });
+
+  // RU-15.1 v2 #3: on a coarse-mtime volume (FAT32 / exFAT 2 s) an external write in the same
+  // tick keeps the mtime; the mtime-only check let every save path overwrite it.
+  describe('RU-15.1 v2 #3 — same-mtime external writes', () => {
+    const EXTERNAL = '---\ndescription: external\n---\n\n# external\n';
+
+    async function readThenExternalWrite() {
+      await writeUserCommand(userRoot, 'same.md', '---\ndescription: v1\n---\n\n# v1\n');
+      const card = (await harnessCommandService.listCards('slug')).cards.find((c) => c.relativePath === 'same.md')!;
+      const read = await harnessCommandService.readCommand(card);
+      expect(read.version).toMatch(/^\d+:[0-9a-f]{32}$/);
+      expect(card.version).toBe(read.version);
+      const keptAt = new Date(read.mtime);
+      await fs.writeFile(card.absoluteFile, EXTERNAL, 'utf-8');
+      await fs.utimes(card.absoluteFile, keptAt, keptAt); // the coarse clock shows the same tick
+      const now = await harnessCommandService.readCommand(card);
+      expect(now.mtime).toBe(read.mtime);
+      return {
+        card,
+        read,
+        now,
+        stale: { code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code, currentMtime: read.mtime, currentVersion: now.version },
+      };
+    }
+
+    it('update (frontmatter / body / raw) is refused by the content version read', async () => {
+      const { card, read, now, stale } = await readThenExternalWrite();
+      const guard = { expectedMtime: read.mtime, expectedVersion: read.version };
+      await expect(harnessCommandService.updateCommand(card, { frontmatter: { description: 'mine' }, ...guard })).rejects.toMatchObject(stale);
+      await expect(harnessCommandService.updateCommand(card, { body: '# mine\n', ...guard })).rejects.toMatchObject(stale);
+      await expect(harnessCommandService.updateCommand(card, { raw: '# mine\n', ...guard })).rejects.toMatchObject(stale);
+      expect(await fs.readFile(card.absoluteFile, 'utf-8')).toBe(EXTERNAL);
+
+      const saved = await harnessCommandService.updateCommand(card, { body: '# mine\n', expectedMtime: now.mtime, expectedVersion: now.version });
+      expect(saved.version).toBe((await harnessCommandService.readCommand(card)).version);
+    });
+
+    it('replaceSecretWithEnvRef is refused by the content version read', async () => {
+      const { card, read, stale } = await readThenExternalWrite();
+      await expect(
+        harnessCommandService.replaceSecretWithEnvRef({ scope: 'user', relativePath: card.relativePath, expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject(stale);
+      expect(await fs.readFile(card.absoluteFile, 'utf-8')).toBe(EXTERNAL);
+    });
+
+    it('delete is refused by the content version read', async () => {
+      const { card, read, stale } = await readThenExternalWrite();
+      await expect(
+        harnessCommandService.deleteCommand({ scope: 'user', relativePath: card.relativePath, expectedMtime: read.mtime, expectedVersion: read.version }),
+      ).rejects.toMatchObject(stale);
+      expect(await fs.readFile(card.absoluteFile, 'utf-8')).toBe(EXTERNAL);
     });
   });
 

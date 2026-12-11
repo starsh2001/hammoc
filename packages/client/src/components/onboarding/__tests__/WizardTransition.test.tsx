@@ -55,4 +55,31 @@ describe('WizardTransition', () => {
     expect(container.querySelector('.wizard-step-enter')).toBeInTheDocument();
     expect(screen.getByText('Step 2')).toBeInTheDocument();
   });
+
+  // RU-06.2 v2 #13: back on the displayed step before its exit finished (Enter then Escape).
+  it('returning to the displayed step mid-exit brings it back in instead of leaving it invisible', () => {
+    const { container, rerender } = render(
+      <WizardTransition stepKey="step-1">
+        <div>Step 1</div>
+      </WizardTransition>
+    );
+    rerender(
+      <WizardTransition stepKey="step-2">
+        <div>Step 2</div>
+      </WizardTransition>
+    );
+    expect(container.querySelector('.wizard-step-exit')).toBeInTheDocument();
+
+    act(() => { vi.advanceTimersByTime(100); });
+    rerender(
+      <WizardTransition stepKey="step-1">
+        <div>Step 1</div>
+      </WizardTransition>
+    );
+    act(() => { vi.advanceTimersByTime(500); });
+
+    expect(container.querySelector('.wizard-step-exit')).not.toBeInTheDocument();
+    expect(container.querySelector('.wizard-step-enter')).toBeInTheDocument();
+    expect(screen.getByText('Step 1')).toBeInTheDocument();
+  });
 });

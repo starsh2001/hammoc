@@ -92,4 +92,22 @@ describe('ApiKeyStep', () => {
     });
     expect(onNext).not.toHaveBeenCalled();
   });
+
+  // RU-06.2 v2 #12: Enter reached the submit while a save was in flight — two saves racing.
+  it('sends one save at a time — Enter during a save is ignored', async () => {
+    let finish!: () => void;
+    mockPost.mockImplementation(() => new Promise<void>((r) => { finish = r; }));
+    render(<ApiKeyStep onNext={onNext} onSkip={onSkip} />);
+    const input = screen.getByPlaceholderText('sk-ant-...');
+
+    fireEvent.change(input, { target: { value: 'sk-ant-first' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.change(input, { target: { value: 'sk-ant-second' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(input).toBeDisabled();
+    finish();
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1));
+  });
 });

@@ -274,4 +274,125 @@ describe('Harness skill routes (supertest)', () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
   });
+
+  // RU-15.1 v2 #3: a same-tick external write on a coarse-mtime volume keeps the mtime.
+  it('RU-15.1 v2 #3: PUT /skills/:name and its bundle files refuse a same-mtime external write by expectedVersion', async () => {
+    await writeSkill(userRoot, 'demo', { bundle: { 'references/a.md': 'hello' } });
+    const skillMd = path.join(userRoot, 'skills', 'demo', 'SKILL.md');
+    const bundleFile = path.join(userRoot, 'skills', 'demo', 'references', 'a.md');
+    const read = await request(app).get('/api/harness/skills/demo').query({ scope: 'user' });
+    const readFile = await request(app).get('/api/harness/skills/demo/bundle/references/a.md').query({ scope: 'user' });
+    expect(read.body.skillMdVersion).toMatch(/^\d+:[0-9a-f]{32}$/);
+    expect(readFile.body.version).toMatch(/^\d+:[0-9a-f]{32}$/);
+    const external = '---\nname: demo\ndescription: external\n---\n# external\n';
+    await fs.writeFile(skillMd, external, 'utf-8');
+    await fs.utimes(skillMd, new Date(read.body.skillMdMtime), new Date(read.body.skillMdMtime));
+    await fs.writeFile(bundleFile, 'external');
+    await fs.utimes(bundleFile, new Date(readFile.body.mtime), new Date(readFile.body.mtime));
+    const now = await request(app).get('/api/harness/skills/demo').query({ scope: 'user' });
+    expect(now.body.skillMdMtime).toBe(read.body.skillMdMtime);
+
+    const put = await request(app).put('/api/harness/skills/demo').query({ scope: 'user' })
+      .send({ body: '# mine\n', expectedMtime: read.body.skillMdMtime, expectedVersion: read.body.skillMdVersion });
+    expect(put.status).toBe(409);
+    expect(put.body.error.details).toEqual({ currentMtime: read.body.skillMdMtime, currentVersion: now.body.skillMdVersion });
+    expect(await fs.readFile(skillMd, 'utf-8')).toBe(external);
+
+    const bundlePut = await request(app).put('/api/harness/skills/demo/bundle/references/a.md').query({ scope: 'user' })
+      .send({ content: 'mine', expectedMtime: readFile.body.mtime, expectedVersion: readFile.body.version });
+    expect(bundlePut.status).toBe(409);
+    expect(bundlePut.body.error.details.currentVersion).toEqual(expect.any(String));
+    expect(await fs.readFile(bundleFile, 'utf-8')).toBe('external');
+
+    const saved = await request(app).put('/api/harness/skills/demo').query({ scope: 'user' })
+      .send({ body: '# mine\n', expectedMtime: now.body.skillMdMtime, expectedVersion: now.body.skillMdVersion });
+    expect(saved.status).toBe(200);
+    expect(saved.body.version).toBe((await request(app).get('/api/harness/skills/demo').query({ scope: 'user' })).body.skillMdVersion);
+  });
+
+  // ----- Story 40.6 (AC5): POST /skills/bundled-toggle ---------------------
+
+  describe('POST /skills/bundled-toggle', () => {
+    let bundledSrc: string;
+
+    beforeEach(async () => {
+      bundledSrc = await fs.mkdtemp(path.join(os.tmpdir(), 'h-skill-bsrc-'));
+      process.env.HAMMOC_BUNDLED_SKILLS_DIR = bundledSrc;
+      const dir = path.join(bundledSrc, 'bskill');
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'SKILL.md'),
+        '---\nname: bskill\ndescription: bundled fixture\n---\nBody.\n',
+        'utf-8',
+      );
+    });
+
+    afterEach(async () => {
+      delete process.env.HAMMOC_BUNDLED_SKILLS_DIR;
+      await fs.rm(bundledSrc, { recursive: true, force: true });
+    });
+
+    it('200 — disables and re-enables a bundled skill', async () => {
+      const off = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: 'bskill', disabled: true });
+      expect(off.status).toBe(200);
+      expect(off.body.success).toBe(true);
+      expect(typeof off.body.mtime).toBe('string');
+
+      const on = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: 'bskill', disabled: false, expectedMtime: off.body.mtime });
+      expect(on.status).toBe(200);
+      expect(on.body.success).toBe(true);
+    });
+
+    it('400 — zod rejects missing/invalid fields', async () => {
+      const res = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: 'bskill' }); // disabled missing
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_REQUEST');
+
+      const res2 = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: '../escape', disabled: true });
+      expect(res2.status).toBe(400);
+    });
+
+    it('404 — non-bundled skill name is rejected', async () => {
+      const res = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: 'not-bundled', disabled: true });
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('HARNESS_SKILL_NOT_FOUND');
+    });
+
+    it('RU-15.1 v2 #3: 409 — a same-mtime settings.json write is refused by expectedVersion', async () => {
+      const settings = path.join(userRoot, 'settings.json');
+      await fs.writeFile(settings, '{ "model": "opus" }', 'utf-8');
+      const list = await request(app).get('/api/harness/skills');
+      expect(list.body.settingsVersion).toMatch(/^\d+:[0-9a-f]{32}$/);
+      await fs.writeFile(settings, '{ "model": "sonnet" }', 'utf-8');
+      await fs.utimes(settings, new Date(list.body.settingsMtime), new Date(list.body.settingsMtime));
+      const res = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: 'bskill', disabled: true, expectedMtime: list.body.settingsMtime, expectedVersion: list.body.settingsVersion });
+      expect(res.status).toBe(409);
+      expect(res.body.error.details).toEqual({
+        currentMtime: list.body.settingsMtime,
+        currentVersion: (await request(app).get('/api/harness/skills')).body.settingsVersion,
+      });
+      expect(await fs.readFile(settings, 'utf-8')).toBe('{ "model": "sonnet" }');
+    });
+
+    it('409 — stale expectedMtime raises HARNESS_STALE_WRITE', async () => {
+      await fs.writeFile(path.join(userRoot, 'settings.json'), '{}', 'utf-8');
+      const res = await request(app)
+        .post('/api/harness/skills/bundled-toggle')
+        .send({ name: 'bskill', disabled: true, expectedMtime: '1999-01-01T00:00:00.000Z' });
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('HARNESS_STALE_WRITE');
+    });
+  });
 });

@@ -43,9 +43,14 @@ export interface SecretPattern {
   minEntropy?: number;
 }
 
+// Each pattern's match is exactly the secret part, so placeholder export can
+// swap it in place without eating the text around it (RU-10.2.1 #14): the
+// `Bearer ` scheme stays outside the match via a lookbehind.
 export const SECRET_PATTERNS: readonly SecretPattern[] = [
-  { name: 'bearer', re: /Bearer\s+[A-Za-z0-9._-]{16,}/ },
-  { name: 'sk', re: /sk-[A-Za-z0-9]{20,}/ },
+  { name: 'bearer', re: /(?<=Bearer\s+)[A-Za-z0-9._-]{16,}/ },
+  // Prefixed key families carry `-`/`_` in their body (`sk-ant-api03-…`,
+  // `sk-proj-…`), which the plain `sk-` body class stops at (RU-10.2.1 #6).
+  { name: 'sk', re: /sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})/ },
   { name: 'aws', re: /AKIA[0-9A-Z]{16}/ },
   { name: 'slack', re: /xox[baprs]-[A-Za-z0-9-]{10,}/ },
   { name: 'base64', re: /[A-Za-z0-9+/=]{32,}/g, minEntropy: 4.0 },

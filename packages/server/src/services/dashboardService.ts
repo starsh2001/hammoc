@@ -10,56 +10,102 @@ import type {
 } from '@hammoc/shared';
 import { ptyService } from './ptyService.js';
 import { projectService } from './projectService.js';
-import { getQueueInstances } from '../controllers/queueController.js';
 import { getActiveSessionCountsByProject, getPendingQuestionCountsByProject } from '../handlers/websocket.js';
-import { createLogger } from '../utils/logger.js';
+import { sharedScriptRunnerRegistry } from './scriptRunner/scriptRunnerRegistry.js';
+import { projectSlugKey } from '../utils/claudeProjectSlug.js';
 
-const log = createLogger('dashboardService');
+/**
+ * Story 53.2 (SM Decision 5): project-card runner axis, counted per instance
+ * TREE under its root identity — a tree with ANY running/awaiting-children
+ * member counts as one "running" (a paused root whose child resumed alone
+ * must not read as zero; awaiting-children still has execution left). The
+ * in-memory list is sufficient: disk-only instances restore as error-pause,
+ * never running — so no restore scan is triggered here.
+ */
+export function countRunningRunnerTrees(projectSlug: string): number {
+  return runningRunnerTrees(projectSlug).length;
+}
 
-function mapQueueStatus(
-  queueState: { isRunning: boolean; isPaused: boolean; isErrored: boolean } | undefined
-): DashboardProjectStatus['queueStatus'] {
-  if (!queueState) return 'idle';
-  if (queueState.isPaused) return 'paused';
-  if (queueState.isErrored) return 'error';
-  if (queueState.isRunning) return 'running';
-  return 'idle';
+/**
+ * The same trees, each as its root (Story 64.4 — a confirmation card lists them): the root's
+ * id and display name (a member's when the root is not in memory).
+ */
+export function runningRunnerTrees(projectSlug: string): Array<{ instanceId: string; displayName: string }> {
+  const all = sharedScriptRunnerRegistry.list(projectSlug);
+  const roots = new Map<string, string>();
+  for (const d of all) {
+    if (d.state !== 'running' && d.state !== 'awaiting-children') continue;
+    const rootId = d.rootInstanceId ?? d.instanceId;
+    if (!roots.has(rootId)) roots.set(rootId, all.find((r) => r.instanceId === rootId)?.displayName ?? d.displayName);
+  }
+  return [...roots].map(([instanceId, displayName]) => ({ instanceId, displayName }));
 }
 
 class DashboardService {
   private statusCache: { data: DashboardStatusResponse; timestamp: number } | null = null;
   private static readonly CACHE_TTL_MS = 5000;
+  /** Bumped by every change to what getStatus counts — a read only caches what it read under one generation. */
+  private generation = 0;
 
   /**
-   * Aggregate status across all registered projects (cached for 5s).
-   * Uses in-memory active session counts — no per-project file I/O for session listing.
+   * Something getStatus counts changed (a project created, deleted or moved, a row's counts).
+   * Screens re-read right after the change's broadcast and take the answer as the state after
+   * their request (RU-09.1.2 verify11 new-A), so this runs before that broadcast goes out.
+   */
+  invalidate(): void {
+    this.generation++;
+    this.statusCache = null;
+  }
+
+  /**
+   * Aggregate status across all registered projects — cached for 5s while nothing changes
+   * (`invalidate` drops it). Uses in-memory active session counts — no per-project file I/O
+   * for session listing.
    */
   async getStatus(): Promise<DashboardStatusResponse> {
     const now = Date.now();
     if (this.statusCache && now - this.statusCache.timestamp < DashboardService.CACHE_TTL_MS) {
       return this.statusCache.data;
     }
+    const generation = this.generation;
 
-    const projects = await projectService.scanProjects();
+    // Story 60.1: the representative's residence is not a project the owner lists.
+    const projects = (await projectService.scanProjects()).filter((p) => !p.isRepresentativeResidence);
     const activeCounts = getActiveSessionCountsByProject();
     const pendingQuestionCounts = getPendingQuestionCountsByProject();
-    const queueMap = getQueueInstances();
 
-    const statuses: DashboardProjectStatus[] = projects.map((project) => {
+    // Unread marks live in each project's sidecar file — a missing/unreadable
+    // file simply counts as zero (the badge is best-effort decoration). Read by
+    // the scan's own originalPath: going by slug re-read and re-parsed every
+    // project's sessions index (megabytes) just to learn that path again.
+    const unreadCounts = await Promise.all(
+      projects.map((project) =>
+        projectService.readUnreadSessions(project.originalPath)
+          .then((ids) => ids.length)
+          .catch(() => 0)
+      )
+    );
+
+    const statuses: DashboardProjectStatus[] = projects.map((project, i) => {
       const slug = project.projectSlug;
-      const pqCount = pendingQuestionCounts.get(slug) ?? 0;
+      // Both count maps are keyed by the case-folded slug (Windows drive-letter
+      // casing can differ between the registered slug and a live stream's slug).
+      const pqCount = pendingQuestionCounts.get(projectSlugKey(slug)) ?? 0;
+      const runnerCount = countRunningRunnerTrees(slug);
       return {
         projectSlug: slug,
-        activeSessionCount: activeCounts.get(slug) ?? 0,
+        activeSessionCount: activeCounts.get(projectSlugKey(slug)) ?? 0,
         totalSessionCount: project.sessionCount,
-        queueStatus: mapQueueStatus(queueMap.get(slug)?.getState()),
         terminalCount: ptyService.getSessionsByProject(slug).length,
         ...(pqCount > 0 && { pendingQuestionCount: pqCount }),
+        ...(unreadCounts[i] > 0 && { unreadSessionCount: unreadCounts[i] }),
+        ...(runnerCount > 0 && { runnerRunningCount: runnerCount }),
       };
     });
 
     const response = { projects: statuses };
-    this.statusCache = { data: response, timestamp: now };
+    // A change during this read may be missing from it: answer this request, keep nothing.
+    if (generation === this.generation) this.statusCache = { data: response, timestamp: now };
     return response;
   }
 
@@ -68,29 +114,34 @@ class DashboardService {
    * Uses in-memory lookup — no listSessionsBySlug I/O.
    */
   async getProjectStatus(projectSlug: string): Promise<DashboardProjectStatus> {
-    try {
-      await projectService.resolveOriginalPath(projectSlug);
-    } catch (error: unknown) {
-      const err = error as { code?: string };
-      if (err.code === 'PROJECT_NOT_FOUND') {
-        log.warn(`Project not found: ${projectSlug}`);
-      }
-      throw error;
+    // One sessions-index read answers the existence check, the count and the path —
+    // this runs on every status-change event, and each read parses the project's
+    // whole index (it used to happen three times per event).
+    const project = await projectService.resolveProjectInfo(projectSlug);
+    // Not logged here: the only caller (the debounced dashboard broadcast) treats a
+    // removed project as a normal "nothing to send" outcome and owns the logging.
+    if (!project) {
+      throw Object.assign(new Error(`Project not found: ${projectSlug}`), { code: 'PROJECT_NOT_FOUND' });
     }
 
-    const activeCount = getActiveSessionCountsByProject().get(projectSlug) ?? 0;
-    const pqCount = getPendingQuestionCountsByProject().get(projectSlug) ?? 0;
-    const queueStatus = mapQueueStatus(getQueueInstances().get(projectSlug)?.getState());
+    const activeCount = getActiveSessionCountsByProject().get(projectSlugKey(projectSlug)) ?? 0;
+    const pqCount = getPendingQuestionCountsByProject().get(projectSlugKey(projectSlug)) ?? 0;
     const terminalCount = ptyService.getSessionsByProject(projectSlug).length;
-    const totalSessionCount = await projectService.getProjectSessionCount(projectSlug);
+    const totalSessionCount = project.sessionCount;
+    const unreadCount = await projectService.readUnreadSessions(project.originalPath)
+      .then((ids) => ids.length)
+      .catch(() => 0);
+
+    const runnerCount = countRunningRunnerTrees(projectSlug);
 
     return {
       projectSlug,
       activeSessionCount: activeCount,
       totalSessionCount,
-      queueStatus,
       terminalCount,
       ...(pqCount > 0 && { pendingQuestionCount: pqCount }),
+      ...(unreadCount > 0 && { unreadSessionCount: unreadCount }),
+      ...(runnerCount > 0 && { runnerRunningCount: runnerCount }),
     };
   }
 }

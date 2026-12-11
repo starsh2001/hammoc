@@ -10,12 +10,21 @@
  */
 
 import { Router } from 'express';
-import { listAccounts, switchAccount, removeAccount } from '../controllers/accountController.js';
+import {
+  listAccounts,
+  switchAccount,
+  removeAccount,
+  reconcileAccounts,
+} from '../controllers/accountController.js';
 
 const router = Router();
 
 router.get('/', listAccounts);
 router.post('/switch', switchAccount);
+// BS-18 AC5: re-run the integrity check in WAITING mode and persist its conclusion. Distinct
+// from the list read, which runs the same check non-blocking and therefore skips it whenever a
+// switch holds the ledger — unusable as a repair button.
+router.post('/reconcile', reconcileAccounts);
 router.delete('/:key', removeAccount);
 
 export default router;

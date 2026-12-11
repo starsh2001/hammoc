@@ -71,4 +71,33 @@ describe('DebugSettingsPanel', () => {
     render(<DebugSettingsPanel />);
     expect((screen.getByLabelText('서버 로그 레벨') as HTMLSelectElement).value).toBe('WARN');
   });
+
+  // RU-13.1 v2 #43 — unset preferences show the server's env-derived state, not a blanket OFF.
+  describe('server-reported defaults', () => {
+    const ENV_ON = { cliTrace: true, ptyDump: false, toolTrace: false, testEndpoints: true, serverLogLevel: 'DEBUG' } as const;
+    const box = (name: RegExp) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+
+    it('an env-opened test endpoint shows as on when the preference is unset', () => {
+      render(<DebugSettingsPanel defaults={ENV_ON} />);
+      expect(box(/테스트 엔드포인트/).checked).toBe(true);
+      expect(box(/CLI 결정 트레이스/).checked).toBe(true);
+      expect((screen.getByLabelText('서버 로그 레벨') as HTMLSelectElement).value).toBe('DEBUG');
+    });
+
+    it('a stored OFF wins over the env default', () => {
+      usePreferencesStore.setState({
+        preferences: { debugTestEndpoints: false, debugCliTrace: false, debugServerLogLevel: 'WARN' }, overrides: [], loaded: true,
+      });
+      render(<DebugSettingsPanel defaults={ENV_ON} />);
+      expect(box(/테스트 엔드포인트/).checked).toBe(false);
+      expect(box(/CLI 결정 트레이스/).checked).toBe(false);
+      expect((screen.getByLabelText('서버 로그 레벨') as HTMLSelectElement).value).toBe('WARN');
+    });
+
+    it('tool trace shows on with the shown PTY dump while its own preference is unset', () => {
+      usePreferencesStore.setState({ preferences: { debugPtyDump: true }, overrides: [], loaded: true });
+      render(<DebugSettingsPanel defaults={{ ...ENV_ON, cliTrace: false }} />);
+      expect(box(/도구 완료 트레이스/).checked).toBe(true);
+    });
+  });
 });

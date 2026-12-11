@@ -72,8 +72,18 @@ export interface HarnessMarketplaceFormatWarning {
 }
 
 /**
+ * Set when `known_marketplaces.json` exists but cannot be read as the registry
+ * (RU-10.2.2 v2 #28). The catalog is then empty because the market list is
+ * unknown — not because no market is registered. Absent file → no warning.
+ */
+export interface HarnessMarketplaceRegistryWarning {
+  reason: 'parseError' | 'unexpectedShape';
+}
+
+/**
  * GET /api/harness/marketplace/:projectSlug/catalog response. Partial success
- * is expressed via `errors[]` (per-market) and `formatWarning`.
+ * is expressed via `errors[]` (per-market), `formatWarning` (installed file)
+ * and `registryWarning` (registry file).
  */
 export interface HarnessMarketplaceCatalogResponse {
   /** Market names discovered in known_marketplaces.json. */
@@ -81,4 +91,5 @@ export interface HarnessMarketplaceCatalogResponse {
   entries: HarnessMarketplaceCatalogEntry[];
   errors: HarnessMarketplaceCatalogError[];
   formatWarning?: HarnessMarketplaceFormatWarning;
+  registryWarning?: HarnessMarketplaceRegistryWarning;
 }

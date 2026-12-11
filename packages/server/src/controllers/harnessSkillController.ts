@@ -10,24 +10,30 @@
  *   GET    /skills?projectSlug=<slug>?
  *   GET    /skills/:name?scope=<project|user|plugin>&projectSlug=...&pluginKey=...
  *   PUT    /skills/:name?scope=<project|user>&projectSlug=...
+ *   DELETE /skills/:name?scope=<project|user>&projectSlug=...
  *   POST   /skills/copy
  *   GET    /skills/:name/bundle/<resourcePath>?scope=<project|user|plugin>&...
  *   PUT    /skills/:name/bundle/<resourcePath>?scope=<project|user>&...
  */
 
 import { Request, Response } from 'express';
-import path from 'path';
 import { z } from 'zod';
 import {
   HARNESS_ERRORS,
   type HarnessSkillCopyRequest,
-  type HarnessSkillSourceLocation,
-  type HarnessSkillSourceScope,
 } from '@hammoc/shared';
 import { harnessService } from '../services/harnessService.js';
 import { harnessSkillService } from '../services/harnessSkillService.js';
-import { projectService } from '../services/projectService.js';
-import { getUserHarnessRoot } from '../utils/harnessPaths.js';
+import {
+  readPluginSkillBundleFile,
+  resolveSkillBundleRef as resolveBundleRef,
+  resolveSkillSourceLocation as resolveSourceLocation,
+} from '../services/harnessSkillLocation.js';
+import {
+  SKILL_RESERVED_NAME_RE as RESERVED_NAME_RE,
+  skillFrontmatterPatchSchema,
+} from '../utils/harnessRequestSchemas.js';
+import { withoutBom } from '../utils/textEncoding.js';
 
 const skillScopeSchema = z.enum(['project', 'user', 'plugin']);
 const editableScopeSchema = z.enum(['project', 'user']);
@@ -47,18 +53,18 @@ const updateQuery = z.object({
   projectSlug: z.string().min(1).optional(),
 });
 
+const deleteQuery = updateQuery.refine(
+  (v) => v.scope !== 'project' || !!v.projectSlug,
+  { message: 'projectSlug is required when scope is project' },
+);
+
 const updateBody = z
   .object({
-    frontmatter: z
-      .object({
-        name: z.string().optional(),
-        description: z.string().optional(),
-        version: z.string().optional(),
-      })
-      .optional(),
+    frontmatter: skillFrontmatterPatchSchema.optional(),
     body: z.string().optional(),
     raw: z.string().optional(),
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .refine(
     (v) => v.frontmatter !== undefined || v.body !== undefined || v.raw !== undefined,
@@ -93,25 +99,28 @@ const copyBody = z
     { message: 'targetName contains reserved characters' },
   );
 
-// OS-reserved characters and trailing dot/space — blocked at validation time so
-// the rename UI can rely on inline errors. Also catches path-traversal segments
-// like `..` (trailing dot), `/foo`, `\foo`. Applied to both copy bodies (Zod
-// .refine) and read/update name params (validateSkillName).
-// eslint-disable-next-line no-control-regex
-const RESERVED_NAME_RE = /[\\/<>:"|?*\x00-\x1F]|[. ]$/;
-
-function validateSkillName(name: string): void {
-  if (RESERVED_NAME_RE.test(name)) {
-    const err = new Error('skill name contains reserved or path-traversal characters') as NodeJS.ErrnoException;
-    err.code = HARNESS_ERRORS.HARNESS_PATH_DENIED.code;
-    throw err;
-  }
-}
+// The name screen (OS-reserved characters, trailing dot/space, traversal) lives in
+// utils/harnessRequestSchemas.ts — shared with the Hammoc MCP harness tools (Story 61.10).
 
 const bundleWriteBody = z.object({
   content: z.string(),
   expectedMtime: z.string().optional(),
+  expectedVersion: z.string().optional(),
 });
+
+// Story 40.6 (AC5): bundled-skill toggle. Name shares the reserved-character
+// screen used everywhere else; the service re-validates that the target is an
+// actual bundled skill (this endpoint is NOT a general skillOverrides editor).
+const bundledToggleBody = z
+  .object({
+    name: z.string().min(1),
+    disabled: z.boolean(),
+    expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
+  })
+  .refine((v) => !RESERVED_NAME_RE.test(v.name), {
+    message: 'name contains reserved characters',
+  });
 
 const MAPPED_CODES = [
   'HARNESS_PATH_DENIED',
@@ -146,6 +155,7 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
+    currentVersion?: string;
     cause?: string;
   };
   for (const key of MAPPED_CODES) {
@@ -156,7 +166,10 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t ? req.t(MESSAGE_KEY[key]) : entry.code,
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       res.status(entry.httpStatus).json({ error: body });
       return;
@@ -172,117 +185,6 @@ function handleError(req: Request, res: Response, error: unknown): void {
     body.details = { cause: nodeError.cause };
   }
   res.status(HARNESS_ERRORS.HARNESS_WRITE_ERROR.httpStatus).json({ error: body });
-}
-
-async function resolveSourceLocation(input: {
-  scope: HarnessSkillSourceScope;
-  name: string;
-  projectSlug?: string;
-  pluginKey?: string;
-}): Promise<HarnessSkillSourceLocation> {
-  validateSkillName(input.name);
-  if (input.scope === 'project') {
-    if (!input.projectSlug) {
-      throwInvalid('projectSlug required for scope=project');
-    }
-    const projectRoot = await projectService.resolveOriginalPath(input.projectSlug!);
-    return {
-      scope: 'project',
-      absoluteRoot: path.join(projectRoot, '.claude', 'skills', input.name),
-      projectSlug: input.projectSlug,
-    };
-  }
-  if (input.scope === 'user') {
-    return {
-      scope: 'user',
-      absoluteRoot: path.join(getUserHarnessRoot(), 'skills', input.name),
-    };
-  }
-  // plugin
-  if (!input.pluginKey) {
-    throwInvalid('pluginKey required for scope=plugin');
-  }
-  const installPath = await readPluginInstallPath(input.pluginKey!);
-  if (!installPath) {
-    const err = new Error('plugin not installed') as NodeJS.ErrnoException;
-    err.code = HARNESS_ERRORS.HARNESS_PLUGIN_NOT_FOUND.code;
-    throw err;
-  }
-  return {
-    scope: 'plugin',
-    absoluteRoot: path.join(installPath, 'skills', input.name),
-    pluginKey: input.pluginKey,
-  };
-}
-
-function throwInvalid(message: string): never {
-  const err = new Error(message);
-  (err as NodeJS.ErrnoException).code = 'INVALID_REQUEST';
-  throw err;
-}
-
-async function readPluginInstallPath(pluginKey: string): Promise<string | undefined> {
-  try {
-    const res = await harnessService.read({
-      scope: 'user',
-      relativePath: 'plugins/installed_plugins.json',
-    });
-    const trimmed = (res.content ?? '').trim();
-    if (!trimmed) return undefined;
-    const parsed = JSON.parse(trimmed) as {
-      plugins?: Record<string, unknown>;
-    };
-    const raw = parsed.plugins?.[pluginKey];
-    const entries = Array.isArray(raw) ? raw : raw ? [raw] : [];
-    for (const e of entries) {
-      if (e && typeof e === 'object' && typeof (e as Record<string, unknown>).installPath === 'string') {
-        return (e as { installPath: string }).installPath;
-      }
-    }
-    return undefined;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === HARNESS_ERRORS.HARNESS_FILE_NOT_FOUND.code) {
-      return undefined;
-    }
-    throw err;
-  }
-}
-
-/**
- * Resolve the bundle resource path inside a skill folder, enforcing that the
- * resolved absolute path stays under the skill root. Returns the absolute path
- * along with the relative path used to call harnessService.read/write.
- */
-function resolveBundleRef(
-  source: HarnessSkillSourceLocation,
-  resourcePath: string,
-): { ref: { scope: 'user' | 'project'; projectSlug?: string; relativePath: string } } {
-  if (source.scope === 'plugin') {
-    const err = new Error('plugin scope is read-only') as NodeJS.ErrnoException;
-    err.code = HARNESS_ERRORS.HARNESS_FORBIDDEN.code;
-    throw err;
-  }
-  // Defensive normalization — Zod already filters `..` segments below but the
-  // explicit guard catches anything sneaking in via URL decoding.
-  const skillName = path.basename(source.absoluteRoot);
-  const normalized = resourcePath.replace(/\\/g, '/');
-  if (normalized.includes('..') || normalized.startsWith('/')) {
-    const err = new Error('path traversal blocked') as NodeJS.ErrnoException;
-    err.code = HARNESS_ERRORS.HARNESS_PATH_DENIED.code;
-    throw err;
-  }
-  if (source.scope === 'project') {
-    return {
-      ref: {
-        scope: 'project',
-        projectSlug: source.projectSlug,
-        relativePath: `skills/${skillName}/${normalized}`,
-      },
-    };
-  }
-  return {
-    ref: { scope: 'user', relativePath: `skills/${skillName}/${normalized}` },
-  };
 }
 
 export const harnessSkillController = {
@@ -312,7 +214,7 @@ export const harnessSkillController = {
       });
       return;
     }
-    const name = decodeURIComponent(req.params.name ?? '');
+    const name = req.params.name ?? ''; // Express already URL-decoded the param — a second decode threw on literal '%' names and corrupted '%xx' ones
     if (!name) {
       res.status(400).json({ error: { code: 'INVALID_REQUEST', message: 'name is required' } });
       return;
@@ -347,7 +249,7 @@ export const harnessSkillController = {
       });
       return;
     }
-    const name = decodeURIComponent(req.params.name ?? '');
+    const name = req.params.name ?? ''; // Express already URL-decoded the param — a second decode threw on literal '%' names and corrupted '%xx' ones
     if (!name) {
       res.status(400).json({ error: { code: 'INVALID_REQUEST', message: 'name is required' } });
       return;
@@ -360,6 +262,32 @@ export const harnessSkillController = {
       });
       const result = await harnessSkillService.updateSkill(source, body.data);
       res.json(result);
+    } catch (error) {
+      handleError(req, res, error);
+    }
+  },
+
+  /** DELETE /skills/:name — remove one project / user skill folder (RU-11.1.1 v2 verify29 신규-A). */
+  async delete(req: Request, res: Response): Promise<void> {
+    const query = deleteQuery.safeParse(req.query);
+    if (!query.success) {
+      res.status(400).json({
+        error: { code: 'INVALID_REQUEST', message: query.error.issues[0]?.message ?? 'invalid query' },
+      });
+      return;
+    }
+    const name = req.params.name ?? ''; // Express already URL-decoded the param
+    if (!name) {
+      res.status(400).json({ error: { code: 'INVALID_REQUEST', message: 'name is required' } });
+      return;
+    }
+    try {
+      const source = await resolveSourceLocation({
+        scope: query.data.scope,
+        name,
+        projectSlug: query.data.projectSlug,
+      });
+      res.json(await harnessSkillService.deleteSkill(source));
     } catch (error) {
       handleError(req, res, error);
     }
@@ -382,6 +310,23 @@ export const harnessSkillController = {
     }
   },
 
+  /** POST /skills/bundled-toggle (Story 40.6 AC5) */
+  async bundledToggle(req: Request, res: Response): Promise<void> {
+    const body = bundledToggleBody.safeParse(req.body ?? {});
+    if (!body.success) {
+      res.status(400).json({
+        error: { code: 'INVALID_REQUEST', message: body.error.issues[0]?.message ?? 'invalid body' },
+      });
+      return;
+    }
+    try {
+      const result = await harnessSkillService.toggleBundledSkill(body.data);
+      res.json(result);
+    } catch (error) {
+      handleError(req, res, error);
+    }
+  },
+
   /** GET /skills/:name/bundle/<resourcePath> */
   async readBundle(req: Request, res: Response): Promise<void> {
     const query = readQuery.safeParse(req.query);
@@ -391,7 +336,7 @@ export const harnessSkillController = {
       });
       return;
     }
-    const name = decodeURIComponent(req.params.name ?? '');
+    const name = req.params.name ?? ''; // Express already URL-decoded the param — a second decode threw on literal '%' names and corrupted '%xx' ones
     const resourcePath = req.params[0] ?? ''; // express splat
     if (!name || !resourcePath) {
       res.status(400).json({
@@ -406,23 +351,13 @@ export const harnessSkillController = {
         projectSlug: query.data.projectSlug,
         pluginKey: query.data.pluginKey,
       });
-      if (source.scope === 'plugin') {
-        // Plugin bundle reads are allowed (read-only); short-circuit to direct fs.
-        const filePath = path.join(source.absoluteRoot, resourcePath);
-        const abs = path.resolve(filePath);
-        const root = path.resolve(source.absoluteRoot);
-        if (abs !== root && !abs.startsWith(root + path.sep)) {
-          const err = new Error('path traversal blocked') as NodeJS.ErrnoException;
-          err.code = HARNESS_ERRORS.HARNESS_PATH_DENIED.code;
-          throw err;
-        }
-        const out = await readFileForResponse(abs, resourcePath);
-        res.json(out);
-        return;
-      }
-      const { ref } = resolveBundleRef(source, resourcePath);
-      const result = await harnessService.read(ref);
-      res.json(result);
+      // Plugin bundle reads are allowed (read-only); short-circuit to direct fs.
+      const result = source.scope === 'plugin'
+        ? await readPluginSkillBundleFile(source, resourcePath)
+        : await harnessService.read(resolveBundleRef(source, resourcePath).ref);
+      // The reference-file editor gets the text without the file's UTF-8 BOM —
+      // the save puts it back; `version` stays the file's (RU-10.1.1 v2 #22).
+      res.json(result.content === null ? result : { ...result, content: withoutBom(result.content) });
     } catch (error) {
       handleError(req, res, error);
     }
@@ -444,7 +379,7 @@ export const harnessSkillController = {
       });
       return;
     }
-    const name = decodeURIComponent(req.params.name ?? '');
+    const name = req.params.name ?? ''; // Express already URL-decoded the param — a second decode threw on literal '%' names and corrupted '%xx' ones
     const resourcePath = req.params[0] ?? '';
     if (!name || !resourcePath) {
       res.status(400).json({
@@ -466,47 +401,3 @@ export const harnessSkillController = {
     }
   },
 };
-
-// ---- helpers shared with the bundle plugin-read short-circuit ------------
-
-async function readFileForResponse(absolutePath: string, relPath: string): Promise<{
-  scope: 'plugin';
-  path: string;
-  content: string | null;
-  isBinary: boolean;
-  isTruncated: boolean;
-  size: number;
-  mtime: string;
-  mimeType: string;
-}> {
-  const fs = await import('fs/promises');
-  const { isBinaryFile, getMimeType, MAX_FILE_SIZE } = await import('../utils/pathUtils.js');
-
-  const stat = await fs.stat(absolutePath);
-  if (!stat.isFile()) {
-    const err = new Error('not a file') as NodeJS.ErrnoException;
-    err.code = HARNESS_ERRORS.HARNESS_NOT_A_FILE.code;
-    throw err;
-  }
-  const size = stat.size;
-  const mtime = stat.mtime.toISOString();
-  const mimeType = getMimeType(absolutePath);
-  const base = { scope: 'plugin' as const, path: relPath, size, mtime, mimeType };
-
-  if (size > 0) {
-    const binary = await isBinaryFile(absolutePath);
-    if (binary) return { ...base, content: null, isBinary: true, isTruncated: false };
-  }
-  if (size > MAX_FILE_SIZE) {
-    const handle = await fs.open(absolutePath, 'r');
-    try {
-      const buffer = Buffer.alloc(MAX_FILE_SIZE);
-      await handle.read(buffer, 0, MAX_FILE_SIZE, 0);
-      return { ...base, content: buffer.toString('utf-8'), isBinary: false, isTruncated: true };
-    } finally {
-      await handle.close();
-    }
-  }
-  const content = await fs.readFile(absolutePath, 'utf-8');
-  return { ...base, content, isBinary: false, isTruncated: false };
-}

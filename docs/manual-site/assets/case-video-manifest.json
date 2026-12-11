@@ -1,0 +1,4040 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-10-04T03:14:19.322Z",
+  "description": "Edited actual execution and later conversation replay. Fictional sample app. Not a continuous 90-second development run.",
+  "actualAiResults": true,
+  "outputs": [
+    {
+      "schemaVersion": 1,
+      "createdAt": "2026-10-04T03:12:45.263Z",
+      "language": "en",
+      "actualAIExecution": true,
+      "actualAIExecutionBasis": "Declared by the editor supplying the recorded execution. The renderer does not run AI or verify semantic claims.",
+      "sample": {
+        "name": "Aurora Notes",
+        "fictional": true
+      },
+      "testMode": false,
+      "video": {
+        "file": "hammoc-case-en.mp4",
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "codec": "h264",
+        "pixelFormat": "yuv420p",
+        "faststart": true,
+        "frames": 2700,
+        "duration": 90,
+        "sha256": "6264b40d858428d9714f60974d553b0f9396dde7995c0306cdc511f758f339c7"
+      },
+      "editing": {
+        "waitsOmitted": true,
+        "sourceDurationAndTargetDurationPerScene": true,
+        "sourceUiAltered": false,
+        "preserveAspectRatio": true,
+        "crop": true,
+        "sourceAudioIncluded": false,
+        "captionsOutsideSourceUi": true,
+        "camera": "Editorially chosen locked crops; optional short screen-space reframe and long reading hold; fixed typography and frame",
+        "preview": false
+      },
+      "recordingNotes": [
+        "Edited from separate original execution recordings and later recordings of the actual completed conversations. This is not a continuous 90-second development run.",
+        "Waits are omitted. Per-scene source and target durations describe playback timing.",
+        "Aurora Notes and its users are fictional sample data. Demo role selection is not production authentication.",
+        "The downloaded CSV verification view is an independent inspection page, not a Hammoc feature.",
+        "recordings/clarify and recordings/review are excluded from this promotional edit. Their failures remain in separate QA evidence.",
+        "Final conversation replay was visually checked, including the actual implementation and follow-up fix responses showing 12 passed and 0 failed. Separate original execution recordings and later conversation replay are identified per scene.",
+        "Camera crops and motion focus on unmodified source pixels; titles and explanations remain outside the product UI.",
+        "Titles and screen frames remain stationary. Reading shots start at their final crop. Only the review finding uses a 0.7-second screen-space reframe, then holds. Camera motion is disabled over app interaction."
+      ],
+      "edit": {
+        "file": "D:\\tmp\\hammoc-motion-fix-20261004\\edit-motion-v4.json",
+        "sha256": "c06605f8ee6dd00bfbbed97a17b9c7edc352d803ba215092e2519e113a15e2c0"
+      },
+      "renderer": {
+        "file": "render.mjs",
+        "sha256": "4921fba62ba6c97977f6571ae1b604870063b923c511deb647dd04c46ad37a6d",
+        "filmSha256": "c0104d6d60a627e38c9ceeeb9adc1abc02a53333ac71d6f59ab2aecea4fac3a7",
+        "motionSha256": "3f8fbbd554ed7c645d06c08a1b363b217d0272b4d64250e42f9f802c14974f53"
+      },
+      "scenes": [
+        {
+          "id": "baseline",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\baseline\\desktop.png",
+          "start": 0,
+          "sourceDuration": 0,
+          "duration": 5,
+          "kind": "still",
+          "captureType": "baseline-screenshot",
+          "sourceLabel": {
+            "en": "Sample app · Before the change",
+            "ko": "샘플 앱 · 변경 전"
+          },
+          "title": {
+            "en": "A working app. One new feature.",
+            "ko": "기존 앱에 기능을 하나 더합니다"
+          },
+          "caption": {
+            "en": "Add CSV export to Aurora Notes, a fictional team notes app.",
+            "ko": "가상의 팀 메모 앱 Aurora Notes에 CSV 내보내기를 추가합니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 232,
+              "y": 74,
+              "w": 1192,
+              "h": 560
+            },
+            "mode": "locked"
+          },
+          "frames": 150,
+          "timingLabel": {
+            "en": "Source screenshot · held 5s",
+            "ko": "실제 화면 캡처 · 5초 유지"
+          },
+          "source": {
+            "sha256": "5c3ec9cee679746d424e7e8417a044106314576ed7c908c90740ee9975aff76d",
+            "bytes": 128589,
+            "width": 1440,
+            "height": 900,
+            "duration": null
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 232,
+              "y": 74,
+              "w": 1192,
+              "h": 560
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 66.513671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "01 / 11   Sample app · Before the change",
+                  "x": 96,
+                  "y": 130,
+                  "width": 377.49755859375,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A working app. One new feature.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 992.71875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Add CSV export to Aurora Notes, a fictional team notes app.",
+                  "x": 358.2548828125,
+                  "y": 942,
+                  "width": 1203.490234375,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 232,
+                  "y": 74,
+                  "w": 1192,
+                  "h": 560
+                },
+                "from": {
+                  "x": 232,
+                  "y": 74,
+                  "w": 1192,
+                  "h": 560
+                },
+                "progress": 1,
+                "scale": 1.0678571428571428,
+                "tx": 191.1428571428571,
+                "ty": 194.97857142857146,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": null,
+          "hold": true,
+          "provenanceLabel": "Source screenshot · held 5s"
+        },
+        {
+          "id": "clarifying-questions",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\clarify-approved\\page@c4d52e60537b1a9a44e00b3d9ab514c9.webm",
+          "start": 90,
+          "sourceDuration": 7.5,
+          "duration": 9,
+          "kind": "footage",
+          "captureType": "original-execution",
+          "sourceLabel": {
+            "en": "Recorded in Hammoc",
+            "ko": "Hammoc 실행 녹화"
+          },
+          "title": {
+            "en": "First, clarify the request.",
+            "ko": "먼저, 원하는 동작을 확인합니다"
+          },
+          "caption": {
+            "en": "Codex asks which notes to export and which fields to include.",
+            "ko": "Codex가 어떤 메모와 어떤 항목을 내보낼지 묻습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 87,
+              "y": 574,
+              "w": 934,
+              "h": 210
+            },
+            "mode": "locked"
+          },
+          "frames": 270,
+          "timingLabel": {
+            "en": "Source 7.5s → 9s · 0.83x",
+            "ko": "원본 7.5초 → 9초 · 0.83배속"
+          },
+          "source": {
+            "sha256": "5511e1b2a348b57a86b00dbbaba9f98381b975c769c517425796bc17c0c801a1",
+            "bytes": 7414741,
+            "width": 1440,
+            "height": 900,
+            "duration": 98.8
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 87,
+              "y": 574,
+              "w": 934,
+              "h": 210
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 66.513671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "02 / 11   Recorded in Hammoc",
+                  "x": 96,
+                  "y": 130,
+                  "width": 283.212890625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "First, clarify the request.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 729.46875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Codex asks which notes to export and which fields to include.",
+                  "x": 346.513671875,
+                  "y": 942,
+                  "width": 1226.97265625,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 87,
+                  "y": 574,
+                  "w": 934,
+                  "h": 210
+                },
+                "from": {
+                  "x": 87,
+                  "y": 574,
+                  "w": 934,
+                  "h": 210
+                },
+                "progress": 1,
+                "scale": 1.8501070663811563,
+                "tx": -64.95931477516069,
+                "ty": -683.2226980728051,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.8333333333333334,
+          "hold": false,
+          "provenanceLabel": "Source 7.5s → 9s · 0.83x"
+        },
+        {
+          "id": "user-decisions",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 5.2,
+          "sourceDuration": 7,
+          "duration": 8,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "sourceLabel": {
+            "en": "Recorded conversation",
+            "ko": "실제 대화 기록"
+          },
+          "title": {
+            "en": "You set the requirements.",
+            "ko": "원하는 동작을 구체적으로 정합니다"
+          },
+          "caption": {
+            "en": "Admins can export team-shared notes. Private and other-team notes stay out.",
+            "ko": "관리자만 팀 공유 메모를 내보냅니다. 개인 메모와 다른 팀 메모는 제외합니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 333,
+              "y": 245,
+              "w": 1022,
+              "h": 435
+            },
+            "mode": "locked"
+          },
+          "frames": 240,
+          "timingLabel": {
+            "en": "Source 7s → 8s · 0.88x",
+            "ko": "원본 7초 → 8초 · 0.88배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 333,
+              "y": 245,
+              "w": 1022,
+              "h": 435
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 66.513671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "03 / 11   Recorded conversation",
+                  "x": 96,
+                  "y": 130,
+                  "width": 295.7841796875,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "You set the requirements.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 768.25,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Admins can export team-shared notes. Private and other-team notes stay out.",
+                  "x": 184.994140625,
+                  "y": 942,
+                  "width": 1550.01171875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 333,
+                  "y": 245,
+                  "w": 1022,
+                  "h": 435
+                },
+                "from": {
+                  "x": 333,
+                  "y": 245,
+                  "w": 1022,
+                  "h": 435
+                },
+                "progress": 1,
+                "scale": 1.374712643678161,
+                "tx": -155.58620689655163,
+                "ty": -62.80459770114942,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.875,
+          "hold": false,
+          "provenanceLabel": "Source 7s → 8s · 0.88x"
+        },
+        {
+          "id": "implementation",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 16.6,
+          "sourceDuration": 7,
+          "duration": 7,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "sourceLabel": {
+            "en": "Recorded conversation",
+            "ko": "실제 대화 기록"
+          },
+          "title": {
+            "en": "Codex builds the change.",
+            "ko": "Codex가 기능을 구현합니다"
+          },
+          "caption": {
+            "en": "The endpoint, button, and tests are ready. The agreed criteria are saved.",
+            "ko": "서버 기능과 버튼, 테스트를 구현하고 합의한 기준도 프로젝트에 남깁니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 87,
+              "y": 358,
+              "w": 1014,
+              "h": 274
+            },
+            "mode": "locked"
+          },
+          "frames": 210,
+          "timingLabel": {
+            "en": "Source 7s → 7s · 1x",
+            "ko": "원본 7초 → 7초 · 1배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 87,
+              "y": 358,
+              "w": 1014,
+              "h": 274
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 46.25,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "04 / 11   Recorded conversation",
+                  "x": 96,
+                  "y": 130,
+                  "width": 296.22509765625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Codex builds the change.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 756.25,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "The endpoint, button, and tests are ready. The agreed criteria are saved.",
+                  "x": 244.6025390625,
+                  "y": 942,
+                  "width": 1430.794921875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 87,
+                  "y": 358,
+                  "w": 1014,
+                  "h": 274
+                },
+                "from": {
+                  "x": 87,
+                  "y": 358,
+                  "w": 1014,
+                  "h": 274
+                },
+                "progress": 1,
+                "scale": 1.7041420118343196,
+                "tx": -52.26035502958587,
+                "ty": -270.5502958579882,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1,
+          "hold": false,
+          "provenanceLabel": "Source 7s → 7s · 1x"
+        },
+        {
+          "id": "independent-review-finding",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\review-resumed\\page@ca6e6acd57c788741a77fca7f80eba6d.webm",
+          "start": 74.7,
+          "sourceDuration": 7,
+          "duration": 12,
+          "kind": "footage",
+          "captureType": "original-execution",
+          "sourceLabel": {
+            "en": "Claude review in Hammoc",
+            "ko": "Hammoc의 Claude 검토"
+          },
+          "title": {
+            "en": "Claude finds a test gap.",
+            "ko": "Claude가 테스트의 빈틈을 찾습니다"
+          },
+          "caption": {
+            "en": "The Unicode test only checks ASCII characters. Claude catches the gap.",
+            "ko": "유니코드 테스트가 영문자와 기호만 검사하고 있었습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 86,
+              "y": 58,
+              "w": 1033,
+              "h": 280
+            },
+            "mode": "reframe-and-hold",
+            "from": {
+              "x": 86,
+              "y": 48,
+              "w": 1120,
+              "h": 400
+            },
+            "focusAt": 0.65,
+            "moveDuration": 0.7
+          },
+          "frames": 360,
+          "timingLabel": {
+            "en": "Source 7s → 12s · 0.58x",
+            "ko": "원본 7초 → 12초 · 0.58배속"
+          },
+          "source": {
+            "sha256": "d1fba7471274c22cde10aa89b363d42cb3d8b9f7e1850e5da21d5fb64896cdd5",
+            "bytes": 6768618,
+            "width": 1440,
+            "height": 900,
+            "duration": 90.4
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 86,
+              "y": 58,
+              "w": 1033,
+              "h": 280
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 163.75,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "05 / 11   Claude review in Hammoc",
+                  "x": 96,
+                  "y": 130,
+                  "width": 326.3203125,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Claude finds a test gap.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 703.25,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "The Unicode test only checks ASCII characters. Claude catches the gap.",
+                  "x": 255.6025390625,
+                  "y": 942,
+                  "width": 1408.794921875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 86,
+                  "y": 58,
+                  "w": 1033,
+                  "h": 280
+                },
+                "from": {
+                  "x": 86,
+                  "y": 48,
+                  "w": 1120,
+                  "h": 400
+                },
+                "progress": 1,
+                "scale": 1.6727976766698935,
+                "tx": -47.86060019361082,
+                "ty": 241.78606001936106,
+                "mode": "reframe-and-hold"
+              }
+            }
+          },
+          "playbackSpeed": 0.5833333333333334,
+          "hold": false,
+          "provenanceLabel": "Source 7s → 12s · 0.58x"
+        },
+        {
+          "id": "review-run-record",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\review-resumed\\page@ca6e6acd57c788741a77fca7f80eba6d.webm",
+          "start": 83,
+          "sourceDuration": 7,
+          "duration": 6,
+          "kind": "footage",
+          "captureType": "original-execution",
+          "sourceLabel": {
+            "en": "Hammoc Script Runner",
+            "ko": "Hammoc Script Runner"
+          },
+          "title": {
+            "en": "The review stays with the project.",
+            "ko": "검토 결과와 대화를 함께 남깁니다"
+          },
+          "caption": {
+            "en": "Script Runner keeps the result and a link to the Claude conversation.",
+            "ko": "Script Runner에 검토 결과와 실제 Claude 대화가 함께 남습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 85,
+              "y": 122,
+              "w": 1280,
+              "h": 615
+            },
+            "mode": "locked"
+          },
+          "frames": 180,
+          "timingLabel": {
+            "en": "Source 7s → 6s · 1.17x",
+            "ko": "원본 7초 → 6초 · 1.17배속"
+          },
+          "source": {
+            "sha256": "d1fba7471274c22cde10aa89b363d42cb3d8b9f7e1850e5da21d5fb64896cdd5",
+            "bytes": 6768618,
+            "width": 1440,
+            "height": 900,
+            "duration": 90.4
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 85,
+              "y": 122,
+              "w": 1280,
+              "h": 615
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 163.75,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "06 / 11   Hammoc Script Runner",
+                  "x": 96,
+                  "y": 130,
+                  "width": 298.962890625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "The review stays with the project.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 1007.8125,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Script Runner keeps the result and a link to the Claude conversation.",
+                  "x": 278.408203125,
+                  "y": 942,
+                  "width": 1363.18359375,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 85,
+                  "y": 122,
+                  "w": 1280,
+                  "h": 615
+                },
+                "from": {
+                  "x": 85,
+                  "y": 122,
+                  "w": 1280,
+                  "h": 615
+                },
+                "progress": 1,
+                "scale": 0.9723577235772358,
+                "tx": 259.9024390243902,
+                "ty": 155.37235772357724,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1.1666666666666667,
+          "hold": false,
+          "provenanceLabel": "Source 7s → 6s · 1.17x"
+        },
+        {
+          "id": "follow-up-fix",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 44,
+          "sourceDuration": 7,
+          "duration": 8,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "captionStatus": "verified-in-completed-conversation-and-root-test-run",
+          "sourceLabel": {
+            "en": "Recorded conversation",
+            "ko": "실제 대화 기록"
+          },
+          "title": {
+            "en": "Fix the test. Run it again.",
+            "ko": "테스트를 수정하고 다시 실행합니다"
+          },
+          "caption": {
+            "en": "Codex repairs the Unicode test. All 12 tests pass.",
+            "ko": "Codex가 유니코드 테스트를 수정합니다. 테스트 12개가 모두 통과합니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 86,
+              "y": 560,
+              "w": 979,
+              "h": 225
+            },
+            "mode": "locked"
+          },
+          "frames": 240,
+          "timingLabel": {
+            "en": "Source 7s → 8s · 0.88x",
+            "ko": "원본 7초 → 8초 · 0.88배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 86,
+              "y": 560,
+              "w": 979,
+              "h": 225
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 163.75,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "07 / 11   Recorded conversation",
+                  "x": 96,
+                  "y": 130,
+                  "width": 295.38427734375,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Fix the test. Run it again.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 747.90625,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Codex repairs the Unicode test. All 12 tests pass.",
+                  "x": 481.5322265625,
+                  "y": 942,
+                  "width": 956.935546875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 86,
+                  "y": 560,
+                  "w": 979,
+                  "h": 225
+                },
+                "from": {
+                  "x": 86,
+                  "y": 560,
+                  "w": 979,
+                  "h": 225
+                },
+                "progress": 1,
+                "scale": 1.7650663942798774,
+                "tx": -55.79570990806951,
+                "ty": -614.0071501532175,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.875,
+          "hold": false,
+          "provenanceLabel": "Source 7s → 8s · 0.88x"
+        },
+        {
+          "id": "app-download",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\verification\\page@e362c9792bb7114d807b83a399e34a68.webm",
+          "start": 12.4,
+          "sourceDuration": 12.2,
+          "duration": 10,
+          "kind": "footage",
+          "captureType": "sample-app-verification",
+          "sourceLabel": {
+            "en": "Working sample app",
+            "ko": "실제 샘플 앱"
+          },
+          "title": {
+            "en": "Try it in the actual app.",
+            "ko": "실제 앱에서 동작을 확인합니다"
+          },
+          "caption": {
+            "en": "Members cannot export. Admins can download all team-shared notes.",
+            "ko": "일반 팀원은 내보낼 수 없습니다. 관리자는 팀 공유 메모 전체를 내려받습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 225,
+              "y": 0,
+              "w": 1200,
+              "h": 420
+            },
+            "mode": "locked"
+          },
+          "frames": 300,
+          "timingLabel": {
+            "en": "Source 12.2s → 10s · 1.22x",
+            "ko": "원본 12.2초 → 10초 · 1.22배속"
+          },
+          "source": {
+            "sha256": "acc4f8aac8d8e745d6399908cd7be80066cf0f4a32457ba3030f177ce4b4d017",
+            "bytes": 1895562,
+            "width": 1440,
+            "height": 900,
+            "duration": 36.36
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 225,
+              "y": 0,
+              "w": 1200,
+              "h": 420
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 52.2265625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "08 / 11   Working sample app",
+                  "x": 96,
+                  "y": 130,
+                  "width": 274.96875,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Try it in the actual app.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 694.0625,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Members cannot export. Admins can download all team-shared notes.",
+                  "x": 258.9541015625,
+                  "y": 942,
+                  "width": 1402.091796875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 225,
+                  "y": 0,
+                  "w": 1200,
+                  "h": 420
+                },
+                "from": {
+                  "x": 225,
+                  "y": 0,
+                  "w": 1200,
+                  "h": 420
+                },
+                "progress": 1,
+                "scale": 1.4238095238095239,
+                "tx": -214.6428571428571,
+                "ty": 274,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1.22,
+          "hold": false,
+          "provenanceLabel": "Source 12.2s → 10s · 1.22x"
+        },
+        {
+          "id": "downloaded-csv",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\verification\\page@e362c9792bb7114d807b83a399e34a68.webm",
+          "start": 26.5,
+          "sourceDuration": 9,
+          "duration": 9,
+          "kind": "footage",
+          "captureType": "independent-csv-verification",
+          "sourceLabel": {
+            "en": "Independent CSV check · Outside Hammoc",
+            "ko": "별도 CSV 검증 · Hammoc 외부 도구"
+          },
+          "title": {
+            "en": "Check the downloaded file.",
+            "ko": "내려받은 파일도 확인합니다"
+          },
+          "caption": {
+            "en": "5 shared notes. No private or other-team notes. Checked outside Hammoc.",
+            "ko": "팀 공유 메모 5개만 들어 있습니다. 개인 메모와 다른 팀 메모는 없습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 45,
+              "y": 30,
+              "w": 1320,
+              "h": 500
+            },
+            "mode": "locked"
+          },
+          "frames": 270,
+          "timingLabel": {
+            "en": "Source 9s → 9s · 1x",
+            "ko": "원본 9초 → 9초 · 1배속"
+          },
+          "source": {
+            "sha256": "acc4f8aac8d8e745d6399908cd7be80066cf0f4a32457ba3030f177ce4b4d017",
+            "bytes": 1895562,
+            "width": 1440,
+            "height": 900,
+            "duration": 36.36
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 45,
+              "y": 30,
+              "w": 1320,
+              "h": 500
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 52.2265625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 80.13671875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "09 / 11   Independent CSV check · Outside Hammoc",
+                  "x": 96,
+                  "y": 130,
+                  "width": 485.84033203125,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Check the downloaded file.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 817,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "5 shared notes. No private or other-team notes. Checked outside Hammoc.",
+                  "x": 213.955078125,
+                  "y": 942,
+                  "width": 1492.08984375,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 45,
+                  "y": 30,
+                  "w": 1320,
+                  "h": 500
+                },
+                "from": {
+                  "x": 45,
+                  "y": 30,
+                  "w": 1320,
+                  "h": 500
+                },
+                "progress": 1,
+                "scale": 1.196,
+                "tx": 98.88,
+                "ty": 238.12,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1,
+          "hold": false,
+          "provenanceLabel": "Source 9s → 9s · 1x"
+        },
+        {
+          "id": "actual-diff",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\diff.png",
+          "start": 0,
+          "sourceDuration": 0,
+          "duration": 7,
+          "kind": "still",
+          "captureType": "recorded-result-screenshot",
+          "sourceLabel": {
+            "en": "Hammoc Git",
+            "ko": "Hammoc Git"
+          },
+          "title": {
+            "en": "Review the actual changes.",
+            "ko": "바뀐 내용을 직접 확인합니다"
+          },
+          "caption": {
+            "en": "Inspect the diff before the next change.",
+            "ko": "다음 변경을 시작하기 전에 실제로 바뀐 내용을 확인합니다."
+          },
+          "motion": {
+            "mode": "locked",
+            "focus": {
+              "x": 828,
+              "y": 16,
+              "w": 603,
+              "h": 699
+            }
+          },
+          "frames": 210,
+          "timingLabel": {
+            "en": "Source screenshot · held 7s",
+            "ko": "실제 화면 캡처 · 7초 유지"
+          },
+          "source": {
+            "sha256": "42b41dfb59846f05bad0fb99b28d69ef9ae3ad11ffadbd47efbc34e58b4eefe5",
+            "bytes": 64190,
+            "width": 1440,
+            "height": 900,
+            "duration": null
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 828,
+              "y": 16,
+              "w": 603,
+              "h": 699
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 82.451171875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "10 / 11   Hammoc Git",
+                  "x": 96,
+                  "y": 130,
+                  "width": 194.0654296875,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review the actual changes.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 807.9375,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Inspect the diff before the next change.",
+                  "x": 566.169921875,
+                  "y": 942,
+                  "width": 787.66015625,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 828,
+                  "y": 16,
+                  "w": 603,
+                  "h": 699
+                },
+                "from": {
+                  "x": 828,
+                  "y": 16,
+                  "w": 603,
+                  "h": 699
+                },
+                "progress": 1,
+                "scale": 0.8555078683834049,
+                "tx": 344.03433476394855,
+                "ty": 260.3118741058655,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": null,
+          "hold": true,
+          "provenanceLabel": "Source screenshot · held 7s"
+        },
+        {
+          "id": "project-records-and-cta",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 63.2,
+          "sourceDuration": 8,
+          "duration": 9,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "sourceLabel": {
+            "en": "Recorded project history",
+            "ko": "실제 프로젝트 기록"
+          },
+          "title": {
+            "en": "Keep building with Hammoc.",
+            "ko": "다음 변경도, Hammoc에서"
+          },
+          "caption": {
+            "en": "Use Claude, Codex, or both. Choose their roles for each task.",
+            "ko": "Claude와 Codex를 하나씩 또는 함께 쓰세요. 작업마다 역할을 정할 수 있습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 80,
+              "y": 127,
+              "w": 1285,
+              "h": 500
+            },
+            "mode": "locked"
+          },
+          "frames": 270,
+          "timingLabel": {
+            "en": "Source 8s → 9s · 0.89x",
+            "ko": "원본 8초 → 9초 · 0.89배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 80,
+              "y": 127,
+              "w": 1285,
+              "h": 500
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "A REAL DEVELOPMENT EXAMPLE",
+                  "x": 265,
+                  "y": 46,
+                  "width": 271.6962890625,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Discuss",
+                  "x": 965,
+                  "y": 46,
+                  "width": 64.8828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Build",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 44.248046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Review & improve",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 160.673828125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Verify",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 49.345703125,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "Continue",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 82.451171875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "11 / 11   Recorded project history",
+                  "x": 96,
+                  "y": 130,
+                  "width": 305.9765625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Keep building with Hammoc.",
+                  "x": 96,
+                  "y": 173,
+                  "width": 874.3125,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Use Claude, Codex, or both. Choose their roles for each task.",
+                  "x": 356.998046875,
+                  "y": 942,
+                  "width": 1206.00390625,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "Fictional sample app",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 163.0107421875,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "Recorded footage · Waits omitted",
+                  "x": 1557.005859375,
+                  "y": 1033,
+                  "width": 266.994140625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 80,
+                  "y": 127,
+                  "w": 1285,
+                  "h": 500
+                },
+                "from": {
+                  "x": 80,
+                  "y": 127,
+                  "w": 1285,
+                  "h": 500
+                },
+                "progress": 1,
+                "scale": 1.196,
+                "tx": 98.88,
+                "ty": 122.108,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.8888888888888888,
+          "hold": false,
+          "provenanceLabel": "Source 8s → 9s · 0.89x"
+        }
+      ],
+      "poster": "hammoc-case-en-poster.jpg",
+      "subtitles": "hammoc-case-en.vtt",
+      "repositoryManifest": "docs/launch/2.0/assets/en/manifest.json"
+    },
+    {
+      "schemaVersion": 1,
+      "createdAt": "2026-10-04T03:12:55.275Z",
+      "language": "ko",
+      "actualAIExecution": true,
+      "actualAIExecutionBasis": "Declared by the editor supplying the recorded execution. The renderer does not run AI or verify semantic claims.",
+      "sample": {
+        "name": "Aurora Notes",
+        "fictional": true
+      },
+      "testMode": false,
+      "video": {
+        "file": "hammoc-case-ko.mp4",
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "codec": "h264",
+        "pixelFormat": "yuv420p",
+        "faststart": true,
+        "frames": 2700,
+        "duration": 90,
+        "sha256": "df4c54e51c921edb5bb8cb7283466e571743739ddd694801a1daf4ca7277e124"
+      },
+      "editing": {
+        "waitsOmitted": true,
+        "sourceDurationAndTargetDurationPerScene": true,
+        "sourceUiAltered": false,
+        "preserveAspectRatio": true,
+        "crop": true,
+        "sourceAudioIncluded": false,
+        "captionsOutsideSourceUi": true,
+        "camera": "Editorially chosen locked crops; optional short screen-space reframe and long reading hold; fixed typography and frame",
+        "preview": false
+      },
+      "recordingNotes": [
+        "Edited from separate original execution recordings and later recordings of the actual completed conversations. This is not a continuous 90-second development run.",
+        "Waits are omitted. Per-scene source and target durations describe playback timing.",
+        "Aurora Notes and its users are fictional sample data. Demo role selection is not production authentication.",
+        "The downloaded CSV verification view is an independent inspection page, not a Hammoc feature.",
+        "recordings/clarify and recordings/review are excluded from this promotional edit. Their failures remain in separate QA evidence.",
+        "Final conversation replay was visually checked, including the actual implementation and follow-up fix responses showing 12 passed and 0 failed. Separate original execution recordings and later conversation replay are identified per scene.",
+        "Camera crops and motion focus on unmodified source pixels; titles and explanations remain outside the product UI.",
+        "Titles and screen frames remain stationary. Reading shots start at their final crop. Only the review finding uses a 0.7-second screen-space reframe, then holds. Camera motion is disabled over app interaction."
+      ],
+      "edit": {
+        "file": "D:\\tmp\\hammoc-motion-fix-20261004\\edit-motion-v4.json",
+        "sha256": "c06605f8ee6dd00bfbbed97a17b9c7edc352d803ba215092e2519e113a15e2c0"
+      },
+      "renderer": {
+        "file": "render.mjs",
+        "sha256": "4921fba62ba6c97977f6571ae1b604870063b923c511deb647dd04c46ad37a6d",
+        "filmSha256": "c0104d6d60a627e38c9ceeeb9adc1abc02a53333ac71d6f59ab2aecea4fac3a7",
+        "motionSha256": "3f8fbbd554ed7c645d06c08a1b363b217d0272b4d64250e42f9f802c14974f53"
+      },
+      "scenes": [
+        {
+          "id": "baseline",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\baseline\\desktop.png",
+          "start": 0,
+          "sourceDuration": 0,
+          "duration": 5,
+          "kind": "still",
+          "captureType": "baseline-screenshot",
+          "sourceLabel": {
+            "en": "Sample app · Before the change",
+            "ko": "샘플 앱 · 변경 전"
+          },
+          "title": {
+            "en": "A working app. One new feature.",
+            "ko": "기존 앱에 기능을 하나 더합니다"
+          },
+          "caption": {
+            "en": "Add CSV export to Aurora Notes, a fictional team notes app.",
+            "ko": "가상의 팀 메모 앱 Aurora Notes에 CSV 내보내기를 추가합니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 232,
+              "y": 74,
+              "w": 1192,
+              "h": 560
+            },
+            "mode": "locked"
+          },
+          "frames": 150,
+          "timingLabel": {
+            "en": "Source screenshot · held 5s",
+            "ko": "실제 화면 캡처 · 5초 유지"
+          },
+          "source": {
+            "sha256": "5c3ec9cee679746d424e7e8417a044106314576ed7c908c90740ee9975aff76d",
+            "bytes": 128589,
+            "width": 1440,
+            "height": 900,
+            "duration": null
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 232,
+              "y": 74,
+              "w": 1192,
+              "h": 560
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "01 / 11   샘플 앱 · 변경 전",
+                  "x": 96,
+                  "y": 130,
+                  "width": 228.71337890625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "기존 앱에 기능을 하나 더합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 902.625,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 팀 메모 앱 Aurora Notes에 CSV 내보내기를 추가합니다.",
+                  "x": 343.2265625,
+                  "y": 942,
+                  "width": 1233.546875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 232,
+                  "y": 74,
+                  "w": 1192,
+                  "h": 560
+                },
+                "from": {
+                  "x": 232,
+                  "y": 74,
+                  "w": 1192,
+                  "h": 560
+                },
+                "progress": 1,
+                "scale": 1.0678571428571428,
+                "tx": 191.1428571428571,
+                "ty": 194.97857142857146,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": null,
+          "hold": true,
+          "provenanceLabel": "실제 화면 캡처 · 5초 유지"
+        },
+        {
+          "id": "clarifying-questions",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\clarify-approved\\page@c4d52e60537b1a9a44e00b3d9ab514c9.webm",
+          "start": 90,
+          "sourceDuration": 7.5,
+          "duration": 9,
+          "kind": "footage",
+          "captureType": "original-execution",
+          "sourceLabel": {
+            "en": "Recorded in Hammoc",
+            "ko": "Hammoc 실행 녹화"
+          },
+          "title": {
+            "en": "First, clarify the request.",
+            "ko": "먼저, 원하는 동작을 확인합니다"
+          },
+          "caption": {
+            "en": "Codex asks which notes to export and which fields to include.",
+            "ko": "Codex가 어떤 메모와 어떤 항목을 내보낼지 묻습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 87,
+              "y": 574,
+              "w": 934,
+              "h": 210
+            },
+            "mode": "locked"
+          },
+          "frames": 270,
+          "timingLabel": {
+            "en": "Source 7.5s → 9s · 0.83x",
+            "ko": "원본 7.5초 → 9초 · 0.83배속"
+          },
+          "source": {
+            "sha256": "5511e1b2a348b57a86b00dbbaba9f98381b975c769c517425796bc17c0c801a1",
+            "bytes": 7414741,
+            "width": 1440,
+            "height": 900,
+            "duration": 98.8
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 87,
+              "y": 574,
+              "w": 934,
+              "h": 210
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "02 / 11   Hammoc 실행 녹화",
+                  "x": 96,
+                  "y": 130,
+                  "width": 259.33154296875,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "먼저, 원하는 동작을 확인합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 902.3125,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Codex가 어떤 메모와 어떤 항목을 내보낼지 묻습니다.",
+                  "x": 437.6396484375,
+                  "y": 942,
+                  "width": 1044.720703125,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 87,
+                  "y": 574,
+                  "w": 934,
+                  "h": 210
+                },
+                "from": {
+                  "x": 87,
+                  "y": 574,
+                  "w": 934,
+                  "h": 210
+                },
+                "progress": 1,
+                "scale": 1.8501070663811563,
+                "tx": -64.95931477516069,
+                "ty": -683.2226980728051,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.8333333333333334,
+          "hold": false,
+          "provenanceLabel": "원본 7.5초 → 9초 · 0.83배속"
+        },
+        {
+          "id": "user-decisions",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 5.2,
+          "sourceDuration": 7,
+          "duration": 8,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "sourceLabel": {
+            "en": "Recorded conversation",
+            "ko": "실제 대화 기록"
+          },
+          "title": {
+            "en": "You set the requirements.",
+            "ko": "원하는 동작을 구체적으로 정합니다"
+          },
+          "caption": {
+            "en": "Admins can export team-shared notes. Private and other-team notes stay out.",
+            "ko": "관리자만 팀 공유 메모를 내보냅니다. 개인 메모와 다른 팀 메모는 제외합니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 333,
+              "y": 245,
+              "w": 1022,
+              "h": 435
+            },
+            "mode": "locked"
+          },
+          "frames": 240,
+          "timingLabel": {
+            "en": "Source 7s → 8s · 0.88x",
+            "ko": "원본 7초 → 8초 · 0.88배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 333,
+              "y": 245,
+              "w": 1022,
+              "h": 435
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "03 / 11   실제 대화 기록",
+                  "x": 96,
+                  "y": 130,
+                  "width": 215.3115234375,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "원하는 동작을 구체적으로 정합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 1012.96875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "관리자만 팀 공유 메모를 내보냅니다. 개인 메모와 다른 팀 메모는 제외합니다.",
+                  "x": 206.908203125,
+                  "y": 942,
+                  "width": 1506.18359375,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 333,
+                  "y": 245,
+                  "w": 1022,
+                  "h": 435
+                },
+                "from": {
+                  "x": 333,
+                  "y": 245,
+                  "w": 1022,
+                  "h": 435
+                },
+                "progress": 1,
+                "scale": 1.374712643678161,
+                "tx": -155.58620689655163,
+                "ty": -62.80459770114942,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.875,
+          "hold": false,
+          "provenanceLabel": "원본 7초 → 8초 · 0.88배속"
+        },
+        {
+          "id": "implementation",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 16.6,
+          "sourceDuration": 7,
+          "duration": 7,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "sourceLabel": {
+            "en": "Recorded conversation",
+            "ko": "실제 대화 기록"
+          },
+          "title": {
+            "en": "Codex builds the change.",
+            "ko": "Codex가 기능을 구현합니다"
+          },
+          "caption": {
+            "en": "The endpoint, button, and tests are ready. The agreed criteria are saved.",
+            "ko": "서버 기능과 버튼, 테스트를 구현하고 합의한 기준도 프로젝트에 남깁니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 87,
+              "y": 358,
+              "w": 1014,
+              "h": 274
+            },
+            "mode": "locked"
+          },
+          "frames": 210,
+          "timingLabel": {
+            "en": "Source 7s → 7s · 1x",
+            "ko": "원본 7초 → 7초 · 1배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 87,
+              "y": 358,
+              "w": 1014,
+              "h": 274
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "04 / 11   실제 대화 기록",
+                  "x": 96,
+                  "y": 130,
+                  "width": 215.75244140625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Codex가 기능을 구현합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 799.96875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "서버 기능과 버튼, 테스트를 구현하고 합의한 기준도 프로젝트에 남깁니다.",
+                  "x": 241.00390625,
+                  "y": 942,
+                  "width": 1437.9921875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 87,
+                  "y": 358,
+                  "w": 1014,
+                  "h": 274
+                },
+                "from": {
+                  "x": 87,
+                  "y": 358,
+                  "w": 1014,
+                  "h": 274
+                },
+                "progress": 1,
+                "scale": 1.7041420118343196,
+                "tx": -52.26035502958587,
+                "ty": -270.5502958579882,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1,
+          "hold": false,
+          "provenanceLabel": "원본 7초 → 7초 · 1배속"
+        },
+        {
+          "id": "independent-review-finding",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\review-resumed\\page@ca6e6acd57c788741a77fca7f80eba6d.webm",
+          "start": 74.7,
+          "sourceDuration": 7,
+          "duration": 12,
+          "kind": "footage",
+          "captureType": "original-execution",
+          "sourceLabel": {
+            "en": "Claude review in Hammoc",
+            "ko": "Hammoc의 Claude 검토"
+          },
+          "title": {
+            "en": "Claude finds a test gap.",
+            "ko": "Claude가 테스트의 빈틈을 찾습니다"
+          },
+          "caption": {
+            "en": "The Unicode test only checks ASCII characters. Claude catches the gap.",
+            "ko": "유니코드 테스트가 영문자와 기호만 검사하고 있었습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 86,
+              "y": 58,
+              "w": 1033,
+              "h": 280
+            },
+            "mode": "reframe-and-hold",
+            "from": {
+              "x": 86,
+              "y": 48,
+              "w": 1120,
+              "h": 400
+            },
+            "focusAt": 0.65,
+            "moveDuration": 0.7
+          },
+          "frames": 360,
+          "timingLabel": {
+            "en": "Source 7s → 12s · 0.58x",
+            "ko": "원본 7초 → 12초 · 0.58배속"
+          },
+          "source": {
+            "sha256": "d1fba7471274c22cde10aa89b363d42cb3d8b9f7e1850e5da21d5fb64896cdd5",
+            "bytes": 6768618,
+            "width": 1440,
+            "height": 900,
+            "duration": 90.4
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 86,
+              "y": 58,
+              "w": 1033,
+              "h": 280
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "05 / 11   Hammoc의 Claude 검토",
+                  "x": 96,
+                  "y": 130,
+                  "width": 303.884765625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "Claude가 테스트의 빈틈을 찾습니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 1026.5,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "유니코드 테스트가 영문자와 기호만 검사하고 있었습니다.",
+                  "x": 396.4541015625,
+                  "y": 942,
+                  "width": 1127.091796875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 86,
+                  "y": 58,
+                  "w": 1033,
+                  "h": 280
+                },
+                "from": {
+                  "x": 86,
+                  "y": 48,
+                  "w": 1120,
+                  "h": 400
+                },
+                "progress": 1,
+                "scale": 1.6727976766698935,
+                "tx": -47.86060019361082,
+                "ty": 241.78606001936106,
+                "mode": "reframe-and-hold"
+              }
+            }
+          },
+          "playbackSpeed": 0.5833333333333334,
+          "hold": false,
+          "provenanceLabel": "원본 7초 → 12초 · 0.58배속"
+        },
+        {
+          "id": "review-run-record",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\review-resumed\\page@ca6e6acd57c788741a77fca7f80eba6d.webm",
+          "start": 83,
+          "sourceDuration": 7,
+          "duration": 6,
+          "kind": "footage",
+          "captureType": "original-execution",
+          "sourceLabel": {
+            "en": "Hammoc Script Runner",
+            "ko": "Hammoc Script Runner"
+          },
+          "title": {
+            "en": "The review stays with the project.",
+            "ko": "검토 결과와 대화를 함께 남깁니다"
+          },
+          "caption": {
+            "en": "Script Runner keeps the result and a link to the Claude conversation.",
+            "ko": "Script Runner에 검토 결과와 실제 Claude 대화가 함께 남습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 85,
+              "y": 122,
+              "w": 1280,
+              "h": 615
+            },
+            "mode": "locked"
+          },
+          "frames": 180,
+          "timingLabel": {
+            "en": "Source 7s → 6s · 1.17x",
+            "ko": "원본 7초 → 6초 · 1.17배속"
+          },
+          "source": {
+            "sha256": "d1fba7471274c22cde10aa89b363d42cb3d8b9f7e1850e5da21d5fb64896cdd5",
+            "bytes": 6768618,
+            "width": 1440,
+            "height": 900,
+            "duration": 90.4
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 85,
+              "y": 122,
+              "w": 1280,
+              "h": 615
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "06 / 11   Hammoc Script Runner",
+                  "x": 96,
+                  "y": 130,
+                  "width": 298.962890625,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토 결과와 대화를 함께 남깁니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 966.625,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Script Runner에 검토 결과와 실제 Claude 대화가 함께 남습니다.",
+                  "x": 334.181640625,
+                  "y": 942,
+                  "width": 1251.63671875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 85,
+                  "y": 122,
+                  "w": 1280,
+                  "h": 615
+                },
+                "from": {
+                  "x": 85,
+                  "y": 122,
+                  "w": 1280,
+                  "h": 615
+                },
+                "progress": 1,
+                "scale": 0.9723577235772358,
+                "tx": 259.9024390243902,
+                "ty": 155.37235772357724,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1.1666666666666667,
+          "hold": false,
+          "provenanceLabel": "원본 7초 → 6초 · 1.17배속"
+        },
+        {
+          "id": "follow-up-fix",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 44,
+          "sourceDuration": 7,
+          "duration": 8,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "captionStatus": "verified-in-completed-conversation-and-root-test-run",
+          "sourceLabel": {
+            "en": "Recorded conversation",
+            "ko": "실제 대화 기록"
+          },
+          "title": {
+            "en": "Fix the test. Run it again.",
+            "ko": "테스트를 수정하고 다시 실행합니다"
+          },
+          "caption": {
+            "en": "Codex repairs the Unicode test. All 12 tests pass.",
+            "ko": "Codex가 유니코드 테스트를 수정합니다. 테스트 12개가 모두 통과합니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 86,
+              "y": 560,
+              "w": 979,
+              "h": 225
+            },
+            "mode": "locked"
+          },
+          "frames": 240,
+          "timingLabel": {
+            "en": "Source 7s → 8s · 0.88x",
+            "ko": "원본 7초 → 8초 · 0.88배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 86,
+              "y": 560,
+              "w": 979,
+              "h": 225
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "07 / 11   실제 대화 기록",
+                  "x": 96,
+                  "y": 130,
+                  "width": 214.91162109375,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "테스트를 수정하고 다시 실행합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 1012.96875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Codex가 유니코드 테스트를 수정합니다. 테스트 12개가 모두 통과합니다.",
+                  "x": 251.2197265625,
+                  "y": 942,
+                  "width": 1417.560546875,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 86,
+                  "y": 560,
+                  "w": 979,
+                  "h": 225
+                },
+                "from": {
+                  "x": 86,
+                  "y": 560,
+                  "w": 979,
+                  "h": 225
+                },
+                "progress": 1,
+                "scale": 1.7650663942798774,
+                "tx": -55.79570990806951,
+                "ty": -614.0071501532175,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.875,
+          "hold": false,
+          "provenanceLabel": "원본 7초 → 8초 · 0.88배속"
+        },
+        {
+          "id": "app-download",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\verification\\page@e362c9792bb7114d807b83a399e34a68.webm",
+          "start": 12.4,
+          "sourceDuration": 12.2,
+          "duration": 10,
+          "kind": "footage",
+          "captureType": "sample-app-verification",
+          "sourceLabel": {
+            "en": "Working sample app",
+            "ko": "실제 샘플 앱"
+          },
+          "title": {
+            "en": "Try it in the actual app.",
+            "ko": "실제 앱에서 동작을 확인합니다"
+          },
+          "caption": {
+            "en": "Members cannot export. Admins can download all team-shared notes.",
+            "ko": "일반 팀원은 내보낼 수 없습니다. 관리자는 팀 공유 메모 전체를 내려받습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 225,
+              "y": 0,
+              "w": 1200,
+              "h": 420
+            },
+            "mode": "locked"
+          },
+          "frames": 300,
+          "timingLabel": {
+            "en": "Source 12.2s → 10s · 1.22x",
+            "ko": "원본 12.2초 → 10초 · 1.22배속"
+          },
+          "source": {
+            "sha256": "acc4f8aac8d8e745d6399908cd7be80066cf0f4a32457ba3030f177ce4b4d017",
+            "bytes": 1895562,
+            "width": 1440,
+            "height": 900,
+            "duration": 36.36
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 225,
+              "y": 0,
+              "w": 1200,
+              "h": 420
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "08 / 11   실제 샘플 앱",
+                  "x": 96,
+                  "y": 130,
+                  "width": 194.3115234375,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 앱에서 동작을 확인합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 884.96875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "일반 팀원은 내보낼 수 없습니다. 관리자는 팀 공유 메모 전체를 내려받습니다.",
+                  "x": 206.908203125,
+                  "y": 942,
+                  "width": 1506.18359375,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 225,
+                  "y": 0,
+                  "w": 1200,
+                  "h": 420
+                },
+                "from": {
+                  "x": 225,
+                  "y": 0,
+                  "w": 1200,
+                  "h": 420
+                },
+                "progress": 1,
+                "scale": 1.4238095238095239,
+                "tx": -214.6428571428571,
+                "ty": 274,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1.22,
+          "hold": false,
+          "provenanceLabel": "원본 12.2초 → 10초 · 1.22배속"
+        },
+        {
+          "id": "downloaded-csv",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\verification\\page@e362c9792bb7114d807b83a399e34a68.webm",
+          "start": 26.5,
+          "sourceDuration": 9,
+          "duration": 9,
+          "kind": "footage",
+          "captureType": "independent-csv-verification",
+          "sourceLabel": {
+            "en": "Independent CSV check · Outside Hammoc",
+            "ko": "별도 CSV 검증 · Hammoc 외부 도구"
+          },
+          "title": {
+            "en": "Check the downloaded file.",
+            "ko": "내려받은 파일도 확인합니다"
+          },
+          "caption": {
+            "en": "5 shared notes. No private or other-team notes. Checked outside Hammoc.",
+            "ko": "팀 공유 메모 5개만 들어 있습니다. 개인 메모와 다른 팀 메모는 없습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 45,
+              "y": 30,
+              "w": 1320,
+              "h": 500
+            },
+            "mode": "locked"
+          },
+          "frames": 270,
+          "timingLabel": {
+            "en": "Source 9s → 9s · 1x",
+            "ko": "원본 9초 → 9초 · 1배속"
+          },
+          "source": {
+            "sha256": "acc4f8aac8d8e745d6399908cd7be80066cf0f4a32457ba3030f177ce4b4d017",
+            "bytes": 1895562,
+            "width": 1440,
+            "height": 900,
+            "duration": 36.36
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 45,
+              "y": 30,
+              "w": 1320,
+              "h": 500
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "09 / 11   별도 CSV 검증 · Hammoc 외부 도구",
+                  "x": 96,
+                  "y": 130,
+                  "width": 409.5,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "내려받은 파일도 확인합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 803.3125,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "팀 공유 메모 5개만 들어 있습니다. 개인 메모와 다른 팀 메모는 없습니다.",
+                  "x": 254.646484375,
+                  "y": 942,
+                  "width": 1410.70703125,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 45,
+                  "y": 30,
+                  "w": 1320,
+                  "h": 500
+                },
+                "from": {
+                  "x": 45,
+                  "y": 30,
+                  "w": 1320,
+                  "h": 500
+                },
+                "progress": 1,
+                "scale": 1.196,
+                "tx": 98.88,
+                "ty": 238.12,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 1,
+          "hold": false,
+          "provenanceLabel": "원본 9초 → 9초 · 1배속"
+        },
+        {
+          "id": "actual-diff",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\diff.png",
+          "start": 0,
+          "sourceDuration": 0,
+          "duration": 7,
+          "kind": "still",
+          "captureType": "recorded-result-screenshot",
+          "sourceLabel": {
+            "en": "Hammoc Git",
+            "ko": "Hammoc Git"
+          },
+          "title": {
+            "en": "Review the actual changes.",
+            "ko": "바뀐 내용을 직접 확인합니다"
+          },
+          "caption": {
+            "en": "Inspect the diff before the next change.",
+            "ko": "다음 변경을 시작하기 전에 실제로 바뀐 내용을 확인합니다."
+          },
+          "motion": {
+            "mode": "locked",
+            "focus": {
+              "x": 828,
+              "y": 16,
+              "w": 603,
+              "h": 699
+            }
+          },
+          "frames": 210,
+          "timingLabel": {
+            "en": "Source screenshot · held 7s",
+            "ko": "실제 화면 캡처 · 7초 유지"
+          },
+          "source": {
+            "sha256": "42b41dfb59846f05bad0fb99b28d69ef9ae3ad11ffadbd47efbc34e58b4eefe5",
+            "bytes": 64190,
+            "width": 1440,
+            "height": 900,
+            "duration": null
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 828,
+              "y": 16,
+              "w": 603,
+              "h": 699
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "10 / 11   Hammoc Git",
+                  "x": 96,
+                  "y": 130,
+                  "width": 194.0654296875,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "바뀐 내용을 직접 확인합니다",
+                  "x": 96,
+                  "y": 173,
+                  "width": 820.96875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경을 시작하기 전에 실제로 바뀐 내용을 확인합니다.",
+                  "x": 384.3583984375,
+                  "y": 942,
+                  "width": 1151.283203125,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 828,
+                  "y": 16,
+                  "w": 603,
+                  "h": 699
+                },
+                "from": {
+                  "x": 828,
+                  "y": 16,
+                  "w": 603,
+                  "h": 699
+                },
+                "progress": 1,
+                "scale": 0.8555078683834049,
+                "tx": 344.03433476394855,
+                "ty": 260.3118741058655,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": null,
+          "hold": true,
+          "provenanceLabel": "실제 화면 캡처 · 7초 유지"
+        },
+        {
+          "id": "project-records-and-cta",
+          "file": "D:\\tmp\\hammoc-launch-2.0\\recordings\\final\\tour-v3.webm",
+          "start": 63.2,
+          "sourceDuration": 8,
+          "duration": 9,
+          "kind": "footage",
+          "captureType": "recorded-conversation-replay",
+          "sourceLabel": {
+            "en": "Recorded project history",
+            "ko": "실제 프로젝트 기록"
+          },
+          "title": {
+            "en": "Keep building with Hammoc.",
+            "ko": "다음 변경도, Hammoc에서"
+          },
+          "caption": {
+            "en": "Use Claude, Codex, or both. Choose their roles for each task.",
+            "ko": "Claude와 Codex를 하나씩 또는 함께 쓰세요. 작업마다 역할을 정할 수 있습니다."
+          },
+          "motion": {
+            "focus": {
+              "x": 80,
+              "y": 127,
+              "w": 1285,
+              "h": 500
+            },
+            "mode": "locked"
+          },
+          "frames": 270,
+          "timingLabel": {
+            "en": "Source 8s → 9s · 0.89x",
+            "ko": "원본 8초 → 9초 · 0.89배속"
+          },
+          "source": {
+            "sha256": "1add7a11185f77d473f9a5bd9866268403efc796dec0c3e06b8ee3cd56822c3d",
+            "bytes": 5704707,
+            "width": 1440,
+            "height": 900,
+            "duration": 73.03999999999999
+          },
+          "layout": {
+            "width": 1920,
+            "height": 1080,
+            "sourcePixelsPreserved": true,
+            "focus": {
+              "x": 80,
+              "y": 127,
+              "w": 1285,
+              "h": 500
+            },
+            "lastLayout": {
+              "boxes": [
+                {
+                  "value": "Hammoc",
+                  "x": 96,
+                  "y": 38,
+                  "width": 139.5087890625,
+                  "height": 41.25,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 개발 사례",
+                  "x": 265,
+                  "y": 46,
+                  "width": 117.896484375,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "요청과 선택",
+                  "x": 965,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "구현",
+                  "x": 1133,
+                  "y": 46,
+                  "width": 40,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "검토와 수정",
+                  "x": 1265,
+                  "y": 46,
+                  "width": 105.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "결과 확인",
+                  "x": 1520,
+                  "y": 46,
+                  "width": 85.478515625,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경",
+                  "x": 1678,
+                  "y": 46,
+                  "width": 85.498046875,
+                  "height": 25,
+                  "overflow": false
+                },
+                {
+                  "value": "11 / 11   실제 프로젝트 기록",
+                  "x": 96,
+                  "y": 130,
+                  "width": 250.892578125,
+                  "height": 26.25,
+                  "overflow": false
+                },
+                {
+                  "value": "다음 변경도, Hammoc에서",
+                  "x": 96,
+                  "y": 173,
+                  "width": 771.21875,
+                  "height": 80,
+                  "overflow": false
+                },
+                {
+                  "value": "Claude와 Codex를 하나씩 또는 함께 쓰세요. 작업마다 역할을 정할 수 있습니다.",
+                  "x": 185.466796875,
+                  "y": 942,
+                  "width": 1549.06640625,
+                  "height": 55,
+                  "overflow": false
+                },
+                {
+                  "value": "가상의 샘플 앱",
+                  "x": 96,
+                  "y": 1033,
+                  "width": 117.861328125,
+                  "height": 22.5,
+                  "overflow": false
+                },
+                {
+                  "value": "실제 녹화 · 대기 시간 생략",
+                  "x": 1615.4443359375,
+                  "y": 1033,
+                  "width": 208.5556640625,
+                  "height": 22.5,
+                  "overflow": false
+                }
+              ],
+              "overflow": [],
+              "framing": {
+                "focus": {
+                  "x": 80,
+                  "y": 127,
+                  "w": 1285,
+                  "h": 500
+                },
+                "from": {
+                  "x": 80,
+                  "y": 127,
+                  "w": 1285,
+                  "h": 500
+                },
+                "progress": 1,
+                "scale": 1.196,
+                "tx": 98.88,
+                "ty": 122.108,
+                "mode": "locked"
+              }
+            }
+          },
+          "playbackSpeed": 0.8888888888888888,
+          "hold": false,
+          "provenanceLabel": "원본 8초 → 9초 · 0.89배속"
+        }
+      ],
+      "poster": "hammoc-case-ko-poster.jpg",
+      "subtitles": "hammoc-case-ko.vtt",
+      "repositoryManifest": "docs/launch/2.0/assets/ko/manifest.json"
+    }
+  ],
+  "motionComparison": {
+    "file": "hammoc-case-motion-comparison.mp4",
+    "duration": 12,
+    "format": "1920x592 30fps h264",
+    "left": "Previous animation",
+    "right": "Revised animation",
+    "segments": [
+      {
+        "sourceStart": 5,
+        "duration": 4
+      },
+      {
+        "sourceStart": 29,
+        "duration": 4
+      },
+      {
+        "sourceStart": 55,
+        "duration": 4
+      }
+    ],
+    "sha256": "e04d0fc96f82168e726fff47b6b426ff54144e46d5f04086e9264f78d208452d"
+  }
+}

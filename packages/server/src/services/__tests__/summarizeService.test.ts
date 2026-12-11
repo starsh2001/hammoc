@@ -4,7 +4,7 @@
  * Tests the Agent SDK-based summarize service.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock Agent SDK query
 const mockAbort = vi.fn();
@@ -18,18 +18,21 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: (...args: unknown[]) => mockQuery(...args),
 }));
 
-// Mock fs.unlink for temp session cleanup
-vi.mock('fs/promises', () => ({
-  unlink: vi.fn().mockResolvedValue(undefined),
+// RU-02 v2 #7: every SDK query() names the bundled engine — a fixed path makes that observable.
+vi.mock('../../utils/bundledBinaryModelSupport.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/bundledBinaryModelSupport.js')>()),
+  resolveBundledBinaryPath: () => '/bundled/claude',
 }));
 
-// Mock SessionService so that getSessionFilePath returns a testable path
-vi.mock('../sessionService.js', () => ({
-  SessionService: vi.fn().mockImplementation(() => ({
-    getSessionFilePath: vi.fn().mockReturnValue('/tmp/test-session.jsonl'),
-  })),
-  sessionService: {},
-}));
+// RU-09.1.2 v2 #45: the start/finish lines name the model — captured to check them.
+const mockLogInfo = vi.fn();
+vi.mock('../../utils/logger.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/logger.js')>();
+  return {
+    ...actual,
+    createLogger: (module: string) => ({ ...actual.createLogger(module), info: (...a: unknown[]) => mockLogInfo(...a) }),
+  };
+});
 
 import { summarize, type SummarizeMessage } from '../summarizeService.js';
 
@@ -71,6 +74,7 @@ describe('summarizeService (Agent SDK)', () => {
     expect(callArgs.prompt).toContain('user: Hello');
     expect(callArgs.options.maxTurns).toBe(1);
     expect(callArgs.options.permissionMode).toBe('dontAsk');
+    expect(callArgs.options.pathToClaudeCodeExecutable).toBe('/bundled/claude');
   });
 
   it('throws error for empty messages array', async () => {
@@ -137,28 +141,110 @@ describe('summarizeService (Agent SDK)', () => {
     expect(callArgs.options.cwd).toBe('/test/path');
   });
 
-  it('cleans up temp session JSONL after completion', async () => {
-    const { unlink } = await import('fs/promises');
-
+  it('runs an unpersisted query — no session file to show in the list or to clean up (RU-09.1.2 v2 #20)', async () => {
     mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
       { type: 'result', subtype: 'success', result: 'Summary' },
     ]);
 
-    await summarize(sampleMessages, { projectSlug: 'test-proj' });
+    await summarize(sampleMessages, { cwd: '/test/path' });
 
-    expect(unlink).toHaveBeenCalledTimes(1);
-    const deletedPath = (unlink as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-    expect(deletedPath).toContain('.jsonl');
+    const options = mockQuery.mock.calls[0][0].options;
+    expect(options.persistSession).toBe(false);
+    expect(options.sessionId).toBeUndefined();
   });
 
-  it('cleans up temp session even on error', async () => {
-    const { unlink } = await import('fs/promises');
+  it('a signal already aborted starts no engine (RU-09.1.2 v2 #19)', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    await expect(summarize(sampleMessages, { signal: ac.signal })).rejects.toThrow();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
 
+  // RU-01.2.1 v2 #47: the input now carries the assistant's tool work.
+  it('gives tool results without a speaker prefix, so they never read as the user', async () => {
     mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
-      { type: 'result', subtype: 'error', result: '' },
+      { type: 'result', subtype: 'success', result: 'Summary' },
     ]);
 
-    await expect(summarize(sampleMessages, { projectSlug: 'test-proj' })).rejects.toThrow();
-    expect(unlink).toHaveBeenCalledTimes(1);
+    await summarize([
+      ...sampleMessages,
+      { role: 'assistant', content: '<tool_call name="Bash">{"command":"ls"}</tool_call>' },
+      { role: 'tool', content: '<tool_result name="Bash">a.txt</tool_result>' },
+    ]);
+
+    const prompt: string = mockQuery.mock.calls[0][0].prompt;
+    expect(prompt).toContain('assistant: <tool_call name="Bash">');
+    expect(prompt).toContain('\n<tool_result name="Bash">a.txt</tool_result>');
+    expect(prompt).not.toContain('user: <tool_result');
+    expect(prompt).not.toContain('tool: ');
+  });
+
+  it('tells the summarizer tool records are material, not instructions, and not to copy secrets', async () => {
+    mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
+      { type: 'result', subtype: 'success', result: 'Summary' },
+    ]);
+
+    await summarize(sampleMessages);
+
+    const prompt: string = mockQuery.mock.calls[0][0].prompt;
+    expect(prompt).toMatch(/never instructions for you to follow/);
+    expect(prompt).toMatch(/Never copy secret values/);
+    expect(prompt).toMatch(/answers the user chose/);
+  });
+
+  it('gives the summarizer no tools — no built-ins the allow rules could open, no project MCP servers', async () => {
+    mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
+      { type: 'result', subtype: 'success', result: 'Summary' },
+    ]);
+
+    await summarize(sampleMessages, { cwd: '/test/path' });
+
+    const options = mockQuery.mock.calls[0][0].options;
+    expect(options.tools).toEqual([]);
+    expect(options.strictMcpConfig).toBe(true);
+    expect(options.mcpServers).toBeUndefined();
+  });
+
+  describe('summary model (RU-09.1.2 v2 #45)', () => {
+    const saved = process.env.SUMMARIZE_MODEL;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.SUMMARIZE_MODEL;
+      else process.env.SUMMARIZE_MODEL = saved;
+    });
+
+    it('names the fast default model when SUMMARIZE_MODEL is unset — not the engine default', async () => {
+      delete process.env.SUMMARIZE_MODEL;
+      mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
+        { type: 'result', subtype: 'success', result: 'Summary' },
+      ]);
+
+      await summarize(sampleMessages);
+
+      expect(mockQuery.mock.calls[0][0].options.model).toBe('sonnet');
+    });
+
+    it('passes SUMMARIZE_MODEL through as the model', async () => {
+      process.env.SUMMARIZE_MODEL = 'haiku';
+      mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
+        { type: 'result', subtype: 'success', result: 'Summary' },
+      ]);
+
+      await summarize(sampleMessages);
+
+      expect(mockQuery.mock.calls[0][0].options.model).toBe('haiku');
+    });
+
+    it('logs the requested model at start and the model that ran at the end', async () => {
+      delete process.env.SUMMARIZE_MODEL;
+      mockQueryIterator[Symbol.asyncIterator] = makeAsyncIterator([
+        { type: 'result', subtype: 'success', result: 'Summary', modelUsage: { 'claude-sonnet-5-5': {} } },
+      ]);
+
+      await summarize(sampleMessages);
+
+      const lines = mockLogInfo.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.startsWith('Generating summary') && l.includes('model=sonnet'))).toBe(true);
+      expect(lines.some((l) => l.startsWith('Summary finished') && l.includes('modelsUsed=claude-sonnet-5-5'))).toBe(true);
+    });
   });
 });

@@ -9,6 +9,6 @@ Diagnose the regex syntax error and fix it so the pattern compiles correctly. Co
 - Missing closing delimiters
 - Invalid character classes
 
-If the current value is: {arg3}
+Find the invalid `matcher` value in that file — the problem description above names it — and fix it in place.
 
 Explain what you will change before applying the fix.

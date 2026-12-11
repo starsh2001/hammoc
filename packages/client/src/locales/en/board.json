@@ -52,7 +52,16 @@
     "fileTooLarge": "File size exceeds 10MB",
     "invalidFileType": "Unsupported file type (PNG, JPG, GIF, WebP only)",
     "maxAttachments": "Maximum attachment count (10) reached",
-    "uploading": "Uploading..."
+    "uploading": "Uploading...",
+    "attachmentDeleteFailed": "Failed to delete the attachment. Try again.",
+    "grovespecWork": "Continue as GroveSpec work",
+    "grovespecLinks": {
+      "title": "Linked GroveSpec nodes",
+      "more": "+{{count}}",
+      "complete": "Linked work done",
+      "missing": "Not in tree",
+      "recheck": "Recheck candidate"
+    }
   },
   "card": {
     "menu": "Card menu",
@@ -104,14 +113,17 @@
     "updateStatusFailed": "Failed to update issue status.",
     "promoteFailed": "Failed to promote.",
     "editFailed": "Failed to edit issue.",
+    "attachmentUploadFailed": "The issue was saved, but {{count}} attachment(s) could not be uploaded: {{names}}",
     "closeFailed": "Failed to close issue.",
     "reopenFailed": "Failed to re-open issue.",
     "deleteFailed": "Failed to delete issue.",
     "normalizeStatusFailed": "Failed to normalize status.",
     "migrationFailed": "Failed to migrate issues."
   },
+  "storyScanError": "Stories could not be read ({{code}}) — showing issues only. Check the project overview for the cause.",
   "migration": {
     "legacyIssues": "{{count}} issues use the legacy format. Migrate to the new ISSUE-N format?",
+    "legacyIssues_one": "{{count}} issue uses the legacy format. Migrate it to the new ISSUE-N format?",
     "migrate": "Migrate",
     "migrating": "Migrating..."
   },
@@ -124,6 +136,13 @@
     "list": "List view",
     "lessColumns": "Show fewer columns",
     "moreColumns": "Show more columns"
+  },
+  "sort": {
+    "label": "Sort mode",
+    "custom": "Custom",
+    "severity": "By priority",
+    "updated-desc": "Newest first",
+    "updated-asc": "Oldest first"
   },
   "promote": {
     "originalIssueHeader": "Original Issue (ID: {{id}})",

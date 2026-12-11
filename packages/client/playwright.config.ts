@@ -15,6 +15,10 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:5173',
     trace: 'on-first-retry',
+    // The specs assert Korean UI strings. Outside Vitest (MODE==='test' forces
+    // ko) the app language comes from the i18n detector (localStorage →
+    // navigator), so pin the browser locale for deterministic Korean rendering.
+    locale: 'ko-KR',
   },
 
   projects: [

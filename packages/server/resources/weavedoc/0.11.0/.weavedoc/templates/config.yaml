@@ -1,0 +1,48 @@
+# WeaveDoc project config. Created by `weavedoc init`.
+# See .weavedoc/FORMATS.md for the parser contract.
+version: 3
+language: ko              # prose language for this project; set once at init
+paths:
+  inbox: inbox
+  materials: materials
+  truths: truths
+  documents: documents
+authority: standard      # strict | standard | delegated — WHO decides, set at init.
+                         # ORTHOGONAL to conflicts.detection and the review knobs below: those set how hard we CHECK,
+                         # this sets who signs. Every combination is legal and some are the point
+                         # (a contract wants strict+full; a log wants delegated+light; "check lightly
+                         # but the user signs everything" is strict+light).
+                         # A document may override this in its plan.md frontmatter.
+                         # Absent = standard: mines older than this axis are not misconfigured.
+fidelity:                # the mandatory gate — weavedoc's warranty; never skipped, never downgraded
+  # contradiction + grounding (every claim traces to a material; nothing contradicts the source) is ALWAYS on.
+  completeness: off      # off | required — a missing *required* element is a violation (contracts, SOWs)
+conflicts:               # source-vs-source conflict handling — detection is review's #1 priority, never off
+  detection: deep        # standard | deep — standard: verify reads the claim index; deep: it also reads
+                         # the materials in full, catching a tension resting on a line no card holds
+                         # (only while the materials fit 300 KB; above that it is skipped and reported)
+verify:                  # per-transformation fidelity check — upstream of the document-level review gate
+                         # Since 0.9.0 every verify step is ONE pass (one cold subagent, or one per read
+                         # when a large index is swept — weavedoc readset), so verify reads
+                         # none of the keys below; they stay valid so existing configs need no edit.
+  strength: 2
+  max_rounds: 5
+  scale: standard
+  repeat:
+    skip:     0
+    light:    1
+    standard: 1
+    full:     2
+review:                  # advisory quality pass — improves the doc but NEVER blocks consecration
+  strength: 1            # 1=block on critical · 2=+should-fix · 3=+nice-to-have
+  max_rounds: 5          # exceeded -> escalate to the user, never auto-pass
+  scale: standard        # skip | light | standard | full
+  repeat:                # clean rounds IN A ROW required to pass, by scale
+    skip:     0
+    light:    1
+    standard: 1
+    full:     2
+gaps:                    # mine completeness register (weavedoc-gaps skill + `weavedoc gaps` scan)
+  # markers: 미정|미완성|미확정|미상|TBD|TODO|추후 보강|추후 작업|추후 결정|정해지지 않|미해결
+  #   ^ project-language incompleteness markers for the declared scan (grep alternation).
+  #     Commented out = the default above applies; uncomment to override per project.

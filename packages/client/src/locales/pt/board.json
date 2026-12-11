@@ -52,7 +52,16 @@
     "fileTooLarge": "O arquivo excede 10MB",
     "invalidFileType": "Tipo de arquivo não suportado (apenas PNG, JPG, GIF, WebP)",
     "maxAttachments": "Quantidade máxima de anexos (10) atingida",
-    "uploading": "Enviando..."
+    "uploading": "Enviando...",
+    "attachmentDeleteFailed": "Não foi possível remover o anexo. Tente novamente.",
+    "grovespecWork": "Continuar como trabalho do GroveSpec",
+    "grovespecLinks": {
+      "title": "Nós do GroveSpec vinculados",
+      "more": "+{{count}}",
+      "complete": "Trabalho vinculado concluído",
+      "missing": "Fora da árvore",
+      "recheck": "Candidato a reverificação"
+    }
   },
   "card": {
     "menu": "Menu do cartão",
@@ -104,9 +113,18 @@
     "updateStatusFailed": "Falha ao atualizar o status da issue.",
     "promoteFailed": "Falha ao promover.",
     "editFailed": "Falha ao editar issue.",
+    "attachmentUploadFailed": "A issue foi salva, mas {{count}} anexo(s) não puderam ser enviados: {{names}}",
     "closeFailed": "Falha ao fechar issue.",
     "reopenFailed": "Falha ao reabrir issue.",
-    "deleteFailed": "Falha ao excluir issue."
+    "deleteFailed": "Falha ao excluir issue.",
+    "migrationFailed": "Falha ao migrar as issues."
+  },
+  "storyScanError": "Não foi possível ler as histórias ({{code}}); apenas as issues são exibidas. Verifique a causa na visão geral do projeto.",
+  "migration": {
+    "legacyIssues": "{{count}} issues usam o formato antigo. Migrar para o novo formato ISSUE-N?",
+    "legacyIssues_one": "{{count}} issue usa o formato antigo. Migrar para o novo formato ISSUE-N?",
+    "migrate": "Migrar",
+    "migrating": "Migrando..."
   },
   "empty": {
     "message": "Nenhum item no quadro. Tente adicionar uma issue.",
@@ -117,6 +135,13 @@
     "list": "Visualização em lista",
     "lessColumns": "Mostrar menos colunas",
     "moreColumns": "Mostrar mais colunas"
+  },
+  "sort": {
+    "label": "Modo de ordenação",
+    "custom": "Personalizado",
+    "severity": "Por prioridade",
+    "updated-desc": "Mais recentes primeiro",
+    "updated-asc": "Mais antigos primeiro"
   },
   "truncated": "...(truncado)",
   "noDescription": "(Sem descrição)",

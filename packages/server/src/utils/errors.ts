@@ -23,6 +23,9 @@ export enum SDKErrorCode {
   PERMISSION_DENIED = 'PERMISSION_DENIED',
   INVALID_PATH = 'INVALID_PATH',
   ABORTED = 'ABORTED',
+  // RU-08 v2 #19: another program holds the Codex conversation's writer lock —
+  // recoverable on this machine (end that program), never an engine problem.
+  CODEX_WRITER_LOCKED = 'CODEX_WRITER_LOCKED',
 }
 
 /**
@@ -40,6 +43,7 @@ export const SDK_ERROR_STATUS: Record<SDKErrorCode, number> = {
   [SDKErrorCode.PERMISSION_DENIED]: 403,
   [SDKErrorCode.INVALID_PATH]: 400,
   [SDKErrorCode.ABORTED]: 499,
+  [SDKErrorCode.CODEX_WRITER_LOCKED]: 409,
 };
 
 /**

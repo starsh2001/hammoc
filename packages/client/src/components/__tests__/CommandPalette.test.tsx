@@ -50,8 +50,8 @@ describe('CommandPalette', () => {
     it('should render commands grouped by category', () => {
       render(<CommandPalette {...defaultProps} />);
 
-      expect(screen.getByText('Agents')).toBeInTheDocument();
-      expect(screen.getByText('Tasks')).toBeInTheDocument();
+      expect(screen.getByText('에이전트')).toBeInTheDocument();
+      expect(screen.getByText('태스크')).toBeInTheDocument();
       expect(screen.getByText('/BMad:agents:pm')).toBeInTheDocument();
       expect(screen.getByText('/BMad:tasks:create-doc')).toBeInTheDocument();
     });
@@ -243,6 +243,61 @@ describe('CommandPalette', () => {
       expect(screen.getAllByLabelText('즐겨찾기 추가')).toHaveLength(3);
     });
   });
+
+  describe('BS-19 rendering', () => {
+    const engineCommands: SlashCommand[] = [
+      { command: '/security-review', name: 'security-review', description: 'Audit the branch', category: 'builtin', argumentHint: '[scope]' },
+      { command: '/simplify', name: 'simplify', description: 'Tidy the diff', category: 'builtin', argumentHint: '' },
+    ];
+
+    it('renders the argument hint only when it has content', () => {
+      // The engine types this field as a REQUIRED string, so most commands arrive
+      // carrying "" — rendering on presence would leave a blank gap on most rows.
+      render(<CommandPalette {...defaultProps} commands={engineCommands} />);
+      expect(screen.getByText('[scope]')).toBeInTheDocument();
+      expect(screen.getByText('/simplify').textContent).toBe('/simplify');
+    });
+
+    it('gives the built-in group a translated label distinct from the slash-command group', () => {
+      render(
+        <CommandPalette
+          {...defaultProps}
+          commands={[
+            ...engineCommands,
+            { command: '/my-project-cmd', name: 'my-project-cmd', category: 'command', scope: 'project' },
+          ]}
+        />,
+      );
+      // Not the hardcoded English fallback the group used to land on when it held a
+      // single entry — it now holds ~50.
+      expect(screen.queryByText('Commands')).not.toBeInTheDocument();
+      expect(screen.getByText('내장 명령')).toBeInTheDocument();
+      // Distinct from the neighbouring `.claude/commands` group: identical label
+      // strings are the group key, so they would silently merge into one group.
+      expect(screen.getByText('슬래시 커맨드')).toBeInTheDocument();
+    });
+
+    it('translates every one of the five category labels (RU-03.3 v2 #39)', () => {
+      // Only builtin/command used to go through i18n; the skill/agent/task headers
+      // were hardcoded English, so a Korean UI showed "Skills" above "슬래시 커맨드".
+      render(
+        <CommandPalette
+          {...defaultProps}
+          commands={[
+            { command: '/my-skill', name: 'my-skill', category: 'skill' },
+            ...mockCommands,
+            { command: '/my-project-cmd', name: 'my-project-cmd', category: 'command', scope: 'project' },
+            { command: '/clear', name: 'clear', category: 'builtin' },
+          ]}
+        />,
+      );
+      const labels = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
+      expect(labels).toEqual(['스킬', '에이전트', '태스크', '슬래시 커맨드', '내장 명령']);
+      for (const english of ['Skills', 'Agents', 'Tasks', 'Commands']) {
+        expect(screen.queryByText(english)).not.toBeInTheDocument();
+      }
+    });
+  });
 });
 
 describe('filterCommands', () => {
@@ -266,6 +321,51 @@ describe('filterCommands', () => {
     const result = filterCommands(mockCommands, 'review');
     expect(result).toHaveLength(1);
     expect(result[0].command).toBe('/BMad:tasks:review-story');
+  });
+
+  /**
+   * Story BS-19 — this function is shared by the palette (which SHOWS the list) and
+   * the chat input (which owns keyboard selection). Everything the two must agree on
+   * therefore has to live here, not in the palette's render.
+   */
+  describe('BS-19', () => {
+    const withHidden: SlashCommand[] = [
+      { command: '/compact', name: 'compact', description: 'Compact context', category: 'builtin', hiddenFromPalette: true },
+      ...mockCommands,
+    ];
+
+    it('drops display-excluded commands even with an empty query', () => {
+      // The empty query is the palette's most common state (`/` and nothing else),
+      // and it is exactly where the built-in seed sits at index 0 — a filter applied
+      // after the empty-query shortcut would show every hidden command there.
+      expect(filterCommands(withHidden, '').map((c) => c.command)).not.toContain('/compact');
+      expect(filterCommands(withHidden, 'comp').map((c) => c.command)).not.toContain('/compact');
+    });
+
+    it('finds a command by its aliases', () => {
+      const aliased: SlashCommand[] = [
+        { command: '/usage', name: 'usage', category: 'builtin', aliases: ['cost', 'stats'] },
+      ];
+      expect(filterCommands(aliased, 'cost')).toHaveLength(1);
+      expect(filterCommands(aliased, 'stats')).toHaveLength(1);
+    });
+
+    it('returns commands in DISPLAY order so the two consumers number them alike', () => {
+      // The engine roster interleaves categories — here a builtin sits between two
+      // skills. The palette groups before numbering; the chat input numbers the flat
+      // array. If this function did not already group, the row the user highlights
+      // and the command Enter sends would be different commands.
+      const interleaved: SlashCommand[] = [
+        { command: '/skill-a', name: 'skill-a', category: 'skill' },
+        { command: '/security-review', name: 'security-review', category: 'builtin' },
+        { command: '/skill-b', name: 'skill-b', category: 'skill' },
+      ];
+      expect(filterCommands(interleaved, '').map((c) => c.command)).toEqual([
+        '/skill-a',
+        '/skill-b',
+        '/security-review',
+      ]);
+    });
   });
 });
 

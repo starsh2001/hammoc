@@ -1,12 +1,17 @@
 import { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
-import { DEFAULT_BOARD_CONFIG, validateBoardConfig, type BoardConfig, type BoardColumnConfig } from '@hammoc/shared';
+import { BOARD_ISSUE_SEVERITIES, BOARD_ISSUE_TYPES, BOARD_SETTABLE_STATUSES } from '@hammoc/shared';
 import { projectService } from '../services/projectService.js';
 import { issueService } from '../services/issueService.js';
+import { boardService } from '../services/boardService.js';
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('boardController');
 
 const rawUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  defParamCharset: 'utf8', // UTF-8 filenames (multer defaults to latin1)
 }).single('file');
 
 /** Wraps multer middleware to catch MulterError and return structured JSON */
@@ -24,95 +29,26 @@ export function attachmentUpload(req: Request, res: Response, next: NextFunction
   });
 }
 
-// Map legacy status strings to badge IDs for migration
-const STATUS_TO_BADGE_ID: Record<string, string> = {
-  'Open': 'open',
-  'Draft': 'draft',
-  'Approved': 'approved',
-  'In Progress': 'in-progress',
-  'InProgress': 'in-progress',
-  'Blocked': 'blocked',
-  'Review': 'ready-for-review', // legacy alias
-  'Ready for Review': 'ready-for-review',
-  'Ready for Done': 'ready-for-done',
-  'Done': 'done',
-  'Closed': 'closed',
-  'Promoted': 'promoted',
-};
-
-/**
- * Migrate legacy statusToColumn config to badge-based config.
- * Preserves user's custom columns where valid; maps known statuses to badge IDs.
- */
-function migrateStatusToColumn(raw: Record<string, unknown>): BoardConfig {
-  const defaultCfg = DEFAULT_BOARD_CONFIG;
-
-  // Try to preserve user's custom columns
-  let columns: BoardColumnConfig[] = defaultCfg.columns;
-  if (Array.isArray(raw.columns) && raw.columns.length > 0) {
-    const validCols = (raw.columns as BoardColumnConfig[]).filter(
-      (c) => c && typeof c.id === 'string' && c.id.trim() && typeof c.label === 'string' && c.label.trim(),
-    );
-    if (validCols.length > 0) {
-      columns = validCols;
-    }
-  }
-
-  const columnIds = new Set(columns.map((c) => c.id));
-
-  // Build badgeToColumn from legacy statusToColumn
-  const badgeToColumn: Record<string, string> = { ...defaultCfg.badgeToColumn };
-  const statusToColumn = raw.statusToColumn as Record<string, string> | undefined;
-  if (statusToColumn && typeof statusToColumn === 'object') {
-    for (const [status, colId] of Object.entries(statusToColumn)) {
-      const badgeId = STATUS_TO_BADGE_ID[status];
-      if (badgeId && columnIds.has(colId)) {
-        badgeToColumn[badgeId] = colId;
-      }
-    }
-  }
-
-  // Ensure all badge targets point to valid columns, fall back to first column
-  const firstColId = columns[0]?.id ?? 'Open';
-  for (const [badge, target] of Object.entries(badgeToColumn)) {
-    if (!columnIds.has(target)) {
-      badgeToColumn[badge] = firstColId;
-    }
-  }
-
-  return { columns, badgeToColumn };
-}
-
-const VALID_SEVERITIES = ['low', 'medium', 'high', 'critical'];
-const VALID_ISSUE_TYPES = ['bug', 'improvement'];
-const VALID_STATUSES = ['Open', 'In Progress', 'InProgress', 'Ready for Review', 'Ready for Done', 'Done', 'Closed', 'Promoted'];
+// Story 61.3: the input vocabularies are shared with the Hammoc board tools' schemas.
+const VALID_SEVERITIES: readonly string[] = BOARD_ISSUE_SEVERITIES;
+const VALID_ISSUE_TYPES: readonly string[] = BOARD_ISSUE_TYPES;
+const VALID_STATUSES: readonly string[] = BOARD_SETTABLE_STATUSES;
 
 export const boardController = {
   async getBoard(req: Request, res: Response): Promise<void> {
     try {
       const { projectSlug } = req.params;
       const projectRoot = await projectService.resolveOriginalPath(projectSlug);
-      const settings = await projectService.readProjectSettings(projectRoot);
-      // Validate persisted config; fall back to default if malformed
-      let config = DEFAULT_BOARD_CONFIG;
-      if (settings.boardConfig) {
-        // Migrate legacy statusToColumn → badgeToColumn
-        const raw = settings.boardConfig as unknown as Record<string, unknown>;
-        if (raw.statusToColumn && !raw.badgeToColumn) {
-          config = migrateStatusToColumn(raw);
-        } else {
-          const configErrors = validateBoardConfig(settings.boardConfig);
-          config = configErrors.length === 0 ? settings.boardConfig : DEFAULT_BOARD_CONFIG;
-        }
-      }
+      const { config, cardOrder } = await boardService.readBoardLayout(projectRoot);
       const result = await issueService.getBoard(projectRoot);
-      res.json({ ...result, config });
+      res.json({ ...result, config, ...(cardOrder && { cardOrder }) });
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException;
       if (nodeError.code === 'PROJECT_NOT_FOUND') {
         res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: req.t!('board.error.projectNotFound', { value: req.params.projectSlug }) } });
         return;
       }
+      log.warn(`Board load failed for ${req.params.projectSlug} (${nodeError.code ?? 'no code'}):`, nodeError.message);
       res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: req.t!('board.error.internal') } });
     }
   },
@@ -231,15 +167,19 @@ export const boardController = {
   async updateStoryStatus(req: Request, res: Response): Promise<void> {
     try {
       const { projectSlug, storyId } = req.params;
-      const { status } = req.body;
+      const { status, expectedStatus } = req.body;
 
       if (!status || !VALID_STATUSES.includes(status)) {
         res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: req.t!('board.validation.invalidStatus', { value: status }) } });
         return;
       }
+      if (expectedStatus !== undefined && typeof expectedStatus !== 'string') {
+        res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: req.t!('board.validation.invalidStatus', { value: String(expectedStatus) }) } });
+        return;
+      }
 
       const projectRoot = await projectService.resolveOriginalPath(projectSlug);
-      await issueService.updateStoryStatus(projectRoot, storyId, status);
+      await issueService.updateStoryStatus(projectRoot, storyId, status, expectedStatus);
       res.json({ message: 'Story status updated' });
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException;
@@ -249,6 +189,10 @@ export const boardController = {
       }
       if (nodeError.code === 'STORY_NOT_FOUND') {
         res.status(404).json({ error: { code: 'STORY_NOT_FOUND', message: req.t!('board.error.storyNotFound', { value: req.params.storyId }) } });
+        return;
+      }
+      if (nodeError.code === 'STORY_STATUS_CONFLICT') {
+        res.status(409).json({ error: { code: 'STORY_STATUS_CONFLICT', message: req.t!('board.error.storyStatusConflict', { value: req.params.storyId }) } });
         return;
       }
       res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: req.t!('board.error.internal') } });
@@ -371,6 +315,11 @@ export const boardController = {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Attachment not found' } });
         return;
       }
+      // The /fs/raw guard (RU-13 #14): a repo-controlled .html/.svg in the attachments folder,
+      // opened top-level here, must not run as a Hammoc-origin document. Attachments are shown
+      // through <img>, which the sandbox does not affect (RU-09.1.2 v2 #2).
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', 'sandbox');
       res.sendFile(filePath);
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException;

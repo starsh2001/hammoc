@@ -60,8 +60,29 @@ const AUTH_KEYS = [
   'loginFlow.retry',
 ];
 
-// Keys consumed by AccountSettingsSection.tsx (settings namespace).
-const SETTINGS_KEYS = ['account.claudeLogout.button', 'account.claudeLogout.done'];
+// Keys consumed by AccountSettingsSection.tsx (settings namespace). The `account.*` surface, not
+// just the logout corner: BS7-1 was a collision INSIDE this namespace, so anything added here is
+// exposed to the same failure and belongs in the same guard.
+const SETTINGS_KEYS = [
+  'account.claudeLogout.button',
+  'account.claudeLogout.done',
+  // Story BS-18 — drift banner, credential-suspect marking, resident-engine switch guard.
+  'account.multiAccount.driftTitle',
+  'account.multiAccount.driftActual',
+  'account.multiAccount.driftLedger',
+  'account.multiAccount.driftAction',
+  'account.multiAccount.driftFixing',
+  'account.multiAccount.driftFixed',
+  'account.multiAccount.driftStillPresent',
+  'account.multiAccount.driftFixFailed',
+  'account.multiAccount.suspectBadge',
+  'account.multiAccount.suspectTooltip',
+  'account.multiAccount.switchGuardTitle',
+  'account.multiAccount.switchGuardBody',
+  'account.multiAccount.switchGuardBusyWarning',
+  'account.multiAccount.switchGuardConfirm',
+  'account.multiAccount.switchGuardBusyToast',
+];
 
 /**
  * Detect duplicate keys at the same object level in a raw JSON string.
@@ -118,7 +139,10 @@ function findDuplicateKeys(json: string): string[] {
   return dups;
 }
 
-describe('BS-7 login/logout i18n key surface', () => {
+// The title says what the key list actually covers. Left as "BS-7 login/logout" it invites the
+// next person to pull unrelated-looking account keys back out into a file of their own — which
+// is the split this suite exists to prevent, since the collision is namespace-wide.
+describe('account i18n key surface (BS-7 login/logout, BS-8/BS-18 multi-account)', () => {
   describe.each(LOCALES)('locale: %s', (lng) => {
     it('resolves every ClaudeLoginFlow auth key to a non-empty string', () => {
       const t = i18n.getFixedT(lng, 'auth');
@@ -131,7 +155,7 @@ describe('BS-7 login/logout i18n key surface', () => {
       }
     });
 
-    it('resolves every AccountSettingsSection logout key to a non-empty string', () => {
+    it('resolves every AccountSettingsSection account key to a non-empty string', () => {
       const t = i18n.getFixedT(lng, 'settings');
       for (const key of SETTINGS_KEYS) {
         const value = t(key);
@@ -155,5 +179,16 @@ describe('BS-7 login/logout i18n key surface', () => {
       const raw = RAW_SOURCES[lng][ns];
       expect(findDuplicateKeys(raw), `${lng}/${ns}.json duplicate keys`).toEqual([]);
     });
+  });
+
+  it('keeps en and ko carrying the SAME multiAccount key set', () => {
+    // BS-18 updates only these two locales — the other four have no `account.multiAccount` block
+    // at all and render the whole section from the en fallback, so seeding new keys there would
+    // produce a screen that is English except for a handful of translated lines. What must hold
+    // is that the two locales that DO carry it stay in step, or one of them falls back per-key
+    // and the mismatch is invisible until someone reads that language.
+    const keysOf = (lng: string) =>
+      Object.keys(i18n.getResource(lng, 'settings', 'account.multiAccount') as Record<string, unknown>).sort();
+    expect(keysOf('ko')).toEqual(keysOf('en'));
   });
 });

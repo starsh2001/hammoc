@@ -15,8 +15,9 @@
  *               whitelisted resolver for this single file.
  *
  * Method contract (mirrors `harnessService` so behavioral patterns line up):
- *   read   — returns content + mtime + size; missing file → HARNESS_FILE_NOT_FOUND
- *   write  — STALE_WRITE conflict via expectedMtime; self-write echo suppressed
+ *   read   — returns content + mtime + version + size; missing file → HARNESS_FILE_NOT_FOUND
+ *            (the HTTP read answers that as a 200 `exists: false` value, RU-10.2.2 v2 #32)
+ *   write  — STALE_WRITE conflict via expectedMtime and/or expectedVersion; self-write echo suppressed
  *   create — creates an empty file; refuses if it already exists (HARNESS_FILE_EXISTS)
  */
 
@@ -29,8 +30,11 @@ import {
   type HarnessWriteResponse,
 } from '@hammoc/shared';
 import { getUserHarnessRoot, resolveProjectClaudeMdPath } from '../utils/harnessPaths.js';
-import { MAX_FILE_SIZE } from '../utils/pathUtils.js';
 import { fileWatcherService } from './fileWatcherService.js';
+import { withFileLock } from './harnessService.js';
+import { contentVersion, isStaleWrite, readTextGeneration } from '../utils/contentVersion.js';
+import { detectTextEncoding } from '../utils/pathUtils.js';
+import { encodeText, withoutBom } from '../utils/textEncoding.js';
 
 export type ClaudeMdScope = 'user' | 'project';
 
@@ -77,9 +81,9 @@ class ClaudeMdService {
       if (code === 'ENOENT') {
         // Story 29.1 (AC4.c): the empty-state CTA confirmation dialog must
         // display the resolved absolute path so the user can verify *where*
-        // the new file will be created. We attach `absolutePath` to the 404
-        // error so the controller can surface it in `details` even though no
-        // file is on disk yet.
+        // the new file will be created. We attach `absolutePath` to the error
+        // so the HTTP read can return it in its `exists: false` answer even
+        // though no file is on disk yet.
         throwMapped(HARNESS_ERRORS.HARNESS_FILE_NOT_FOUND.code, 'file not found', { absolutePath });
       }
       if (code === 'EACCES') {
@@ -107,19 +111,17 @@ class ClaudeMdService {
       absolutePath,
     };
 
-    if (size > MAX_FILE_SIZE) {
-      const handle = await fs.open(absolutePath, 'r');
-      try {
-        const buffer = Buffer.alloc(MAX_FILE_SIZE);
-        await handle.read(buffer, 0, MAX_FILE_SIZE, 0);
-        return { ...base, content: buffer.toString('utf-8'), isBinary: false, isTruncated: true };
-      } finally {
-        await handle.close();
-      }
-    }
-
-    const content = await fs.readFile(absolutePath, 'utf-8');
-    return { ...base, content, isBinary: false, isTruncated: false };
+    // RU-10.2.2 v2 #15: this read is the editor's edit source and write()
+    // replaces the whole file with what the editor sends back, so it always
+    // returns the entire text — a display-style 1MB cut here would make any
+    // save of a large CLAUDE.md drop its tail (same rule as
+    // harnessService.readForEdit, RU-10.1.1 #8).
+    // RU-15.1 v2 #3: mtime and text from one handle, so `mtime` + `version`
+    // name one generation — the pair the next save sends back as its guard.
+    // The editor gets the text without the file's UTF-8 BOM — write() puts it
+    // back; `version` stays the file's (RU-10.1.1 v2 #22).
+    const { mtime: readMtime, content } = await readTextGeneration(absolutePath);
+    return { ...base, mtime: readMtime, content: withoutBom(content), version: contentVersion(content), isBinary: false, isTruncated: false };
   }
 
   /**
@@ -129,6 +131,16 @@ class ClaudeMdService {
    */
   async write(ref: ClaudeMdRef, body: HarnessWriteRequest): Promise<HarnessWriteResponse> {
     const absolutePath = await resolve(ref);
+    // RU-10.2.2 v2 #3: the mtime check and the write it guards run as one unit
+    // (the same per-file queue harnessService uses for `~/.claude/` files).
+    return withFileLock(absolutePath, () => this.writeLocked(ref, absolutePath, body));
+  }
+
+  private async writeLocked(
+    ref: ClaudeMdRef,
+    absolutePath: string,
+    body: HarnessWriteRequest,
+  ): Promise<HarnessWriteResponse> {
 
     // Parent directory must exist. For user scope we auto-mkdir `~/.claude/`
     // because Story 28.6 already established the precedent that the global
@@ -157,12 +169,16 @@ class ClaudeMdService {
       }
     }
 
-    if (body.expectedMtime !== undefined) {
+    if (body.expectedMtime !== undefined || body.expectedVersion !== undefined) {
       try {
-        const existing = await fs.stat(absolutePath);
-        const currentMtime = existing.mtime.toISOString();
-        if (currentMtime !== body.expectedMtime) {
-          throwMapped(HARNESS_ERRORS.HARNESS_STALE_WRITE.code, 'file changed on disk', { currentMtime });
+        // mtime and text of one generation; the version also catches a write
+        // that kept the mtime (coarse-mtime volume — RU-15.1 v2 #3).
+        const existing = await readTextGeneration(absolutePath);
+        if (isStaleWrite(existing, body)) {
+          throwMapped(HARNESS_ERRORS.HARNESS_STALE_WRITE.code, 'file changed on disk', {
+            currentMtime: existing.mtime,
+            currentVersion: contentVersion(existing.content),
+          });
         }
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -177,8 +193,11 @@ class ClaudeMdService {
       }
     }
 
+    // A file that opens with the UTF-8 BOM keeps it (RU-10.1.1 v2 #22).
+    const encoding = await detectTextEncoding(absolutePath).catch(() => null) === 'utf-8-bom' ? 'utf-8-bom' : 'utf-8';
+    const bytes = encodeText(body.content, encoding);
     try {
-      await fs.writeFile(absolutePath, body.content, 'utf-8');
+      await fs.writeFile(absolutePath, bytes);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'EACCES') {
@@ -190,7 +209,7 @@ class ClaudeMdService {
     const stat = await fs.stat(absolutePath);
     fileWatcherService.noteLocalWrite(absolutePath);
 
-    return { success: true, size: stat.size, mtime: stat.mtime.toISOString() };
+    return { success: true, size: stat.size, mtime: stat.mtime.toISOString(), version: contentVersion(bytes) };
   }
 
   /**
@@ -248,7 +267,7 @@ class ClaudeMdService {
     const stat = await fs.stat(absolutePath);
     fileWatcherService.noteLocalWrite(absolutePath);
 
-    return { success: true, size: stat.size, mtime: stat.mtime.toISOString() };
+    return { success: true, size: stat.size, mtime: stat.mtime.toISOString(), version: contentVersion('') };
   }
 }
 

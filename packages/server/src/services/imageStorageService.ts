@@ -4,6 +4,7 @@
  */
 
 import fs from 'fs/promises';
+import { randomUUID } from 'crypto';
 import path from 'path';
 import sharp from 'sharp';
 import type { ImageAttachment, ImageRef } from '@hammoc/shared';
@@ -22,6 +23,41 @@ const THUMBNAIL_MAX_WIDTH = 400;
 const THUMBNAIL_MAX_HEIGHT = 300;
 
 const VALID_FILENAME_RE = /^[a-f0-9]{16}(_thumb)?\.(png|jpg|jpeg|gif|webp)$/;
+// The rule the image read route applies to its path params
+// (sessionService.isValidPathParam): one plain path segment.
+const VALID_SESSION_ID_RE = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * The session's image directory for a write (or for paths handed to the engine).
+ * The read route validates its params, but `chat:send` carries a raw session id —
+ * `../../x` would otherwise create and fill a directory outside the images root
+ * (RU-03.3 v2 #8).
+ */
+function sessionImageDir(projectSlug: string, sessionId: string): string {
+  if (!VALID_SESSION_ID_RE.test(sessionId)) {
+    throw new Error(`Invalid session id for image storage: ${JSON.stringify(sessionId)}`);
+  }
+  return getImageDir(sessionService.getProjectDir(projectSlug), sessionId);
+}
+
+/**
+ * Write so the final name only ever holds complete content: write a sibling temp
+ * file, then rename it into place. The dedup below reads "the file exists" as
+ * "the image is there", so a write cut short (disk full, crash) must never leave
+ * a partial file under the final name (RU-03.3 v2 #9). The temp name keeps the
+ * real extension (sharp picks its output format from it) and starts with a dot,
+ * which VALID_FILENAME_RE never serves.
+ */
+async function writeFileAtomic(filePath: string, write: (tmpPath: string) => Promise<unknown>): Promise<void> {
+  const tmpPath = path.join(path.dirname(filePath), `.tmp-${randomUUID()}-${path.basename(filePath)}`);
+  try {
+    await write(tmpPath);
+    await fs.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
 
 class ImageStorageService {
   /**
@@ -35,8 +71,7 @@ class ImageStorageService {
     sessionId: string,
     images: ImageAttachment[],
   ): Promise<ImageRef[]> {
-    const projectDir = sessionService.getProjectDir(projectSlug);
-    const imageDir = getImageDir(projectDir, sessionId);
+    const imageDir = sessionImageDir(projectSlug, sessionId);
     await fs.mkdir(imageDir, { recursive: true });
 
     const settled = await Promise.allSettled(
@@ -45,7 +80,13 @@ class ImageStorageService {
         // sharp thumbnail — sharp would throw on PDF data). Return a URL-less ref so
         // the live user:message broadcast still renders icon + filename; Stage 2
         // introduces workspace storage + a download path.
-        if (img.mimeType === 'application/pdf') {
+        // Story BS-16 v2: text/code attachments no longer reach here on a normal
+        // send — the chat handler persists them under .hammoc/uploads/ and peels
+        // them out of this array first. The branch is kept as a defensive net:
+        // without it an unexpected text/* entry would fall through to the
+        // filename builder, be logged as unsupported and silently dropped, which
+        // is exactly the failure mode this story exists to prevent.
+        if (img.mimeType === 'application/pdf' || img.mimeType.startsWith('text/')) {
           return { url: '', mimeType: img.mimeType, name: img.name };
         }
 
@@ -62,7 +103,7 @@ class ImageStorageService {
         try {
           await fs.access(filePath);
         } catch {
-          await fs.writeFile(filePath, buffer);
+          await writeFileAtomic(filePath, (tmp) => fs.writeFile(tmp, buffer));
         }
 
         // Generate thumbnail
@@ -75,9 +116,9 @@ class ImageStorageService {
             thumbnailUrl = buildImageUrl(projectSlug, sessionId, thumbFilename);
           } catch {
             try {
-              await sharp(buffer)
+              await writeFileAtomic(thumbPath, (tmp) => sharp(buffer)
                 .resize(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT, { fit: 'inside' })
-                .toFile(thumbPath);
+                .toFile(tmp));
               thumbnailUrl = buildImageUrl(projectSlug, sessionId, thumbFilename);
             } catch (err) {
               logger.warn(`Thumbnail generation failed for ${filename}: ${err}`);
@@ -117,8 +158,7 @@ class ImageStorageService {
    * shorter than the input.
    */
   resolveImagePaths(projectSlug: string, sessionId: string, images: ImageAttachment[]): string[] {
-    const projectDir = sessionService.getProjectDir(projectSlug);
-    const imageDir = getImageDir(projectDir, sessionId);
+    const imageDir = sessionImageDir(projectSlug, sessionId);
     const paths: string[] = [];
     for (const img of images) {
       const filename = buildImageFilename(img.data, img.mimeType);

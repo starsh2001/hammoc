@@ -26,6 +26,7 @@ import type {
   MkdirResponse,
   RenameResponse,
 } from '@hammoc/shared';
+import { relocationGate } from './projectRelocationGate.js';
 
 /**
  * Windows reserved device names (case-insensitive) — cannot be used as a folder
@@ -312,6 +313,9 @@ class SystemBrowseService {
     }
 
     const target = path.join(parent, safe);
+    // Not into a folder a relocation is moving (BS-35 AC10, RU-09.1.2 v2 #4) — checked in the
+    // tick that writes.
+    if (relocationGate.overlapsPath(target)) throw this.makeError('RELOCATING', 'A project is being relocated here');
     try {
       await fs.mkdir(target);
       return { success: true, path: target };
@@ -334,8 +338,10 @@ class SystemBrowseService {
     const src = this.assertSafeAbsolutePath(absolute);
     const safe = this.sanitizeEntryName(newName);
 
+    // bigint: NTFS file ids are 64-bit — as numbers, two folders' ids can round to one
+    let srcStat;
     try {
-      await fs.stat(src);
+      srcStat = await fs.stat(src, { bigint: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw this.makeError('NOT_FOUND', 'Source not found');
@@ -346,10 +352,15 @@ class SystemBrowseService {
 
     const target = path.join(path.dirname(src), safe);
 
-    // Target must not already exist (same-parent rename, AC6).
+    // Target must not already exist (same-parent rename, AC6) — unless it IS the source: on a
+    // case-insensitive file system `Research` → `research` finds the folder itself
+    // (RU-09.1.2 v2 #24).
     try {
-      await fs.stat(target);
-      throw this.makeError('ALREADY_EXISTS', 'Target already exists');
+      const targetStat = await fs.stat(target, { bigint: true });
+      const sameEntry = targetStat.ino !== 0n && targetStat.ino === srcStat.ino && targetStat.dev === srcStat.dev;
+      if (!sameEntry) {
+        throw this.makeError('ALREADY_EXISTS', 'Target already exists');
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ALREADY_EXISTS') throw error;
@@ -360,6 +371,11 @@ class SystemBrowseService {
       // ENOENT — target is free, proceed.
     }
 
+    // Neither end may touch a folder a relocation is moving — renaming a folder above it moves
+    // it too (BS-35 AC10, RU-09.1.2 v2 #4). Checked in the tick that renames.
+    if (relocationGate.overlapsPath(src) || relocationGate.overlapsPath(target)) {
+      throw this.makeError('RELOCATING', 'A project is being relocated here');
+    }
     try {
       await fs.rename(src, target);
       return { success: true, oldPath: src, newPath: target };

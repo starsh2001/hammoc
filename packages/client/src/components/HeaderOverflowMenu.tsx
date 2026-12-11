@@ -3,12 +3,14 @@
  *
  * Displays a ⋮ (more) button that opens a dropdown with header actions
  * that are hidden on mobile to save space.
- * Only visible on screens < md (768px).
+ * Only visible on screens < md (768px) — except in a Hami conversation, whose
+ * desktop header keeps five buttons and puts the rest here (BS-47).
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useOverlayEscape } from '../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
-import { MoreVertical, History, Plus, FolderOpen, GitBranch, Terminal, RefreshCw, Settings, Download } from 'lucide-react';
+import { MoreVertical, History, Plus, FolderOpen, GitBranch, Terminal, RefreshCw, Settings, Download, CalendarClock, ListFilter, Check, NotebookPen, Maximize2, Minimize2 } from 'lucide-react';
 
 interface HeaderOverflowMenuProps {
   onShowSessions?: () => void;
@@ -20,10 +22,22 @@ interface HeaderOverflowMenuProps {
   onRefresh?: () => void;
   isRefreshing?: boolean;
   onExport?: () => void;
+  /** Schedule-for-this-session entry (BS-21) — absent = item not rendered. */
+  onSchedulePrompt?: () => void;
+  /** Representative note entry (Story 60.1) — absent = item not rendered. */
+  onOpenNote?: () => void;
+  /** BS-45: the representative's name, for the note item's label. */
+  assistantName?: string;
   onNavigateSettings?: () => void;
   onToggleBranchViewer?: () => void;
   isBranchViewerMode?: boolean;
   isBranchViewerDisabled?: boolean;
+  /** Hide-intermediate-steps toggle — absent = item not rendered. */
+  onToggleIntermediateSteps?: () => void;
+  intermediateStepsHidden?: boolean;
+  /** Narrow/Wide layout entry (BS-47) — absent = item not rendered. */
+  onToggleLayout?: () => void;
+  layoutWide?: boolean;
 }
 
 export function HeaderOverflowMenu({
@@ -36,11 +50,19 @@ export function HeaderOverflowMenu({
   onRefresh,
   isRefreshing = false,
   onExport,
+  onSchedulePrompt,
+  onOpenNote,
+  assistantName,
   onNavigateSettings,
   onToggleBranchViewer,
   isBranchViewerMode,
   isBranchViewerDisabled,
+  onToggleIntermediateSteps,
+  intermediateStepsHidden = false,
+  onToggleLayout,
+  layoutWide = false,
 }: HeaderOverflowMenuProps) {
+  const { t: tSettings } = useTranslation('settings');
   const { t } = useTranslation('common');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -59,18 +81,8 @@ export function HeaderOverflowMenu({
   }, [isOpen]);
 
   // Close on Escape
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsOpen(false);
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen]);
+  const closeMenu = useCallback(() => setIsOpen(false), []);
+  useOverlayEscape(isOpen, closeMenu);
 
   const handleToggle = useCallback(() => {
     setIsOpen((prev) => !prev);
@@ -116,20 +128,40 @@ export function HeaderOverflowMenu({
     setIsOpen(false);
   }, [onExport]);
 
+  const handleSchedulePrompt = useCallback(() => {
+    onSchedulePrompt?.();
+    setIsOpen(false);
+  }, [onSchedulePrompt]);
+
+  const handleOpenNote = useCallback(() => {
+    onOpenNote?.();
+    setIsOpen(false);
+  }, [onOpenNote]);
+
   const handleToggleBranchViewer = useCallback(() => {
     onToggleBranchViewer?.();
     setIsOpen(false);
   }, [onToggleBranchViewer]);
 
+  const handleToggleIntermediateSteps = useCallback(() => {
+    onToggleIntermediateSteps?.();
+    setIsOpen(false);
+  }, [onToggleIntermediateSteps]);
+
+  const handleToggleLayout = useCallback(() => {
+    onToggleLayout?.();
+    setIsOpen(false);
+  }, [onToggleLayout]);
+
   const itemClass =
-    'w-full flex items-center gap-3 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] transition-colors';
+    'w-full flex items-center gap-3 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle transition-colors';
 
   return (
     <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={handleToggle}
-        className="p-2 hover:bg-white/10 dark:hover:bg-[#253040] rounded-lg
+        className="p-2 hover:bg-white/10 dark:hover:bg-surface-subtle rounded-lg
                    text-white/80 dark:text-gray-200
                    focus:outline-none focus:ring-2 focus:ring-blue-500"
         aria-label={t('headerMenu.moreMenu')}
@@ -142,8 +174,8 @@ export function HeaderOverflowMenu({
       {isOpen && (
         <div
           role="menu"
-          className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-[#263240]
-                     border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg z-50
+          className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-surface-raised
+                     border border-gray-300 dark:border-surface-line rounded-lg shadow-lg z-50
                      py-1 overflow-hidden"
         >
           {/* New session */}
@@ -171,6 +203,22 @@ export function HeaderOverflowMenu({
             >
               <GitBranch className="w-4 h-4" aria-hidden="true" />
               {isBranchViewerMode ? t('headerMenu.exitBranchViewer') : t('headerMenu.branchViewer')}
+            </button>
+          )}
+
+          {/* Hide intermediate steps */}
+          {onToggleIntermediateSteps && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={intermediateStepsHidden}
+              onClick={handleToggleIntermediateSteps}
+              className={`${itemClass} ${intermediateStepsHidden ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
+              data-testid="header-menu-hide-steps"
+            >
+              <ListFilter className="w-4 h-4" aria-hidden="true" />
+              {t('headerMenu.hideIntermediateSteps')}
+              {intermediateStepsHidden && <Check className="w-4 h-4 ml-auto" aria-hidden="true" />}
             </button>
           )}
 
@@ -258,10 +306,52 @@ export function HeaderOverflowMenu({
             </button>
           )}
 
+          {/* Schedule for this session (BS-21) */}
+          {onSchedulePrompt && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleSchedulePrompt}
+              className={itemClass}
+              data-testid="header-menu-schedule"
+            >
+              <CalendarClock className="w-4 h-4" aria-hidden="true" />
+              {t('headerMenu.schedulePrompt')}
+            </button>
+          )}
+
+          {onToggleLayout && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleToggleLayout}
+              className={itemClass}
+              data-testid="header-menu-layout"
+            >
+              {layoutWide
+                ? <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
+              {layoutWide ? tSettings('layout.narrowTitle') : tSettings('layout.wideTitle')}
+            </button>
+          )}
+
+          {onOpenNote && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleOpenNote}
+              className={itemClass}
+              data-testid="header-menu-representative-note"
+            >
+              <NotebookPen className="w-4 h-4" aria-hidden="true" />
+              {t('hami.note', { name: assistantName })}
+            </button>
+          )}
+
           {/* Settings */}
           {onNavigateSettings && (
             <>
-              <div className="border-t border-gray-300 dark:border-[#3a4d5e] my-1" />
+              <div className="border-t border-gray-300 dark:border-surface-line my-1" />
               <button
                 type="button"
                 role="menuitem"

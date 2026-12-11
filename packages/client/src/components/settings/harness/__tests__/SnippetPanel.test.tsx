@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SnippetCard } from '@hammoc/shared';
 
@@ -61,8 +61,13 @@ vi.mock('../../../../stores/projectStore', () => ({
     selector({ projects: [{ projectSlug: 'slug', originalPath: '/tmp/proj' }] }),
 }));
 
+// Show which file the share badge was asked about.
+vi.mock('../CardShareBadge', () => ({
+  CardShareBadge: ({ relativePath }: { relativePath: string | null }) =>
+    relativePath ? <span data-testid="share-badge-path">{relativePath}</span> : null,
+}));
 
-import { listSnippets } from '../../../../services/api/snippetsApi';
+import { listSnippets, createSnippet } from '../../../../services/api/snippetsApi';
 import { SnippetPanel } from '../SnippetPanel';
 import { useSnippetStore } from '../../../../stores/snippetStore';
 
@@ -155,4 +160,101 @@ describe('SnippetPanel', () => {
     expect(screen.getByTestId('snippet-card-user-g')).toBeTruthy();
   });
 
+  it('RU-11.2 v2 #18: the share badge judges the file where project snippets live', async () => {
+    mockedList.mockResolvedValue({ snippets: [sampleCard({ name: 'a', scope: 'project' })] });
+    await renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId('share-badge-path').textContent).toBe('.hammoc/snippets/a.md');
+    });
+  });
+
+  it('RU-11.2 v2 #41: the ⋯ button reports whether its copy list is open, and the list is not a menu', async () => {
+    mockedList.mockResolvedValue({ snippets: [sampleCard({ name: 'a', scope: 'project' })] });
+    await renderPanel();
+    const button = await screen.findByRole('button', { name: 'Copy actions' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('snippet-copy-action-project-a-user')).toBeTruthy();
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('RU-11.2 v2 #21: a project snippet may take a name a global snippet already has', async () => {
+    mockedList.mockResolvedValue({ snippets: [sampleCard({ name: 'review', scope: 'user' })] });
+    vi.mocked(createSnippet).mockResolvedValue({ success: true, size: 1, mtime: 'm' } as never);
+    await renderPanel();
+    await waitFor(() => expect(screen.getByTestId('snippet-card-user-review')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('snippet-create-cta'));
+    fireEvent.change(screen.getByTestId('snippet-create-name'), { target: { value: 'review' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('snippet-create-submit'));
+    });
+    expect(createSnippet).toHaveBeenCalledWith(
+      { scope: 'project', projectSlug: 'slug', name: 'review' },
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('RU-11.2 v2 #21: the same name in the same scope is still refused', async () => {
+    mockedList.mockResolvedValue({ snippets: [sampleCard({ name: 'review', scope: 'project' })] });
+    await renderPanel();
+    await waitFor(() => expect(screen.getByTestId('snippet-card-project-review')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('snippet-create-cta'));
+    fireEvent.change(screen.getByTestId('snippet-create-name'), { target: { value: 'review' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('snippet-create-submit'));
+    });
+    expect(createSnippet).not.toHaveBeenCalled();
+  });
+
+  // verify12 신규-B (#37): the inline message names the real reason, for every refused name.
+  describe('RU-11.2 v2 #37: create-dialog name messages', () => {
+    const RESERVED = 'Name cannot be “.” or “..” or contain path separators (/ \\).';
+    const PATTERN = 'Use letters, digits, dots, underscores, and hyphens only.';
+    const REQUIRED = 'Name is required.';
+
+    async function submitName(value: string) {
+      fireEvent.change(screen.getByTestId('snippet-create-name'), { target: { value } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('snippet-create-submit'));
+      });
+      return screen.queryByRole('alert')?.textContent ?? null;
+    }
+
+    async function openDialog() {
+      mockedList.mockResolvedValue({ snippets: [] });
+      await renderPanel();
+      await waitFor(() => expect(screen.getByTestId('snippet-create-cta')).toBeTruthy());
+      fireEvent.click(screen.getByTestId('snippet-create-cta'));
+    }
+
+    it.each([['..'], ['.'], ['a/b'], ['a\\b']])('%s → the path message', async (value) => {
+      await openDialog();
+      expect(await submitName(value)).toBe(RESERVED);
+      expect(createSnippet).not.toHaveBeenCalled();
+    });
+
+    it.each([['a b'], ['a+b']])('%s → the character-rule message', async (value) => {
+      await openDialog();
+      expect(await submitName(value)).toBe(PATTERN);
+      expect(createSnippet).not.toHaveBeenCalled();
+    });
+
+    it('an empty name after a refused one gets its own inline message, not the earlier one', async () => {
+      await openDialog();
+      expect(await submitName('a/b')).toBe(RESERVED);
+      expect(await submitName('')).toBe(REQUIRED);
+      expect(createSnippet).not.toHaveBeenCalled();
+    });
+
+    it('editing the name clears the earlier message', async () => {
+      await openDialog();
+      expect(await submitName('a+b')).toBe(PATTERN);
+      fireEvent.change(screen.getByTestId('snippet-create-name'), { target: { value: 'ab' } });
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
 });

@@ -4,6 +4,7 @@
  */
 
 import type { ImageRef } from './message.js';
+import type { EngineNotice } from './streaming.js';
 
 /**
  * Content block types used in Claude Code messages
@@ -48,7 +49,8 @@ export interface ImageContentBlock {
 export interface DocumentContentBlock {
   type: 'document';
   source: {
-    type: 'base64';
+    // 'base64' = PDF (BS-11); 'text' = text/code attachment (BS-16)
+    type: 'base64' | 'text';
     media_type: string;
     data: string;
   };
@@ -69,7 +71,7 @@ export type ContentBlock =
  */
 export interface RawJSONLMessage {
   uuid: string;
-  type: 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'init' | 'system' | 'progress' | 'queue-operation';
+  type: 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'init' | 'system' | 'progress' | 'queue-operation' | 'attachment';
   parentUuid?: string | null;
   timestamp: string;
   // For user/assistant messages
@@ -86,10 +88,19 @@ export interface RawJSONLMessage {
   // For tool_result (inline format)
   result?: string;
   error?: string;
+  // Structured tool result the engine stores beside a tool_result block
+  // (AskUserQuestion: { questions, answers })
+  toolUseResult?: unknown;
   // Subtype for system messages (e.g., 'compact_boundary')
   subtype?: string;
   // Meta messages are system-injected (e.g., expanded slash commands) - should be hidden
   isMeta?: boolean;
+  // For attachment rows. A mid-turn steered message is recorded by the engine
+  // as { type: 'queued_command', prompt } — NOT as a `user` row — bracketed by
+  // queue-operation enqueue/remove (reason 'absorbed_mid_turn') bookkeeping.
+  // `prompt` is a string or an ARRAY of content blocks (the same shape
+  // `message.content` uses) — both occur in real transcripts.
+  attachment?: { type?: string; prompt?: string | ContentBlock[]; [key: string]: unknown };
 }
 
 /**
@@ -104,6 +115,22 @@ export interface HistoryMessage {
   parentId?: string;
   // Subtype for system messages (e.g., 'compact_boundary')
   subtype?: string;
+  /**
+   * Story BS-32 — client-only `steer-dropped` card: the original text of each
+   * steer the turn dropped unexecuted (never in a transcript, never on the wire).
+   */
+  droppedSteers?: string[];
+  /**
+   * system subtype 'abort' only (RU-03.1 v2 #31): the card was rebuilt from the
+   * transcript's stop marker, not placed by the tab that stopped the turn. A
+   * timeout leaves the same marker, so this card speaks neutrally ("interrupted"),
+   * while the live card keeps "canceled by user". The card of a turn the server's
+   * stopped-turn store knows a person stopped comes without it and says "canceled
+   * by user" on every reload too (RU-08 v2 #46, owner answer Q69 ⓑ).
+   */
+  abortFromTranscript?: boolean;
+  /** system subtype 'engine-notice': the engine status line it shows */
+  notice?: EngineNotice;
   // Thinking content (assistant messages only)
   thinking?: string;
   // Image attachments (user messages only) — URL-based references (Story 27.2)
@@ -111,15 +138,35 @@ export interface HistoryMessage {
   // Tool-specific fields
   toolName?: string;
   toolInput?: Record<string, unknown>;
+  /**
+   * tool_use only: the tool block id (`toolu_…`) — what a task notification's
+   * `<tool-use-id>` and the `tool-<id>` card anchor name. The message id does not
+   * always carry it: a tool call that is the first piece of its transcript record
+   * (one block per record, as Claude Code writes them) takes the bare record uuid.
+   */
+  toolUseId?: string;
   toolResult?: {
     success: boolean;
     output?: string;
     error?: string;
+    /** Images the tool produced — URL refs, same contract as ToolResult.images
+     *  in streaming.ts. Restored from the session store so a reloaded transcript
+     *  shows the picture instead of a wall of base64. */
+    images?: ImageRef[];
+    /** AskUserQuestion only: question text → chosen answer, as recorded by the engine.
+     *  `output` is the sentence handed to the model, not something to show as the answer. */
+    answers?: Record<string, string | string[]>;
   };
   /** Tool execution duration in ms (computed from tool_use → tool_result timestamp diff) */
   toolDuration?: number;
   // Task notification fields (task_notification type only)
-  taskStatus?: 'completed' | 'failed' | 'stopped';
+  /**
+   * Story 47.4 (AC1/AC2): open-ended on purpose — see `TaskNotificationData.status`.
+   * ABSENT means the notification carried no `<status>` (a Monitor progress
+   * event), and the renderer treats that as "do not display": there is no
+   * status-free card wording, and a progress report is not a completion.
+   */
+  taskStatus?: string;
   taskSummary?: string;
   taskToolUseId?: string;
   /** Branch info attached directly by server — client renders as-is */

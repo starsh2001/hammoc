@@ -4,7 +4,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { formatRelativeTime, formatProjectPath } from '../formatters';
+import { formatBytes, formatRelativeTime, formatProjectPath, formatDateTime, formatDate, formatTime, formatNumber } from '../formatters';
+import i18n from '../../i18n';
 
 describe('formatters', () => {
   describe('formatRelativeTime', () => {
@@ -67,11 +68,21 @@ describe('formatters', () => {
       expect(formatProjectPath('/opt/projects/my-app')).toBe('/opt/projects/my-app');
     });
 
-    it('should truncate long paths', () => {
+    // RU-04.2.2 v2 verify18 #29 — shortening is the card layout's job (it
+    // folds the front only when the width runs out); a fixed character cut
+    // here hid the head of every long path and left it nowhere in the DOM.
+    it('keeps a long path whole (no fixed-length cut)', () => {
       const longPath = '/Users/john/very/long/path/that/exceeds/the/maximum/length/allowed/for/display/in/ui';
       const result = formatProjectPath(longPath);
-      expect(result.length).toBeLessThanOrEqual(40);
-      expect(result.startsWith('...')).toBe(true);
+      expect(result).toBe('~/very/long/path/that/exceeds/the/maximum/length/allowed/for/display/in/ui');
+      expect(result.startsWith('...')).toBe(false);
+    });
+
+    it('keeps two long paths that differ only near the front distinguishable', () => {
+      const a = formatProjectPath('D:\\work\\client-a\\projects\\2025\\deeply\\nested\\folder\\app');
+      const b = formatProjectPath('D:\\work\\client-b\\projects\\2025\\deeply\\nested\\folder\\app');
+      expect(a).toBe('D:\\work\\client-a\\projects\\2025\\deeply\\nested\\folder\\app');
+      expect(a).not.toBe(b);
     });
 
     it('should not truncate short paths', () => {
@@ -80,12 +91,52 @@ describe('formatters', () => {
       expect(result).toBe('~/app');
       expect(result.startsWith('...')).toBe(false);
     });
+  });
 
-    it('should handle exact max length', () => {
-      // After ~ replacement, path becomes exactly 40 chars
-      const path = '/Users/j/abcdefghijklmnopqrstuvwxyz1234567';
-      const result = formatProjectPath(path);
-      expect(result.length).toBeLessThanOrEqual(40);
+  describe('formatBytes', () => {
+    it('reads 1024-based sizes the way the server notifications write them', () => {
+      expect(formatBytes(0)).toBe('0 B');
+      expect(formatBytes(512 * 1024 ** 2)).toBe('512 MB');
+      expect(formatBytes(1.5 * 1024 ** 3)).toBe('1.5 GB');
+      expect(formatBytes(23.26 * 1024 ** 3)).toBe('23 GB');
     });
+  });
+});
+
+// RU-13.6 verify7 #25: dates and numbers follow the app language, not the browser locale.
+describe('app-language date and number formatting', () => {
+  const at = new Date('2026-11-04T13:00:38Z');
+  const utc = { timeZone: 'UTC' } as const;
+
+  afterEach(async () => {
+    await i18n.changeLanguage('ko');
+  });
+
+  it.each(['en', 'ko', 'ja', 'es'])('formats in the app language: %s', async (lng) => {
+    await i18n.changeLanguage(lng);
+    expect(formatDateTime(at, utc)).toBe(at.toLocaleString(lng, utc));
+    expect(formatDate(at.getTime(), utc)).toBe(at.toLocaleDateString(lng, utc));
+    expect(formatTime(at.toISOString(), utc)).toBe(at.toLocaleTimeString(lng, utc));
+    expect(formatNumber(1234567.5)).toBe((1234567.5).toLocaleString(lng));
+  });
+
+  it('switching the app language changes the format', async () => {
+    await i18n.changeLanguage('en');
+    const en = formatDateTime(at, utc);
+    await i18n.changeLanguage('ko');
+    expect(formatDateTime(at, utc)).not.toBe(en);
+  });
+
+  /** Shipped app source — a bare `toLocale*String()` or `Intl.*Format(undefined)` follows the browser. */
+  it('no app source formats a date or number without a locale', () => {
+    const sources = import.meta.glob('../../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const BARE = /\.toLocale(?:Date|Time)?String\(\s*(?:\)|undefined\b)|new Intl\.(?:DateTimeFormat|NumberFormat)\(\s*(?:\)|undefined\b)/;
+    const offending = Object.entries(sources)
+      .filter(([file]) => !file.includes('__tests__') && !file.includes('test-utils'))
+      .flatMap(([file, source]) => source.split('\n').map((line, i) => [file, i + 1, line] as const))
+      .filter(([, , line]) => BARE.test(line))
+      .map(([file, n, line]) => `${file}:${n}: ${line.trim()}`);
+    expect(Object.keys(sources).length).toBeGreaterThan(500);
+    expect(offending).toEqual([]);
   });
 });

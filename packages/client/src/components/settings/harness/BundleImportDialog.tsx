@@ -19,11 +19,27 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { X } from 'lucide-react';
 import type {
+  BundleItemDomain,
+  BundleSection,
   ImportCompatibility,
   ImportItemAction,
+  ImportMethodologyOwnedItem,
   ImportPreviewItem,
 } from '@hammoc/shared';
 import { useHarnessBundleStore } from '../../../stores/harnessBundleStore';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { getMethodologyBadge } from '../../../utils/methodologyPresentation';
+
+/** A preview item's domain → its section label key (RU-11.3 v2 #23). */
+const DOMAIN_SECTION: Record<BundleItemDomain, BundleSection> = {
+  'claude-md': 'claude-md',
+  skill: 'skills',
+  command: 'commands',
+  agent: 'agents',
+  hook: 'hooks',
+  mcp: 'mcp',
+  bmad: 'bmad',
+};
 
 interface Props {
   projectSlug: string;
@@ -65,6 +81,9 @@ export function BundleImportDialog({ projectSlug }: Props) {
     if (open && closeBtnRef.current) closeBtnRef.current.focus();
   }, [open]);
 
+  // Escape closes it like × (RU-11.3 v2 #25).
+  useOverlayEscape(open, close);
+
   // Fire the apply-success toast once, then close the dialog. The store
   // already cleared isImporting before this effect runs.
   useEffect(() => {
@@ -88,21 +107,31 @@ export function BundleImportDialog({ projectSlug }: Props) {
   const needsIncomingAck = !!preview && manifestPolicy === 'included-explicit' && !acknowledged;
   const missingPlugins = preview?.preview.missingPlugins ?? [];
   const unknownSections = preview?.preview.unknownSections ?? [];
+  // Items in a path a methodology installs are never imported — one line per
+  // methodology says so (RU-10.2.1 v2 verify7).
+  const methodologyOwnedCounts = new Map<ImportMethodologyOwnedItem['methodology'], number>();
+  for (const it of preview?.preview.methodologyOwned ?? []) {
+    methodologyOwnedCounts.set(it.methodology, (methodologyOwnedCounts.get(it.methodology) ?? 0) + 1);
+  }
+  // How the bundle was sanitised is about the preview on screen, so it is a line
+  // in the preview — an app toast sat over this dialog's title and close for
+  // its 3 seconds and was gone while the user read on (RU-11.3 v2 verify11 #36).
+  const secretsNoticeKey =
+    manifestPolicy === 'excluded'
+      ? 'harness.tools.bundle.secretsPolicy.excludedImportToast'
+      : manifestPolicy === 'placeholder'
+        ? 'harness.tools.bundle.secretsPolicy.placeholderImportToast'
+        : null;
 
   const handleFileChosen = async (file: File | null) => {
     if (!file) return;
     try {
       await loadImportPreview(projectSlug, file);
-      const fresh = useHarnessBundleStore.getState().importPreviewResponse;
-      // Fire side-channel toasts that mirror the manifest's secrets policy —
-      // gives the user a one-line cue about how the bundle was sanitised.
-      if (fresh?.manifest.secretsPolicy === 'excluded') {
-        toast(t('harness.tools.bundle.secretsPolicy.excludedImportToast'));
-      } else if (fresh?.manifest.secretsPolicy === 'placeholder') {
-        toast(t('harness.tools.bundle.secretsPolicy.placeholderImportToast'));
-      }
     } catch {
       /* error is in the store; the select-step banner surfaces it. */
+      // The input still holds the file — cleared so choosing the same file again
+      // (the retry) is a change too (RU-11.3 v2 #10).
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -143,7 +172,7 @@ export function BundleImportDialog({ projectSlug }: Props) {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="w-full max-w-3xl rounded-lg bg-white dark:bg-gray-900 shadow-xl flex flex-col max-h-[90vh] mx-4">
+      <div className="w-full max-w-3xl rounded-lg bg-white dark:bg-gray-900 shadow-xl flex flex-col max-h-[90vh] mx-4 min-w-0">
         <header className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
           <h2 id="bundle-import-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {t('harness.tools.bundle.importPreview.title')}
@@ -151,7 +180,7 @@ export function BundleImportDialog({ projectSlug }: Props) {
           <button
             type="button"
             ref={closeBtnRef}
-            aria-label="Close"
+            aria-label={t('button.close', { ns: 'common' })}
             onClick={close}
             className="p-1 rounded-md text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
@@ -172,20 +201,33 @@ export function BundleImportDialog({ projectSlug }: Props) {
                   {error}
                 </div>
               )}
+              {/* The browser's own file input draws its button in the browser's language
+                  and, under the app's style reset, as bare text — hidden like every other
+                  file picker in the app, opened by an app button (RU-11.3 v2 verify13 #40). */}
               <input
                 ref={fileInputRef}
                 type="file"
                 accept=".zip,application/zip"
                 data-testid="bundle-import-file-input"
                 onChange={(e) => void handleFileChosen(e.target.files?.[0] ?? null)}
-                className="block w-full text-sm"
+                className="hidden"
+                aria-hidden="true"
+                tabIndex={-1}
               />
+              <button
+                type="button"
+                data-testid="bundle-import-choose-file"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 text-sm rounded border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
+              >
+                {t('harness.tools.bundle.importPreview.chooseFile')}
+              </button>
               {step === 'scanning' && (
                 <p
                   className="mt-2 text-xs text-gray-500 dark:text-gray-400"
                   data-testid="bundle-import-scanning"
                 >
-                  {t('harness.tools.bundle.export.exporting')}
+                  {t('harness.tools.bundle.importPreview.scanning')}
                 </p>
               )}
             </section>
@@ -219,6 +261,19 @@ export function BundleImportDialog({ projectSlug }: Props) {
                   {t('harness.tools.bundle.secretsPolicy.includedExplicitConfirm')}
                 </button>
               </div>
+            )}
+
+          {/* Secrets-policy notice — `excluded` / `placeholder` */}
+          {(step === 'preview' || step === 'applying') &&
+            !showCompatibilityBlock &&
+            secretsNoticeKey && (
+              <p
+                role="status"
+                data-testid="bundle-import-secrets-notice"
+                className="px-3 py-2 rounded border border-blue-200 bg-blue-50 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-100"
+              >
+                {t(secretsNoticeKey)}
+              </p>
             )}
 
           {/* Plugin deps banner */}
@@ -291,6 +346,27 @@ export function BundleImportDialog({ projectSlug }: Props) {
               </div>
             )}
 
+          {/* Methodology-owned items left to the methodology's own install */}
+          {(step === 'preview' || step === 'applying') &&
+            !showCompatibilityBlock &&
+            !needsIncomingAck &&
+            methodologyOwnedCounts.size > 0 && (
+              <div
+                role="status"
+                data-testid="bundle-import-methodology-owned"
+                className="px-3 py-2 rounded border border-gray-300 bg-gray-50 text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
+              >
+                {[...methodologyOwnedCounts].map(([methodology, count]) => (
+                  <p key={methodology} className="text-xs">
+                    {t('harness.tools.bundle.compat.methodologyOwnedNotice', {
+                      methodology: getMethodologyBadge(methodology)?.label ?? methodology,
+                      count,
+                    })}
+                  </p>
+                ))}
+              </div>
+            )}
+
           {/* Preview body — item table + bulk actions */}
           {(step === 'preview' || step === 'applying') &&
             !showCompatibilityBlock &&
@@ -321,7 +397,7 @@ export function BundleImportDialog({ projectSlug }: Props) {
             onClick={close}
             className="px-3 py-1.5 text-sm rounded text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            {t('common.cancel', { defaultValue: 'Cancel' })}
+            {t('button.cancel', { ns: 'common' })}
           </button>
           {step === 'preview' && !showCompatibilityBlock && !needsIncomingAck && (
             <button
@@ -404,6 +480,8 @@ function PreviewBody({ items, itemActions, onItemAction, onBulkAction }: Preview
           // Only the CLAUDE.md domain may use appendSection — the spec
           // gates the option in the selectbox at AC3.d.
           const allowAppend = item.domain === 'claude-md';
+          // A hook has no name to change (RU-10.2.1 #2).
+          const allowRename = item.domain !== 'hook';
           return (
             <li
               key={key}
@@ -415,7 +493,7 @@ function PreviewBody({ items, itemActions, onItemAction, onBulkAction }: Preview
               <div className="flex-1 min-w-0">
                 <p className="font-mono truncate">{item.targetPath}</p>
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                  {item.domain} · {item.identity}
+                  {t(`harness.tools.bundle.sections.${DOMAIN_SECTION[item.domain]}`)} · {item.identity}
                 </p>
               </div>
               <select
@@ -430,9 +508,11 @@ function PreviewBody({ items, itemActions, onItemAction, onBulkAction }: Preview
                 <option value="skip">
                   {t('harness.tools.bundle.importPreview.actionSkip')}
                 </option>
-                <option value="rename">
-                  {t('harness.tools.bundle.importPreview.actionRename')}
-                </option>
+                {allowRename && (
+                  <option value="rename">
+                    {t('harness.tools.bundle.importPreview.actionRename')}
+                  </option>
+                )}
                 {allowAppend && (
                   <option value="appendSection">
                     {t('harness.tools.bundle.importPreview.actionAppendSection')}
@@ -509,8 +589,8 @@ function CompatibilityBlock({ compatibility, detail }: CompatibilityBlockProps) 
           <p className="text-xs">{t('harness.tools.bundle.compat.malformedManifestDetail')}</p>
           {(detail?.jsonError || (detail?.issues && detail.issues.length > 0)) && (
             <details className="text-xs">
-              <summary className="cursor-pointer">Details</summary>
-              {detail?.jsonError && <p className="font-mono break-all">{detail.jsonError}</p>}
+              <summary className="cursor-pointer">{t('harness.tools.bundle.compat.details')}</summary>
+              {detail?.jsonError && <p className="font-mono">{detail.jsonError}</p>}
               {detail?.issues && (
                 <ul className="font-mono">
                   {detail.issues.map((iss, i) => (

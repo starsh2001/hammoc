@@ -1,0 +1,21 @@
+Take the board issue {arg1} into this GroveSpec project's workflow.
+
+1. Read the issue file {arg1} and its attachments.
+
+2. If the issue file already has a `## Linked GroveSpec Nodes` section, this is a resume: summarize the current state of each linked node and continue with the next GroveSpec step that node needs. If the link itself looks wrong, propose the correction and change the section only after the user confirms. In this case skip steps 3–6.
+
+3. Read the GroveSpec tree and the Task files and code related to the issue. Present the candidate nodes the issue touches, each with its evidence — which Contract clause, AC, or code the issue actually meets. Never settle a link because a title or name looks similar. If no node is related, say so.
+
+4. Recommend one route, following the entry conditions of the installed GroveSpec skills (read them; do not restate or override their rules):
+   - a node that already passed its gate → grovespec-revise (the machine decides the lane);
+   - a node still in progress before its gate → fold the issue into that node's current cycle, the way the skills prescribe for that state;
+   - new work → grovespec-plan, only when it is plan's turn — a single small change is not a plan;
+   - none of these applies → say "no route applies right now", explain why, and record no link.
+
+5. Stop and wait for the user's confirmation. Until the user confirms, change nothing — no GroveSpec state, code, or issue file.
+
+6. After confirmation, run the route through its GroveSpec skill, and record the link both ways:
+   - In the issue file, add (or update) a `## Linked GroveSpec Nodes` section after `## Linked Epic` and before `## Attachments`, one node id per line (e.g. `TASK-12`). For a plan that creates new nodes, write the ids once they exist. Never put GroveSpec ids in `Linked Story` or `Linked Epic`.
+   - On the GroveSpec side, mention the issue id where GroveSpec already records reasons: the Change Log line of the affected Task (revise or in-progress node), or the dated `ref/` intent record (plan). Follow the skill's own timing and method; never hand-edit sealed files outside the skill, and never add keys to GroveSpec frontmatter or schema.
+
+Do not change the issue's status — the user closes the issue once its linked nodes are done.

@@ -1,11 +1,11 @@
-import { Activity, Play, Terminal, FolderOpen, MessageSquare } from 'lucide-react';
+import { Activity, ListOrdered, Terminal, FolderOpen, MessageSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 interface DashboardSummaryBarProps {
   totals: {
     totalSessions: number;
     activeSessions: number;
-    queueRunning: number;
+    runnersRunning: number;
     terminals: number;
   };
   projectCount: number;
@@ -90,9 +90,9 @@ export function DashboardSummaryBar({ totals, projectCount }: DashboardSummaryBa
         variant="green"
       />
       <StatCard
-        icon={<Play className="w-5 h-5" />}
-        label={t('dashboard.queue')}
-        value={totals.queueRunning}
+        icon={<ListOrdered className="w-5 h-5" />}
+        label={t('dashboard.scripts')}
+        value={totals.runnersRunning}
         variant="blue"
       />
       <StatCard

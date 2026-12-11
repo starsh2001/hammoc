@@ -11,7 +11,7 @@ import { useDashboardStore } from '../stores/dashboardStore';
 
 export interface UseDashboardReturn {
   projectStatuses: Map<string, DashboardProjectStatus>;
-  totals: { totalSessions: number; activeSessions: number; queueRunning: number; terminals: number };
+  totals: { totalSessions: number; activeSessions: number; runnersRunning: number; terminals: number };
   isLoading: boolean;
   getProjectStatus: (projectSlug: string) => DashboardProjectStatus | undefined;
 }
@@ -33,23 +33,16 @@ export function useDashboard(): UseDashboardReturn {
       updateProjectStatus(event);
     };
 
-    const onConnect = () => {
-      subscribe();
-      fetchStatus();
-    };
-
-    if (socket.connected) {
-      subscribe();
-      fetchStatus();
-    }
-
-    socket.on('connect', onConnect);
+    // The store joins (and re-joins on reconnect) the room; a reconnect also refetches.
+    subscribe();
+    if (socket.connected) fetchStatus();
+    socket.on('connect', fetchStatus);
     socket.on('dashboard:status-change', onStatusChange);
 
     return () => {
       unsubscribe();
       socket.off('dashboard:status-change', onStatusChange);
-      socket.off('connect', onConnect);
+      socket.off('connect', fetchStatus);
     };
   }, []);
 
@@ -57,15 +50,15 @@ export function useDashboard(): UseDashboardReturn {
   const totals = useMemo(() => {
     let totalSessions = 0;
     let activeSessions = 0;
-    let queueRunning = 0;
+    let runnersRunning = 0;
     let terminals = 0;
     for (const status of projectStatuses.values()) {
       totalSessions += status.totalSessionCount;
       activeSessions += status.activeSessionCount;
-      if (status.queueStatus === 'running') queueRunning++;
+      runnersRunning += status.runnerRunningCount ?? 0;
       terminals += status.terminalCount;
     }
-    return { totalSessions, activeSessions, queueRunning, terminals };
+    return { totalSessions, activeSessions, runnersRunning, terminals };
   }, [projectStatuses]);
 
   const getProjectStatus = useCallback(

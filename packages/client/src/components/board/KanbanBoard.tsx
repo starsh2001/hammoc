@@ -12,6 +12,8 @@ interface KanbanBoardProps extends CardActionCallbacks {
   itemsByColumn: Record<string, BoardItem[]>;
   boardConfig: BoardConfig;
   visibleColumns?: number;
+  /** Present only in custom sort mode — enables within-column card dragging */
+  onReorder?: (columnId: string, fromIndex: number, toIndex: number) => void;
 }
 
 /** Pixel amount of the next column to "peek" into view */
@@ -21,6 +23,7 @@ export function KanbanBoard({
   itemsByColumn,
   boardConfig,
   visibleColumns,
+  onReorder,
   onQuickFix,
   onPromote,
   onEdit,
@@ -35,6 +38,8 @@ export function KanbanBoard({
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
+  onGrovespecIssue,
+  getGrovespecLinks,
   onCardClick,
 }: KanbanBoardProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -100,6 +105,7 @@ export function KanbanBoard({
             columnConfig={col}
             items={itemsByColumn[col.id] || []}
             style={columnStyle}
+            onReorder={onReorder}
             onQuickFix={onQuickFix}
             onPromote={onPromote}
             onEdit={onEdit}
@@ -114,6 +120,8 @@ export function KanbanBoard({
             onRequestQAReview={onRequestQAReview}
             onIssueStatusChange={onIssueStatusChange}
             onCommitAndComplete={onCommitAndComplete}
+            onGrovespecIssue={onGrovespecIssue}
+            getGrovespecLinks={getGrovespecLinks}
             onCardClick={onCardClick}
           />
         ))}

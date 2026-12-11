@@ -1,15 +1,16 @@
 /**
  * PreferencesService Telegram Tests
  * Story 10.4: Telegram settings read/write with env var fallback
+ *
+ * Same isolation as preferencesService.test.ts: a per-test temp home via
+ * HAMMOC_HOME_OVERRIDE, real file round-trips, no fs spies to fall through.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { preferencesService } from '../preferencesService.js';
-
-vi.spyOn(fs, 'readFile');
-vi.spyOn(fs, 'writeFile');
-vi.spyOn(fs, 'mkdir');
 
 // Mock config
 vi.mock('../../config/index.js', () => ({
@@ -23,21 +24,31 @@ vi.mock('../../config/index.js', () => ({
 }));
 
 describe('PreferencesService - Telegram', () => {
-  const originalEnv = { ...process.env };
+  let tmpHome: string;
+  const prefsPath = () => path.join(tmpHome, '.hammoc', 'preferences.json');
 
-  beforeEach(() => {
-    vi.clearAllMocks();
+  const seedFile = async (body: unknown) => {
+    await fs.mkdir(path.dirname(prefsPath()), { recursive: true });
+    await fs.writeFile(prefsPath(), JSON.stringify(body, null, 2), 'utf-8');
+  };
+  const readFileJson = async () =>
+    JSON.parse(await fs.readFile(prefsPath(), 'utf-8')) as Record<string, unknown>;
+
+  beforeEach(async () => {
+    tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'prefs-tg-home-'));
+    process.env.HAMMOC_HOME_OVERRIDE = tmpHome;
     delete process.env.TELEGRAM_BOT_TOKEN;
     delete process.env.TELEGRAM_CHAT_ID;
   });
 
-  afterEach(() => {
-    process.env = { ...originalEnv };
+  afterEach(async () => {
+    delete process.env.HAMMOC_HOME_OVERRIDE;
+    await fs.rm(tmpHome, { recursive: true, force: true });
   });
 
   describe('getTelegramSettings', () => {
     it('TC-S1: returns defaults when not configured', async () => {
-      vi.mocked(fs.readFile).mockResolvedValueOnce(JSON.stringify({}));
+      await seedFile({});
 
       const result = await preferencesService.getTelegramSettings();
 
@@ -52,9 +63,7 @@ describe('PreferencesService - Telegram', () => {
     });
 
     it('TC-S2: masks bot token correctly (last 4 chars)', async () => {
-      vi.mocked(fs.readFile).mockResolvedValueOnce(
-        JSON.stringify({ telegram: { botToken: '1234567890:ABCdefGhIjKlmnop1234', chatId: '999' } }),
-      );
+      await seedFile({ telegram: { botToken: '1234567890:ABCdefGhIjKlmnop1234', chatId: '999' } });
 
       const result = await preferencesService.getTelegramSettings();
 
@@ -71,7 +80,7 @@ describe('PreferencesService - Telegram', () => {
       (config as { telegram: { botToken: string; chatId: string; enabled: boolean } }).telegram.botToken = 'env-token-ABCD';
       (config as { telegram: { botToken: string; chatId: string; enabled: boolean } }).telegram.chatId = 'env-chat-id';
 
-      vi.mocked(fs.readFile).mockResolvedValueOnce(JSON.stringify({}));
+      await seedFile({});
 
       const result = await preferencesService.getTelegramSettings();
 
@@ -88,18 +97,12 @@ describe('PreferencesService - Telegram', () => {
     });
 
     it('TC-S5: enabled requires botToken + chatId + enabled=true', async () => {
-      vi.mocked(fs.readFile).mockResolvedValueOnce(
-        JSON.stringify({ telegram: { botToken: 'tok1234', chatId: '999', enabled: true } }),
-      );
-
+      await seedFile({ telegram: { botToken: 'tok1234', chatId: '999', enabled: true } });
       const result = await preferencesService.getTelegramSettings();
       expect(result.enabled).toBe(true);
 
       // Without enabled flag
-      vi.mocked(fs.readFile).mockResolvedValueOnce(
-        JSON.stringify({ telegram: { botToken: 'tok1234', chatId: '999' } }),
-      );
-
+      await seedFile({ telegram: { botToken: 'tok1234', chatId: '999' } });
       const result2 = await preferencesService.getTelegramSettings();
       expect(result2.enabled).toBe(false);
     });
@@ -108,7 +111,7 @@ describe('PreferencesService - Telegram', () => {
       process.env.TELEGRAM_BOT_TOKEN = 'some-token';
       delete process.env.TELEGRAM_CHAT_ID;
 
-      vi.mocked(fs.readFile).mockResolvedValueOnce(JSON.stringify({}));
+      await seedFile({});
 
       const result = await preferencesService.getTelegramSettings();
 
@@ -118,22 +121,14 @@ describe('PreferencesService - Telegram', () => {
 
   describe('updateTelegramSettings', () => {
     it('TC-S4: null value removes field from preferences', async () => {
-      vi.mocked(fs.readFile).mockResolvedValueOnce(
-        JSON.stringify({ telegram: { botToken: 'tok1234', chatId: '999', enabled: true } }),
-      );
-      vi.mocked(fs.mkdir).mockResolvedValueOnce(undefined);
-      vi.mocked(fs.writeFile).mockResolvedValueOnce(undefined);
-      // Second read for getTelegramSettings()
-      vi.mocked(fs.readFile).mockResolvedValueOnce(
-        JSON.stringify({ telegram: { chatId: '999', enabled: true } }),
-      );
+      await seedFile({ telegram: { botToken: 'tok1234', chatId: '999', enabled: true } });
 
       await preferencesService.updateTelegramSettings({ botToken: null });
 
-      const writeCall = vi.mocked(fs.writeFile).mock.calls[0];
-      const written = JSON.parse(writeCall[1] as string);
-      expect(written.telegram.botToken).toBeUndefined();
-      expect(written.telegram.chatId).toBe('999');
+      const written = await readFileJson();
+      const telegram = written.telegram as Record<string, unknown>;
+      expect(telegram.botToken).toBeUndefined();
+      expect(telegram.chatId).toBe('999');
     });
   });
 });

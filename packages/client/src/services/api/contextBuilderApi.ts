@@ -11,6 +11,7 @@ import type {
   ContextBuilderReadResponse,
   ContextBuilderGenerateResponse,
   ContextBuilderDisableResponse,
+  ContextBuilderExternalChangeRequest,
 } from '@hammoc/shared';
 import { api } from './client';
 
@@ -26,19 +27,35 @@ export async function saveContextBuilder(
   projectSlug: string,
   manifest: ContextBuilderManifest,
   expectedMtime?: string,
+  /** RU-15.1 v2 #3: the content version read with `expectedMtime` (refuses a same-mtime change). */
+  expectedVersion?: string,
 ): Promise<ContextBuilderGenerateResponse> {
   return api.put<ContextBuilderGenerateResponse>(
     `/harness/context-builder/${encodeURIComponent(projectSlug)}`,
-    { manifest, expectedMtime },
+    { manifest, expectedMtime, ...(expectedVersion !== undefined ? { expectedVersion } : {}) },
+  );
+}
+
+/** Story 62.2: a person's accept / discard of a manifest changed outside Hammoc. */
+export async function resolveContextBuilderExternalChange(
+  projectSlug: string,
+  action: 'accept' | 'discard',
+  /** The waiting manifest the panel showed (`null` = deleted) — 409 when another one waits now. */
+  expected: ContextBuilderManifest | null,
+): Promise<ContextBuilderReadResponse> {
+  return api.post<ContextBuilderReadResponse>(
+    `/harness/context-builder/${encodeURIComponent(projectSlug)}/external-change`,
+    { action, expected } satisfies ContextBuilderExternalChangeRequest,
   );
 }
 
 export async function disableContextBuilder(
   projectSlug: string,
   expectedMtime?: string,
+  expectedVersion?: string,
 ): Promise<ContextBuilderDisableResponse> {
   return api.post<ContextBuilderDisableResponse>(
     `/harness/context-builder/${encodeURIComponent(projectSlug)}/disable`,
-    { expectedMtime },
+    { expectedMtime, ...(expectedVersion !== undefined ? { expectedVersion } : {}) },
   );
 }

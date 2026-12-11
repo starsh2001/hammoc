@@ -188,6 +188,36 @@ describe('createMcpCallRecorder (S-A / N-A)', () => {
     expect(r.argBytes).toBeGreaterThan(0); // start info still captured
   });
 
+  // RU-01.1.1 v2 #15: the streaming SDK path starts a call with `{}` and
+  // delivers the input afterwards — the record must measure the delivered input.
+  it('measures argBytes on the last input update, keeping startedAt', async () => {
+    const recorder = createMcpCallRecorder(() => 'update-proj');
+    const finalInput = { command: 'echo rcturnA', description: 'A' };
+    const before = Date.now();
+    recorder.onToolUse('id1', 'Bash', {});
+    recorder.onToolInputUpdate('id1', { command: 'ec' }); // partial preview
+    recorder.onToolInputUpdate('id1', finalInput);        // complete parse wins
+    recorder.onToolUse('id2', 'Write', {});
+    recorder.onToolInputUpdate('id2', { file_path: '/a', content: 'xyz' });
+    recorder.onToolInputUpdate('gone', { ignored: true }); // unknown id — no record
+    recorder.onToolResult('id1', { success: true, output: 'rcturnA' }, 'sess1');
+    recorder.onTurnEnd('sess1'); // id2 never answered — orphan
+    recorder.onToolInputUpdate('id1', { late: 'x'.repeat(100) }); // after close — no effect
+
+    await vi.waitFor(async () => {
+      const res = await observabilityService.query('update-proj', { sinceDays: 1 });
+      expect(res.timeline).toHaveLength(2);
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const byId = new Map((await observabilityService.query('update-proj', { sinceDays: 1 })).timeline.map((r) => [r.id, r]));
+    expect(byId.size).toBe(2);
+    expect(byId.get('id1')!.argBytes).toBe(Buffer.byteLength(JSON.stringify(finalInput), 'utf8'));
+    expect(byId.get('id1')!.startedAt).toBeGreaterThanOrEqual(before);
+    expect(byId.get('id1')!.startedAt).toBeLessThanOrEqual(Date.now());
+    expect(byId.get('id2')!.argBytes).toBe(Buffer.byteLength(JSON.stringify({ file_path: '/a', content: 'xyz' }), 'utf8'));
+    expect(byId.get('id2')!.durationMs).toBeNull();
+  });
+
   it('does NOT double-append when a completed call is followed by turn end', async () => {
     const recorder = createMcpCallRecorder(() => 'once-proj');
     recorder.onToolUse('id1', 'Read', { file: 'a' });

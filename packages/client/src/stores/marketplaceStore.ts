@@ -19,6 +19,7 @@ import type {
   HarnessMarketplaceCatalogEntry,
   HarnessMarketplaceCatalogError,
   HarnessMarketplaceFormatWarning,
+  HarnessMarketplaceRegistryWarning,
   HarnessPluginType,
 } from '@hammoc/shared';
 import { ApiError } from '../services/api/client';
@@ -48,6 +49,8 @@ interface MarketplaceStoreState {
   marketplaces: string[];
   errors: HarnessMarketplaceCatalogError[];
   formatWarning?: HarnessMarketplaceFormatWarning;
+  /** known_marketplaces.json exists but could not be read (RU-10.2.2 v2 #28). */
+  registryWarning?: HarnessMarketplaceRegistryWarning;
   filters: MarketplaceFilters;
   lastProjectSlug?: string;
   isLoading: boolean;
@@ -74,6 +77,12 @@ function pathMatchesTrackedFile(relPath: string): boolean {
   return false;
 }
 
+// Each catalog read is numbered; only the latest one's answer lands. "Installed"
+// is decided against the project's path, so a slower answer for the project left
+// behind — or one read before an install finished writing — put the wrong
+// install state on screen (RU-11.3 v2 #19).
+let loadSeq = 0;
+
 export const useMarketplaceStore = create<MarketplaceStoreState>((set, get) => ({
   entries: [],
   marketplaces: [],
@@ -84,6 +93,7 @@ export const useMarketplaceStore = create<MarketplaceStoreState>((set, get) => (
   async load(projectSlug: string) {
     // Stale-while-revalidate: keep cached entries when re-entering for the same
     // project; only show the skeleton on first load / project change / error.
+    const seq = ++loadSeq;
     const state = get();
     const isWarmCache = state.lastProjectSlug === projectSlug && !state.error;
     if (isWarmCache) {
@@ -94,6 +104,7 @@ export const useMarketplaceStore = create<MarketplaceStoreState>((set, get) => (
         marketplaces: [],
         errors: [],
         formatWarning: undefined,
+        registryWarning: undefined,
         isLoading: true,
         error: undefined,
         lastProjectSlug: projectSlug,
@@ -101,14 +112,17 @@ export const useMarketplaceStore = create<MarketplaceStoreState>((set, get) => (
     }
     try {
       const res = await fetchMarketplaceCatalog(projectSlug);
+      if (seq !== loadSeq) return;
       set({
         entries: res.entries,
         marketplaces: res.marketplaces,
         errors: res.errors,
         formatWarning: res.formatWarning,
+        registryWarning: res.registryWarning,
         isLoading: false,
       });
     } catch (err) {
+      if (seq !== loadSeq) return;
       set({
         isLoading: false,
         error: { code: toErrorCode(err), message: toErrorMessage(err) },
@@ -133,11 +147,13 @@ export const useMarketplaceStore = create<MarketplaceStoreState>((set, get) => (
   },
 
   reset() {
+    loadSeq += 1;
     set({
       entries: [],
       marketplaces: [],
       errors: [],
       formatWarning: undefined,
+      registryWarning: undefined,
       filters: { ...DEFAULT_FILTERS },
       lastProjectSlug: undefined,
       isLoading: false,

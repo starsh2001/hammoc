@@ -7,6 +7,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { DocumentStatusCard } from '../DocumentStatusCard';
+import { startSessionWithPrompt } from '../../../utils/startSessionWithPrompt';
 import type { BmadDocuments, BmadAuxDocument } from '@hammoc/shared';
 
 // Mock react-router-dom navigate
@@ -22,6 +23,12 @@ vi.mock('react-router-dom', async () => {
 // Mock uuid
 vi.mock('../../../utils/uuid.js', () => ({
   generateUUID: () => 'mock-uuid-1234',
+}));
+
+// Mock the session-start helper — the card delegates the send to it and only
+// navigates to the returned session id (no more ?agent= URL param).
+vi.mock('../../../utils/startSessionWithPrompt', () => ({
+  startSessionWithPrompt: vi.fn(() => 'mock-uuid-1234'),
 }));
 
 const prdExists: BmadDocuments = {
@@ -132,9 +139,12 @@ describe('DocumentStatusCard', () => {
     // First button is for PRD
     fireEvent.click(buttons[0]);
 
-    expect(mockNavigate).toHaveBeenCalledWith(
-      `/project/test-slug/session/mock-uuid-1234?agent=${encodeURIComponent('/BMad:agents:pm')}`,
-    );
+    expect(startSessionWithPrompt).toHaveBeenCalledWith({
+      projectSlug: 'test-slug',
+      prompt: '/BMad:agents:pm',
+      origin: 'bmad-doc:prd',
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/project/test-slug/session/mock-uuid-1234');
   });
 
   // TC-DS-8: Architecture missing "작성하러 가기" navigates to Architect agent session
@@ -145,8 +155,36 @@ describe('DocumentStatusCard', () => {
     // Second button is for Architecture
     fireEvent.click(buttons[1]);
 
-    expect(mockNavigate).toHaveBeenCalledWith(
-      `/project/test-slug/session/mock-uuid-1234?agent=${encodeURIComponent('/BMad:agents:architect')}`,
+    expect(startSessionWithPrompt).toHaveBeenCalledWith({
+      projectSlug: 'test-slug',
+      prompt: '/BMad:agents:architect',
+      origin: 'bmad-doc:architecture',
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/project/test-slug/session/mock-uuid-1234');
+  });
+
+  // The dashboard engine override rides the dispatch; the PROMPT stays the
+  // slash command in both cases — it is engine-agnostic (native on Claude, a
+  // wrapper-skill description literal on Codex), so the pick only pins.
+  it('threads the dashboard engine override into the create dispatch without rewriting the prompt', () => {
+    render(
+      <MemoryRouter>
+        <DocumentStatusCard
+          documents={bothMissing}
+          auxiliaryDocuments={[]}
+          projectSlug="test-slug"
+          engine="codex"
+        />
+      </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getAllByTitle('작성하러 가기')[0]);
+
+    expect(startSessionWithPrompt).toHaveBeenCalledWith({
+      projectSlug: 'test-slug',
+      prompt: '/BMad:agents:pm',
+      engine: 'codex',
+      origin: 'bmad-doc:prd',
+    });
   });
 });

@@ -699,4 +699,65 @@ describe('rateLimitProbeService', () => {
       expect(throttleBroadcast).toHaveBeenCalledWith(1_000_000 + 300_000);
     });
   });
+
+  // ── Tick hook (Story BS-18 AC13b) ──
+  // A subscriber that does no network work rides this service's cadence. Hanging it on the
+  // SUCCESS broadcast instead — the obvious-looking place — makes it inherit every reason this
+  // service stops calling out, and the ledger drift check would then go unrun for up to 30
+  // minutes of backoff. The regression is invisible in normal operation, hence these cases.
+
+  describe('per-tick hook', () => {
+    const internals = rateLimitProbeService as unknown as {
+      throttledUntil: number;
+      consecutiveThrottles: number;
+      healthLastCheckedAt: number;
+      pollOnce: () => void;
+    };
+
+    afterEach(() => {
+      rateLimitProbeService.stopPolling();
+      internals.throttledUntil = 0;
+      internals.consecutiveThrottles = 0;
+    });
+
+    it('fires on every tick inside a server-declared Retry-After window', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      const tick = vi.fn();
+      internals.throttledUntil = t + 300_000;
+
+      // startPolling probes immediately, so registering already produces one tick.
+      rateLimitProbeService.startPolling(vi.fn(), undefined, undefined, tick);
+      internals.pollOnce();
+      internals.pollOnce();
+
+      expect(tick).toHaveBeenCalledTimes(3);
+      expect(fetchMock).not.toHaveBeenCalled(); // the probe itself really was skipped
+    });
+
+    it('fires on every tick inside the exponential 429 backoff too', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      const tick = vi.fn();
+      internals.consecutiveThrottles = 3; // backoff far longer than one interval
+      internals.healthLastCheckedAt = t;  // …and it started just now
+
+      rateLimitProbeService.startPolling(vi.fn(), undefined, undefined, tick);
+      internals.pollOnce();
+
+      expect(tick).toHaveBeenCalledTimes(2);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('survives a throwing subscriber — usage polling must not die with it', async () => {
+      stubFetch({ five_hour: { utilization: 5, resets_at: 'r' } });
+      const broadcast = vi.fn();
+      const tick = vi.fn(() => { throw new Error('drift check exploded'); });
+
+      rateLimitProbeService.startPolling(broadcast, undefined, undefined, tick);
+      await vi.waitFor(() => expect(broadcast).toHaveBeenCalled());
+
+      expect(tick).toHaveBeenCalled();
+    });
+  });
 });

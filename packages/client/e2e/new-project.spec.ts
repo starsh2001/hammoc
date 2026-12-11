@@ -6,8 +6,8 @@
  * - AC 1: "새 프로젝트" 버튼 클릭 시 다이얼로그 열기
  * - AC 2: 프로젝트 경로 입력 다이얼로그 표시
  * - AC 3: 유효한 디렉토리 경로 검증
- * - AC 4: BMad 자동 설정 체크박스
- * - AC 5: .bmad-core 폴더 초기화
+ * - AC 4: 방법론 피커 (Story 43.4 — 구 BMad 체크박스를 일반화)
+ * - AC 5: 선택 방법론 번들 설치 (기본값 = 첫 설치 가능 방법론)
  * - AC 6: 생성 완료 후 채팅 페이지로 이동
  * - AC 7: 기존 프로젝트 경고 및 이동 옵션
  * - AC 8: 경로 미존재 에러 메시지
@@ -38,7 +38,7 @@ test.describe('New Project Dialog', () => {
   });
 
   test('should open dialog when clicking new project button in header (AC 1, 2)', async ({ page }) => {
-    const newProjectButton = page.getByLabel('새 프로젝트');
+    const newProjectButton = page.getByRole('button', { name: '새 프로젝트' });
     await expect(newProjectButton).toBeVisible();
 
     await newProjectButton.click();
@@ -50,36 +50,41 @@ test.describe('New Project Dialog', () => {
     await expect(page.getByText('새 프로젝트')).toBeVisible();
   });
 
-  test('should display path input and BMad checkbox (AC 2, 4)', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+  test('should display path input and methodology picker (AC 2, 4)', async ({ page }) => {
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     // Path input should be visible
     const pathInput = page.getByLabel('프로젝트 경로');
     await expect(pathInput).toBeVisible();
 
-    // BMad checkbox should be visible and checked by default
-    const bmadCheckbox = page.getByRole('checkbox', { name: /BMad 자동 설정/ });
-    await expect(bmadCheckbox).toBeVisible();
-    await expect(bmadCheckbox).toBeChecked();
+    // Methodology picker should appear once bundles load, defaulting to the
+    // first installable methodology (bmad) — Story 43.4 replaced the checkbox.
+    const methodologySelect = page.getByLabel('방법론');
+    await expect(methodologySelect).toBeVisible();
+    await expect(methodologySelect).toHaveValue('bmad');
   });
 
-  test('should toggle BMad checkbox (AC 4)', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+  test('should switch methodology to None and back (AC 4)', async ({ page }) => {
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
-    const bmadCheckbox = page.getByRole('checkbox', { name: /BMad 자동 설정/ });
-    await expect(bmadCheckbox).toBeChecked();
+    const methodologySelect = page.getByLabel('방법론');
+    await expect(methodologySelect).toHaveValue('bmad');
+    // With a methodology selected, the version select is shown.
+    await expect(page.getByLabel('버전')).toBeVisible();
 
-    // Toggle off
-    await bmadCheckbox.click();
-    await expect(bmadCheckbox).not.toBeChecked();
+    // Switch to None → version select disappears.
+    await methodologySelect.selectOption('none');
+    await expect(methodologySelect).toHaveValue('none');
+    await expect(page.getByLabel('버전')).not.toBeVisible();
 
-    // Toggle on
-    await bmadCheckbox.click();
-    await expect(bmadCheckbox).toBeChecked();
+    // Switch back to bmad → version select returns.
+    await methodologySelect.selectOption('bmad');
+    await expect(methodologySelect).toHaveValue('bmad');
+    await expect(page.getByLabel('버전')).toBeVisible();
   });
 
   test('should close dialog when clicking close button', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
 
     await page.getByLabel('닫기').click();
@@ -87,7 +92,7 @@ test.describe('New Project Dialog', () => {
   });
 
   test('should close dialog when clicking cancel button', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
 
     await page.getByRole('button', { name: '취소' }).click();
@@ -95,7 +100,7 @@ test.describe('New Project Dialog', () => {
   });
 
   test('should close dialog when pressing Escape key', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
 
     await page.keyboard.press('Escape');
@@ -103,14 +108,14 @@ test.describe('New Project Dialog', () => {
   });
 
   test('should disable create button when path is empty', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const createButton = page.getByRole('button', { name: '생성' });
     await expect(createButton).toBeDisabled();
   });
 
   test('should enable create button when path is entered', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const pathInput = page.getByLabel('프로젝트 경로');
     await pathInput.fill('/test/path');
@@ -149,7 +154,7 @@ test.describe('New Project Dialog - Keyboard Navigation', () => {
   test('should support keyboard-only navigation', async ({ page }) => {
     // Open dialog with keyboard
     await page.keyboard.press('Tab'); // Focus first element
-    const newProjectButton = page.getByLabel('새 프로젝트');
+    const newProjectButton = page.getByRole('button', { name: '새 프로젝트' });
 
     // Navigate to new project button and activate
     await newProjectButton.focus();
@@ -164,14 +169,16 @@ test.describe('New Project Dialog - Keyboard Navigation', () => {
     // Type path
     await page.keyboard.type('/test/keyboard/path');
 
-    // Tab to checkbox
+    // Wait for the picker to render (bundles fetch), then Tab to it.
+    const methodologySelect = page.getByLabel('방법론');
+    await expect(methodologySelect).toBeVisible();
     await page.keyboard.press('Tab');
-    const checkbox = page.getByRole('checkbox', { name: /BMad 자동 설정/ });
-    await expect(checkbox).toBeFocused();
+    await expect(methodologySelect).toBeFocused();
 
-    // Toggle checkbox with Space
-    await page.keyboard.press('Space');
-    await expect(checkbox).not.toBeChecked();
+    // Choose None on the focused select — the version select disappears, so the
+    // next Tab stops land on the footer buttons.
+    await methodologySelect.selectOption('none');
+    await expect(methodologySelect).toHaveValue('none');
 
     // Tab to cancel button
     await page.keyboard.press('Tab');
@@ -183,7 +190,7 @@ test.describe('New Project Dialog - Keyboard Navigation', () => {
   });
 
   test('should submit form with Enter key', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const pathInput = page.getByLabel('프로젝트 경로');
     await pathInput.fill('/test/enter/path');
@@ -217,7 +224,7 @@ test.describe('New Project Dialog - Responsive Design', () => {
 
   test('should display dialog properly on desktop (1920x1080)', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -230,7 +237,7 @@ test.describe('New Project Dialog - Responsive Design', () => {
 
   test('should display dialog properly on tablet (768x1024)', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -242,7 +249,7 @@ test.describe('New Project Dialog - Responsive Design', () => {
 
   test('should display dialog as bottom sheet on mobile (375x667)', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -255,7 +262,7 @@ test.describe('New Project Dialog - Responsive Design', () => {
 
   test('should have minimum touch target size on mobile (44x44px)', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     // Check that buttons have minimum touch target size
     const closeButton = page.getByLabel('닫기');
@@ -281,7 +288,7 @@ test.describe('New Project Dialog - Accessibility', () => {
   });
 
   test('should have correct ARIA attributes', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toHaveAttribute('aria-modal', 'true');
@@ -289,7 +296,7 @@ test.describe('New Project Dialog - Accessibility', () => {
   });
 
   test('should focus input on dialog open', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     // Wait for focus to be set
     await page.waitForTimeout(150);
@@ -299,7 +306,7 @@ test.describe('New Project Dialog - Accessibility', () => {
   });
 
   test('should mark input as invalid when error exists', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const pathInput = page.getByLabel('프로젝트 경로');
 
@@ -318,17 +325,17 @@ test.describe('New Project Dialog - Accessibility', () => {
   });
 
   test('should have proper label associations', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     // Path input should have a proper label
     const pathInput = page.getByLabel('프로젝트 경로');
     await expect(pathInput).toBeVisible();
     await expect(pathInput).toHaveAttribute('id', 'project-path');
 
-    // Checkbox should have a proper label
-    const checkbox = page.getByRole('checkbox', { name: /BMad 자동 설정/ });
-    await expect(checkbox).toBeVisible();
-    await expect(checkbox).toHaveAttribute('id', 'setup-bmad');
+    // Methodology picker should have a proper label (Story 43.4)
+    const methodologySelect = page.getByLabel('방법론');
+    await expect(methodologySelect).toBeVisible();
+    await expect(methodologySelect).toHaveAttribute('id', 'methodology-select');
   });
 });
 
@@ -344,7 +351,7 @@ test.describe('New Project Dialog - Error States', () => {
   });
 
   test('should show validation message for relative path', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const pathInput = page.getByLabel('프로젝트 경로');
     await pathInput.fill('../relative/path');
@@ -366,7 +373,7 @@ test.describe('New Project Dialog - Error States', () => {
   });
 
   test('should show validation message while checking path', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const pathInput = page.getByLabel('프로젝트 경로');
     await pathInput.fill('/some/path/to/validate');
@@ -391,7 +398,7 @@ test.describe('New Project Dialog - Loading States', () => {
   });
 
   test('should disable inputs while creating', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     const pathInput = page.getByLabel('프로젝트 경로');
     await pathInput.fill('/test/loading/path');
@@ -438,7 +445,7 @@ test.describe('New Project Dialog - Existing Project Warning', () => {
       const ariaLabel = await firstCard.getAttribute('aria-label');
 
       // Open new project dialog
-      await page.getByLabel('새 프로젝트').click();
+      await page.getByRole('button', { name: '새 프로젝트' }).click();
 
       // We can't easily get the exact path from the UI, so this test
       // just verifies the dialog opens correctly. In a real environment
@@ -451,7 +458,7 @@ test.describe('New Project Dialog - Existing Project Warning', () => {
   });
 
   test('should show navigation link for existing project', async ({ page }) => {
-    await page.getByLabel('새 프로젝트').click();
+    await page.getByRole('button', { name: '새 프로젝트' }).click();
 
     // This test would require entering an existing project path
     // In a controlled test environment, we would:

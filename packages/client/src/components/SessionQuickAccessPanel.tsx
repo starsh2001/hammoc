@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, Loader2, Search, X } from 'lucide-react';
+import { MessageSquare, Loader2, Search, X, Tag, ListOrdered } from 'lucide-react';
 import { useSessionStore } from '../stores/sessionStore';
 import { formatRelativeTime } from '../utils/formatters';
 
@@ -105,7 +105,7 @@ export function SessionQuickAccessPanel({
             onChange={(e) => handleSearchChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t('session.searchPlaceholder')}
-            className="w-full pl-8 pr-7 py-1.5 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 bg-gray-100 dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-full pl-8 pr-7 py-1.5 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 bg-gray-100 dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             aria-label={t('session.searchPlaceholder')}
             autoFocus={autoFocusSearch}
             data-testid="search-input"
@@ -128,7 +128,7 @@ export function SessionQuickAccessPanel({
         {isLoading || isSearching ? (
           <div className="flex items-center gap-2 justify-center py-8 text-sm text-gray-500 dark:text-gray-300" data-testid="loading-indicator">
             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            <span>{isSearching ? t('session.searching') : t('loadingStatus')}</span>
+            <span>{isSearching ? t('session.searching') : t('common:loadingStatus')}</span>
           </div>
         ) : sessions.length === 0 && searchQuery ? (
           <p className="text-center text-gray-500 dark:text-gray-300 py-8" data-testid="search-no-results">
@@ -142,6 +142,9 @@ export function SessionQuickAccessPanel({
           <>
             {sessions.map((session) => {
               const isCurrent = session.sessionId === currentSessionId;
+              // Absent provider = legacy claude session.
+              const isCodexSession = session.provider === 'codex';
+              const engineName = isCodexSession ? 'Codex' : 'Claude';
               return (
                 <button
                   key={session.sessionId}
@@ -149,37 +152,103 @@ export function SessionQuickAccessPanel({
                   className={`w-full text-left p-3 rounded-lg border transition-colors
                     focus:outline-none focus:ring-2 focus:ring-blue-500
                     ${isCurrent
-                      ? 'border-l-4 border-l-blue-500 bg-blue-50 dark:bg-blue-900/20 border-gray-300 dark:border-[#3a4d5e]'
-                      : 'border-gray-300 dark:border-[#3a4d5e] hover:border-blue-500 dark:hover:border-blue-400'
+                      ? 'border-l-4 border-l-blue-500 bg-blue-50 dark:bg-blue-900/20 border-gray-300 dark:border-surface-line'
+                      : 'border-gray-300 dark:border-surface-line hover:border-blue-500 dark:hover:border-blue-400'
                     }`}
                   data-testid={`session-item-${session.sessionId}`}
                   aria-current={isCurrent ? 'true' : undefined}
                 >
                   <div className="flex items-baseline gap-1.5 min-w-0">
-                    {session.name && (
-                      <span className="flex-shrink-0 inline-block text-[11px] leading-tight font-medium px-1.5 py-px rounded bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 max-w-[40%] truncate">
-                        {session.name}
+                    {/* Engine badge (Epic 41, Story 41.4) — symmetric dual-engine marking, read-only;
+                        none while the engine is undecided (RU-09.1.2 v2 verify21 신규-B) */}
+                    {!session.providerUnknown && <span
+                      className={`flex-shrink-0 inline-block text-[11px] leading-tight font-medium px-1.5 py-px rounded ${
+                        isCodexSession
+                          ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300'
+                      }`}
+                      data-testid="quick-session-engine-badge"
+                      aria-label={t('sessionListItem.engineBadge', { engine: engineName })}
+                    >
+                      {engineName}
+                    </span>}
+                    {/* Primary title: the user-assigned name (tag-marked) outranks the firstPrompt snippet */}
+                    <p
+                      className="flex items-center gap-1 min-w-0 text-sm font-medium text-gray-900 dark:text-white"
+                      title={session.name ? (session.firstPrompt || undefined) : undefined}
+                    >
+                      {session.unread && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400 flex-shrink-0"
+                          title={t('sessionListItem.unread')}
+                          aria-hidden="true"
+                          data-testid="quick-session-unread-dot"
+                        />
+                      )}
+                      {session.name && (
+                        <Tag
+                          className="w-3 h-3 flex-shrink-0 text-blue-500 dark:text-blue-400"
+                          aria-hidden="true"
+                          data-testid="quick-session-name-tag"
+                        />
+                      )}
+                      <span className="truncate min-w-0">
+                        {session.name || session.firstPrompt || t('sessionListItem.emptySession')}
                       </span>
-                    )}
-                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                      {session.firstPrompt || t('sessionListItem.emptySession')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 mt-1 text-xs text-gray-500 dark:text-gray-300">
-                    <span className="relative flex h-2 w-2" title={session.isStreaming ? t('sessionQuickAccess.streaming') : session.isWaiting ? t('sessionListItem.waitingStatus') : t('sessionQuickAccess.waiting')}>
+                  {/* One line, fixed height: the panel's default width cannot hold the
+                      pending-question badge, message count, time and runner badge all at
+                      full width, so only the two badges' labels ellipsize — the dot, count
+                      and time never shrink or break mid-word (RU-09.2.1 v2 verify32 신규-B,
+                      owner answer Q73 ⓒ). */}
+                  <div className="flex items-center gap-3 mt-1 text-xs text-gray-500 dark:text-gray-300 min-w-0" data-testid="quick-session-meta">
+                    {/* Status dot — same rules as the session list row (SessionListItem):
+                        a streaming turn parked on a question card is cyan with a soft pulse
+                        and the "pending question" tooltip (RU-09.2.1 v2 verify30 신규-A). */}
+                    <span
+                      className="relative flex flex-shrink-0 h-2 w-2"
+                      title={session.hasPendingQuestion ? t('sessionListItem.pendingQuestion') : session.isStreaming ? t('sessionQuickAccess.streaming') : session.isWaiting ? t('sessionListItem.waitingStatus') : t('sessionQuickAccess.waiting')}
+                      data-testid="quick-session-status-dot"
+                    >
                       {session.isStreaming && (
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
+                        <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${session.hasPendingQuestion ? 'animate-pulse bg-cyan-400' : 'animate-ping bg-green-400'}`} />
                       )}
                       {session.isWaiting && !session.isStreaming && (
                         <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
                       )}
-                      <span className={`relative inline-flex rounded-full h-2 w-2 ${session.isStreaming ? 'bg-green-500' : session.isWaiting ? 'bg-amber-400' : 'bg-gray-300 dark:bg-gray-600'}`} />
+                      <span className={`relative inline-flex rounded-full h-2 w-2 ${session.isStreaming ? (session.hasPendingQuestion ? 'bg-cyan-500' : 'bg-green-500') : session.isWaiting ? 'bg-amber-400' : 'bg-gray-300 dark:bg-gray-600'}`} />
                     </span>
-                    <span className="flex items-center gap-1">
+                    {session.isStreaming && session.hasPendingQuestion && (
+                      <span
+                        className="inline-flex items-center min-w-0 text-[11px] font-medium px-1.5 py-px rounded bg-cyan-100 dark:bg-cyan-900/40 text-cyan-600 dark:text-cyan-300"
+                        title={t('sessionListItem.pendingQuestion')}
+                        data-testid="quick-session-pending-question-badge"
+                      >
+                        <span className="truncate min-w-0" data-testid="quick-session-pending-question-label">
+                          {t('sessionListItem.pendingQuestion')}
+                        </span>
+                      </span>
+                    )}
+                    <span className="flex flex-shrink-0 items-center gap-1 whitespace-nowrap" data-testid="quick-session-message-count">
                       <MessageSquare className="w-3 h-3" aria-hidden="true" />
                       {session.messageCount}
                     </span>
-                    <span>{formatRelativeTime(session.modified)}</span>
+                    <span className="flex-shrink-0 whitespace-nowrap" data-testid="quick-session-time">{formatRelativeTime(session.modified)}</span>
+                    {/* Runner badge — same surface as the session list tab's
+                        (SessionListItem): the owning script instance's name,
+                        so a held session is recognizable before entering it. */}
+                    {session.runnerOwner && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-px rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 max-w-[120px] min-w-0"
+                        title={t('sessionListItem.runnerChipTitle', { name: session.runnerOwner.displayName ?? session.runnerOwner.instanceId })}
+                        aria-label={t('sessionListItem.runnerChipTitle', { name: session.runnerOwner.displayName ?? session.runnerOwner.instanceId })}
+                        data-testid="quick-session-runner-badge"
+                      >
+                        <ListOrdered className="w-2.5 h-2.5 flex-shrink-0" aria-hidden="true" />
+                        <span className="truncate min-w-0">{session.runnerOwner.displayName ?? session.runnerOwner.instanceId}</span>
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -188,17 +257,11 @@ export function SessionQuickAccessPanel({
               <button
                 onClick={() => loadMoreSessions(projectSlug)}
                 disabled={isLoadingMore}
-                className="w-full py-2.5 text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-gray-50 dark:hover:bg-[#263240]/50 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full py-2.5 text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-gray-50 dark:hover:bg-surface-raised/50 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 data-testid="load-more-sessions"
               >
-                {isLoadingMore ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    {t('sessionQuickAccess.loading')}
-                  </>
-                ) : (
-                  t('sessionQuickAccess.loadMore')
-                )}
+                {isLoadingMore && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                <span>{isLoadingMore ? t('sessionQuickAccess.loading') : t('sessionQuickAccess.loadMore')}</span>
               </button>
             )}
           </>

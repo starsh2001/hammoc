@@ -3,7 +3,8 @@
  * [Source: Story 21.3 - Task 4]
  */
 
-import { useEffect, useCallback } from 'react';
+import { useCallback } from 'react';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import type { BoardItem } from '@hammoc/shared';
@@ -23,14 +24,7 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
   }, [onClose]);
 
   // Escape key to close
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [open, handleClose]);
+  useOverlayEscape(open, handleClose);
 
   if (!open || !epic) return null;
 
@@ -61,16 +55,16 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
       />
 
       {/* Dialog */}
-      <div className="relative w-full max-w-lg bg-white dark:bg-[#263240] rounded-lg shadow-xl">
+      <div className="relative w-full max-w-lg bg-white dark:bg-surface-raised rounded-lg shadow-xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-surface-line">
           <h2 className="text-base font-semibold text-gray-900 dark:text-white truncate pr-2">
             <span className="text-gray-500 dark:text-gray-300 font-mono mr-1.5">
               {typeof epic.epicNumber === 'string'
                 ? epic.epicNumber
                 : `Epic ${epic.epicNumber ?? epic.id.replace(/^epic-/, '')}`}
             </span>
-            {!/^Epic\s+\d+$/.test(epic.title) && epic.title}
+            {!/^Epic\s+\d+$/.test(epic.title) && <span>{epic.title}</span>}
           </h2>
           <button
             onClick={handleClose}
@@ -82,14 +76,14 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
         </div>
 
         {/* Progress bar */}
-        <div className="px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e]">
+        <div className="px-4 py-3 border-b border-gray-300 dark:border-surface-line">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-xs text-gray-500 dark:text-gray-300">{t('epic.progress')}</span>
             <span className="text-xs font-medium text-gray-700 dark:text-gray-200">
               {doneCount}/{totalCount} ({Math.round(progressPercent)}%)
             </span>
           </div>
-          <div className="h-2 bg-gray-200 dark:bg-[#253040] rounded-full overflow-hidden">
+          <div className="h-2 bg-gray-200 dark:bg-surface-subtle rounded-full overflow-hidden">
             <div
               className="h-full bg-blue-500 rounded-full transition-all"
               style={{ width: `${progressPercent}%` }}
@@ -110,10 +104,10 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
                 return (
                 <li
                   key={story.id}
-                  className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-[#1c2129] rounded-lg"
+                  className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-surface-page rounded-lg"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-mono text-gray-500 dark:text-gray-400 flex-shrink-0">
+                    <span className="text-xs font-mono text-gray-500 dark:text-gray-400 flex-shrink-0 max-w-[40%] truncate">
                       {story.id.replace(/^story-/, '')}
                     </span>
                     <span className="text-sm text-gray-900 dark:text-white truncate">

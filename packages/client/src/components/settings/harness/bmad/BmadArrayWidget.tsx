@@ -66,7 +66,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
 
   return (
     <div className="py-1.5" data-testid={`bmad-key-${keyDef.id}`}>
-      <label className="block text-sm font-medium text-gray-200">
+      <label className="block text-sm font-medium text-gray-800 dark:text-gray-200">
         {t(`harness.bmad.keys.${keyDef.id}.label`)}
       </label>
       <p className="mt-0.5 mb-1 text-xs text-gray-500 dark:text-gray-400">
@@ -82,7 +82,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
                     <div
                       ref={dragProvided.innerRef}
                       {...dragProvided.draggableProps}
-                      className="flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-1 py-0.5"
+                      className="flex items-center gap-1 rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-1 py-0.5"
                       title={isDoNotUpdate ? t('harness.bmad.widgets.array.patternHint') : undefined}
                     >
                       <span
@@ -94,7 +94,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
                       </span>
                       <input
                         type="text"
-                        className="min-w-0 flex-1 bg-transparent px-1 py-0.5 text-sm text-gray-100 focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent px-1 py-0.5 text-sm text-gray-900 dark:text-gray-100 focus:outline-none"
                         value={item.value}
                         onChange={(e) => {
                           const next = items.map((it) => (it.id === item.id ? { ...it, value: e.target.value } : it));
@@ -104,7 +104,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
                       />
                       <button
                         type="button"
-                        className="shrink-0 rounded p-1 text-gray-500 dark:text-gray-400 hover:bg-gray-700 hover:text-red-400"
+                        className="shrink-0 rounded p-1 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-red-600 dark:hover:text-red-400"
                         onClick={() => commit(items.filter((it) => it.id !== item.id))}
                         aria-label={t('harness.bmad.widgets.array.remove')}
                         data-testid={`bmad-array-remove-${keyDef.id}-${index}`}
@@ -122,7 +122,7 @@ export function BmadArrayWidget({ keyDef }: { keyDef: BmadKeyDef }) {
       </DragDropContext>
       <button
         type="button"
-        className="mt-1 flex items-center gap-1 rounded border border-dashed border-gray-600 px-2 py-1 text-xs text-gray-400 hover:bg-gray-700"
+        className="mt-1 flex items-center gap-1 rounded border border-dashed border-gray-300 dark:border-gray-600 px-2 py-1 text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
         onClick={() => commit([...items, { id: `bmaditem-${uidCounter++}`, value: '' }])}
         data-testid={`bmad-array-add-${keyDef.id}`}
       >

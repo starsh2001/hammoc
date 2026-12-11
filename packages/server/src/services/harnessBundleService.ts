@@ -49,10 +49,11 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import JSZip from 'jszip';
 import {
   HARNESS_BUNDLE_VERSION,
+  HARNESS_ERRORS,
   type BundleItem,
   type BundleManifest,
   type BundlePluginRef,
@@ -64,21 +65,32 @@ import {
   type ImportCompatibilityDetail,
   type ImportItemAction,
   type ImportItemStatus,
+  type ImportMethodologyOwnedItem,
   type ImportMissingPlugin,
   type ImportPreview,
   type ImportPreviewItem,
   type SecretsPolicy,
 } from '@hammoc/shared';
 import { projectService } from './projectService.js';
+import { methodologyOwningPath } from './methodologyRegistry.js';
 import { fileWatcherService } from './fileWatcherService.js';
 import { harnessPluginService } from './harnessPluginService.js';
 import { harnessShareScopeService } from './harnessShareScopeService.js';
-import { applyPolicyToText, applyPolicyToValue } from '../utils/applySecretsPolicy.js';
+import { withFileLock } from './harnessService.js';
+import {
+  applyPolicyToMarkdown,
+  applyPolicyToText,
+  applyPolicyToValue,
+  applyPolicyToYaml,
+  PlaceholderNameRegistry,
+} from '../utils/applySecretsPolicy.js';
 import {
   bundleManifestSchema,
   loosenedManifestSchema,
 } from '../utils/harnessBundleSchema.js';
-import { assertSafeBundlePath } from '../utils/assertSafeBundlePath.js';
+import { assertSafeBundlePath, UnsafeBundlePathError } from '../utils/assertSafeBundlePath.js';
+import { applyJsoncPatch, parseJsoncDocument } from '../utils/structuredEditor.js';
+import { applyYamlFrontmatterPatch } from './utils/applyYamlFrontmatterPatch.js';
 
 const KNOWN_BUNDLE_SECTIONS: ReadonlySet<BundleSection> = new Set<BundleSection>([
   'claude-md',
@@ -190,15 +202,185 @@ async function readTextIfPresent(absolutePath: string): Promise<string | null> {
   }
 }
 
-async function readJsonIfPresent(absolutePath: string): Promise<unknown> {
+/**
+ * A settings-style file read the way every other harness reader reads it —
+ * JSONC, so comments and trailing commas are a supported state (RU-10.2.1
+ * #4). `parsed: false` marks a file that exists but is not JSONC: it is NOT
+ * "absent", and the import refuses to rewrite it rather than replace it with
+ * a fragment.
+ */
+interface JsoncFile {
+  text: string | null;
+  value: unknown;
+  parsed: boolean;
+}
+
+async function readJsoncFile(absolutePath: string): Promise<JsoncFile> {
   const text = await readTextIfPresent(absolutePath);
-  if (text === null) return null;
-  const trimmed = text.trim();
-  if (!trimmed) return null;
+  if (text === null) return { text: null, value: undefined, parsed: true };
+  const doc = parseJsoncDocument(text);
+  return doc.ok ? { text, value: doc.value, parsed: true } : { text, value: undefined, parsed: false };
+}
+
+/** Carries the file name so the controller can word the error for the user. */
+export type UnparseableSettingsError = NodeJS.ErrnoException & { fileName: string };
+
+function unparseableSettingsError(absolutePath: string): UnparseableSettingsError {
+  const fileName = path.basename(absolutePath);
+  const err = new Error(
+    `${fileName} is not valid JSON/JSONC — fix it before importing into it`,
+  ) as UnparseableSettingsError;
+  err.code = HARNESS_ERRORS.HARNESS_PARSE_ERROR.code;
+  err.fileName = fileName;
+  return err;
+}
+
+/** JSON with object keys sorted, so key order does not make two hooks differ. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
+}
+
+/**
+ * Whether a skill asset is text the secrets policy can scan. Decided by
+ * content, not by an extension allowlist — `.env`, `.toml`, `.ini`, `.ps1`
+ * or an extension-less config holds keys as often as `.json` does
+ * (RU-10.2.1 #3). Valid UTF-8 without NUL bytes counts as text.
+ */
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+function isUtf8Text(buf: Buffer): boolean {
+  if (buf.includes(0)) return false;
   try {
-    return JSON.parse(trimmed);
+    UTF8_FATAL.decode(buf);
+    return true;
   } catch {
-    return null;
+    return false;
+  }
+}
+
+/**
+ * A manifest identity becomes path segments of the write target for skills,
+ * agents and commands, so each segment must stay one plain name inside its
+ * folder (RU-10.2.1 #1). Separators, drive colons, `.`/`..` and the trailing
+ * dots/spaces Windows strips (`.. ` → `..`) are refused.
+ */
+function isSafeNameSegment(segment: string): boolean {
+  return segment.length > 0 && !/[\\/:\0]/.test(segment) && !/[. ]$/.test(segment);
+}
+
+function assertSafeItemIdentity(item: BundleItem): void {
+  let safe = true;
+  switch (item.domain) {
+    case 'skill':
+    case 'agent':
+      safe = isSafeNameSegment(item.identity);
+      break;
+    case 'command':
+      safe = item.identity.replace(/^\//, '').split(':').every(isSafeNameSegment);
+      break;
+    default:
+      // claude-md / bmad / mcp / hook identities never become path segments.
+      break;
+  }
+  if (!safe) {
+    throw new UnsafeBundlePathError(item.identity, `unsafe ${item.domain} identity in manifest`);
+  }
+}
+
+/**
+ * Ceiling on the bytes one import call inflates out of the ZIP. The upload
+ * limit only bounds the compressed size, so without this a small archive
+ * that expands to gigabytes stalls or kills the server (RU-10.2.1 #9).
+ */
+const MAX_BUNDLE_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
+
+export class BundleTooLargeError extends Error {
+  readonly code = 'HARNESS_BUNDLE_TOO_LARGE';
+  readonly limitBytes = MAX_BUNDLE_UNCOMPRESSED_BYTES;
+  constructor() {
+    super(`bundle expands past ${MAX_BUNDLE_UNCOMPRESSED_BYTES / (1024 * 1024)}MB`);
+  }
+}
+
+/**
+ * Every ZIP entry read of one import call goes through here: entries are
+ * inflated as a stream and abandoned the moment the call's budget runs out,
+ * and each entry is inflated at most once.
+ */
+class BundleEntryReader {
+  private readonly cache = new Map<string, Buffer>();
+  private inflated = 0;
+
+  constructor(private readonly zip: JSZip) {}
+
+  async buffer(name: string): Promise<Buffer | null> {
+    const hit = this.cache.get(name);
+    if (hit) return hit;
+    const file = this.zip.files[name];
+    if (!file || file.dir) return null;
+    const budget = MAX_BUNDLE_UNCOMPRESSED_BYTES - this.inflated;
+    const buf = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let settled = false;
+      const stream = file.nodeStream('nodebuffer') as NodeJS.ReadableStream & { destroy?: () => void };
+      stream.on('data', (chunk: Buffer) => {
+        if (settled) return;
+        size += chunk.length;
+        if (size > budget) {
+          settled = true;
+          stream.pause();
+          stream.destroy?.();
+          reject(new BundleTooLargeError());
+          return;
+        }
+        chunks.push(chunk);
+      });
+      stream.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve(Buffer.concat(chunks, size));
+      });
+      stream.on('error', (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      });
+    });
+    this.inflated += buf.length;
+    this.cache.set(name, buf);
+    return buf;
+  }
+
+  async text(name: string): Promise<string | null> {
+    const buf = await this.buffer(name);
+    return buf === null ? null : buf.toString('utf-8');
+  }
+}
+
+/**
+ * Content fingerprint of one write target — what the preview saw, compared
+ * again at apply so a target that changed in between is not silently
+ * overwritten (RU-10.2.1 #12).
+ */
+async function fingerprint(absolutePath: string): Promise<string> {
+  try {
+    return createHash('sha256').update(await fs.readFile(absolutePath)).digest('hex');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? 'absent' : `unreadable:${code ?? 'unknown'}`;
+  }
+}
+
+export class StaleBundleTargetError extends Error {
+  readonly code = 'HARNESS_BUNDLE_STALE';
+  readonly relativePath: string;
+  constructor(relativePath: string) {
+    super(`${relativePath} changed after the import preview — preview the bundle again`);
+    this.relativePath = relativePath;
   }
 }
 
@@ -247,6 +429,32 @@ async function writeBundleFile(absolutePath: string, content: string | Buffer): 
   fileWatcherService.noteLocalWrite(absolutePath);
 }
 
+/** Path identity as the filesystem sees it — folded where names are case-insensitive. */
+function pathKey(absolutePath: string): string {
+  const resolved = path.resolve(absolutePath);
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * The name a renamed import item gets: `<base>-bundle`, then `-bundle-2`,
+ * `-bundle-3`, … — the first one `taken` does not report as used. The base is
+ * cut so the name stays within `maxLength` (agent names stop at 50, skill
+ * names at 64).
+ */
+async function pickRenamedName(
+  base: string,
+  maxLength: number,
+  taken: (candidate: string) => Promise<boolean>,
+): Promise<string> {
+  for (let n = 1; n <= 1000; n += 1) {
+    const suffix = n === 1 ? '-bundle' : `-bundle-${n}`;
+    const stem = base.slice(0, Math.max(1, maxLength - suffix.length)).replace(/-+$/, '');
+    const candidate = `${stem}${suffix}`;
+    if (!(await taken(candidate))) return candidate;
+  }
+  throw new Error(`no free name left for a renamed copy of ${base}`);
+}
+
 /** Strip a leading `mcpServers` field so `applyPolicyToValue` can walk it. */
 function pickMcpServers(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -292,6 +500,12 @@ export interface ImportInput {
   dryRun: boolean;
   /** Maps `"<domain>:<identity>"` → chosen action. Ignored when `dryRun`. */
   itemActions?: Record<string, ImportItemAction>;
+  /**
+   * Write-target fingerprints the preview saw (`ImportResult.targetFingerprints`).
+   * When given, apply refuses with `StaleBundleTargetError` if a target it
+   * would write has changed since (RU-10.2.1 #12).
+   */
+  expectedTargets?: Record<string, string>;
 }
 
 export interface ImportResult {
@@ -300,6 +514,8 @@ export interface ImportResult {
   compatibility: ImportCompatibility;
   compatibilityDetail?: ImportCompatibilityDetail;
   appliedSummary?: ImportApplySummary;
+  /** Dry run only — absolute write target → content fingerprint at preview time. */
+  targetFingerprints?: Record<string, string>;
 }
 
 /**
@@ -311,6 +527,7 @@ interface BundleTokenEntry {
   projectSlug: string;
   zipBuffer: Buffer;
   manifest: BundleManifest;
+  targetFingerprints: Record<string, string>;
   insertedAt: number;
 }
 
@@ -338,31 +555,24 @@ class HarnessBundleService {
     const projectRoot = await projectService.resolveOriginalPath(projectSlug);
     const includeSet = new Set<BundleSection>(includes);
 
-    // Collect every section's items + payloads in parallel — they touch
-    // disjoint subtrees so there is no need to serialize.
-    const collections: CollectResult[] = await Promise.all([
-      includeSet.has('claude-md')
-        ? this.collectClaudeMd(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-      includeSet.has('skills')
-        ? this.collectSkills(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-      includeSet.has('commands')
-        ? this.collectCommands(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-      includeSet.has('agents')
-        ? this.collectAgents(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-      includeSet.has('hooks')
-        ? this.collectHooks(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-      includeSet.has('mcp')
-        ? this.collectMcp(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-      includeSet.has('bmad')
-        ? this.collectBmad(projectRoot, projectSlug, secretsPolicy)
-        : EMPTY_COLLECT,
-    ]);
+    // One placeholder-name registry for the whole bundle so two cards never
+    // hand out the same ENV name for different secrets (RU-10.2.1 #13). The
+    // sections are collected one after another, so which secret keeps the
+    // bare name and which gets the `_2` suffix is the same on every export.
+    const names = new PlaceholderNameRegistry();
+    const collectors: Array<[BundleSection, () => Promise<CollectResult>]> = [
+      ['claude-md', () => this.collectClaudeMd(projectRoot, projectSlug, secretsPolicy, names)],
+      ['skills', () => this.collectSkills(projectRoot, projectSlug, secretsPolicy, names)],
+      ['commands', () => this.collectCommands(projectRoot, projectSlug, secretsPolicy, names)],
+      ['agents', () => this.collectAgents(projectRoot, projectSlug, secretsPolicy, names)],
+      ['hooks', () => this.collectHooks(projectRoot, projectSlug, secretsPolicy, names)],
+      ['mcp', () => this.collectMcp(projectRoot, projectSlug, secretsPolicy, names)],
+      ['bmad', () => this.collectBmad(projectRoot, projectSlug, secretsPolicy, names)],
+    ];
+    const collections: CollectResult[] = [];
+    for (const [section, collect] of collectors) {
+      if (includeSet.has(section)) collections.push(await collect());
+    }
 
     const items: BundleItem[] = [];
     const payloads: ZipPayload[] = [];
@@ -423,6 +633,7 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const filePath = path.join(projectRoot, 'CLAUDE.md');
     const text = await readTextIfPresent(filePath);
@@ -430,6 +641,7 @@ class HarnessBundleService {
 
     const filtered = applyPolicyToText({
       policy,
+      names,
       domain: 'claude-md',
       cardName: 'CLAUDE.md',
       text,
@@ -455,6 +667,7 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const skillsRoot = path.join(projectRoot, '.claude', 'skills');
     if (!(await pathExists(skillsRoot))) return EMPTY_COLLECT;
@@ -473,13 +686,17 @@ class HarnessBundleService {
 
     for (const dir of skillDirs) {
       if (!dir.isDirectory()) continue;
+      // A methodology's skill (GroveSpec / WeaveDoc) is the methodology's to
+      // install, not a harness asset of this project (RU-10.2.1 v2 verify7).
+      if (methodologyOwningPath(`.claude/skills/${dir.name}`)) continue;
       const skillRoot = path.join(skillsRoot, dir.name);
       const skillMd = path.join(skillRoot, 'SKILL.md');
       const skillMdText = await readTextIfPresent(skillMd);
       if (skillMdText === null) continue; // not a real skill — silently skip
 
-      const filtered = applyPolicyToText({
+      const filtered = applyPolicyToMarkdown({
         policy,
+        names,
         domain: 'skill',
         cardName: dir.name,
         text: skillMdText,
@@ -498,13 +715,19 @@ class HarnessBundleService {
       for (const f of walked) {
         if (f.relativePath === 'SKILL.md') continue;
         const buf = await fs.readFile(f.absolutePath);
-        // Heuristic: text-like extensions go through the policy walker;
-        // everything else is shipped as raw Buffer.
-        const ext = path.extname(f.relativePath).toLowerCase();
-        const isText = ['.md', '.txt', '.json', '.yaml', '.yml', '.py', '.ts', '.js', '.sh'].includes(ext);
-        if (isText) {
-          const filteredText = applyPolicyToText({
+        // Every text file goes through the policy walker whatever its
+        // extension; only binary content is shipped as raw Buffer. A YAML or
+        // markdown file is filtered as one, so its YAML still reads
+        // (RU-10.2.1 v2 verify9 new-A).
+        if (isUtf8Text(buf)) {
+          const applyPolicy = /\.ya?ml$/i.test(f.relativePath)
+            ? applyPolicyToYaml
+            : /\.md$/i.test(f.relativePath)
+              ? applyPolicyToMarkdown
+              : applyPolicyToText;
+          const filteredText = applyPolicy({
             policy,
+            names,
             domain: 'skill',
             cardName: `${dir.name}/${f.relativePath}`,
             text: buf.toString('utf-8'),
@@ -542,6 +765,7 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const commandsRoot = path.join(projectRoot, '.claude', 'commands');
     if (!(await pathExists(commandsRoot))) return EMPTY_COLLECT;
@@ -554,14 +778,18 @@ class HarnessBundleService {
     const walked = await walkFiles(commandsRoot);
     for (const f of walked) {
       if (!f.relativePath.toLowerCase().endsWith('.md')) continue;
+      // BMad's command mirror (any file under its folder) comes with BMad's
+      // install, not with a harness bundle (RU-10.2.1 v2 verify7).
+      if (methodologyOwningPath(`.claude/commands/${f.relativePath}`)) continue;
       const text = await fs.readFile(f.absolutePath, 'utf-8');
       // Slash-name: replace OS separator with `:` and strip `.md`. e.g.
       // `BMad/agents/sm.md` → `/BMad:agents:sm`.
       const stem = f.relativePath.replace(/\.md$/i, '');
       const slashName = `/${stem.split(/[\\/]/).join(':')}`;
 
-      const filtered = applyPolicyToText({
+      const filtered = applyPolicyToMarkdown({
         policy,
+        names,
         domain: 'command',
         cardName: stem,
         text,
@@ -591,6 +819,7 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const agentsRoot = path.join(projectRoot, '.claude', 'agents');
     if (!(await pathExists(agentsRoot))) return EMPTY_COLLECT;
@@ -609,12 +838,14 @@ class HarnessBundleService {
     for (const ent of entries) {
       if (!ent.isFile()) continue;
       if (!ent.name.toLowerCase().endsWith('.md')) continue;
+      if (methodologyOwningPath(`.claude/agents/${ent.name}`)) continue;
       const abs = path.join(agentsRoot, ent.name);
       const text = await fs.readFile(abs, 'utf-8');
       const name = ent.name.replace(/\.md$/i, '');
 
-      const filtered = applyPolicyToText({
+      const filtered = applyPolicyToMarkdown({
         policy,
+        names,
         domain: 'agent',
         cardName: name,
         text,
@@ -644,14 +875,17 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const settingsPath = path.join(projectRoot, '.claude', 'settings.json');
-    const raw = await readJsonIfPresent(settingsPath);
-    if (raw === null) return EMPTY_COLLECT;
+    const settings = await readJsoncFile(settingsPath);
+    if (!settings.parsed || settings.value == null) return EMPTY_COLLECT;
+    const raw = settings.value;
 
     const hooksRaw = pickHooks(raw);
     const filtered = applyPolicyToValue({
       policy,
+      names,
       domain: 'hook',
       cardName: 'hooks',
       value: hooksRaw,
@@ -684,6 +918,7 @@ class HarnessBundleService {
     // keep this best-effort — secrets are filtered here too.
     const filteredSettings = applyPolicyToValue({
       policy,
+      names,
       domain: 'hook',
       cardName: 'settings',
       value: raw,
@@ -712,10 +947,12 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const mcpPath = path.join(projectRoot, '.mcp.json');
-    const raw = await readJsonIfPresent(mcpPath);
-    if (raw === null) return EMPTY_COLLECT;
+    const mcpFile = await readJsoncFile(mcpPath);
+    if (!mcpFile.parsed || mcpFile.value == null) return EMPTY_COLLECT;
+    const raw = mcpFile.value;
 
     const mcpServers = pickMcpServers(raw);
     const items: BundleItem[] = [];
@@ -725,6 +962,7 @@ class HarnessBundleService {
     for (const [name, config] of Object.entries(mcpServers)) {
       const filtered = applyPolicyToValue({
         policy,
+        names,
         domain: 'mcp',
         cardName: name,
         value: config,
@@ -760,13 +998,15 @@ class HarnessBundleService {
     projectRoot: string,
     projectSlug: string,
     policy: SecretsPolicy,
+    names: PlaceholderNameRegistry,
   ): Promise<CollectResult> {
     const filePath = path.join(projectRoot, '.bmad-core', 'core-config.yaml');
     const text = await readTextIfPresent(filePath);
     if (text === null) return EMPTY_COLLECT;
 
-    const filtered = applyPolicyToText({
+    const filtered = applyPolicyToYaml({
       policy,
+      names,
       domain: 'bmad',
       cardName: 'core-config',
       text,
@@ -866,11 +1106,11 @@ class HarnessBundleService {
       assertSafeBundlePath(entry);
     }
 
-    const manifestFile = zip.files['manifest.json'];
-    if (!manifestFile) {
+    const reader = new BundleEntryReader(zip);
+    const manifestText = await reader.text('manifest.json');
+    if (manifestText === null) {
       return emptyImportResult('malformed', { jsonError: 'manifest.json missing from bundle' });
     }
-    const manifestText = await manifestFile.async('string');
 
     let manifestRaw: unknown;
     try {
@@ -903,24 +1143,40 @@ class HarnessBundleService {
     }
     const manifest = strict.data as BundleManifest;
 
+    // The entry names passed the ZIP-slip guard, but skill / agent / command
+    // write targets are built from the manifest identity, so it gets the same
+    // guard before anything reads or writes a target (RU-10.2.1 #1).
+    for (const item of manifest.items) {
+      assertSafeItemIdentity(item);
+    }
+
     // 4. Compute preview rows
     const projectRoot = await projectService.resolveOriginalPath(projectSlug);
-    const preview = await this.computePreview(projectRoot, manifest, zip);
+    const preview = await this.computePreview(projectRoot, manifest, zip, reader);
 
     if (dryRun) {
       return {
         manifest,
         preview,
         compatibility: 'compatible',
+        targetFingerprints: await this.fingerprintTargets(projectRoot, manifest, zip, null),
       };
     }
 
-    // 5. Apply.
-    const summary = await this.applyImport(
-      projectRoot,
-      manifest,
-      zip,
-      itemActions ?? {},
+    // 5. Apply — one import at a time per project, and inside the per-file
+    //    queues the harness editors use for the two shared settings files,
+    //    so the "still as previewed?" check and the writes run as one unit
+    //    (RU-10.2.1 #12).
+    const actions = itemActions ?? {};
+    const summary = await withFileLock(`${projectRoot}#harness-bundle-import`, () =>
+      withFileLock(path.join(projectRoot, '.mcp.json'), () =>
+        withFileLock(path.join(projectRoot, '.claude', 'settings.json'), async () => {
+          if (input.expectedTargets) {
+            await this.assertTargetsUnchanged(projectRoot, manifest, zip, actions, input.expectedTargets);
+          }
+          return this.applyImport(projectRoot, manifest, zip, reader, actions);
+        }),
+      ),
     );
 
     return {
@@ -931,10 +1187,56 @@ class HarnessBundleService {
     };
   }
 
+  /**
+   * Every file one item's apply may write: skills write each bundled file
+   * under `skills/<name>/`, every other domain writes its single target.
+   */
+  private writeTargetsFor(projectRoot: string, item: BundleItem, zip: JSZip): string[] {
+    if (item.domain !== 'skill') return [this.targetPathFor(projectRoot, item)];
+    const skillRoot = path.join(projectRoot, '.claude', 'skills', item.identity);
+    const prefix = `skills/${item.identity}/`;
+    return Object.keys(zip.files)
+      .filter((name) => name.startsWith(prefix) && !zip.files[name].dir)
+      .map((name) => path.join(skillRoot, name.slice(prefix.length)));
+  }
+
+  /** Fingerprints of the write targets of every item (`actions === null`) or of the applied ones. */
+  private async fingerprintTargets(
+    projectRoot: string,
+    manifest: BundleManifest,
+    zip: JSZip,
+    actions: Record<string, ImportItemAction> | null,
+  ): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    for (const item of manifest.items) {
+      if (actions && effectiveAction(item, actions) === 'skip') continue;
+      for (const target of this.writeTargetsFor(projectRoot, item, zip)) {
+        if (!(target in out)) out[target] = await fingerprint(target);
+      }
+    }
+    return out;
+  }
+
+  private async assertTargetsUnchanged(
+    projectRoot: string,
+    manifest: BundleManifest,
+    zip: JSZip,
+    actions: Record<string, ImportItemAction>,
+    expected: Record<string, string>,
+  ): Promise<void> {
+    const now = await this.fingerprintTargets(projectRoot, manifest, zip, actions);
+    for (const [target, current] of Object.entries(now)) {
+      if (expected[target] !== current) {
+        throw new StaleBundleTargetError(path.relative(projectRoot, target).split(path.sep).join('/'));
+      }
+    }
+  }
+
   private async computePreview(
     projectRoot: string,
     manifest: BundleManifest,
     zip: JSZip,
+    reader: BundleEntryReader,
   ): Promise<ImportPreview> {
     const items: ImportPreviewItem[] = [];
 
@@ -966,27 +1268,38 @@ class HarnessBundleService {
       }
     });
 
+    // Items a methodology owns are not conflict rows — the apply never writes
+    // them — so they are reported apart, like unknown sections
+    // (RU-10.2.1 v2 verify7).
+    const methodologyOwned: ImportMethodologyOwnedItem[] = [];
     for (const item of knownItems) {
-      const verdict = await this.statusForItem(projectRoot, item, zip, manifest);
+      const methodology = methodologyOwnerOf(item);
+      if (methodology) {
+        methodologyOwned.push({ domain: item.domain, identity: item.identity, methodology });
+        continue;
+      }
+      const verdict = await this.statusForItem(projectRoot, item, zip, reader);
       items.push(verdict);
     }
 
     const missingPlugins = await this.computeMissingPlugins(manifest);
 
-    return { items, missingPlugins, unknownSections };
+    return { items, missingPlugins, unknownSections, methodologyOwned };
   }
 
   /**
    * Compare one bundle item to its destination on disk and produce the
-   * preview row. Status semantics: `new` → no file at target, `same` → bytes
-   * match exactly, `overwrite` → file exists with different content,
-   * `conflict` → a directory sits where a file would land (or vice versa).
+   * preview row. Status semantics: `new` → nothing at the target yet (for a
+   * hook: no identical hook registered), `same` → everything the apply would
+   * write already holds exactly these bytes, `overwrite` → the apply would
+   * change existing content, `conflict` → a directory sits where a file would
+   * land, or the target cannot be read.
    */
   private async statusForItem(
     projectRoot: string,
     item: BundleItem,
     zip: JSZip,
-    manifest: BundleManifest,
+    reader: BundleEntryReader,
   ): Promise<ImportPreviewItem> {
     const targetPath = this.targetPathFor(projectRoot, item);
     const targetRel = path.relative(projectRoot, targetPath).split(path.sep).join('/');
@@ -996,24 +1309,20 @@ class HarnessBundleService {
       const stat = await fs.stat(targetPath);
       if (stat.isDirectory()) {
         status = 'conflict';
+      } else if (item.domain === 'hook') {
+        status = await this.hookStatus(targetPath, item, reader);
+      } else if (item.domain === 'mcp') {
+        // `.mcp.json` holds every server; a per-server compare is not made,
+        // and re-writing an identical server is harmless.
+        status = 'overwrite';
+      } else if (item.domain === 'skill') {
+        status = await this.skillStatus(projectRoot, item, zip, reader);
       } else {
-        const bundleEntry = zip.files[item.relativePath];
-        const targetBytes = await fs.readFile(targetPath, 'utf-8');
-        if (bundleEntry) {
-          const bundleText = await bundleEntry.async('string');
-          status = sameContent(item, bundleText, targetBytes, manifest) ? 'same' : 'overwrite';
-        } else {
-          // The bundle declared this item but the payload entry is missing —
-          // happens for hook items (multiple hooks share `hooks-fragment.json`)
-          // and is normal. Compare via a per-hook lookup for those.
-          if (item.domain === 'hook') {
-            status = await this.hookStatus(projectRoot, item, zip);
-          } else {
-            status = 'overwrite';
-          }
-        }
+        const bundled = await reader.buffer(item.relativePath);
+        status = bundled !== null && bundled.equals(await fs.readFile(targetPath)) ? 'same' : 'overwrite';
       }
     } catch (err) {
+      if (err instanceof BundleTooLargeError) throw err;
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         // Permission-denied / I/O — treat as conflict so the user sees it.
         status = 'conflict';
@@ -1032,14 +1341,20 @@ class HarnessBundleService {
     };
   }
 
+  /**
+   * A hook import appends its group to the event (DESIGN-001), so the only
+   * thing the preview has to tell is whether the very same hook — same event,
+   * same matcher, same hook object — is already registered. If it is, the row
+   * is `same` and defaults to `skip`, so re-importing a bundle does not
+   * register every hook twice (RU-10.2.1 #5); otherwise the hook is `new`.
+   */
   private async hookStatus(
-    projectRoot: string,
+    settingsPath: string,
     item: BundleItem,
-    zip: JSZip,
+    reader: BundleEntryReader,
   ): Promise<ImportItemStatus> {
-    const fragmentFile = zip.files['hooks-fragment.json'];
-    if (!fragmentFile) return 'overwrite';
-    const text = await fragmentFile.async('string');
+    const text = await reader.text('hooks-fragment.json');
+    if (text === null) return 'overwrite';
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -1050,22 +1365,53 @@ class HarnessBundleService {
     const [event, gi, hi] = item.identity.split(':');
     const groups = (bundleHooks as Record<string, unknown>)[event];
     if (!Array.isArray(groups)) return 'overwrite';
-    const group = groups[Number(gi)] as { hooks?: unknown[] } | undefined;
+    const group = groups[Number(gi)] as { matcher?: unknown; hooks?: unknown[] } | undefined;
     const bundleHook = group?.hooks?.[Number(hi)];
     if (!bundleHook) return 'overwrite';
 
-    // Compare against the target's settings.json hook at the same slot.
-    const targetSettings = await readJsonIfPresent(
-      path.join(projectRoot, '.claude', 'settings.json'),
-    );
-    if (!targetSettings) return 'new';
-    const targetHooks = pickHooks(targetSettings) as Record<string, unknown>;
-    const tGroups = targetHooks[event];
+    const target = await readJsoncFile(settingsPath);
+    if (!target.parsed) return 'conflict';
+    const tGroups = (pickHooks(target.value) as Record<string, unknown>)[event];
     if (!Array.isArray(tGroups)) return 'new';
-    const tGroup = tGroups[Number(gi)] as { hooks?: unknown[] } | undefined;
-    const tHook = tGroup?.hooks?.[Number(hi)];
-    if (!tHook) return 'new';
-    return JSON.stringify(tHook) === JSON.stringify(bundleHook) ? 'same' : 'overwrite';
+    const wanted = canonicalJson(bundleHook);
+    const registered = tGroups.some((g) => {
+      const tg = g as { matcher?: unknown; hooks?: unknown } | null;
+      return (
+        !!tg &&
+        (tg.matcher ?? '') === (group?.matcher ?? '') &&
+        Array.isArray(tg.hooks) &&
+        tg.hooks.some((h) => canonicalJson(h) === wanted)
+      );
+    });
+    return registered ? 'same' : 'new';
+  }
+
+  /**
+   * A skill's apply writes every bundled file under `skills/<name>/`, so the
+   * preview compares all of them, not just `SKILL.md` — a bundle that only
+   * changes `scripts/run.py` must not read as `same` (RU-10.2.1 #11).
+   */
+  private async skillStatus(
+    projectRoot: string,
+    item: BundleItem,
+    zip: JSZip,
+    reader: BundleEntryReader,
+  ): Promise<ImportItemStatus> {
+    const prefix = `skills/${item.identity}/`;
+    const skillRoot = path.join(projectRoot, '.claude', 'skills', item.identity);
+    for (const name of Object.keys(zip.files)) {
+      if (!name.startsWith(prefix) || zip.files[name].dir) continue;
+      const bundled = await reader.buffer(name);
+      let current: Buffer;
+      try {
+        current = await fs.readFile(path.join(skillRoot, name.slice(prefix.length)));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'overwrite';
+        throw err;
+      }
+      if (bundled === null || !bundled.equals(current)) return 'overwrite';
+    }
+    return 'same';
   }
 
   /** Resolve where one bundle item should be written on the target project. */
@@ -1095,6 +1441,70 @@ class HarnessBundleService {
     }
   }
 
+  /**
+   * Where a renamed file-type item lands (RU-10.2.1 #2): a free name in the
+   * same folder, missing both from disk and from `claimed` (every path the
+   * other items of this import write). Agents and skills get a new file /
+   * folder name (their frontmatter `name` follows at write time), a command a
+   * new file name, CLAUDE.md and the BMad config a file beside the original.
+   */
+  private async renamedTargetFor(
+    projectRoot: string,
+    item: BundleItem,
+    claimed: Set<string>,
+  ): Promise<{ name: string; targetPath: string }> {
+    let dir: string;
+    let base: string;
+    let ext = '';
+    let maxLength = Number.POSITIVE_INFINITY;
+    switch (item.domain) {
+      case 'agent':
+        dir = path.join(projectRoot, '.claude', 'agents');
+        base = item.identity;
+        ext = '.md';
+        maxLength = 50;
+        break;
+      case 'skill':
+        dir = path.join(projectRoot, '.claude', 'skills');
+        base = item.identity;
+        maxLength = 64;
+        break;
+      case 'command': {
+        const segments = item.identity.replace(/^\//, '').split(':');
+        base = segments.pop() ?? item.identity;
+        dir = path.join(projectRoot, '.claude', 'commands', ...segments);
+        ext = '.md';
+        break;
+      }
+      case 'claude-md':
+        dir = projectRoot;
+        base = 'CLAUDE';
+        ext = '.md';
+        break;
+      case 'bmad':
+        dir = path.join(projectRoot, '.bmad-core');
+        base = 'core-config';
+        ext = '.yaml';
+        break;
+      default:
+        throw new Error(`no file rename for ${item.domain} items`);
+    }
+    const name = await pickRenamedName(base, maxLength, async (candidate) => {
+      const candidatePath = path.join(dir, `${candidate}${ext}`);
+      if (claimed.has(pathKey(candidatePath))) return true;
+      try {
+        await fs.lstat(candidatePath);
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw err;
+      }
+    });
+    const targetPath = path.join(dir, `${name}${ext}`);
+    claimed.add(pathKey(targetPath));
+    return { name, targetPath };
+  }
+
   private async computeMissingPlugins(manifest: BundleManifest): Promise<ImportMissingPlugin[]> {
     if (manifest.pluginDependencies.length === 0) return [];
     try {
@@ -1122,13 +1532,14 @@ class HarnessBundleService {
     projectRoot: string,
     manifest: BundleManifest,
     zip: JSZip,
+    reader: BundleEntryReader,
     itemActions: Record<string, ImportItemAction>,
   ): Promise<ImportApplySummary> {
     const snapshots: PreState[] = [];
     const results: ImportApplyItemResult[] = [];
     let applied = 0;
     let skipped = 0;
-    const renamed = 0;
+    let renamed = 0;
     const secretsRemovedCount = 0;
     const secretsReplacedCount = 0;
 
@@ -1137,8 +1548,7 @@ class HarnessBundleService {
     // snapshot once.
     const seenTargets = new Set<string>();
     for (const item of manifest.items) {
-      const action = itemActions[`${item.domain}:${item.identity}`] ?? 'skip';
-      if (action === 'skip') continue;
+      if (effectiveAction(item, itemActions) === 'skip') continue;
       const target = this.targetPathFor(projectRoot, item);
       if (seenTargets.has(target)) continue;
       seenTargets.add(target);
@@ -1146,27 +1556,62 @@ class HarnessBundleService {
     }
 
     try {
-      // Group items by target file so multi-item single-file domains (mcp +
-      // hook) are written exactly once with the merged payload.
-      const mcpMerge: Record<string, unknown> = {};
-      const hookEvents: Record<string, unknown> = {};
-
-      // Read existing destination files so a partial overwrite (e.g. just one
-      // mcp server) keeps the rest of the file intact.
-      const existingMcp = await readJsonIfPresent(path.join(projectRoot, '.mcp.json'));
-      const existingMcpServers = pickMcpServers(existingMcp) as Record<string, unknown>;
-      Object.assign(mcpMerge, existingMcpServers);
-
-      const existingSettings = await readJsonIfPresent(
-        path.join(projectRoot, '.claude', 'settings.json'),
+      const mcpPath = path.join(projectRoot, '.mcp.json');
+      const settingsPath = path.join(projectRoot, '.claude', 'settings.json');
+      const touchedMcp = manifest.items.some(
+        (i) => i.domain === 'mcp' && effectiveAction(i, itemActions) !== 'skip',
       );
-      const existingHooks = pickHooks(existingSettings) as Record<string, unknown>;
-      Object.assign(hookEvents, existingHooks);
+      const touchedHook = manifest.items.some(
+        (i) => i.domain === 'hook' && effectiveAction(i, itemActions) !== 'skip',
+      );
+
+      // Read the destination settings files once, as JSONC. A file that is
+      // there but not JSONC is refused — rewriting it from a fragment would
+      // drop everything else in it (RU-10.2.1 #4).
+      const existingMcp = await readJsoncFile(mcpPath);
+      if (touchedMcp && !existingMcp.parsed) throw unparseableSettingsError(mcpPath);
+      const existingSettings = await readJsoncFile(settingsPath);
+      if (touchedHook && !existingSettings.parsed) throw unparseableSettingsError(settingsPath);
+
+      // Changed servers / hook events, patched into the files after the loop
+      // so every other key, comment and trailing comma stays as it was.
+      const mcpChanges = new Map<string, unknown>();
+      const hookEvents: Record<string, unknown> = { ...pickHooks(existingSettings.value) };
+      const touchedEvents = new Set<string>();
+
+      // A renamed item must not land on anything that exists or that another
+      // item of this import writes under its own name (RU-10.2.1 #2).
+      const claimed = new Set<string>();
+      const mcpKeysInUse = new Set(Object.keys(pickMcpServers(existingMcp.value)));
+      for (const item of manifest.items) {
+        const action = effectiveAction(item, itemActions);
+        if (action === 'skip' || action === 'rename') continue;
+        if (item.domain === 'mcp') mcpKeysInUse.add(item.identity);
+        claimed.add(
+          pathKey(
+            item.domain === 'skill'
+              ? path.join(projectRoot, '.claude', 'skills', item.identity)
+              : this.targetPathFor(projectRoot, item),
+          ),
+        );
+      }
+      const toRelative = (absolutePath: string) =>
+        path.relative(projectRoot, absolutePath).split(path.sep).join('/');
+      const recordWritten = (item: BundleItem, action: ImportItemAction, finalPath: string, wasRenamed: boolean) => {
+        if (wasRenamed) renamed += 1;
+        else applied += 1;
+        results.push({
+          domain: item.domain,
+          identity: item.identity,
+          action,
+          status: wasRenamed ? 'renamed' : 'applied',
+          finalPath,
+        });
+      };
 
       // Per-domain dispatch.
       for (const item of manifest.items) {
-        const key = `${item.domain}:${item.identity}`;
-        const action = itemActions[key] ?? 'skip';
+        const action = effectiveAction(item, itemActions);
         if (action === 'skip') {
           skipped += 1;
           results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
@@ -1175,14 +1620,15 @@ class HarnessBundleService {
 
         switch (item.domain) {
           case 'claude-md': {
-            const entry = zip.files[item.relativePath];
-            if (!entry) {
+            const text = await reader.text(item.relativePath);
+            if (text === null) {
               skipped += 1;
               results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
               break;
             }
-            const text = await entry.async('string');
-            const targetPath = this.targetPathFor(projectRoot, item);
+            const renamedTo = action === 'rename' ? await this.renamedTargetFor(projectRoot, item, claimed) : null;
+            const targetPath = renamedTo?.targetPath ?? this.targetPathFor(projectRoot, item);
+            if (renamedTo) snapshots.push(await snapshot(targetPath));
             if (action === 'appendSection') {
               const existing = (await readTextIfPresent(targetPath)) ?? '';
               const { appendMarkdownSections, splitMarkdownByH2 } = await import('@hammoc/shared');
@@ -1191,133 +1637,78 @@ class HarnessBundleService {
             } else {
               await writeBundleFile(targetPath, text);
             }
-            applied += 1;
-            results.push({
-              domain: item.domain,
-              identity: item.identity,
-              action,
-              status: 'applied',
-              finalPath: path.relative(projectRoot, targetPath).split(path.sep).join('/'),
-            });
+            recordWritten(item, action, toRelative(targetPath), renamedTo !== null);
             break;
           }
-          case 'bmad': {
-            const entry = zip.files[item.relativePath];
-            if (!entry) {
+          case 'bmad':
+          case 'command':
+          case 'agent': {
+            const text = await reader.text(item.relativePath);
+            if (text === null) {
               skipped += 1;
               results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
               break;
             }
-            const text = await entry.async('string');
-            const targetPath = this.targetPathFor(projectRoot, item);
-            await writeBundleFile(targetPath, text);
-            applied += 1;
-            results.push({
-              domain: item.domain,
-              identity: item.identity,
-              action,
-              status: 'applied',
-              finalPath: path.relative(projectRoot, targetPath).split(path.sep).join('/'),
-            });
+            const renamedTo = action === 'rename' ? await this.renamedTargetFor(projectRoot, item, claimed) : null;
+            const targetPath = renamedTo?.targetPath ?? this.targetPathFor(projectRoot, item);
+            if (renamedTo) snapshots.push(await snapshot(targetPath));
+            // An agent is known by its frontmatter `name`, which must match the
+            // file name — a renamed file alone would be a second card of the
+            // same agent.
+            const content =
+              renamedTo && item.domain === 'agent' ? applyYamlFrontmatterPatch(text, { name: renamedTo.name }) : text;
+            await writeBundleFile(targetPath, content);
+            recordWritten(item, action, toRelative(targetPath), renamedTo !== null);
             break;
           }
           case 'skill': {
-            const skillRoot = path.join(projectRoot, '.claude', 'skills', item.identity);
+            const renamedTo = action === 'rename' ? await this.renamedTargetFor(projectRoot, item, claimed) : null;
+            const skillRoot = renamedTo?.targetPath ?? path.join(projectRoot, '.claude', 'skills', item.identity);
             // Re-derive all skill files from the ZIP under `skills/<name>/`.
             const prefix = `skills/${item.identity}/`;
             for (const entryName of Object.keys(zip.files)) {
               if (!entryName.startsWith(prefix)) continue;
-              const f = zip.files[entryName];
-              if (f.dir) continue;
+              if (zip.files[entryName].dir) continue;
               const rel = entryName.slice(prefix.length);
               const dest = path.join(skillRoot, rel);
               // Capture pre-state of nested files so rollback can restore them.
               snapshots.push(await snapshot(dest));
-              const content = await f.async('nodebuffer');
+              let content = await reader.buffer(entryName);
+              if (content === null) continue;
+              // A renamed skill carries its new name in SKILL.md too, so the
+              // engine and the skills panel do not see two skills of one name.
+              if (renamedTo && rel === 'SKILL.md') {
+                content = Buffer.from(
+                  applyYamlFrontmatterPatch(content.toString('utf-8'), { name: renamedTo.name }),
+                  'utf-8',
+                );
+              }
               await writeBundleFile(dest, content);
             }
-            applied += 1;
-            results.push({
-              domain: item.domain,
-              identity: item.identity,
-              action,
-              status: 'applied',
-              finalPath: path
-                .relative(projectRoot, path.join(skillRoot, 'SKILL.md'))
-                .split(path.sep)
-                .join('/'),
-            });
-            break;
-          }
-          case 'command': {
-            const entry = zip.files[item.relativePath];
-            if (!entry) {
-              skipped += 1;
-              results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
-              break;
-            }
-            const text = await entry.async('string');
-            const targetPath = this.targetPathFor(projectRoot, item);
-            await writeBundleFile(targetPath, text);
-            applied += 1;
-            results.push({
-              domain: item.domain,
-              identity: item.identity,
-              action,
-              status: 'applied',
-              finalPath: path.relative(projectRoot, targetPath).split(path.sep).join('/'),
-            });
-            break;
-          }
-          case 'agent': {
-            const entry = zip.files[item.relativePath];
-            if (!entry) {
-              skipped += 1;
-              results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
-              break;
-            }
-            const text = await entry.async('string');
-            const targetPath = this.targetPathFor(projectRoot, item);
-            await writeBundleFile(targetPath, text);
-            applied += 1;
-            results.push({
-              domain: item.domain,
-              identity: item.identity,
-              action,
-              status: 'applied',
-              finalPath: path.relative(projectRoot, targetPath).split(path.sep).join('/'),
-            });
+            recordWritten(item, action, toRelative(path.join(skillRoot, 'SKILL.md')), renamedTo !== null);
             break;
           }
           case 'mcp': {
-            // Read the bundle's `.mcp.json` once and merge each chosen entry
-            // into the in-memory `mcpMerge` map. We flush after the loop.
-            const entry = zip.files['.mcp.json'];
-            if (!entry) {
-              skipped += 1;
-              results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
-              break;
-            }
-            const text = await entry.async('string');
+            // Read the bundle's `.mcp.json` once and record each chosen entry.
+            // The target file is patched after the loop.
+            const text = await reader.text('.mcp.json');
             let bundleObj: unknown;
             try {
-              bundleObj = JSON.parse(text);
+              bundleObj = text === null ? undefined : JSON.parse(text);
             } catch {
-              skipped += 1;
-              results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
-              break;
+              bundleObj = undefined;
             }
             const bundleServers = pickMcpServers(bundleObj) as Record<string, unknown>;
-            if (item.identity in bundleServers) {
-              mcpMerge[item.identity] = bundleServers[item.identity];
-              applied += 1;
-              results.push({
-                domain: item.domain,
-                identity: item.identity,
-                action,
-                status: 'applied',
-                finalPath: '.mcp.json',
-              });
+            if (Object.prototype.hasOwnProperty.call(bundleServers, item.identity)) {
+              let serverKey = item.identity;
+              if (action === 'rename') {
+                serverKey = await pickRenamedName(item.identity, Number.POSITIVE_INFINITY, async (candidate) =>
+                  mcpKeysInUse.has(candidate),
+                );
+                mcpKeysInUse.add(serverKey);
+              }
+              mcpChanges.set(serverKey, bundleServers[item.identity]);
+              recordWritten(item, action, '.mcp.json', action === 'rename');
             } else {
               skipped += 1;
               results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
@@ -1325,26 +1716,18 @@ class HarnessBundleService {
             break;
           }
           case 'hook': {
-            const entry = zip.files['hooks-fragment.json'];
-            if (!entry) {
-              skipped += 1;
-              results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
-              break;
-            }
-            const text = await entry.async('string');
+            const text = await reader.text('hooks-fragment.json');
             let bundleObj: unknown;
             try {
-              bundleObj = JSON.parse(text);
+              bundleObj = text === null ? undefined : JSON.parse(text);
             } catch {
-              skipped += 1;
-              results.push({ domain: item.domain, identity: item.identity, action, status: 'skipped' });
-              break;
+              bundleObj = undefined;
             }
             const bundleHooks = pickHooks(bundleObj) as Record<string, unknown>;
             const [event, giStr, hiStr] = item.identity.split(':');
             const gi = Number(giStr);
             const hi = Number(hiStr);
-            const bundleGroups = (bundleHooks[event] as unknown[]) || [];
+            const bundleGroups = Array.isArray(bundleHooks[event]) ? (bundleHooks[event] as unknown[]) : [];
             const bundleGroup = bundleGroups[gi] as { matcher?: string; hooks?: unknown[] } | undefined;
             const bundleHook = bundleGroup?.hooks?.[hi];
             if (!bundleHook) {
@@ -1357,28 +1740,20 @@ class HarnessBundleService {
             // never silently destroys local hooks.
             //
             // Policy (DESIGN-001 — intentional, not a bug):
-            //   This branch is "additive append". We do NOT dedup by
-            //   (event, gi, hi) slot here. The preview layer normally
-            //   masks duplicate re-imports: if the same hook already
-            //   exists at the same slot, statusForItem reports `same`
-            //   and the default action becomes `skip`, so this code
-            //   path is not reached. The only way a duplicate group
-            //   reaches this push is when the UI explicitly upgrades
-            //   the action to `overwrite` for a `same` row — which is
-            //   treated as a deliberate "register again" intent (e.g.
-            //   the user wants two parallel hook registrations).
-            //
-            //   If future requirements need slot-unique semantics, add
-            //   a dedup guard here keyed on
-            //   (event, bundleGroup?.matcher, JSON.stringify(bundleHook))
-            //   BEFORE pushing — but the current contract is "append".
-            const targetGroups = (hookEvents[event] as unknown[]) || [];
+            //   This branch is "additive append". We do NOT dedup here: the
+            //   preview reports a hook that is already registered (same
+            //   event, matcher and hook object — `hookStatus`) as `same`,
+            //   whose default action is `skip`, so a plain re-import does
+            //   not reach this push. A `same` row the user explicitly sets
+            //   to `overwrite` is a deliberate "register again".
+            const targetGroups = hookEvents[event];
             const groupsArr = Array.isArray(targetGroups) ? [...targetGroups] : [];
             groupsArr.push({
               matcher: bundleGroup?.matcher,
               hooks: [bundleHook],
             });
             hookEvents[event] = groupsArr;
+            touchedEvents.add(event);
             applied += 1;
             results.push({
               domain: item.domain,
@@ -1396,35 +1771,14 @@ class HarnessBundleService {
         }
       }
 
-      // Flush mcp / hook merges.
-      const touchedMcp = manifest.items.some(
-        (i) => i.domain === 'mcp' && (itemActions[`mcp:${i.identity}`] ?? 'skip') !== 'skip',
-      );
-      if (touchedMcp) {
-        const target = path.join(projectRoot, '.mcp.json');
-        await writeBundleFile(
-          target,
-          JSON.stringify({ ...((existingMcp as object) ?? {}), mcpServers: mcpMerge }, null, 2),
-        );
+      // Flush mcp / hook merges as patches on the existing text.
+      if (mcpChanges.size > 0) {
+        const ops = [...mcpChanges].map(([name, config]) => ({ path: ['mcpServers', name], value: config }));
+        await writeBundleFile(mcpPath, applyJsoncPatch(existingMcp.text ?? '', ops));
       }
-      const touchedHook = manifest.items.some(
-        (i) => i.domain === 'hook' && (itemActions[`hook:${i.identity}`] ?? 'skip') !== 'skip',
-      );
-      if (touchedHook) {
-        const target = path.join(projectRoot, '.claude', 'settings.json');
-        const nextSettings = {
-          ...((existingSettings as object) ?? {}),
-          hooks: hookEvents,
-        };
-        await writeBundleFile(target, JSON.stringify(nextSettings, null, 2));
-      }
-
-      // Translate the source bundle's secret counters by inspecting
-      // `manifest.secretsPolicy` so the response surfaces the user-visible
-      // totals (helper module already pre-counted at export time, but
-      // recomputing here keeps a single source of truth on the import side).
-      if (manifest.secretsPolicy === 'included-explicit') {
-        // Plaintext bundles — no removed/replaced counters apply.
+      if (touchedEvents.size > 0) {
+        const ops = [...touchedEvents].map((event) => ({ path: ['hooks', event], value: hookEvents[event] }));
+        await writeBundleFile(settingsPath, applyJsoncPatch(existingSettings.text ?? '', ops));
       }
 
       return {
@@ -1457,22 +1811,42 @@ class HarnessBundleService {
    * is what the apply call must echo. Tokens are GC'd lazily once they pass
    * the TTL — a 30-minute window mirrors the export dialog session length.
    */
-  storeBundle(projectSlug: string, zipBuffer: Buffer, manifest: BundleManifest): string {
+  storeBundle(
+    projectSlug: string,
+    zipBuffer: Buffer,
+    manifest: BundleManifest,
+    targetFingerprints: Record<string, string>,
+  ): string {
     this.gcTokenStore();
+    // One pending bundle per project: each preview holds up to 50MB in memory
+    // and the only other release path was a SUCCESSFUL apply, so repeated
+    // previews (cancel, re-pick a file) accumulated buffers until process
+    // exit. A newer preview for the same project supersedes the older one.
+    for (const [token, entry] of this.bundleTokens) {
+      if (entry.projectSlug === projectSlug) this.bundleTokens.delete(token);
+    }
     const token = randomUUID();
     this.bundleTokens.set(token, {
       projectSlug,
       zipBuffer,
       manifest,
+      targetFingerprints,
       insertedAt: Date.now(),
     });
     return token;
   }
 
+  /**
+   * TRUE consume: the entry is removed on lookup, so two concurrent applies
+   * with the same token can never both run the import (the loser gets the
+   * "expired or unknown" answer and must re-preview). Failure paths after
+   * this point intentionally stay consumed — re-preview is the recovery.
+   */
   consumeBundle(token: string): BundleTokenEntry | null {
     this.gcTokenStore();
     const entry = this.bundleTokens.get(token);
     if (!entry) return null;
+    this.bundleTokens.delete(token);
     return entry;
   }
 
@@ -1498,25 +1872,50 @@ const EMPTY_COLLECT: CollectResult = {
 };
 
 /**
- * Compare a bundle entry's content with the on-disk file at the target.
- * For `mcp`/`hook` items the per-item comparison is more granular than
- * file-byte equality (the bundle file is the union of all items in that
- * domain) so we delegate to the domain-specific status helpers in
- * `statusForItem` / `hookStatus`. For every other item this byte compare is
- * sufficient.
+ * The action the apply runs for one item. `appendSection` exists only for
+ * CLAUDE.md; on any other item it falls back to `skip`, as the shared
+ * `ImportItemAction` contract promises, instead of overwriting the target
+ * (RU-10.2.1 #2).
  */
-function sameContent(
+function effectiveAction(
   item: BundleItem,
-  bundleText: string,
-  targetText: string,
-  _manifest: BundleManifest,
-): boolean {
-  if (item.domain === 'mcp' || item.domain === 'hook') {
-    // The whole `.mcp.json` / `hooks-fragment.json` rarely matches byte-for-
-    // byte because the target may contain other items. Treat as overwrite.
-    return false;
+  itemActions: Record<string, ImportItemAction>,
+): ImportItemAction {
+  // A methodology-owned path is never written, whatever the request says — so
+  // the snapshot, the stale-target check and the writes all leave it alone
+  // (RU-10.2.1 v2 verify7).
+  if (methodologyOwnerOf(item)) return 'skip';
+  const requested = itemActions[`${item.domain}:${item.identity}`] ?? 'skip';
+  if (requested === 'appendSection' && item.domain !== 'claude-md') return 'skip';
+  // A hook has no name to change — the screen offers no rename for it.
+  if (requested === 'rename' && item.domain === 'hook') return 'skip';
+  return requested;
+}
+
+/**
+ * The methodology that owns the project path a command / skill / agent item
+ * lands at under its own name, or `undefined` (RU-10.2.1 v2 verify7). The
+ * other domains are not file-per-item and never sit in an owned path — the
+ * `bmad` section is the project's BMad settings, chosen apart on export.
+ */
+function methodologyOwnerOf(
+  item: Pick<BundleItem, 'domain' | 'identity'>,
+): ImportMethodologyOwnedItem['methodology'] | undefined {
+  let rel: string;
+  switch (item.domain) {
+    case 'command':
+      rel = `.claude/commands/${item.identity.replace(/^\//, '').split(':').join('/')}.md`;
+      break;
+    case 'skill':
+      rel = `.claude/skills/${item.identity}`;
+      break;
+    case 'agent':
+      rel = `.claude/agents/${item.identity}.md`;
+      break;
+    default:
+      return undefined;
   }
-  return bundleText === targetText;
+  return methodologyOwningPath(rel);
 }
 
 function emptyImportResult(

@@ -52,7 +52,16 @@
     "fileTooLarge": "El archivo supera los 10MB",
     "invalidFileType": "Tipo de archivo no soportado (solo PNG, JPG, GIF, WebP)",
     "maxAttachments": "Cantidad máxima de adjuntos (10) alcanzada",
-    "uploading": "Subiendo..."
+    "uploading": "Subiendo...",
+    "attachmentDeleteFailed": "No se pudo eliminar el adjunto. Inténtalo de nuevo.",
+    "grovespecWork": "Continuar como trabajo de GroveSpec",
+    "grovespecLinks": {
+      "title": "Nodos de GroveSpec vinculados",
+      "more": "+{{count}}",
+      "complete": "Trabajo vinculado completado",
+      "missing": "No está en el árbol",
+      "recheck": "Candidato a revisión"
+    }
   },
   "card": {
     "menu": "Menú de tarjeta",
@@ -104,9 +113,18 @@
     "updateStatusFailed": "Error al actualizar el estado de la incidencia.",
     "promoteFailed": "Error al promover.",
     "editFailed": "Error al editar la incidencia.",
+    "attachmentUploadFailed": "La incidencia se guardó, pero no se pudieron subir {{count}} adjunto(s): {{names}}",
     "closeFailed": "Error al cerrar la incidencia.",
     "reopenFailed": "Error al reabrir la incidencia.",
-    "deleteFailed": "Error al eliminar la incidencia."
+    "deleteFailed": "Error al eliminar la incidencia.",
+    "migrationFailed": "No se pudieron migrar las incidencias."
+  },
+  "storyScanError": "No se pudieron leer las historias ({{code}}); solo se muestran las incidencias. Consulta la causa en la vista general del proyecto.",
+  "migration": {
+    "legacyIssues": "{{count}} incidencias usan el formato antiguo. ¿Migrarlas al nuevo formato ISSUE-N?",
+    "legacyIssues_one": "{{count}} incidencia usa el formato antiguo. ¿Migrarla al nuevo formato ISSUE-N?",
+    "migrate": "Migrar",
+    "migrating": "Migrando..."
   },
   "empty": {
     "message": "No hay elementos en el tablero. Intenta agregar una incidencia.",
@@ -117,6 +135,13 @@
     "list": "Vista de lista",
     "lessColumns": "Mostrar menos columnas",
     "moreColumns": "Mostrar más columnas"
+  },
+  "sort": {
+    "label": "Modo de ordenación",
+    "custom": "Personalizado",
+    "severity": "Por prioridad",
+    "updated-desc": "Más recientes primero",
+    "updated-asc": "Más antiguos primero"
   },
   "truncated": "...(truncado)",
   "noDescription": "(Sin descripción)",

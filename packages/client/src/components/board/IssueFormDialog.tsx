@@ -4,6 +4,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
 import { X, Loader2, Paperclip, ImagePlus } from 'lucide-react';
 import type { CreateIssueRequest } from '@hammoc/shared';
@@ -35,6 +36,14 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // A closed form keeps its draft, but leaving the board drops it — release
+  // the preview blobs then too, not only on remove / successful submit.
+  const localFilesRef = useRef(localFiles);
+  localFilesRef.current = localFiles;
+  useEffect(() => () => {
+    localFilesRef.current.forEach((lf) => URL.revokeObjectURL(lf.previewUrl));
+  }, []);
+
   const resetForm = () => {
     setTitle('');
     setDescription('');
@@ -52,14 +61,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
   }, [isSubmitting, onClose]);
 
   // Escape key to close
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [open, handleClose]);
+  useOverlayEscape(open, handleClose);
 
   const addFiles = useCallback((files: FileList | File[]) => {
     setFileError(null);
@@ -164,9 +166,9 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
       />
 
       {/* Dialog */}
-      <div className="relative w-full max-w-md bg-white dark:bg-[#263240] rounded-lg shadow-xl max-h-[90vh] flex flex-col">
+      <div className="relative w-full max-w-md bg-white dark:bg-surface-raised rounded-lg shadow-xl max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-surface-line flex-shrink-0">
           <h2 className="text-base font-semibold text-gray-900 dark:text-white">
             {t('issue.add')}
           </h2>
@@ -198,7 +200,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t('issue.titlePlaceholder')}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
             />
           </div>
 
@@ -216,7 +218,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t('issue.descriptionPlaceholder')}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm resize-none"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm resize-none"
             />
           </div>
 
@@ -233,7 +235,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
                 id="issue-severity"
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
                 <option value="">{t('common:notSelected')}</option>
                 <option value="low">{t('issue.severityLow')}</option>
@@ -254,7 +256,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
                 id="issue-type"
                 value={issueType}
                 onChange={(e) => setIssueType(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
                 <option value="">{t('common:notSelected')}</option>
                 <option value="bug">{t('issue.typeBug')}</option>
@@ -274,7 +276,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-gray-300 dark:border-[#455568] rounded-lg p-3 text-center cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
+              className="border-2 border-dashed border-gray-300 dark:border-surface-line-strong rounded-lg p-3 text-center cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
             >
               <ImagePlus className="w-5 h-5 mx-auto text-gray-500 dark:text-gray-400 mb-1" />
               <p className="text-xs text-gray-500 dark:text-gray-300">{t('issue.dropzone')}</p>
@@ -304,7 +306,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
                     <img
                       src={lf.previewUrl}
                       alt={lf.file.name}
-                      className="w-16 h-16 object-cover rounded-lg border border-gray-300 dark:border-[#455568]"
+                      className="w-16 h-16 object-cover rounded-lg border border-gray-300 dark:border-surface-line-strong"
                     />
                     <button
                       type="button"
@@ -327,7 +329,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
               type="button"
               onClick={handleClose}
               disabled={isSubmitting}
-              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] rounded-lg transition-colors disabled:opacity-50"
+              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded-lg transition-colors disabled:opacity-50"
             >
               {t('common:button.cancel')}
             </button>
@@ -338,7 +340,7 @@ export function IssueFormDialog({ open, onClose, onSubmit }: IssueFormDialogProp
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
               {localFiles.length > 0 && <Paperclip className="w-3.5 h-3.5" />}
-              {t('issue.add')}
+              <span>{t('issue.add')}</span>
             </button>
           </div>
         </form>

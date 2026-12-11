@@ -52,7 +52,16 @@
     "fileTooLarge": "파일 크기가 10MB를 초과합니다",
     "invalidFileType": "지원하지 않는 파일 형식입니다 (PNG, JPG, GIF, WebP만 가능)",
     "maxAttachments": "최대 첨부 파일 수(10개)에 도달했습니다",
-    "uploading": "업로드 중..."
+    "uploading": "업로드 중...",
+    "attachmentDeleteFailed": "첨부를 삭제하지 못했습니다. 다시 시도해 주세요.",
+    "grovespecWork": "GroveSpec 작업으로 진행",
+    "grovespecLinks": {
+      "title": "연결된 GroveSpec 노드",
+      "more": "+{{count}}",
+      "complete": "연결 작업 완료",
+      "missing": "트리에 없음",
+      "recheck": "재확인 후보"
+    }
   },
   "card": {
     "menu": "카드 메뉴",
@@ -104,11 +113,13 @@
     "updateStatusFailed": "이슈 상태 변경에 실패했습니다.",
     "promoteFailed": "승격 처리에 실패했습니다.",
     "editFailed": "이슈 수정에 실패했습니다.",
+    "attachmentUploadFailed": "이슈는 저장했지만 첨부 {{count}}개를 올리지 못했습니다: {{names}}",
     "closeFailed": "이슈 닫기에 실패했습니다.",
     "reopenFailed": "이슈 다시 열기에 실패했습니다.",
     "deleteFailed": "이슈 삭제에 실패했습니다.",
     "migrationFailed": "이슈 마이그레이션에 실패했습니다."
   },
+  "storyScanError": "스토리를 읽지 못해({{code}}) 이슈만 표시합니다. 원인은 프로젝트 개요에서 확인하세요.",
   "migration": {
     "legacyIssues": "레거시 형식의 이슈가 {{count}}개 있습니다. 새로운 ISSUE-N 형식으로 변환하시겠습니까?",
     "migrate": "변환하기",
@@ -123,6 +134,13 @@
     "list": "리스트 뷰",
     "lessColumns": "표시 컬럼 줄이기",
     "moreColumns": "표시 컬럼 늘리기"
+  },
+  "sort": {
+    "label": "정렬 방식",
+    "custom": "커스텀",
+    "severity": "우선순위순",
+    "updated-desc": "최신순",
+    "updated-asc": "오래된순"
   },
   "truncated": "...(잘림)",
   "noDescription": "(설명 없음)",

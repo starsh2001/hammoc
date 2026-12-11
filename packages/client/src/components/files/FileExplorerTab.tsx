@@ -5,7 +5,7 @@
  * [Extended: Copy/Cut/Paste, Download, Upload support]
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import { ChevronRight, Search, X, Eye, EyeOff, File, Folder, FolderRoot, Loader2, List, LayoutGrid, Upload, ExternalLink } from 'lucide-react';
@@ -56,6 +56,9 @@ export function FileExplorerTab() {
   const defaultViewMode = usePreferencesStore((s) => s.preferences.fileExplorerViewMode ?? 'grid');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(defaultViewMode);
   const [currentPath, setCurrentPath] = useState('.');
+  // Held here, not in the tree: search results and the grid view take the tree's place,
+  // and the list view comes back with the folders it had open (RU-12.1.1 v2 #24).
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const { toasts, showToast, removeToast } = useToast();
 
   // Clipboard state for copy/cut/paste
@@ -81,9 +84,13 @@ export function FileExplorerTab() {
     }
 
     setSearchLoading(true);
+    // A search the user typed past (or cleared) is cancelled — on the server too,
+    // which stops walking the tree — and its answer, if already on the way, dropped.
+    const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const response = await fileSystemApi.searchFiles(projectSlug, filterText.trim(), showHidden);
+        const response = await fileSystemApi.searchFiles(projectSlug, filterText.trim(), showHidden, abort.signal);
+        if (abort.signal.aborted) return;
         const results = showHidden
           ? response.results
           : response.results.filter((r) => {
@@ -92,13 +99,17 @@ export function FileExplorerTab() {
             });
         setSearchResults(results);
       } catch {
+        if (abort.signal.aborted) return;
         setSearchResults([]);
       } finally {
-        setSearchLoading(false);
+        if (!abort.signal.aborted) setSearchLoading(false);
       }
     }, 300);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
   }, [filterText, projectSlug, showHidden]);
 
   const handleFileSelect = useCallback(
@@ -356,6 +367,16 @@ export function FileExplorerTab() {
     return result;
   })();
 
+  const isSearching = searchResults !== null || searchLoading;
+
+  // The breadcrumb scrolls sideways instead of squeezing every segment; keep the
+  // current folder (last segment) in view whenever the path changes.
+  const breadcrumbListRef = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    const list = breadcrumbListRef.current;
+    if (list) list.scrollLeft = list.scrollWidth;
+  }, [currentPath, isSearching]);
+
   if (!projectSlug) {
     return (
       <div className="flex items-center justify-center h-full text-gray-500 dark:text-gray-300">
@@ -363,8 +384,6 @@ export function FileExplorerTab() {
       </div>
     );
   }
-
-  const isSearching = searchResults !== null || searchLoading;
 
   return (
     <div ref={explorerRef} className="flex flex-col h-full" tabIndex={-1}>
@@ -377,31 +396,44 @@ export function FileExplorerTab() {
         onChange={handleFileInputChange}
       />
 
-      {/* Toolbar — matches sessions / queue runner style */}
-      <div className="sticky top-0 z-[5] bg-white dark:bg-[#1c2129] border-b border-gray-300 dark:border-[#3a4d5e]">
-        <div className="flex items-center justify-between px-4 py-2 gap-3">
+      {/* Toolbar — matches the sessions tab style */}
+      <div className="sticky top-0 z-[5] bg-white dark:bg-surface-page border-b border-gray-300 dark:border-surface-line">
+        {/* Below sm the breadcrumb gets its own full-width line above the search/actions
+            row — sharing one line with the fixed-width actions left it ~60px on phones. */}
+        <div className="flex flex-col gap-2 px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           {/* Breadcrumb — left side */}
           {!isSearching ? (
             <nav aria-label={t('files.breadcrumb')} className="flex-shrink min-w-0">
-              <ol className="flex items-center gap-0.5 text-xs">
+              {/* Segments never shrink (a squeezed segment collapsed to nothing while its
+                  chevron spilled over its neighbours); the list scrolls sideways instead and
+                  is kept scrolled to the current folder. Ancestors are capped so deep paths
+                  stay short; the current folder may take the full width. */}
+              <ol
+                ref={breadcrumbListRef}
+                className="flex items-center gap-0.5 text-xs overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
                 {segments.map((seg, i) => (
-                  <li key={seg.path} className="flex items-center gap-0.5 min-w-0">
+                  <li
+                    key={seg.path}
+                    className={`flex items-center gap-0.5 flex-shrink-0${i === segments.length - 1 ? ' max-w-full min-w-0' : ''}`}
+                  >
                     {i > 0 && (
                       <ChevronRight className="w-3 h-3 text-gray-400 dark:text-gray-500 flex-shrink-0" aria-hidden="true" />
                     )}
                     {i === segments.length - 1 ? (
-                      <span className="inline-flex items-center gap-1 font-medium text-gray-800 dark:text-gray-200 truncate" aria-current="page">
+                      <span className="inline-flex items-center gap-1 min-w-0 font-medium text-gray-800 dark:text-gray-200" aria-current="page">
                         {i === 0 && <FolderRoot className="w-3.5 h-3.5 text-gray-500 dark:text-gray-400 flex-shrink-0" />}
-                        {seg.name}
+                        <span className="truncate">{seg.name}</span>
                       </span>
                     ) : (
                       <button
                         onClick={() => setCurrentPath(seg.path)}
-                        className="inline-flex items-center gap-1 text-gray-500 dark:text-gray-300
-                          hover:text-blue-600 dark:hover:text-blue-400 transition-colors truncate"
+                        title={seg.name}
+                        className="inline-flex items-center gap-1 max-w-[10rem] text-gray-500 dark:text-gray-300
+                          hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                       >
                         {i === 0 && <FolderRoot className="w-3.5 h-3.5 flex-shrink-0" />}
-                        {seg.name}
+                        <span className="truncate">{seg.name}</span>
                       </button>
                     )}
                   </li>
@@ -409,11 +441,11 @@ export function FileExplorerTab() {
               </ol>
             </nav>
           ) : (
-            <div />
+            <div className="hidden sm:block!" />
           )}
 
           {/* Actions — right side */}
-          <div className="flex items-center gap-1 flex-shrink-0">
+          <div className="flex items-center justify-end gap-1 flex-shrink-0">
             {/* Search input */}
             <div className="relative flex items-center">
               <Search className="absolute left-2.5 w-3.5 h-3.5 text-gray-400 pointer-events-none" aria-hidden="true" />
@@ -422,9 +454,9 @@ export function FileExplorerTab() {
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
                 placeholder={t('files.searchPlaceholder')}
-                className="w-36 sm:w-44 pl-8 pr-7 py-1.5 text-xs bg-gray-100 dark:bg-[#263240] dark:text-white
-                  border border-gray-300 dark:border-[#3a4d5e] rounded-lg
-                  focus:outline-none focus:ring-1 focus:ring-blue-500 focus:w-56
+                className="w-36 sm:w-44 pl-8 pr-7 py-1.5 text-xs bg-gray-100 dark:bg-surface-raised dark:text-white
+                  border border-gray-300 dark:border-surface-line rounded-lg
+                  focus:outline-none focus:ring-1 focus:ring-blue-500 focus:w-40 sm:focus:w-56
                   dark:placeholder-gray-400 transition-all"
               />
               {filterText && (
@@ -438,7 +470,7 @@ export function FileExplorerTab() {
               )}
             </div>
 
-            <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+            <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
 
             {/* Upload button */}
             <button
@@ -446,7 +478,7 @@ export function FileExplorerTab() {
               disabled={isUploading}
               title={t('files.upload')}
               className="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors
-                text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-[#253040] disabled:opacity-50"
+                text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle disabled:opacity-50"
               aria-label={t('files.upload')}
             >
               {isUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
@@ -459,7 +491,7 @@ export function FileExplorerTab() {
               className={`inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors ${
                 showHidden
                   ? 'bg-blue-100 dark:bg-blue-600 text-blue-700 dark:text-white'
-                  : 'text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-[#253040]'
+                  : 'text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle'
               }`}
               aria-label={showHidden ? t('files.hideHidden') : t('files.showHidden')}
             >
@@ -471,7 +503,7 @@ export function FileExplorerTab() {
               onClick={() => setViewMode((prev) => (prev === 'list' ? 'grid' : 'list'))}
               title={viewMode === 'list' ? t('files.gridView') : t('files.listView')}
               className="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors
-                text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-[#253040]"
+                text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle"
               aria-label={viewMode === 'list' ? t('files.gridView') : t('files.listView')}
             >
               {viewMode === 'list' ? <LayoutGrid className="w-3.5 h-3.5" /> : <List className="w-3.5 h-3.5" />}
@@ -480,12 +512,12 @@ export function FileExplorerTab() {
             {/* Open in OS explorer (localhost only) */}
             {isLocalhost && (
               <>
-                <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+                <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
                 <button
                   onClick={handleOpenExplorer}
                   title={t('files.openInExplorer')}
                   className="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-colors
-                    text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-[#253040]"
+                    text-gray-500 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-surface-subtle"
                   aria-label={t('files.openInExplorer')}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -496,8 +528,16 @@ export function FileExplorerTab() {
         </div>
       </div>
 
-      {/* Content: Search results or FileTree — click focuses container for Ctrl+V paste */}
-      <div className="flex-1 overflow-auto min-h-0 grid" onClick={() => explorerRef.current?.focus()}>
+      {/* Content: Search results or FileTree — click focuses container for Ctrl+V paste,
+          except inside a text field: taking its focus would blur-confirm (or cancel)
+          the name being typed into an inline create/rename input. */}
+      <div
+        className="flex-1 overflow-auto min-h-0 grid grid-cols-1"
+        onClick={(e) => {
+          if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]')) return;
+          explorerRef.current?.focus();
+        }}
+      >
         {isSearching ? (
           <div className="px-2">
             {searchLoading ? (
@@ -513,7 +553,7 @@ export function FileExplorerTab() {
               searchResults?.map((result) => (
                 <button
                   key={result.path}
-                  className="flex items-center gap-2 w-full px-2 py-1.5 rounded cursor-pointer transition-colors hover:bg-gray-100 dark:hover:bg-[#253040]/50 text-left"
+                  className="flex items-center gap-2 w-full px-2 py-1.5 rounded cursor-pointer transition-colors hover:bg-gray-100 dark:hover:bg-surface-subtle/50 text-left"
                   onClick={() => handleSearchResultClick(result)}
                 >
                   {result.type === 'directory' ? (
@@ -521,7 +561,7 @@ export function FileExplorerTab() {
                   ) : (
                     <File className="w-4 h-4 text-gray-500 dark:text-gray-300 flex-shrink-0" />
                   )}
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 truncate">
                     <span className="text-sm text-gray-900 dark:text-white">{result.name}</span>
                     {result.path !== result.name && (
                       <span className="text-xs text-gray-500 dark:text-gray-400 ml-2 truncate">
@@ -572,6 +612,8 @@ export function FileExplorerTab() {
             hasClipboard={clipboard !== null}
             cutPath={clipboard?.operation === 'cut' ? clipboard.path : undefined}
             refreshTrigger={refreshKey}
+            expandedDirs={expandedDirs}
+            onExpandedDirsChange={setExpandedDirs}
           />
         )}
       </div>

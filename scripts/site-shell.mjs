@@ -1,0 +1,18 @@
+export const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+export const langHref = (page, language) => (page === 'home' ? language === 'ko' ? 'ko.html' : 'index.html' : `${page}${language === 'ko' ? '.ko' : ''}.html`) + `?lang=${language}`;
+export const guideHref = language => language === 'ko' ? 'guide.html' : 'reference.html';
+export function siteHead({language, title, description, page='home'}) {
+  return `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="${escapeHtml(description)}"><meta name="theme-color" content="#f6f5f0"><meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:type" content="website"><title>${escapeHtml(title)}</title><link rel="icon" href="assets/favicon.png"><link rel="stylesheet" href="design.css"><link rel="alternate" hreflang="en" href="${langHref(page,'en')}"><link rel="alternate" hreflang="ko" href="${langHref(page,'ko')}"><script src="language.js"></script><script src="design.js" defer></script></head>`;
+}
+export function siteHeader({language, page='home'}) {
+  const ko=language==='ko', home=langHref('home',language), local=page==='home'?'':home;
+  return `<a class="skip" href="#main">${ko?'본문으로 건너뛰기':'Skip to content'}</a><header class="site-header shell"><a class="logo" href="${home}" aria-label="${ko?'Hammoc 홈':'Hammoc home'}"><img src="assets/favicon.png" alt="" width="34" height="34"><span>hammoc<span class="logo-dot">.</span></span></a><nav class="main-nav" aria-label="${ko?'주 메뉴':'Main navigation'}"><a href="${local}#product">${ko?'제품':'Product'}</a><a href="${local}#methodologies">${ko?'방법론':'Methodologies'}</a><a href="${local}#case-study">${ko?'실제 사례':'Case study'}</a><a href="${guideHref(language)}">${ko?'가이드':'Docs'} <span aria-hidden="true">↗</span></a></nav><div class="header-actions"><nav class="language-switch" aria-label="${ko?'언어 선택':'Language'}"><a href="${langHref(page,'en')}" lang="en" data-language="en"${!ko?' aria-current="page"':''}>EN</a><a href="${langHref(page,'ko')}" lang="ko" data-language="ko"${ko?' aria-current="page"':''}>한국어</a></nav><a class="nav-cta" href="${local}#start">${ko?'시작하기':'Get started'} <span aria-hidden="true">↗</span></a></div></header>`;
+}
+export function siteFooter({language,page='home'}) {
+  const ko=language==='ko';
+  return `<footer class="site-footer shell"><div class="footer-top"><a class="logo" href="${langHref('home',language)}"><img src="assets/favicon.png" alt="" width="32" height="32"><span>hammoc<span class="logo-dot">.</span></span></a><p>${ko?'제품은 내 뜻대로. 개발은 AI와 함께.':'Your product. Your direction. Built with AI.'}</p><nav aria-label="${ko?'하단 메뉴':'Footer navigation'}"><a href="${langHref('grovespec',language)}">GroveSpec</a><a href="${langHref('weavedoc',language)}">WeaveDoc</a><a href="${guideHref(language)}">${ko?'가이드':'Docs'}</a><a href="https://github.com/starsh2001/hammoc" target="_blank" rel="noreferrer">GitHub ↗</a></nav></div><div class="footer-bottom"><span>${ko?'오픈소스 AI 개발 도구':'An open-source AI development tool'}</span><span>AGPL-3.0 <span aria-hidden="true">/</span> Kick back. Tap. Ship.</span></div></footer>`;
+}
+export function imageDialog(language) {
+  const ko=language==='ko';
+  return `<dialog id="viewer" aria-label="${ko?'제품 화면 확대':'Product screenshot'}"><button id="close-viewer" autofocus>${ko?'닫기':'Close'} <span aria-hidden="true">×</span></button><img alt=""><p></p></dialog>`;
+}

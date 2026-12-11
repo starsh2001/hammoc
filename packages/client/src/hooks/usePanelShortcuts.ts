@@ -5,11 +5,14 @@
  *
  * Must be called once at page level (ChatPage).
  * Only active when no input/textarea is focused.
+ * Alt+4 follows the same rule as the terminal tab button and header menu: it does
+ * nothing while the terminal is not accessible (Story 17.5; unknown access = open).
  */
 
 import { useEffect } from 'react';
 import { usePanelStore } from '../stores/panelStore';
 import type { QuickPanelType } from '../stores/panelStore';
+import { useTerminalStore } from '../stores/terminalStore';
 
 export function usePanelShortcuts() {
   const togglePanel = usePanelStore((s) => s.togglePanel);
@@ -40,6 +43,8 @@ export function usePanelShortcuts() {
       const panelType = panelMap[e.key];
       if (panelType) {
         e.preventDefault();
+        if (panelType === 'terminal'
+          && useTerminalStore.getState().terminalAccess?.allowed === false) return;
         togglePanel(panelType);
       }
     };

@@ -2,13 +2,14 @@
  * Story 28.6: Three-way copy-conflict dialog for sub-agents.
  *
  * Mirrors the CommandCopyConflictDialog scaffold (Story 28.5) — overwrite /
- * skip / rename. The rename path collects a new agent name that must satisfy
- * the agent name regex (3-50 chars, lowercase letters / digits / hyphens,
- * cannot start or end with a hyphen — AC6.a).
+ * skip / rename. The rename path collects a new agent name that must be one
+ * the engine takes as a file name (AC6.a, RU-10.1.1 verify26 new-A).
  */
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { isValidAgentName } from './agentName';
 
 interface Props {
   agentName: string;
@@ -19,16 +20,11 @@ interface Props {
   onClose(): void;
 }
 
-const AGENT_NAME_RE = /^[a-z][a-z0-9-]{1,48}[a-z0-9]$/;
-// eslint-disable-next-line no-control-regex
-const RESERVED_RE = /[\\/<>:"|?*\x00-\x1F]/;
-
 function validateRenameName(value: string, original: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) return 'required';
   if (trimmed === original) return 'unchanged';
-  if (RESERVED_RE.test(trimmed)) return 'reserved';
-  if (!AGENT_NAME_RE.test(trimmed)) return 'pattern';
+  if (!isValidAgentName(trimmed)) return 'pattern';
   return null;
 }
 
@@ -41,19 +37,19 @@ export function AgentCopyConflictDialog({
   onClose,
 }: Props) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [choice, setChoice] = useState<'overwrite' | 'skip' | 'rename'>('overwrite');
   const [renameName, setRenameName] = useState(defaultRenameName);
-  const [renameError, setRenameError] = useState<string | null>(null);
+
+  // Checked as it is typed, "Continue" disabled while refused — the skill copy dialog's
+  // way (Story 28.6 AC6(a), RU-11.1.1 v2 #24).
+  const renameError = choice === 'rename' ? validateRenameName(renameName, agentName) : null;
+  const scopeLabel = t(`harness.agent.scopeBadge.${targetScope}`);
 
   const handleSubmit = () => {
-    if (choice === 'rename') {
-      const err = validateRenameName(renameName, agentName);
-      if (err) {
-        setRenameError(err);
-        return;
-      }
-    }
-    onSubmit(choice, choice === 'rename' ? renameName : undefined);
+    if (renameError) return;
+    onSubmit(choice, choice === 'rename' ? renameName.trim() : undefined);
   };
 
   return (
@@ -78,8 +74,8 @@ export function AgentCopyConflictDialog({
         <p className="text-sm text-gray-700 dark:text-gray-300">
           {t('harness.agent.copy.conflict.intro', {
             name: agentName,
-            scope: targetScope,
-            defaultValue: `${agentName} already exists in ${targetScope}. Choose what to do:`,
+            scope: scopeLabel,
+            defaultValue: `${agentName} already exists in ${scopeLabel}. Choose what to do:`,
           })}
         </p>
         {errorMessage && (
@@ -137,15 +133,12 @@ export function AgentCopyConflictDialog({
                 type="text"
                 value={renameName}
                 data-testid="agent-rename-input"
-                onChange={(e) => {
-                  setRenameName(e.target.value);
-                  setRenameError(null);
-                }}
+                onChange={(e) => setRenameName(e.target.value)}
                 className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 text-sm bg-white dark:bg-gray-800"
                 aria-invalid={renameError ? 'true' : 'false'}
               />
               {renameError && (
-                <span className="text-xs text-red-600 dark:text-red-400">
+                <span data-testid="agent-rename-error" className="text-xs text-red-600 dark:text-red-400">
                   {t(`harness.agent.create.errors.${
                     renameError === 'required'
                       ? 'nameRequired'
@@ -169,7 +162,8 @@ export function AgentCopyConflictDialog({
           <button
             type="button"
             onClick={handleSubmit}
-            className="px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            disabled={renameError !== null}
+            className="px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {t('harness.agent.copy.conflict.submit', { defaultValue: 'Continue' })}
           </button>

@@ -167,6 +167,76 @@ describe('bmadCoreConfigService.writeRaw', () => {
   });
 });
 
+// RU-15.1 v2 #3 hole 2: on a coarse-mtime volume (FAT32 / exFAT 2 s, some SMB)
+// an external write in the same tick keeps the mtime, and the mtime-only check
+// let the save overwrite it.
+describe('RU-15.1 v2 #3 — content version beside the mtime', () => {
+  /** An external writer replaces the file, and the coarse clock keeps the old mtime. */
+  async function externalWriteKeepingMtime(content: string, mtime: string): Promise<void> {
+    const before = await fs.stat(configPath);
+    await writeConfig(content);
+    await fs.utimes(configPath, before.atime, new Date(mtime));
+    expect((await bmadCoreConfigService.read('slug')).mtime).toBe(mtime);
+  }
+
+  it('RU-15.1 v2 #3: a raw save on the read version is refused after a same-mtime external write', async () => {
+    const read = await bmadCoreConfigService.readView('slug');
+    expect(read.version).toMatch(/^\d+:[0-9a-f]{32}$/);
+    const external = FIXTURE.replace('slashPrefix: BMad', 'slashPrefix: External');
+    await externalWriteKeepingMtime(external, read.mtime);
+    const onDisk = await bmadCoreConfigService.read('slug');
+    await expect(
+      bmadCoreConfigService.writeRaw('slug', 'slashPrefix: Raw\n', read.mtime, read.version),
+    ).rejects.toMatchObject({
+      code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code,
+      currentMtime: read.mtime,
+      currentVersion: onDisk.version,
+    });
+    expect(await fs.readFile(configPath, 'utf-8')).toBe(external);
+  });
+
+  it('RU-15.1 v2 #3: a key patch on the read version is refused after a same-mtime external write', async () => {
+    const read = await bmadCoreConfigService.readView('slug');
+    const external = FIXTURE.replace('slashPrefix: BMad', 'slashPrefix: External');
+    await externalWriteKeepingMtime(external, read.mtime);
+    const onDisk = await bmadCoreConfigService.read('slug');
+    await expect(
+      bmadCoreConfigService.patchKey('slug', [{ path: ['devStoryLocation'], value: 'docs/x' }], read.mtime, read.version),
+    ).rejects.toMatchObject({
+      code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code,
+      currentMtime: read.mtime,
+      currentVersion: onDisk.version,
+    });
+    expect(await fs.readFile(configPath, 'utf-8')).toBe(external);
+  });
+
+  it('RU-15.1 v2 #3: the patch write is guarded by the version of the text it was built on', async () => {
+    // The external write lands between the patch's own read and its write, keeping the mtime.
+    const read = await bmadCoreConfigService.read('slug');
+    const external = FIXTURE.replace('slashPrefix: BMad', 'slashPrefix: External');
+    const realRead = bmadCoreConfigService.read.bind(bmadCoreConfigService);
+    vi.spyOn(bmadCoreConfigService, 'read').mockImplementationOnce(async (slug) => {
+      const snapshot = await realRead(slug);
+      await externalWriteKeepingMtime(external, read.mtime);
+      return snapshot;
+    });
+    await expect(
+      bmadCoreConfigService.patchKey('slug', [{ path: ['devStoryLocation'], value: 'docs/x' }]),
+    ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_STALE_WRITE.code });
+    expect(await fs.readFile(configPath, 'utf-8')).toBe(external);
+  });
+
+  it('RU-15.1 v2 #3: writes return the version the next save carries; a save on it goes through', async () => {
+    const read = await bmadCoreConfigService.readView('slug');
+    const patched = await bmadCoreConfigService.patchKey('slug', [{ path: ['slashPrefix'], value: 'X' }], read.mtime, read.version);
+    expect((await bmadCoreConfigService.read('slug')).version).toBe(patched.version);
+    const raw = await bmadCoreConfigService.writeRaw('slug', 'slashPrefix: Y\n', patched.mtime, patched.version);
+    expect((await bmadCoreConfigService.read('slug')).version).toBe(raw.version);
+    // Without a version (an older caller) only the mtime guards, as before.
+    await expect(bmadCoreConfigService.writeRaw('slug', 'slashPrefix: Z\n', raw.mtime)).resolves.toMatchObject({ mtime: expect.any(String) });
+  });
+});
+
 describe('bmadCoreConfigService.parseUnknownKeys', () => {
   it('classifies all known keys with no unknowns', () => {
     const { knownKeys, unknownKeys } = bmadCoreConfigService.parseUnknownKeys(FIXTURE);

@@ -15,8 +15,7 @@
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2, KeyRound } from 'lucide-react';
-import type { HarnessExternalChangeEvent } from '@hammoc/shared';
-import { getSocket } from '../../services/socket';
+import { useHarnessSubscription } from '../../hooks/useHarnessSubscription';
 import {
   useContextBuilderStore,
   assembledSizeLevel,
@@ -26,6 +25,8 @@ import { FileListEditor } from './harness/contextBuilder/FileListEditor';
 import { VariableToggleList } from './harness/contextBuilder/VariableToggleList';
 import { CustomCommandBlock } from './harness/contextBuilder/CustomCommandBlock';
 import { useReferenceFileSizes, formatBytes } from './harness/contextBuilder/useReferenceFileSizes';
+import { EngineSkippedNotice } from './harness/EngineSkippedNotice';
+import { ExternalChangeNotice, GuardedRecordUnreadableNotice, formatExternalValue, type ExternalChangeLine } from './ExternalChangeNotice';
 
 /** Rough per-enabled-variable runtime size estimate (bytes) for the threshold. */
 const VARIABLE_ESTIMATE_BYTES: Record<string, number> = {
@@ -45,23 +46,29 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
   const error = useContextBuilderStore((s) => s.error);
   const staleConflict = useContextBuilderStore((s) => s.staleConflict);
   const externalChangePending = useContextBuilderStore((s) => s.externalChangePending);
+  const externalChange = useContextBuilderStore((s) => s.externalChange);
+  const guardedRecordUnreadable = useContextBuilderStore((s) => s.guardedRecordUnreadable);
+  const guardedRecordHeldByMove = useContextBuilderStore((s) => s.guardedRecordHeldByMove);
+  // Answering the hand edit replaces the manifest on screen — no edits while it is on the wire.
+  const isResolvingExternal = useContextBuilderStore((s) => s.isResolvingExternal);
   const entryRegistered = useContextBuilderStore((s) => s.entryRegistered);
+  const engineSkipped = useContextBuilderStore((s) => s.engineSkipped);
+  const engineRefused = useContextBuilderStore((s) => s.engineRefused);
   const secretWarningCommandIndices = useContextBuilderStore((s) => s.secretWarningCommandIndices);
 
-  // Mount: load + subscribe to the workbench external-change feed.
+  // Mount: load, then reset on leave.
   useEffect(() => {
     void useContextBuilderStore.getState().load(projectSlug);
-    const socket = getSocket();
-    socket.emit('harness:subscribe', { scope: 'project', projectSlug });
-    const handler = (payload: HarnessExternalChangeEvent) =>
-      useContextBuilderStore.getState().handleExternalChange(payload, projectSlug);
-    socket.on('harness:external-change', handler);
-    return () => {
-      socket.off('harness:external-change', handler);
-      socket.emit('harness:unsubscribe', { scope: 'project', projectSlug });
-      useContextBuilderStore.getState().reset();
-    };
+    return () => useContextBuilderStore.getState().reset();
   }, [projectSlug]);
+  // The workbench external-change feed, re-joined on every reconnect (a new socket starts
+  // with no harness rooms) with a re-read for what changed while the connection was down
+  // (SR-D v2 #13). The load flushes a waiting edit before it reads.
+  useHarnessSubscription(
+    projectSlug,
+    (payload) => useContextBuilderStore.getState().handleExternalChange(payload, projectSlug),
+    () => void useContextBuilderStore.getState().load(projectSlug),
+  );
 
   const { sizes, totalBytes } = useReferenceFileSizes(projectSlug, manifest.files);
 
@@ -77,9 +84,23 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
 
   const store = useContextBuilderStore.getState();
 
+  // Story 62.2: what the hand-edited manifest would do — the commands shown in full, since
+  // they are what would run outside any sandbox.
+  const externalLines: ExternalChangeLine[] = useMemo(() => {
+    if (!externalChange) return [];
+    const waiting = externalChange.manifest;
+    if (!waiting) return [{ label: t('harness.contextBuilder.externalChange.state'), value: t('harness.contextBuilder.externalChange.deleted') }];
+    const commands = waiting.customCommands.filter((c) => c.acknowledged).map((c) => c.command);
+    return [
+      { label: t('harness.contextBuilder.externalChange.state'), value: formatExternalValue(waiting.enabled, t) },
+      { label: t('harness.contextBuilder.externalChange.files'), value: waiting.files.length > 0 ? waiting.files.join(', ') : '—' },
+      { label: t('harness.contextBuilder.externalChange.commands'), value: commands.length > 0 ? commands.join(' ; ') : '—' },
+    ];
+  }, [externalChange, t]);
+
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 p-4 text-sm text-gray-400" data-testid="context-builder-panel-loading">
+      <div className="flex items-center gap-2 p-4 text-sm text-gray-500 dark:text-gray-400" data-testid="context-builder-panel-loading">
         <Loader2 size={16} className="animate-spin" />
         {t('harness.contextBuilder.loading')}
       </div>
@@ -91,10 +112,10 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
       {/* Header: title + enable switch */}
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-gray-100">{t('harness.contextBuilder.title')}</h3>
+          <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">{t('harness.contextBuilder.title')}</h3>
           <p className="text-xs text-gray-500 dark:text-gray-400">{t('harness.contextBuilder.subtitle')}</p>
         </div>
-        <label className="flex items-center gap-2 text-xs text-gray-300">
+        <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
           {t('harness.contextBuilder.enable')}
           <button
             type="button"
@@ -102,14 +123,15 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
             aria-checked={manifest.enabled}
             aria-label={t('harness.contextBuilder.enable')}
             onClick={() => store.setEnabled(!manifest.enabled)}
+            disabled={isResolvingExternal}
             className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
               manifest.enabled ? 'bg-blue-600' : 'bg-gray-600'
             }`}
             data-testid="context-builder-enable-toggle"
           >
             <span
-              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                manifest.enabled ? 'translate-x-4' : 'translate-x-0.5'
+              className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
+                manifest.enabled ? 'translate-x-4' : 'translate-x-0'
               }`}
             />
           </button>
@@ -122,10 +144,36 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
         </p>
       )}
 
-      {/* External-change banner */}
-      {externalChangePending && (
+      {/* RU-10.1.2 v2 #18: the engine skips settings.json — the entry there reaches no Claude session. */}
+      {/* verify14: also after a refused turn-on, whose switch went back off — the file is why. */}
+      {(manifest.enabled || engineRefused) && (
+        <EngineSkippedNotice files={engineSkipped} onNormalized={() => store.load(projectSlug)} />
+      )}
+
+      {guardedRecordUnreadable && (
+        <GuardedRecordUnreadableNotice
+          testId="context-builder-guarded-unreadable"
+          heldByMove={guardedRecordHeldByMove === true}
+          description={t(guardedRecordHeldByMove ? 'externalChange.recordHeldByMove.contextBuilder' : 'externalChange.recordUnreadable.contextBuilder')}
+        />
+      )}
+
+      {/* Story 62.2: a hand edit of the manifest waits for an answer — the accepted one runs. */}
+      {externalChange && (
+        <ExternalChangeNotice
+          lines={externalLines}
+          description={t('harness.contextBuilder.externalChange.waiting')}
+          busy={isSaving}
+          onAccept={() => void store.resolveExternalChange('accept')}
+          onDiscard={() => void store.resolveExternalChange('discard')}
+          testId="context-builder-external-change-notice"
+        />
+      )}
+
+      {/* External-change banner (another screen's save — reload to see it) */}
+      {externalChangePending && !externalChange && (
         <div
-          className="flex items-center justify-between gap-2 rounded border border-amber-700 bg-amber-900/30 px-3 py-2 text-xs text-amber-200"
+          className="flex items-center justify-between gap-2 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
           data-testid="context-builder-external-change-banner"
         >
           <span className="flex items-center gap-1">
@@ -143,7 +191,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
       )}
 
       {error && (
-        <p className="rounded border border-red-800 bg-red-950/30 px-3 py-2 text-xs text-red-300" data-testid="context-builder-error">
+        <p className="rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs text-red-800 dark:text-red-300" data-testid="context-builder-error">
           {error.message}
         </p>
       )}
@@ -153,8 +201,8 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
         <div
           className={`flex items-start gap-2 rounded border px-3 py-2 text-xs ${
             sizeLevel === 'over'
-              ? 'border-red-700 bg-red-950/30 text-red-300'
-              : 'border-amber-700 bg-amber-900/30 text-amber-200'
+              ? 'border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300'
+              : 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-amber-900 dark:text-amber-200'
           }`}
           data-testid="context-builder-size-warning"
         >
@@ -170,7 +218,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
 
       {/* AC5.c — non-blocking secret notice */}
       {secretWarningCommandIndices.length > 0 && (
-        <div className="flex items-start gap-2 rounded border border-amber-700 bg-amber-900/30 px-3 py-2 text-xs text-amber-200" data-testid="context-builder-secret-notice">
+        <div className="flex items-start gap-2 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200" data-testid="context-builder-secret-notice">
           <KeyRound size={14} className="mt-0.5 shrink-0" />
           <span>{t('harness.contextBuilder.commands.secretNotice', { count: secretWarningCommandIndices.length })}</span>
         </div>
@@ -182,6 +230,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
         sizes={sizes}
         onAdd={(p) => store.addFile(p)}
         onRemove={(p) => store.removeFile(p)}
+        disabled={isResolvingExternal}
       />
 
       <VariableToggleList
@@ -189,6 +238,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
         recentCommitsCount={manifest.recentCommitsCount ?? 5}
         onToggle={(id, on) => store.toggleVariable(id, on)}
         onCountChange={(n) => store.setRecentCommitsCount(n)}
+        disabled={isResolvingExternal}
       />
 
       <CustomCommandBlock
@@ -197,6 +247,7 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
         onAdd={(cmd, ack) => store.addCustomCommand(cmd, ack)}
         onUpdate={(i, patch) => store.updateCustomCommand(i, patch)}
         onRemove={(i) => store.removeCustomCommand(i)}
+        disabled={isResolvingExternal}
       />
 
       {isSaving && (
@@ -208,13 +259,13 @@ export function ContextBuilderPanel({ projectSlug }: { projectSlug: string }) {
       {/* STALE_WRITE reload/overwrite modal */}
       {staleConflict && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" data-testid="context-builder-stale-modal">
-          <div className="w-full max-w-sm rounded-lg border border-gray-700 bg-gray-900 p-4 shadow-xl">
-            <h4 className="text-sm font-semibold text-gray-100">{t('harness.contextBuilder.stale.modalTitle')}</h4>
-            <p className="mt-2 text-sm text-gray-300">{t('harness.contextBuilder.stale.body')}</p>
+          <div className="w-full max-w-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-xl">
+            <h4 className="text-sm font-semibold text-gray-900 dark:text-gray-100">{t('harness.contextBuilder.stale.modalTitle')}</h4>
+            <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{t('harness.contextBuilder.stale.body')}</p>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
-                className="rounded border border-gray-600 px-3 py-1 text-sm text-gray-200 hover:bg-gray-700"
+                className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1 text-sm text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
                 onClick={() => void store.resolveStale('reload')}
                 data-testid="context-builder-stale-reload"
               >

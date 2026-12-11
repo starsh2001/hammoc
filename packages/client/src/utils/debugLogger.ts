@@ -53,23 +53,43 @@ class DebugLogger {
   private serverFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private currentLevel: LogLevel;
   private consecutiveFailures = 0;
+  private authenticated = false;
+  private authGeneration = 0;
+  private probeController: AbortController | null = null;
   private static readonly MAX_FAILURES = 3;
 
   constructor() {
     const envLevel = parseLogLevel(import.meta.env.VITE_LOG_LEVEL);
     const isDev = import.meta.env.DEV;
     this.currentLevel = envLevel ?? (isDev ? LogLevel.DEBUG : LogLevel.INFO);
-    this.probeDevMode();
+  }
+
+  /** Start protected server work only after a web session exists. */
+  setAuthenticated(authenticated: boolean) {
+    if (this.authenticated === authenticated) return;
+    this.authenticated = authenticated;
+    this.authGeneration += 1;
+    this.probeController?.abort();
+    this.probeController = null;
+    this.serverLoggingEnabled = false;
+    this.consecutiveFailures = 0;
+    if (this.serverFlushTimer) clearTimeout(this.serverFlushTimer);
+    this.serverFlushTimer = null;
+    this.serverQueue = [];
+    if (authenticated) void this.probeDevMode(this.authGeneration);
   }
 
   /**
    * Check server dev mode and only enable server logging + flush timer if confirmed.
    */
-  private async probeDevMode() {
+  private async probeDevMode(generation: number) {
+    const controller = new AbortController();
+    this.probeController = controller;
     try {
-      const res = await fetch('/api/server/info', { credentials: 'include' });
+      const res = await fetch('/api/server/info', { credentials: 'include', signal: controller.signal });
       if (res.ok) {
         const data = await res.json();
+        if (!this.authenticated || generation !== this.authGeneration) return;
         if (data.isDevMode) {
           this.serverLoggingEnabled = true;
           this.startServerFlush();
@@ -86,17 +106,21 @@ class DebugLogger {
   }
 
   private scheduleFlush() {
+    const generation = this.authGeneration;
     this.serverFlushTimer = setTimeout(async () => {
+      if (generation !== this.authGeneration) return;
+      this.serverFlushTimer = null;
       await this.flushToServer();
-      if (this.serverLoggingEnabled) {
+      if (generation === this.authGeneration && this.serverLoggingEnabled) {
         this.scheduleFlush();
       }
     }, SERVER_FLUSH_INTERVAL);
   }
 
   private async flushToServer() {
-    if (!this.serverLoggingEnabled || this.serverQueue.length === 0) return;
+    if (!this.authenticated || !this.serverLoggingEnabled || this.serverQueue.length === 0) return;
 
+    const generation = this.authGeneration;
     const batch = this.serverQueue.splice(0, this.serverQueue.length);
     try {
       const res = await fetch('/api/debug/log', {
@@ -105,6 +129,7 @@ class DebugLogger {
         body: JSON.stringify({ batch }),
         credentials: 'include',
       });
+      if (generation !== this.authGeneration) return;
       if (res.ok) {
         this.consecutiveFailures = 0;
       } else {
@@ -115,6 +140,7 @@ class DebugLogger {
         }
       }
     } catch {
+      if (generation !== this.authGeneration) return;
       this.consecutiveFailures++;
       if (this.consecutiveFailures >= DebugLogger.MAX_FAILURES) {
         this.serverLoggingEnabled = false;

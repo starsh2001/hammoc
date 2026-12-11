@@ -4,10 +4,13 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
 import { X, Loader2, ImagePlus, Trash2 } from 'lucide-react';
 import type { BoardItem, UpdateIssueRequest, IssueAttachment } from '@hammoc/shared';
 import { boardApi } from '../../services/api/board.js';
+import { useFileStore } from '../../stores/fileStore';
+import type { IssueLinkStatus } from '../../utils/grovespecIssueLink';
 
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const ACCEPT_STRING = ACCEPTED_TYPES.join(',');
@@ -18,53 +21,52 @@ interface IssueEditDialogProps {
   open: boolean;
   issue: BoardItem | null;
   projectSlug?: string;
+  /** Linked GroveSpec node state (Story BS-42); undefined when the issue has no links. */
+  linkStatus?: IssueLinkStatus;
   onClose: () => void;
-  onSubmit: (issueId: string, data: UpdateIssueRequest) => Promise<void>;
+  /** Saves the fields, then uploads `files` (the added attachments) and refreshes the board. */
+  onSubmit: (issueId: string, data: UpdateIssueRequest, files: File[]) => Promise<void>;
+  /** An existing attachment was deleted on the server — the board's copy of the issue is stale. */
+  onAttachmentsChange?: () => void;
 }
 
-export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }: IssueEditDialogProps) {
+export function IssueEditDialog({ open, issue, ...formProps }: IssueEditDialogProps) {
+  if (!open || !issue) return null;
+  // The form mounts only while open and is keyed by the issue, so its fields start
+  // from this issue in the very first committed frame and opening another issue
+  // never shows the last one's values (RU-09.2.2 v2 verify4 new-A).
+  return <IssueEditForm key={issue.id} issue={issue} {...formProps} />;
+}
+
+type IssueEditFormProps = Omit<IssueEditDialogProps, 'open' | 'issue'> & { issue: BoardItem };
+
+function IssueEditForm({ issue, projectSlug, linkStatus, onClose, onSubmit, onAttachmentsChange }: IssueEditFormProps) {
   const { t } = useTranslation('board');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [severity, setSeverity] = useState('');
-  const [issueType, setIssueType] = useState('');
+  const [title, setTitle] = useState(issue.title);
+  const [description, setDescription] = useState(issue.description || '');
+  const [severity, setSeverity] = useState(issue.severity || '');
+  const [issueType, setIssueType] = useState(issue.issueType || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [existingAttachments, setExistingAttachments] = useState<IssueAttachment[]>([]);
+  const [existingAttachments, setExistingAttachments] = useState<IssueAttachment[]>(issue.attachments || []);
   const [pendingFiles, setPendingFiles] = useState<{ file: File; previewUrl: string }[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Populate form when issue changes
-  useEffect(() => {
-    if (issue) {
-      setTitle(issue.title);
-      setDescription(issue.description || '');
-      setSeverity(issue.severity || '');
-      setIssueType(issue.issueType || '');
-      setExistingAttachments(issue.attachments || []);
-      setPendingFiles([]);
-      setFileError(null);
-    }
-  }, [issue]);
+  // Preview blobs live until the dialog lets go of them — including when it
+  // unmounts with files still pending (closing, or leaving the board, without saving).
+  const pendingFilesRef = useRef(pendingFiles);
+  pendingFilesRef.current = pendingFiles;
+  useEffect(() => () => {
+    pendingFilesRef.current.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
+  }, []);
 
+  // Closing unmounts the form; the unmount cleanup above releases pending previews.
   const handleClose = useCallback(() => {
-    if (!isSubmitting && !isUploading) {
-      pendingFiles.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
-      setPendingFiles([]);
-      onClose();
-    }
-  }, [isSubmitting, isUploading, onClose, pendingFiles]);
+    if (!isSubmitting) onClose();
+  }, [isSubmitting, onClose]);
 
-  // Escape key to close
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [open, handleClose]);
+  // Escape key to close (the form is mounted only while the dialog is open)
+  useOverlayEscape(true, handleClose);
 
   const totalAttachments = existingAttachments.length + pendingFiles.length;
 
@@ -103,14 +105,18 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
   }, []);
 
   const removeExistingAttachment = useCallback(async (attachment: IssueAttachment) => {
-    if (!projectSlug || !issue) return;
+    if (!projectSlug) return;
+    setFileError(null);
     try {
       await boardApi.deleteAttachment(projectSlug, issue.id, attachment.filename);
-      setExistingAttachments((prev) => prev.filter((a) => a.filename !== attachment.filename));
     } catch {
-      // Silently fail — user can retry
+      // The attachment stays listed — the person can retry.
+      setFileError(t('issue.attachmentDeleteFailed'));
+      return;
     }
-  }, [projectSlug, issue]);
+    setExistingAttachments((prev) => prev.filter((a) => a.filename !== attachment.filename));
+    onAttachmentsChange?.();
+  }, [projectSlug, issue, t, onAttachmentsChange]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -123,46 +129,31 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isTitleValid || isSubmitting || !issue) return;
+    if (!isTitleValid || isSubmitting) return;
 
-    const data: UpdateIssueRequest = {
-      title: title.trim(),
-    };
-    if (description.trim()) {
-      data.description = description.trim();
-    } else {
-      data.description = '';
-    }
-    data.severity = (severity || undefined) as UpdateIssueRequest['severity'];
-    data.issueType = (issueType || undefined) as UpdateIssueRequest['issueType'];
+    // Only the fields the person changed: the form was filled from the board's copy,
+    // which may predate another device's or an AI's edit — resending an untouched field
+    // would write that stale value over theirs (SR-D v2 #3). The server rewrites only
+    // the fields a request names.
+    const data: UpdateIssueRequest = {};
+    if (title !== issue.title) data.title = title.trim();
+    if (description !== (issue.description || '')) data.description = description.trim();
+    // '' clears the field ("Not selected"); leaving it out keeps the stored value.
+    if (severity !== (issue.severity || '')) data.severity = severity as UpdateIssueRequest['severity'];
+    if (issueType !== (issue.issueType || '')) data.issueType = issueType as UpdateIssueRequest['issueType'];
 
     setIsSubmitting(true);
     try {
-      await onSubmit(issue.id, data);
-
-      // Upload pending files
-      if (pendingFiles.length > 0 && projectSlug) {
-        setIsUploading(true);
-        for (const pf of pendingFiles) {
-          try {
-            await boardApi.uploadAttachment(projectSlug, issue.id, pf.file);
-          } catch {
-            // Individual upload failures don't block
-          }
-        }
-        pendingFiles.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
-        setPendingFiles([]);
-        setIsUploading(false);
-      }
+      await onSubmit(issue.id, data, projectSlug ? pendingFiles.map((pf) => pf.file) : []);
+      pendingFiles.forEach((pf) => URL.revokeObjectURL(pf.previewUrl));
+      setPendingFiles([]);
     } catch {
       // Error is handled by the parent component
     } finally {
       setIsSubmitting(false);
-      setIsUploading(false);
     }
   };
-
-  if (!open || !issue) return null;
+  const isUploading = isSubmitting && pendingFiles.length > 0;
 
   return (
     <div
@@ -179,9 +170,9 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
       />
 
       {/* Dialog */}
-      <div className="relative w-full max-w-md bg-white dark:bg-[#263240] rounded-lg shadow-xl max-h-[90vh] flex flex-col">
+      <div className="relative w-full max-w-md bg-white dark:bg-surface-raised rounded-lg shadow-xl max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e] flex-shrink-0">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-surface-line flex-shrink-0">
           <h2 className="text-base font-semibold text-gray-900 dark:text-white">
             {t('issue.edit')}
           </h2>
@@ -213,7 +204,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t('issue.titlePlaceholder')}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
             />
           </div>
 
@@ -231,7 +222,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t('issue.descriptionPlaceholder')}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm resize-none"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm resize-none"
             />
           </div>
 
@@ -248,7 +239,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
                 id="edit-issue-severity"
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
                 <option value="">{t('common:notSelected')}</option>
                 <option value="low">{t('issue.severityLow')}</option>
@@ -269,7 +260,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
                 id="edit-issue-type"
                 value={issueType}
                 onChange={(e) => setIssueType(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-[#455568] rounded-lg bg-white dark:bg-[#253040] text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-surface-line-strong rounded-lg bg-white dark:bg-surface-subtle text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
                 <option value="">{t('common:notSelected')}</option>
                 <option value="bug">{t('issue.typeBug')}</option>
@@ -277,6 +268,63 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
               </select>
             </div>
           </div>
+
+          {/* Linked GroveSpec nodes (read-only — links are written by the agent) */}
+          {linkStatus && (
+            <div data-testid="grovespec-link-list">
+              <p className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
+                {t('issue.grovespecLinks.title')}
+              </p>
+              <ul className="space-y-1">
+                {linkStatus.nodes.map((node) => {
+                  const filePath = node.kind === 'present' ? node.filePath : undefined;
+                  const body = (
+                    <>
+                      {/* The id cell shrinks and wraps a run too long for the row: a "not in tree" line is
+                          often a hand-written sentence and must stay fully readable inside the row. */}
+                      <span data-testid="grovespec-link-id" className="font-mono text-xs text-gray-700 dark:text-gray-200 min-w-0 [overflow-wrap:anywhere]">{node.id}</span>
+                      {node.kind === 'present' && (
+                        <>
+                          <span className="text-xs text-gray-600 dark:text-gray-300 truncate min-w-0 flex-1">{node.name}</span>
+                          {node.status && (
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 dark:bg-surface-subtle dark:text-gray-200 flex-shrink-0">
+                              {node.status}
+                            </span>
+                          )}
+                          {node.recheckOpen && (
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 flex-shrink-0">
+                              {t('issue.grovespecLinks.recheck')}
+                            </span>
+                          )}
+                        </>
+                      )}
+                      {node.kind === 'missing' && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300 flex-shrink-0">
+                          {t('issue.grovespecLinks.missing')}
+                        </span>
+                      )}
+                    </>
+                  );
+                  const rowClass = 'w-full flex items-center gap-2 px-2 py-1.5 rounded border border-gray-200 dark:border-surface-line text-left';
+                  return (
+                    <li key={node.id}>
+                      {filePath && projectSlug ? (
+                        <button
+                          type="button"
+                          onClick={() => useFileStore.getState().openFileInEditor(projectSlug, filePath)}
+                          className={`${rowClass} hover:border-blue-400 dark:hover:border-blue-500 transition-colors`}
+                        >
+                          {body}
+                        </button>
+                      ) : (
+                        <div className={rowClass}>{body}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
           {/* Attachments */}
           {projectSlug && (
@@ -293,7 +341,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
                       <img
                         src={boardApi.getAttachmentUrl(projectSlug, issue.id, att.filename)}
                         alt={att.originalName}
-                        className="w-16 h-16 object-cover rounded-lg border border-gray-300 dark:border-[#455568]"
+                        className="w-16 h-16 object-cover rounded-lg border border-gray-300 dark:border-surface-line-strong"
                       />
                       <button
                         type="button"
@@ -339,7 +387,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={handleDrop}
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-2 border-dashed border-gray-300 dark:border-[#455568] rounded-lg p-2 text-center cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
+                  className="border-2 border-dashed border-gray-300 dark:border-surface-line-strong rounded-lg p-2 text-center cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
                 >
                   <ImagePlus className="w-4 h-4 mx-auto text-gray-500 dark:text-gray-400 mb-0.5" />
                   <p className="text-xs text-gray-500 dark:text-gray-300">{t('issue.addAttachment')}</p>
@@ -369,7 +417,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
               type="button"
               onClick={handleClose}
               disabled={isSubmitting || isUploading}
-              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] rounded-lg transition-colors disabled:opacity-50"
+              className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded-lg transition-colors disabled:opacity-50"
             >
               {t('common:button.cancel')}
             </button>
@@ -379,7 +427,7 @@ export function IssueEditDialog({ open, issue, projectSlug, onClose, onSubmit }:
               className="px-4 py-2 text-sm bg-blue-500 hover:bg-blue-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
               {(isSubmitting || isUploading) && <Loader2 className="w-4 h-4 animate-spin" />}
-              {isUploading ? t('issue.uploading') : t('common:button.save')}
+              <span>{isUploading ? t('issue.uploading') : t('common:button.save')}</span>
             </button>
           </div>
         </form>

@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { StreamingMessage } from '../StreamingMessage';
+import { useChatStore } from '../../stores/chatStore';
 
 // Mock clipboard API
 const mockClipboard = {
@@ -16,9 +17,19 @@ Object.assign(navigator, { clipboard: mockClipboard });
 describe('StreamingMessage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useChatStore.setState({ currentSessionProvider: 'claude' });
   });
 
   describe('rendering', () => {
+    it('uses Codex for both the speaker name and accessible response label', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      render(<StreamingMessage content="Hello" />);
+
+      expect(screen.getByText('Codex')).toBeInTheDocument();
+      expect(screen.getByLabelText('Codex 응답 중')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Claude 응답 중')).not.toBeInTheDocument();
+    });
+
     it('renders content with markdown support', () => {
       render(<StreamingMessage content="**Bold text**" />);
 

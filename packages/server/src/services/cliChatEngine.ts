@@ -72,8 +72,10 @@ import type {
   TrackedToolCall,
   ToolResult,
   CompactMetadata,
+  EngineCapabilities,
 } from '@hammoc/shared';
-import { resolveEffectiveModel, sanitizeToolResultContent, effectiveModelIs1M, isAutoNative1MModel } from '@hammoc/shared';
+import { resolveEffectiveModel, sanitizeToolResultContent, effectiveModelIs1M, isAutoNative1MModel, realModelId, isFailedTaskToolResult } from '@hammoc/shared';
+import { engine1MOptions } from '../utils/engine1MContext.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
@@ -111,12 +113,15 @@ import {
 import { liveFooterText, scrollbackBodyRows } from './cliGridRegion.js';
 import { parseGridCards, collectToolLineKeys, restoreFlickeredToolBullets, type GridCard, type GridCardKind } from './cliGridCards.js';
 import { rateLimitProbeService } from './rateLimitProbeService.js';
-import { parseJSONLFile, parseTaskNotification } from './historyParser.js';
+import { parseJSONLFile, parseJSONLTail, parseTaskNotification } from './historyParser.js';
 import { rewindSessionFiles } from './fileRewind.js';
 import { buildSystemPrompt, resolveTemplateVariables } from './workspaceContext.js';
+import { HAMMOC_MCP_SERVER_NAME } from './hammocMcpService.js';
 import type { BackgroundTaskTracker } from '../utils/backgroundTaskTracker.js';
+import type { StopGuardEvaluator } from '../handlers/hookBridge.js';
 import type { ChatEngine } from './chatEngine.js';
 import { createLogger } from '../utils/logger.js';
+import { resolveDebugToggles } from '../utils/debugDefaults.js';
 import { SDKError, SDKErrorCode } from '../utils/errors.js';
 import { CliDebugLog } from '../utils/cliDebugLog.js';
 
@@ -126,6 +131,7 @@ function keyLabel(k: string): string {
   if (k === ' ') return 'SPACE';
   if (k === '\r') return 'ENTER';
   if (k === '\x1b[B') return 'DOWN';
+  if (k === '\x1b[A') return 'UP';
   if (k === '\x1b[C') return 'RIGHT';
   if (k === '\x1b[D') return 'LEFT';
   if (k === '\x1b') return 'ESC';
@@ -163,11 +169,13 @@ function uniqueAttachmentDirs(paths?: string[]): string[] {
   return [...dirs];
 }
 
-function appendAttachmentInstruction(content: string, paths?: string[]): string {
+/** An attachment-only send (RU-03.3 v2 #27) is the instruction alone — no blank lines ahead of it. */
+export function appendAttachmentInstruction(content: string, paths?: string[]): string {
   if (!paths || paths.length === 0) return content;
   const many = paths.length > 1;
   const list = paths.map((p) => `- ${p}`).join('\n');
-  return `${content}\n\n[Attached image${many ? 's' : ''} — use your Read tool to open ${many ? 'these files' : 'this file'} and view ${many ? 'them' : 'it'}:\n${list}]`;
+  const instruction = `[Attached image${many ? 's' : ''} — use your Read tool to open ${many ? 'these files' : 'this file'} and view ${many ? 'them' : 'it'}:\n${list}]`;
+  return content.trim() ? `${content}\n\n${instruction}` : instruction;
 }
 
 /**
@@ -290,6 +298,7 @@ const CLI_PERMISSION_MAX_STEPS = CLI_PERMISSION_MODE_CYCLE.length * 3;
  * the answer to keys). See `handleQuestion` (single) / `handleMultiQuestion` (multi) below.
  */
 const CLI_QUESTION_DOWN_KEY = '\x1b[B'; // ↓ — move highlight to the next option
+const CLI_QUESTION_UP_KEY = '\x1b[A'; // ↑ — leave a multiSelect free-text row (→ there edits the text)
 const CLI_QUESTION_RIGHT_KEY = '\x1b[C'; // → — move to the next tab (multiSelect Submit / next question)
 const CLI_QUESTION_LEFT_KEY = '\x1b[D'; // ← — move to the PREVIOUS tab (ISSUE-99 multi-question return)
 const CLI_QUESTION_SPACE_KEY = ' '; // toggle the highlighted multiSelect checkbox
@@ -359,12 +368,14 @@ function capturePreInjectScreen(
  *   - a bare array (`['Cat','Fish']`) — the MULTI-question card returns each multiSelect answer as an
  *     array verbatim (websocket.ts passes the answers object through unchanged);
  *   - a ", "-joined string (`'Cat, Fish'`) — the SINGLE-question card's multiSelect array is joined
- *     on that separator by the reused canUseTool branch (websocket.ts:2674 / queueService.ts:845),
+ *     on that separator by the reused canUseTool branch (websocket.ts:2674),
  *     so it is split back on the same separator (the 32.8-MULTISELECT-DROP fix);
  *   - a single label (`'Green'`) — a single-select answer, taken as-is (NOT split: a label may
  *     itself contain ", ").
  * An unmappable token (a custom "Other" entry) contributes no index, so an all-custom answer yields
- * [] and the caller cancels rather than mis-selecting.
+ * [] and the caller cancels rather than mis-selecting. The result is a SET: a repeated token (e.g.
+ * a ticked option also typed as free text — RU-03.2.3 v2 verify3 new-1) selects its option once,
+ * because the multiSelect driver presses one Space TOGGLE per index and a second press would untick it.
  */
 function resolveSelectedIndices(labels: string[], answer: string | string[] | undefined, multiSelect: boolean): number[] {
   const tokens = Array.isArray(answer)
@@ -374,10 +385,46 @@ function resolveSelectedIndices(labels: string[], answer: string | string[] | un
       : multiSelect
         ? answer.split(', ')
         : [answer];
-  return tokens
-    .map((a) => labels.indexOf(a))
-    .filter((i) => i >= 0)
-    .sort((a, b) => a - b);
+  const indices = new Set(tokens.map((a) => labels.indexOf(a)).filter((i) => i >= 0));
+  return [...indices].sort((a, b) => a - b);
+}
+
+/**
+ * The option keys for ONE multiSelect question (RU-03.2.3 v2 #7): Space-toggle each listed pick
+ * walking down, then — when the answer also carries text that is no listed option (the card's
+ * "Other" entry) — ↓ to the "Type something" row and type it. Measured on claude 2.1.310
+ * (2026-10-28, PTY against a scripted mock API): on a multiSelect modal that row is a checkbox row
+ * (`4. [ ] Type something`); typing replaces its label and checks it, while Enter there only
+ * toggles it and → only moves the text cursor — so the keys end with ↑ to leave the row, after
+ * which the caller's → reaches the next tab / the Submit review exactly as for listed picks
+ * (recorded answers: "Hamster", "Cat, Hamster", "Cat, Fish, Golden fish big", and per tab in a
+ * two-question modal). The free text is every non-option token re-joined on ", " — the separator a
+ * single-question answer was joined on — so text holding ", " survives the split.
+ * null = not drivable: nothing picked, or free text on a modal with no free-text row.
+ */
+function multiSelectOptionKeys(
+  labels: string[],
+  answer: string | string[] | undefined,
+  hasCustomOption: boolean | undefined,
+): string[] | null {
+  const tokens = Array.isArray(answer) ? answer : answer == null ? [] : answer.split(', ');
+  const selected = resolveSelectedIndices(labels, tokens, true);
+  const customText = sanitizeCustomText(tokens.filter((t) => t.trim() && !labels.includes(t)).join(', '));
+  if (customText && !hasCustomOption) return null;
+  if (selected.length === 0 && !customText) return null;
+  const keys: string[] = [];
+  let cur = 0;
+  for (const idx of selected) {
+    for (let i = cur; i < idx; i++) keys.push(CLI_QUESTION_DOWN_KEY);
+    keys.push(CLI_QUESTION_SPACE_KEY);
+    cur = idx;
+  }
+  if (customText) {
+    // The free-text row sits right after the listed options (index = options.length).
+    for (let i = cur; i < labels.length; i++) keys.push(CLI_QUESTION_DOWN_KEY);
+    keys.push(customText, CLI_QUESTION_UP_KEY);
+  }
+  return keys;
 }
 
 /**
@@ -388,7 +435,12 @@ function resolveSelectedIndices(labels: string[], answer: string | string[] | un
  */
 export function buildQuestionKeys(parsed: ParsedQuestion, answer: string | string[] | undefined): string[] | null {
   const labels = parsed.options.map((o) => o.label);
-  const selected = resolveSelectedIndices(labels, answer, parsed.multiSelect);
+  if (parsed.multiSelect) {
+    // multiSelect: toggle the picks (and type any free text), then → to Submit + Enter.
+    const keys = multiSelectOptionKeys(labels, answer, parsed.hasCustomOption);
+    return keys ? [...keys, CLI_QUESTION_RIGHT_KEY, CLI_QUESTION_ENTER_KEY] : null;
+  }
+  const selected = resolveSelectedIndices(labels, answer, false);
   if (selected.length === 0) {
     // Custom/free-text answer ("Other"). Drivable ONLY when the modal's screen actually renders
     // the "Type something" row (`hasCustomOption`, scraped per-modal — some selection modals and
@@ -398,7 +450,7 @@ export function buildQuestionKeys(parsed: ParsedQuestion, answer: string | strin
     // verified 2026-06-20 log). The final Enter submits the typed text. Without the row those
     // keys would land on a bare menu (digit keys select numbered options; leftover text spills
     // into the input box) — so a custom answer there is unmappable → null → the caller cancels.
-    const customText = parsed.hasCustomOption && !parsed.multiSelect && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
+    const customText = parsed.hasCustomOption && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
     if (!customText) return null;
     const custom: string[] = [];
     for (let i = 0; i < labels.length; i++) custom.push(CLI_QUESTION_DOWN_KEY);
@@ -406,21 +458,10 @@ export function buildQuestionKeys(parsed: ParsedQuestion, answer: string | strin
     custom.push(CLI_QUESTION_ENTER_KEY); // submit
     return custom;
   }
+  // Single-select: ↓ to the option, Enter selects + submits (one keypress — verified Task 1).
   const keys: string[] = [];
-  if (!parsed.multiSelect) {
-    // Single-select: ↓ to the option, Enter selects + submits (one keypress — verified Task 1).
-    for (let i = 0; i < selected[0]; i++) keys.push(CLI_QUESTION_DOWN_KEY);
-    keys.push(CLI_QUESTION_ENTER_KEY);
-    return keys;
-  }
-  // multiSelect: walk down toggling each selected checkbox, then → to Submit + Enter.
-  let cur = 0;
-  for (const idx of selected) {
-    for (let i = cur; i < idx; i++) keys.push(CLI_QUESTION_DOWN_KEY);
-    keys.push(CLI_QUESTION_SPACE_KEY);
-    cur = idx;
-  }
-  keys.push(CLI_QUESTION_RIGHT_KEY, CLI_QUESTION_ENTER_KEY);
+  for (let i = 0; i < selected[0]; i++) keys.push(CLI_QUESTION_DOWN_KEY);
+  keys.push(CLI_QUESTION_ENTER_KEY);
   return keys;
 }
 
@@ -428,8 +469,8 @@ export function buildQuestionKeys(parsed: ParsedQuestion, answer: string | strin
  * ISSUE-99 — translate a MULTI-question answer set into the per-tab OPTION keys (↓ / Space) for each
  * question, leaving the tab navigation (→ between tabs, final Enter) to the engine's grid-verified
  * driver (`handleMultiQuestion`). Returns one key array per question, in tab order; the engine drives
- * array i on tab i, then advances. Returns null when ANY question's answer maps to no listed option
- * (custom/Other) — a multi-question modal submits every question at once, so one unmappable answer
+ * array i on tab i, then advances. Returns null when ANY question's answer is not drivable (free
+ * text on a tab with no free-text row, or nothing picked) — a multi-question modal submits every question at once, so one unmappable answer
  * cancels the WHOLE modal (Esc) rather than half-answering it.
  *
  * The composed key model is derived from the verified single-question primitives (Task 1, claude
@@ -454,15 +495,22 @@ export function buildMultiQuestionKeys(
     // key); fall back to position if the text key is absent (defensive — should not happen by
     // construction, but a positional answer still lands on the right tab).
     const answer = answers[q.question] ?? answerValues[qi];
-    const selected = resolveSelectedIndices(q.options.map((o) => o.label), answer, q.multiSelect);
+    if (q.multiSelect) {
+      // Picks + any free text; the engine's → then advances (the keys leave the text row).
+      const keys = multiSelectOptionKeys(q.options.map((o) => o.label), answer, q.hasCustomOption);
+      if (!keys) return null;
+      perQuestion.push(keys);
+      continue;
+    }
+    const selected = resolveSelectedIndices(q.options.map((o) => o.label), answer, false);
     if (selected.length === 0) {
       // Custom/Other in multi-tab: navigate to "Type something", then type directly (no Enter
       // to enter text mode — Enter would submit the whole modal). The final Enter confirms the
       // text and auto-advances to the next tab. Verified by owner manual testing (2026-06-20).
       // Gated per-tab on `hasCustomOption` — a tab whose screen has no "Type something" row
       // cannot take free text (same reasoning as buildQuestionKeys; presence is scraped per tab).
-      const customText = q.hasCustomOption && !q.multiSelect && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
-      if (!customText) return null; // no free-text row / multiSelect custom / empty → not drivable
+      const customText = q.hasCustomOption && typeof answer === 'string' ? sanitizeCustomText(answer) : null;
+      if (!customText) return null; // no free-text row / empty → not drivable
       const custom: string[] = [];
       for (let i = 0; i < q.options.length; i++) custom.push(CLI_QUESTION_DOWN_KEY);
       custom.push(customText);
@@ -471,17 +519,8 @@ export function buildMultiQuestionKeys(
       continue;
     }
     const keys: string[] = [];
-    if (q.multiSelect) {
-      let cur = 0;
-      for (const idx of selected) {
-        for (let i = cur; i < idx; i++) keys.push(CLI_QUESTION_DOWN_KEY);
-        keys.push(CLI_QUESTION_SPACE_KEY);
-        cur = idx;
-      }
-    } else {
-      for (let i = 0; i < selected[0]; i++) keys.push(CLI_QUESTION_DOWN_KEY);
-      keys.push(CLI_QUESTION_ENTER_KEY);
-    }
+    for (let i = 0; i < selected[0]; i++) keys.push(CLI_QUESTION_DOWN_KEY);
+    keys.push(CLI_QUESTION_ENTER_KEY);
     perQuestion.push(keys);
   }
   return perQuestion;
@@ -659,8 +698,33 @@ export class CliChatEngine implements ChatEngine {
    */
   rewindWarning: string | null = null;
 
+  /**
+   * Story 41.2 (Epic 41 AC2) — the CLI engine's truthful capability vector.
+   * The three `false` values follow from the absent optional members
+   * (`interrupt?`/`setModel?`/`setResident?`+`isLive?` — per-turn PTY spawn has
+   * no live control channel between turns; cancel = abortController → Ctrl+C,
+   * model rides the next spawn payload). The four `true` values are
+   * code-verified: this engine consumes the `backgroundTracker` (holds an
+   * `end_turn` open while background tasks pend), bridges `canUseTool` through
+   * the PTY permission/question dialogs, implements `rewindFiles` (Story 32.5),
+   * and fork operates on the session-JSONL canonical store shared by both
+   * Claude transmission modes.
+   */
+  readonly capabilities: EngineCapabilities = {
+    backgroundTasks: true,
+    forkFidelity: 'full',
+    rewindTail: true,
+    interactiveApproval: true,
+    turnInterrupt: false,
+    runtimeModelSwitch: false,
+    residency: false,
+  };
+
   constructor(config: ChatServiceConfig = {}) {
     this.workingDirectory = config.workingDirectory;
+    if (!config.permissionMode) {
+      log.info(`[PERM-TRACE] engine-ctor(cli) HARD-DEFAULT 'default' (no permissionMode in config): cwd=${config.workingDirectory ?? 'unset'}`);
+    }
     this.permissionMode = config.permissionMode ?? 'default';
     this.cliBinaryPath = config.cliBinaryPath;
     this.cliShowThinkingSummaries = config.cliShowThinkingSummaries ?? true;
@@ -744,9 +808,9 @@ export class CliChatEngine implements ChatEngine {
 
   /**
    * Standalone file rewind (Story 32.5). Delegates to the shared billing-neutral
-   * `rewindSessionFiles` helper: a throwaway `query({ prompt: '' })` resumed only to
-   * drive its file-checkpoint rewind (0 tokens → no conflict with CLI mode's
-   * subscription-pool purpose). This is the documented exception to 32.4's "the CLI
+   * `rewindSessionFiles` helper: a throwaway SDK query, resumed with an input that sends
+   * no message, only to drive its file-checkpoint rewind (no model turn → 0 tokens → no
+   * conflict with CLI mode's subscription-pool purpose). This is the documented exception to 32.4's "the CLI
    * engine never spawns the SDK directly" rule, and the ONLY programmatic rewind path
    * (interactive claude exposes no non-interactive rewind flag; `/rewind` is an ANSI
    * picker; control-protocol rewind is headless-only — verified §AC2). Verified
@@ -792,6 +856,8 @@ export class CliChatEngine implements ChatEngine {
     screenFrameThrottleMs?: number,
     backgroundTracker?: BackgroundTaskTracker,
     onPermissionModeSync?: (mode: PermissionMode) => void,
+    /** Story 46.3: accepted for the ChatEngine interface, UNUSED here — no SDK hook channel on the PTY path (the Stop guard is SDK-engine-only; see hookBridge's known-limit note). */
+    _stopGuard?: StopGuardEvaluator,
   ): Promise<ChatResponse> {
     const cwd = this.workingDirectory;
     if (!cwd) {
@@ -813,10 +879,7 @@ export class CliChatEngine implements ChatEngine {
     // along with PTY dump (the original env coupling preserved). These are referenced below at
     // the four gated sites (debug-file, PTY dump, tool trace, and the pre-inject snapshot deep
     // inside attemptInjectFromGrid).
-    const debugPrefs = await preferencesService.readPreferences();
-    const cliDebug = debugPrefs.debugCliTrace ?? !!process.env.HAMMOC_CLI_DEBUG;
-    const ptyDump = debugPrefs.debugPtyDump ?? !!process.env.HAMMOC_CLI_PTY_DUMP;
-    const toolTrace = debugPrefs.debugToolTrace ?? (!!process.env.HAMMOC_CLI_TOOL_TRACE || ptyDump);
+    const { cliTrace: cliDebug, ptyDump, toolTrace } = resolveDebugToggles(await preferencesService.readPreferences());
 
     // Build interactive claude args. NEVER --print / --output-format stream-json:
     // headless output bills like the SDK, which is the whole reason CLI mode exists.
@@ -840,8 +903,12 @@ export class CliChatEngine implements ChatEngine {
     args.push('--permission-mode', 'bypassPermissions');
     this.cycleHasBypass = true;
     // Apply the same 1M policy as SDK mode (resolveEffectiveModel): Opus auto-1M,
-    // Sonnet bare unless explicitly opted in. Keeps both engines consistent.
-    if (options.model) args.push('--model', resolveEffectiveModel(options.model)!);
+    // Sonnet bare unless explicitly opted in, nothing at 1M while the engine has 1M
+    // context turned off. Keeps both engines consistent. This engine has no answer of its
+    // own to learn "1M is off" from (`--model` takes `[1m]` silently, the transcript has no
+    // window), so it reads what the session learned from an SDK turn (engine1MContext).
+    const oneM = engine1MOptions(cwd, resumeId ?? options.sessionId, options.model);
+    if (options.model) args.push('--model', resolveEffectiveModel(options.model, oneM)!);
     if (options.effort) args.push('--effort', options.effort);
     // Image attachments (CLI mode): grant read access to each attachment directory.
     // The files live outside the project cwd (~/.claude/projects/.../images), so
@@ -861,7 +928,7 @@ export class CliChatEngine implements ChatEngine {
     // billing is unaffected (the pool is set by interactive-vs-print, not prompt content — this only
     // adds input tokens to the same subscription pool).
     const assembled = buildSystemPrompt('cli', options.isBmadProject ?? false, options.customSystemPrompt);
-    args.push('--append-system-prompt', resolveTemplateVariables(assembled, cwd, options.displayName));
+    args.push('--append-system-prompt', await resolveTemplateVariables(assembled, cwd, options.displayName));
     // Session-scoped `--settings` JSON (the global ~/.claude/settings.json is never
     // modified). Thinking summaries (default ON): Opus 4.7+ omit summaries unless asked.
     const settingsObj: Record<string, unknown> = {};
@@ -892,6 +959,33 @@ export class CliChatEngine implements ChatEngine {
     // across cell boundaries, corrupting the provisional text the screen scraper reads.
     settingsObj.tui = 'default';
     args.push('--settings', JSON.stringify(settingsObj));
+
+    // Story 40.1 (Epic 40): inject the Hammoc MCP server for THIS session via `--mcp-config`
+    // (inline JSON — same `args.push` shape as `--settings` above; the CLI accepts an inline
+    // blob or a file path). SDK-mode parity: HTTP transport + the opaque session token in the
+    // Authorization header, which the loopback endpoint reverses to this session/project. CLI
+    // re-spawns every turn (no resident process), so — unlike the SDK's create-once injection —
+    // this rides EVERY spawn, reusing the same session-scoped token. A down endpoint degrades
+    // gracefully: MCP startup is non-blocking, so the turn runs and the tool is simply absent.
+    // Empirically GO end-to-end on the bundled binary via node-pty (probe cli-pty, 2026-07-13).
+    //
+    // ⚠️ `--mcp-config <configs...>` is VARIADIC — it must NOT be followed by a BARE POSITIONAL
+    // arg, or that positional is swallowed as a second "config file" ("MCP config file not
+    // found"). This is safe here because every arg above/below is an option-flag (never a bare
+    // positional) and the prompt is injected via the TUI, not the argv. Preserve that invariant:
+    // if you ever add a positional arg, keep `--mcp-config` last (or terminate with `--`).
+    if (options.hammocMcp) {
+      const mcpConfig = {
+        mcpServers: {
+          [HAMMOC_MCP_SERVER_NAME]: {
+            type: 'http',
+            url: options.hammocMcp.url,
+            headers: { Authorization: `Bearer ${options.hammocMcp.token}` },
+          },
+        },
+      };
+      args.push('--mcp-config', JSON.stringify(mcpConfig));
+    }
 
     // Experimental CLI debug instrumentation (HAMMOC_CLI_DEBUG=1). Adds claude's own
     // --debug-file so its internal reasoning (including any auto-compact decision) is
@@ -935,15 +1029,30 @@ export class CliChatEngine implements ChatEngine {
     // history) and seeds the emitted set with the existing assistant uuids.
     let sessionFile: string | null = null;
     let resolvedSessionId: string | null = null;
-    let lastSize = 0;
+    // Committed drain position: the byte offset (and parsed-line count, for synthetic-uuid
+    // uniqueness) up to which the JSONL has been consumed. The drain reads only PAST this
+    // offset — the transcript is append-only, so per-tick cost tracks the new content
+    // instead of re-parsing the whole file (which made long sessions O(ticks × file size)).
+    let tailOffset = 0;
+    let tailLineBase = 0;
     const emittedUuids = new Set<string>();
 
     if (pinnedId) {
       sessionFile = sessionService.getSessionFilePath(projectSlug, pinnedId);
       resolvedSessionId = pinnedId;
       if (resumeId) {
-        lastSize = await fileSize(sessionFile);
-        for (const m of await parseJSONLFile(sessionFile)) {
+        // Re-attach records whose parent is missing from the file before claude resumes it
+        // (and before the tail offset is taken — the repair rewrites the file), so its walk
+        // back from the leaf reaches the whole conversation (RU-01.1.2 v2 verify22 곁가지 ⓑ).
+        try {
+          await sessionService.relinkOrphanedRecords(cwd, resumeId);
+        } catch (err) {
+          log.warn(`relinkOrphanedRecords failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        tailOffset = await fileSize(sessionFile);
+        const seedMessages = await parseJSONLFile(sessionFile);
+        tailLineBase = seedMessages.length;
+        for (const m of seedMessages) {
           // Seed assistant uuids AND any prior compact_boundary / interrupt marker so resume replays
           // none of them. These seeds are load-bearing for the turn-end signals in `tick` below:
           // without them a compaction OR a "[Request interrupted by user]" line already in the
@@ -955,9 +1064,12 @@ export class CliChatEngine implements ChatEngine {
         }
       }
       // Pre-allocated new session: the file does not exist yet (claude creates it on the
-      // first write); lastSize stays 0 so the whole file drains once it appears.
+      // first write); tailOffset stays 0 so the whole file drains once it appears.
     }
 
+    // Story 62.2: the interactive CLI loads the same project settings — same preparation as
+    // the SDK conversation (the context-builder entry on the shared runner).
+    await (await import('./contextBuilderService.js')).contextBuilderService.prepareProject(cwd);
     const { handle, pty } = cliSessionPool.spawnClaude({ cwd, args, binaryPathOverride: this.cliBinaryPath, cols: CLI_SCREEN_COLS, rows: CLI_SCREEN_ROWS });
     // Story 37.1: a headless screen model, one per turn (same lifecycle as the PTY),
     // fed every PTY frame UNCONDITIONALLY (unlike the gated mirror) so the final screen
@@ -1049,6 +1161,7 @@ export class CliChatEngine implements ChatEngine {
       let sessionInitEmitted = false;
       let draining = false;
       let accumulatedText = '';
+      let lastText = ''; // the newest text block — the turn's last message (ChatResponse.lastMessage)
       let lastUsage: ChatUsage | undefined;
       let lastAssistantUuid = '';
       // Prompt-injection state (see CLI_* constants).
@@ -1600,15 +1713,24 @@ export class CliChatEngine implements ChatEngine {
           let result: PermissionResult;
           try {
             const signal = options.abortController?.signal ?? new AbortController().signal;
-            result = await canUseTool(
+            // Host-synthesized prompt (scraped from the CLI TUI), so there is no SDK
+            // control_request envelope to echo — reuse the unique toolUseID as requestId.
+            const toolUseID = `cli-resume-choice-${resolvedSessionId ?? 'boot'}`;
+            const decision = await canUseTool(
               'AskUserQuestion',
               {
                 questions: [
                   { question: parsed.question, header: parsed.header, multiSelect: parsed.multiSelect, options: parsed.options, hasCustomOption: parsed.hasCustomOption },
                 ],
               } as unknown as Record<string, unknown>,
-              { signal, toolUseID: `cli-resume-choice-${resolvedSessionId ?? 'boot'}`, title: parsed.question },
+              { signal, toolUseID, requestId: toolUseID, title: parsed.question },
             );
+            // `null` means the consumer answered out-of-band (we never do) — fail closed.
+            if (!decision) {
+              cancelToStayResponsive();
+              return;
+            }
+            result = decision;
           } catch {
             cancelToStayResponsive();
             return;
@@ -1944,7 +2066,7 @@ export class CliChatEngine implements ChatEngine {
        * Permission round-trip (Story 32.6 — *constrained*). The dialog is detected
        * from the PTY screen (no JSONL signal exists pre-approval). We reuse the
        * **already-passed** `canUseTool` (same closure that drives SDK-mode web
-       * permissions — `websocket.ts` / `queueService.ts`) so the wire contract,
+       * permissions — `websocket.ts`) so the wire contract,
        * client, and `@hammoc/shared` are unchanged: the engine only *calls* it and
        * translates the verdict to a key. Honest constraints:
        *   - Detection is ANSI-state-only (version-fragile) — no structured JSONL.
@@ -1962,7 +2084,12 @@ export class CliChatEngine implements ChatEngine {
           let result: PermissionResult;
           try {
             const signal = options.abortController?.signal ?? new AbortController().signal;
-            result = await canUseTool!(toolName, { prompt: sentence }, { signal, toolUseID, title: sentence });
+            // Host-synthesized prompt: no SDK control_request envelope, so requestId
+            // reuses the unique toolUseID. A `null` decision (consumer answered
+            // out-of-band — we never do) is failed closed as a denial.
+            result =
+              (await canUseTool!(toolName, { prompt: sentence }, { signal, toolUseID, requestId: toolUseID, title: sentence })) ??
+              { behavior: 'deny', message: 'permission callback returned no decision' };
           } catch (err) {
             log.warn(`canUseTool threw, denying: ${err instanceof Error ? err.message : String(err)}`);
             result = { behavior: 'deny', message: 'permission callback error' };
@@ -1986,7 +2113,7 @@ export class CliChatEngine implements ChatEngine {
        * selection modal is detected from the PTY screen (no JSONL signal exists pre-answer,
        * same as the permission dialog) and the question/options are scraped from it. We
        * reuse the **already-passed** `canUseTool` — the SAME closure that drives SDK-mode
-       * web question cards (`websocket.ts` / `queueService.ts`, `interactionType:'question'`)
+       * web question cards (`websocket.ts`, `interactionType:'question'`)
        * — so the wire contract, client, and `@hammoc/shared` are unchanged: the engine only
        * *calls* it with the scraped questions/options, then translates the returned
        * `updatedInput.answers` into TUI menu keys (`buildQuestionKeys`). Honest constraints:
@@ -2038,11 +2165,19 @@ export class CliChatEngine implements ChatEngine {
           dlog.server('sq-canUseTool-call', { toolUseID, question: parsed.question?.slice(0, 40) });
           try {
             const signal = options.abortController?.signal ?? new AbortController().signal;
-            result = await canUseTool!('AskUserQuestion', input as unknown as Record<string, unknown>, {
+            // Host-synthesized prompt: requestId reuses the unique toolUseID.
+            const decision = await canUseTool!('AskUserQuestion', input as unknown as Record<string, unknown>, {
               signal,
               toolUseID,
+              requestId: toolUseID,
               title: parsed.question,
             });
+            // `null` = consumer answered out-of-band (we never do) — fail closed.
+            if (!decision) {
+              cancel('canUseTool returned no decision');
+              return;
+            }
+            result = decision;
           } catch (err) {
             cancel(`canUseTool threw (${err instanceof Error ? err.message : String(err)})`);
             return;
@@ -2063,7 +2198,7 @@ export class CliChatEngine implements ChatEngine {
           const keys = buildQuestionKeys(parsed, answer);
           dlog.server('sq-keys-built', { toolUseID, answer: typeof answer === 'string' ? answer.slice(0, 30) : answer, keyCount: keys?.length ?? 0, keys: keys?.map(keyLabel) });
           if (!keys) {
-            cancel('answer did not map to a listed option (custom/Other is not drivable)');
+            cancel('answer is not drivable (no listed option, or free text with no free-text row)');
             return;
           }
 
@@ -2173,11 +2308,19 @@ export class CliChatEngine implements ChatEngine {
           };
           try {
             const signal = options.abortController?.signal ?? new AbortController().signal;
-            result = await canUseTool!('AskUserQuestion', input as unknown as Record<string, unknown>, {
+            // Host-synthesized prompt: requestId reuses the unique toolUseID.
+            const decision = await canUseTool!('AskUserQuestion', input as unknown as Record<string, unknown>, {
               signal,
               toolUseID,
+              requestId: toolUseID,
               title: questions[0].question,
             });
+            // `null` = consumer answered out-of-band (we never do) — fail closed.
+            if (!decision) {
+              cancel('canUseTool returned no decision');
+              return;
+            }
+            result = decision;
           } catch (err) {
             cancel(`canUseTool threw (${err instanceof Error ? err.message : String(err)})`);
             return;
@@ -2195,7 +2338,7 @@ export class CliChatEngine implements ChatEngine {
             perQuestion: perQuestion?.map((keys, i) => ({ tab: i, multiSelect: questions[i].multiSelect, keyCount: keys.length, keys: keys.map(keyLabel) })),
           });
           if (!perQuestion) {
-            cancel('an answer did not map to a listed option (custom/Other is not drivable)');
+            cancel('an answer is not drivable (no listed option, or free text with no free-text row)');
             return;
           }
 
@@ -2688,7 +2831,14 @@ export class CliChatEngine implements ChatEngine {
         lastAssistantUuid = raw.uuid;
 
         const envelope = raw.message as AssistantEnvelope | undefined;
-        emitSessionInitOnce(envelope?.model);
+        // An engine-authored line (usage-limit notice, auth failure) carries a PLACEHOLDER
+        // in the model field — `<synthetic>`, no API call behind it. Drop it here, once, so
+        // the marker never travels as a model id: forwarded, it surfaced in the model
+        // selector's Default hint and button label. Undefined instead of the marker leaves
+        // the last real model standing on both wires below, and keeps the window predicate
+        // reading "model unknown" rather than matching a marker against model ids.
+        const reportedModel = realModelId(envelope?.model);
+        emitSessionInitOnce(reportedModel);
 
         const blockContent = envelope?.content;
         if (Array.isArray(blockContent)) {
@@ -2761,6 +2911,7 @@ export class CliChatEngine implements ChatEngine {
               const text = (block as TextContentBlock).text;
               if (text && text.trim() && text.trim() !== '(no content)') {
                 accumulatedText += text;
+                lastText = text;
                 if (suppressBlockText) {
                   dlog.server('drain-text-suppress', { len: text.length, reason: 'modal-lead-in', fifo: fifoSnap() });
                   maybeFinalize('text', text);
@@ -2844,6 +2995,7 @@ export class CliChatEngine implements ChatEngine {
           const text = blockContent;
           if (text.trim() && text.trim() !== '(no content)') {
             accumulatedText += text;
+            lastText = text;
             // Story 37.11 (AC1): same single-live-source contract as the block-array text path —
             // suppress the live re-emit when the grid already provisioned this slot; otherwise emit
             // authoritatively and advance the high-water.
@@ -2870,7 +3022,9 @@ export class CliChatEngine implements ChatEngine {
           // it previously hard-coded `contextWindow:0` — which made the ring treat the data
           // as missing and stay hidden the entire CLI session.
           const contextWindowSize =
-            effectiveModelIs1M(options.model) || isAutoNative1MModel(envelope.model) ? 1_000_000 : 200_000;
+            !oneM.engine1MDisabled && (effectiveModelIs1M(options.model) || isAutoNative1MModel(reportedModel))
+              ? 1_000_000
+              : 200_000;
           lastUsage = {
             inputTokens: envelope.usage.input_tokens ?? 0,
             outputTokens: envelope.usage.output_tokens ?? 0,
@@ -2878,7 +3032,7 @@ export class CliChatEngine implements ChatEngine {
             cacheCreationInputTokens: envelope.usage.cache_creation_input_tokens ?? 0,
             totalCostUSD: 0,
             contextWindow: contextWindowSize,
-            model: envelope.model,
+            model: reportedModel,
           };
           // Live context — the ring's *numerator*. Every completed response writes a JSONL
           // line carrying its exact input-context usage; forward it through the SAME
@@ -2892,6 +3046,17 @@ export class CliChatEngine implements ChatEngine {
             (envelope.usage.cache_read_input_tokens ?? 0) +
             (envelope.usage.cache_creation_input_tokens ?? 0);
           callbacks.onContextEstimate?.(totalContextTokens, contextWindowSize);
+          // Same exact numbers through the UNRATCHETED assistant:usage channel
+          // (after the estimate, which carries the window). The estimate channel is
+          // grow-only on the client, so a post-compaction SHRINK never lands through
+          // it — this overwrite is what brings the ring back down after a compact
+          // (SDK mode gets the identical effect from per-message messageUsage).
+          callbacks.onAssistantUsage?.({
+            inputTokens: envelope.usage.input_tokens ?? 0,
+            outputTokens: envelope.usage.output_tokens ?? 0,
+            cacheCreationInputTokens: envelope.usage.cache_creation_input_tokens ?? 0,
+            cacheReadInputTokens: envelope.usage.cache_read_input_tokens ?? 0,
+          });
         }
 
         return envelope?.stop_reason === 'end_turn';
@@ -2910,6 +3075,8 @@ export class CliChatEngine implements ChatEngine {
       const emitToolResults = (raw: RawJSONLMessage): void => {
         const content = raw.message?.content;
         if (!Array.isArray(content)) return;
+        // A task tool reports its failure only in the line's structured result (no is_error).
+        const structuredFailure = isFailedTaskToolResult(raw.toolUseResult);
         for (const block of content) {
           if (block.type !== 'tool_result') continue;
           const trb = block as ToolResultContentBlock & { is_error?: boolean };
@@ -2949,7 +3116,7 @@ export class CliChatEngine implements ChatEngine {
             resultEmittedToolIds.add(id);
             gridResultFlippedSlots.add(provSlot);
             const provRaw = typeof trb.content === 'string' ? trb.content : '';
-            const provErr = trb.is_error ?? false;
+            const provErr = (trb.is_error ?? false) || structuredFailure;
             callbacks.onToolResult?.(synthId, {
               success: !provErr,
               output: provErr ? undefined : sanitizeToolResultContent(provRaw),
@@ -2961,7 +3128,7 @@ export class CliChatEngine implements ChatEngine {
           resultEmittedToolIds.add(id);
           const rawContent = typeof trb.content === 'string' ? trb.content : '';
           const cleanContent = sanitizeToolResultContent(rawContent);
-          const isError = trb.is_error ?? false;
+          const isError = (trb.is_error ?? false) || structuredFailure;
           const result: ToolResult = {
             success: !isError,
             output: isError ? undefined : cleanContent,
@@ -2994,6 +3161,7 @@ export class CliChatEngine implements ChatEngine {
           id: lastAssistantUuid,
           sessionId: resolvedSessionId ?? '',
           content: accumulatedText,
+          lastMessage: lastText,
           done: true,
           isError: false,
           usage: lastUsage,
@@ -3046,23 +3214,32 @@ export class CliChatEngine implements ChatEngine {
             if (!found) return;
             sessionFile = path.join(sessionsDir, found);
             resolvedSessionId = found.replace(/\.jsonl$/, '');
-            lastSize = 0;
+            tailOffset = 0;
+            tailLineBase = 0;
             attachFileWatcher();
           }
 
-          // Phase 2 — drain only when the file grew (avoids redundant re-parses).
+          // Phase 2 — drain only the bytes appended past the committed offset. A shrink
+          // (file replaced/truncated — should not happen on an append-only transcript) resets
+          // the offset for a full re-drain instead of silently never reading again;
+          // emittedUuids dedups the replayed lines.
           const size = await fileSize(sessionFile);
-          if (size <= lastSize) return;
+          if (size < tailOffset) {
+            log.warn(`[CLI] session file shrank (${size} < ${tailOffset}) — re-draining from the top`);
+            tailOffset = 0;
+            tailLineBase = 0;
+          }
+          if (size <= tailOffset) return;
 
-          const messages = await parseJSONLFile(sessionFile);
-          // Commit the high-water mark ONLY after a SUCCESSFUL read+parse. Bumping it before the
-          // parse meant a transient read failure (Windows EBUSY / AV lock mid-write) advanced
-          // lastSize while the outer catch swallowed the throw and dropped that content — the byte
-          // range was then never re-parsed (the next tick sees size <= lastSize). If the lost range
-          // held the turn-ending line, the turn hung forever. Committing after the parse leaves
-          // lastSize untouched on throw, so the next tick retries; an under-count (file grew between
-          // the stat and the read) only triggers a harmless re-parse — emittedUuids dedups it.
-          lastSize = size;
+          const { messages, nextOffset, linesConsumed } = await parseJSONLTail(sessionFile, tailOffset, tailLineBase);
+          // Commit the offset ONLY after a SUCCESSFUL read+parse. Advancing it before the
+          // parse meant a transient read failure (Windows EBUSY / AV lock mid-write) moved the
+          // mark while the outer catch swallowed the throw and dropped that content — the byte
+          // range was then never re-parsed. If the lost range held the turn-ending line, the
+          // turn hung forever. Committing after the parse leaves the offset untouched on throw,
+          // so the next tick retries the same range.
+          tailOffset = nextOffset;
+          tailLineBase += linesConsumed;
           for (const raw of messages) {
             if (raw.isMeta) continue;
             // Filter (§6.3): assistant lines are the render targets; user lines are mined for
@@ -3090,14 +3267,23 @@ export class CliChatEngine implements ChatEngine {
                 return;
               }
               // Detect task-notification user messages (background task completions).
-              // Only after this turn's first assistant block — otherwise the drain re-parses
-              // the ENTIRE JSONL file and re-emits task notifications from previous turns
+              // Only after this turn's first assistant block — otherwise a full re-drain
+              // (shrink reset above) would re-emit task notifications from previous turns
               // (emittedUuids is per-turn, so old uuids are unknown).
               if (lastAssistantUuid && !emittedUuids.has(raw.uuid)) {
                 const textContent = extractUserTextContent(raw);
                 if (textContent) {
                   const taskNotif = parseTaskNotification(textContent);
-                  if (taskNotif) {
+                  // Story 47.4 (AC1): the status requirement sits at the PARSE
+                  // verdict, not inside the emit below, because this block does
+                  // three things on "a notification was seen" — emit the card,
+                  // resolve the tracker (via streamCallbacks.onTaskNotification)
+                  // and possibly END the turn. A <status>-less record is a
+                  // Monitor progress event, not a completion; this drain is the
+                  // one path with no tool-use-id guard, so without the condition
+                  // here a progress line would paint "Background task undefined"
+                  // live and arm the follow-up deadline.
+                  if (taskNotif?.status) {
                     emittedUuids.add(raw.uuid);
                     // trackTaskDone is called by streamCallbacks.onTaskNotification (deps.backgroundTracker)
                     // — not here, to avoid double-decrement.
@@ -3145,7 +3331,11 @@ export class CliChatEngine implements ChatEngine {
                 callbacks.onCompact?.({ trigger: 'auto', preTokens: cm.preTokens ?? 0 });
                 continue;
               }
-              // manual (or trigger absent): the compaction is the turn — finish as before.
+              // manual (or trigger absent): the compaction is the turn — surface the
+              // boundary FIRST so the client drops the stale pre-compact ring (without
+              // this the grow-only estimate guard pins the ring at the old ~90% until
+              // the session view is re-entered), then finish as before.
+              callbacks.onCompact?.({ trigger: 'manual', preTokens: cm?.preTokens ?? 0 });
               finishTurn();
               return;
             }

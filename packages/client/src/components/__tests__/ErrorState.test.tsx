@@ -56,6 +56,23 @@ describe('ErrorState', () => {
     });
   });
 
+  describe('timeout error', () => {
+    it('renders timeout error with retry button', () => {
+      const onRetry = vi.fn();
+      render(<ErrorState errorType="timeout" onRetry={onRetry} />);
+
+      expect(screen.getByText('서버 응답 지연')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /다시 시도/i })).toBeInTheDocument();
+    });
+
+    it('tells the user auto-retry is running, without blaming their connection', () => {
+      render(<ErrorState errorType="timeout" />);
+
+      expect(screen.getByText(/자동으로 다시 시도/)).toBeInTheDocument();
+      expect(screen.queryByText(/인터넷 연결을 확인/)).not.toBeInTheDocument();
+    });
+  });
+
   describe('server error', () => {
     it('renders server error with retry button', () => {
       const onRetry = vi.fn();

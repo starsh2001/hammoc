@@ -5,6 +5,7 @@
  *   GET    /api/harness/context-builder/:projectSlug            → read manifest + artifact state
  *   PUT    /api/harness/context-builder/:projectSlug            → save manifest + (re)generate
  *   POST   /api/harness/context-builder/:projectSlug/disable    → disable + cleanup
+ *   POST   /api/harness/context-builder/:projectSlug/external-change → accept / discard a hand edit (Story 62.2)
  *
  * Mirrors `bmadCoreConfigController` (Story 31.1): success responses are the raw
  * result object; failures are `{ error: { code, message, details? } }` with the
@@ -17,27 +18,27 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { HARNESS_ERRORS } from '@hammoc/shared';
 import { contextBuilderService } from '../services/contextBuilderService.js';
+import { EXTERNAL_CHANGE_STALE } from '../services/guardedBaselineService.js';
+import { contextBuilderManifestSchema } from '../utils/harnessRequestSchemas.js';
 
 const projectSlugSchema = z.string().min(1, 'projectSlug is required');
 
-const manifestSchema = z.object({
-  version: z.literal(1).optional(),
-  enabled: z.boolean(),
-  files: z.array(z.string()),
-  variables: z.record(z.string(), z.boolean()),
-  recentCommitsCount: z.number().optional(),
-  customCommands: z.array(
-    z.object({ command: z.string(), acknowledged: z.boolean() }),
-  ),
-});
-
+// RU-15.1 v2 #3: `expectedVersion` (the read's content version) beside `expectedMtime`.
 const putBodySchema = z.object({
-  manifest: manifestSchema,
+  manifest: contextBuilderManifestSchema,
   expectedMtime: z.string().optional(),
+  expectedVersion: z.string().optional(),
 });
 
 const disableBodySchema = z.object({
   expectedMtime: z.string().optional(),
+  expectedVersion: z.string().optional(),
+});
+
+const externalChangeBodySchema = z.object({
+  action: z.enum(['accept', 'discard']),
+  // The waiting manifest the panel showed (null = deleted) — Story 62.2 QA PROT-622-1.
+  expected: z.union([z.null(), z.looseObject({})]),
 });
 
 const MAPPED_CODES = [
@@ -48,6 +49,7 @@ const MAPPED_CODES = [
   'HARNESS_ROOT_MISSING',
   'HARNESS_STALE_WRITE',
   'HARNESS_PARSE_ERROR',
+  'HARNESS_ENGINE_UNREADABLE',
 ] as const;
 
 const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
@@ -58,10 +60,15 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
   HARNESS_ROOT_MISSING: 'harness.error.rootMissing',
   HARNESS_STALE_WRITE: 'harness.error.staleWrite',
   HARNESS_PARSE_ERROR: 'harness.error.parseError',
+  HARNESS_ENGINE_UNREADABLE: 'harness.error.engineUnreadable',
 };
 
 function handleError(req: Request, res: Response, error: unknown): void {
-  const nodeError = error as NodeJS.ErrnoException & { currentMtime?: string };
+  const nodeError = error as NodeJS.ErrnoException & { currentMtime?: string; currentVersion?: string };
+  if (nodeError.code === EXTERNAL_CHANGE_STALE) {
+    res.status(409).json({ error: { code: EXTERNAL_CHANGE_STALE, message: req.t!('project.error.externalChangeStale') } });
+    return;
+  }
   for (const key of MAPPED_CODES) {
     const entry = HARNESS_ERRORS[key];
     if (nodeError.code === entry.code) {
@@ -70,7 +77,10 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t!(MESSAGE_KEY[key]),
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       res.status(entry.httpStatus).json({ error: body });
       return;
@@ -116,7 +126,7 @@ export const contextBuilderController = {
 
   /**
    * PUT /api/harness/context-builder/:projectSlug
-   * body: { manifest: ContextBuilderManifest; expectedMtime? }
+   * body: { manifest: ContextBuilderManifest; expectedMtime?; expectedVersion? }
    *
    * Persists the manifest then (re)generates the script + settings entry when
    * enabled (or removes them when disabled). Returns the new manifest mtime +
@@ -137,6 +147,7 @@ export const contextBuilderController = {
         projectSlug,
         parsed.data.manifest,
         parsed.data.expectedMtime,
+        parsed.data.expectedVersion,
       );
       res.json(result);
     } catch (error) {
@@ -146,7 +157,7 @@ export const contextBuilderController = {
 
   /**
    * POST /api/harness/context-builder/:projectSlug/disable
-   * body: { expectedMtime? }
+   * body: { expectedMtime?; expectedVersion? }
    *
    * Retains the declaration (`enabled: false`) but removes the generated script
    * and the Hammoc-managed SessionStart entry (foreign entries preserved).
@@ -162,8 +173,36 @@ export const contextBuilderController = {
       return;
     }
     try {
-      await contextBuilderService.disable(projectSlug, parsed.data.expectedMtime);
-      res.json({ success: true });
+      const { mtime, version } = await contextBuilderService.disable(
+        projectSlug,
+        parsed.data.expectedMtime,
+        parsed.data.expectedVersion,
+      );
+      res.json({ success: true, mtime, version });
+    } catch (error) {
+      handleError(req, res, error);
+    }
+  },
+
+  /**
+   * POST /api/harness/context-builder/:projectSlug/external-change
+   * body: { action: 'accept' | 'discard', expected: <the waiting manifest shown> | null }
+   *
+   * Story 62.2: a person's answer to a manifest changed outside Hammoc — the only way it
+   * becomes the manifest that runs. Returns the refreshed read response.
+   */
+  async resolveExternalChange(req: Request, res: Response): Promise<void> {
+    const projectSlug = parseSlug(req, res);
+    if (!projectSlug) return;
+    const parsed = externalChangeBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'INVALID_REQUEST', message: parsed.error.issues[0]?.message ?? 'invalid body' },
+      });
+      return;
+    }
+    try {
+      res.json(await contextBuilderService.resolveExternalChange(projectSlug, parsed.data.action, parsed.data.expected));
     } catch (error) {
       handleError(req, res, error);
     }

@@ -36,10 +36,6 @@ const mockSettingsUnconfigured: TelegramSettingsApiResponse = {
   notifyPermission: true,
   notifyComplete: true,
   notifyError: true,
-  notifyQueueStart: true,
-  notifyQueueComplete: true,
-  notifyQueueError: true,
-  notifyQueueInputRequired: true,
   envOverrides: [],
   hasBotToken: false,
   hasChatId: false,
@@ -52,10 +48,6 @@ const mockSettingsConfigured: TelegramSettingsApiResponse = {
   notifyPermission: true,
   notifyComplete: true,
   notifyError: false,
-  notifyQueueStart: true,
-  notifyQueueComplete: true,
-  notifyQueueError: true,
-  notifyQueueInputRequired: true,
   envOverrides: [],
   hasBotToken: true,
   hasChatId: true,
@@ -68,10 +60,6 @@ const mockSettingsEnvOverride: TelegramSettingsApiResponse = {
   notifyPermission: true,
   notifyComplete: true,
   notifyError: true,
-  notifyQueueStart: true,
-  notifyQueueComplete: true,
-  notifyQueueError: true,
-  notifyQueueInputRequired: true,
   envOverrides: ['botToken', 'chatId'],
   hasBotToken: true,
   hasChatId: true,
@@ -302,6 +290,102 @@ describe('TelegramSettingsSection', () => {
 
     await waitFor(() => {
       expect(mockTestTelegram).toHaveBeenCalledWith({ botToken: 'test-token' });
+    });
+  });
+
+  // RU-13.3 v2 #28: on a ~368px mobile body the 320px max-width input plus the
+  // row's buttons overflow, and flex shrank the buttons until their Korean labels
+  // broke one syllable per line. Buttons must not shrink or wrap; the input takes
+  // the remaining width (min-w-0 lets it go below its intrinsic width).
+  const expectRowLayout = (input: HTMLElement, buttonLabels: string[]) => {
+    expect(input).toHaveClass('min-w-0', 'flex-1', 'max-w-xs');
+    const row = input.parentElement as HTMLElement;
+    for (const label of buttonLabels) {
+      const button = Array.from(row.querySelectorAll('button')).find(
+        (b) => b.textContent === label,
+      );
+      expect(button, label).toBeDefined();
+      expect(button).toHaveClass('shrink-0', 'whitespace-nowrap');
+    }
+  };
+
+  it('RU-13.3 #28: view-state rows keep 변경/삭제 buttons unshrunk', async () => {
+    mockGetTelegram.mockResolvedValueOnce(mockSettingsConfigured);
+    render(<TelegramSettingsSection />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('변경').length).toBe(2);
+    });
+
+    expectRowLayout(screen.getByLabelText(/Bot Token/), ['변경', '삭제']);
+    expectRowLayout(screen.getByLabelText(/Chat ID/), ['변경', '삭제']);
+  });
+
+  it('RU-13.3 #28: edit-state rows keep 저장/취소 buttons unshrunk', async () => {
+    mockGetTelegram.mockResolvedValueOnce(mockSettingsConfigured);
+    render(<TelegramSettingsSection />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('변경').length).toBe(2);
+    });
+
+    fireEvent.click(screen.getAllByText('변경')[0]);
+    expectRowLayout(screen.getByPlaceholderText('Bot Token을 입력하세요'), ['저장', '취소']);
+    fireEvent.click(screen.getByText('취소'));
+
+    fireEvent.click(screen.getAllByText('변경')[1]);
+    expectRowLayout(screen.getByPlaceholderText('Chat ID를 입력하세요'), ['저장', '취소']);
+  });
+
+  // RU-13.3 v2 verify30 #43: alwaysNotify and the four type switches are read by the
+  // server for BOTH Telegram and Web Push, so a Web-Push-only user (Telegram channel
+  // off) must still be able to change them, and they must not be drawn dimmed.
+  const webPushOnly: TelegramSettingsApiResponse = {
+    ...mockSettingsUnconfigured,
+    baseUrl: '',
+    notifyBackup: true,
+    alwaysNotify: false,
+  };
+
+  const expectSharedBlockUndimmed = (alwaysNotify: HTMLElement) => {
+    const block = alwaysNotify.closest('div.flex')?.parentElement as HTMLElement;
+    expect(block).not.toHaveClass('opacity-50');
+    const fieldset = screen.getByLabelText(/권한 요청 알림/).closest('fieldset') as HTMLElement;
+    expect(fieldset).not.toHaveClass('opacity-50');
+    expect(
+      screen.getByText('항상 알림과 아래 알림 유형은 웹 푸시에도 적용됩니다.'),
+    ).toBeInTheDocument();
+  };
+
+  it('RU-13.3 #43: Always notify is operable and undimmed while Telegram is off', async () => {
+    mockGetTelegram.mockResolvedValueOnce(webPushOnly);
+    mockUpdateTelegram.mockResolvedValueOnce({ ...webPushOnly, alwaysNotify: true });
+    render(<TelegramSettingsSection />);
+
+    const checkbox = (await screen.findByLabelText(/항상 알림 —/)) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    expect(checkbox.disabled).toBe(false);
+    expectSharedBlockUndimmed(checkbox);
+
+    fireEvent.click(checkbox);
+    await waitFor(() => {
+      expect(mockUpdateTelegram).toHaveBeenCalledWith({ alwaysNotify: true });
+    });
+  });
+
+  it('RU-13.3 #43: a stale alwaysNotify=true can be turned off while Telegram is off', async () => {
+    mockGetTelegram.mockResolvedValueOnce({ ...webPushOnly, alwaysNotify: true });
+    mockUpdateTelegram.mockResolvedValueOnce({ ...webPushOnly, alwaysNotify: false });
+    render(<TelegramSettingsSection />);
+
+    const checkbox = (await screen.findByLabelText(/항상 알림 —/)) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    expect(checkbox.disabled).toBe(false);
+    expectSharedBlockUndimmed(checkbox);
+
+    fireEvent.click(checkbox);
+    await waitFor(() => {
+      expect(mockUpdateTelegram).toHaveBeenCalledWith({ alwaysNotify: false });
     });
   });
 });

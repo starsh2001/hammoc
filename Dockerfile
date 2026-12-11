@@ -1,4 +1,4 @@
-FROM node:20-bookworm
+FROM node:22-bookworm
 
 RUN apt-get update && apt-get install -y \
     build-essential \
@@ -19,6 +19,7 @@ COPY tsconfig.base.json ./
 COPY packages/shared/ packages/shared/
 COPY packages/server/ packages/server/
 COPY packages/client/ packages/client/
+COPY packages/bundled-skills/ packages/bundled-skills/
 
 RUN npm run build
 

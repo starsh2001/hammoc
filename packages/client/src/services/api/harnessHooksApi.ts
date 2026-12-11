@@ -73,7 +73,12 @@ export async function deleteHook(req: HarnessHookDeleteRequest): Promise<{ succe
     `/harness/hooks/${encodeURIComponent(req.event)}/${req.groupIndex}/${req.hookIndex}${qs({
       scope: req.scope,
       projectSlug: req.projectSlug,
+      disabledByBackup: req.disabledByBackup ? 'true' : undefined,
     })}`,
-    { expectedMtime: req.expectedMtime },
+    {
+      expectedMtime: req.expectedMtime,
+      // RU-15.1 v2 #3: the content version beside the mtime.
+      ...(req.expectedVersion !== undefined ? { expectedVersion: req.expectedVersion } : {}),
+    },
   );
 }

@@ -174,7 +174,7 @@ export function ClaudeMdPanel({ projectSlug }: Props) {
           className={
             mobileTab === 'user'
               ? 'flex-1 min-w-0'
-              : 'hidden sm:flex sm:flex-1 sm:min-w-0'
+              : 'hidden sm:flex! sm:flex-1 sm:min-w-0'
           }
         >
           <ClaudeMdEditor scope="user" headerSlot={userHeader} />
@@ -183,7 +183,7 @@ export function ClaudeMdPanel({ projectSlug }: Props) {
           className={
             mobileTab === 'project'
               ? 'flex-1 min-w-0'
-              : 'hidden sm:flex sm:flex-1 sm:min-w-0'
+              : 'hidden sm:flex! sm:flex-1 sm:min-w-0'
           }
         >
           <ClaudeMdEditor scope="project" projectSlug={projectSlug} headerSlot={projectHeader} />

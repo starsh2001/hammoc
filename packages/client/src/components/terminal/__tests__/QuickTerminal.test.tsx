@@ -22,6 +22,12 @@ vi.mock('../../../hooks/useTerminal', () => ({
   useTerminal: () => mockUseTerminalReturn,
 }));
 
+// Screen-size probe (RU-12.2 v2 verify20 #39) — measured on a real layout only
+const mockMeasureTerminalSize = vi.fn((_area: HTMLElement, _fontSize: number) => ({ cols: 37, rows: 19 }));
+vi.mock('../terminalSize', () => ({
+  measureTerminalSize: (area: HTMLElement, fontSize: number) => mockMeasureTerminalSize(area, fontSize),
+}));
+
 // Mock TerminalEmulator component (xterm.js dependency avoidance)
 vi.mock('../TerminalEmulator', () => ({
   TerminalEmulator: ({ terminalId }: { terminalId: string }) => (
@@ -134,5 +140,41 @@ describe('QuickTerminal', () => {
   it('does not show warning when terminalAccess.allowed is true', () => {
     const { container } = render(<QuickTerminal {...defaultProps} />);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  // RU-12.2 #40: blocked terminal renders only the warning (like the project terminal tab)
+  it.each([
+    { allowed: false, enabled: false },
+    { allowed: false, enabled: true },
+  ])('renders no font controls, new-terminal button or session tabs when blocked (%o)', (access) => {
+    mockUseTerminalReturn = { ...mockUseTerminalReturn, terminalAccess: access };
+    const { container, queryByTestId } = render(<QuickTerminal {...defaultProps} />);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    expect(queryByTestId('terminal-emulator-term-1')).toBeNull();
+  });
+
+  it('keeps font controls, new-terminal button and session tabs when allowed', () => {
+    const { container, getByTestId } = render(<QuickTerminal {...defaultProps} />);
+    // font −, reset, +, new terminal, and the session tab's close button
+    expect(container.querySelectorAll('button').length).toBeGreaterThanOrEqual(5);
+    expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(getByTestId('terminal-emulator-term-1')).toBeDefined();
+  });
+
+  // RU-12.2 v2 verify20 #39: the shell is created at the size of the screen that shows it
+  it('creates the terminal with the size measured on its terminal area', () => {
+    const { getByLabelText } = render(<QuickTerminal {...defaultProps} />);
+    getByLabelText('새 터미널').click();
+    expect(mockMeasureTerminalSize).toHaveBeenCalledWith(expect.any(HTMLElement), 14);
+    expect(mockCreate).toHaveBeenCalledWith({ cols: 37, rows: 19 });
+  });
+
+  it('creates the first terminal (empty state) with the measured size too', () => {
+    mockUseTerminalReturn = { ...mockUseTerminalReturn, terminalId: null, terminals: new Map() };
+    const { getByText } = render(<QuickTerminal {...defaultProps} />);
+    getByText('새 터미널').click();
+    expect(mockCreate).toHaveBeenCalledWith({ cols: 37, rows: 19 });
   });
 });

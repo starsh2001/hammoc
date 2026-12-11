@@ -60,7 +60,20 @@ export function usePullToRefresh({
       return document.documentElement;
     };
 
-    const scrollTarget = container.scrollHeight > container.clientHeight ? container : findScrollParent(container);
+    // Resolved per gesture: content that loads or expands after mount can make the
+    // container (or an ancestor) scrollable later, and a target fixed at mount would
+    // keep reading the document root's scrollTop of 0 mid-list.
+    const resolveScrollTarget = (): HTMLElement =>
+      container.scrollHeight > container.clientHeight ? container : findScrollParent(container);
+    let scrollTarget: HTMLElement = document.documentElement;
+
+    const resetPull = () => {
+      container.removeEventListener('touchmove', handlePullMove);
+      isPullingRef.current = false;
+      isGestureLockedRef.current = false;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+    };
 
     // Non-passive touchmove handler — only added dynamically during pull gesture
     // to avoid blocking normal scroll in all directions
@@ -70,11 +83,7 @@ export function usePullToRefresh({
 
       // If scrolled or finger moving up, cancel pull
       if (scrollTarget.scrollTop > 0 || distance <= 0) {
-        isPullingRef.current = false;
-        isGestureLockedRef.current = false;
-        pullDistanceRef.current = 0;
-        setPullDistance(0);
-        container.removeEventListener('touchmove', handlePullMove);
+        resetPull();
         return;
       }
 
@@ -94,11 +103,13 @@ export function usePullToRefresh({
 
     const handleTouchStart = (e: TouchEvent) => {
       if (disabled || isRefreshingRef.current) return;
+      scrollTarget = resolveScrollTarget();
       if (scrollTarget.scrollTop > 0) return;
 
       startY.current = e.touches[0].clientY;
       isPullingRef.current = true;
       isGestureLockedRef.current = false;
+      pullDistanceRef.current = 0;
       // Attach non-passive handler only when pull is possible (at top)
       container.addEventListener('touchmove', handlePullMove, { passive: false });
     };
@@ -128,13 +139,22 @@ export function usePullToRefresh({
       }
     };
 
+    // The OS took the gesture over (notification shade, incoming call): drop the pull
+    // without refreshing, so a later tap cannot fire on the leftover distance.
+    const handleTouchCancel = () => {
+      if (isRefreshingRef.current) return;
+      resetPull();
+    };
+
     container.addEventListener('touchstart', handleTouchStart, { passive: true });
     container.addEventListener('touchend', handleTouchEnd);
+    container.addEventListener('touchcancel', handleTouchCancel);
 
     return () => {
       container.removeEventListener('touchstart', handleTouchStart);
       container.removeEventListener('touchmove', handlePullMove);
       container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchCancel);
     };
   }, [disabled, threshold]);
 

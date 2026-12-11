@@ -43,9 +43,14 @@ function isPath(displayInfo: string): boolean {
 }
 
 /**
- * Tools that should show full content by default (truncated if needed)
+ * Tools that should show full content by default (truncated if needed).
+ * Codex command cards and the restored exec program are commands, not paths —
+ * the path rule would collapse a command line to its last `/` segment.
  */
-const SHOW_FULL_BY_DEFAULT = ['Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'ToolSearch', 'TaskOutput', 'Agent', 'Task'];
+const SHOW_FULL_BY_DEFAULT = [
+  'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'ToolSearch', 'TaskOutput', 'Agent', 'Task',
+  'command_execution', 'shell_command', 'exec',
+];
 
 export function ToolPathDisplay({ displayInfo, toolName, toolInput, additionalParams }: ToolPathDisplayProps) {
   const { t } = useTranslation('chat');
@@ -135,7 +140,7 @@ export function ToolPathDisplay({ displayInfo, toolName, toolInput, additionalPa
         >
           <span
             ref={!showFullByDefault || isExpanded ? undefined : textRef}
-            className={isExpanded ? 'break-all whitespace-pre-wrap' : 'truncate block'}
+            className={isExpanded ? '[overflow-wrap:anywhere] whitespace-pre-wrap' : 'truncate block'}
           >
             {isExpanded ? displayInfo : collapsedText}
           </span>
@@ -144,7 +149,7 @@ export function ToolPathDisplay({ displayInfo, toolName, toolInput, additionalPa
       {isExpanded && extraParams && (
         <div className="mt-1 text-xs text-gray-500 dark:text-gray-300 pl-4">
           {extraParams.map((p) => (
-            <div key={p.label} className="break-all whitespace-pre-wrap">
+            <div key={p.label} className="[overflow-wrap:anywhere] whitespace-pre-wrap">
               <span className="font-medium">{p.label}:</span> {p.value}
             </div>
           ))}

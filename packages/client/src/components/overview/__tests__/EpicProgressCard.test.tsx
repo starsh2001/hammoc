@@ -95,6 +95,31 @@ describe('EpicProgressCard', () => {
     expect(screen.getByText('Blocked')).toBeInTheDocument();
   });
 
+  it('shows only the status name of an annotated Status line, keeping the full line as a tooltip', () => {
+    const status = 'Blocked — waiting on the owner (2026-10-05): alpha checklist, APK rebuild';
+    const deferred = 'Deferred — scope revision first · after Epic 10 (2026-10-06)';
+    render(
+      <EpicProgressCard
+        epics={[{
+          number: 10,
+          name: 'Alpha',
+          stories: [
+            { file: '10.12.alpha.md', status, title: 'Alpha build' },
+            { file: '10.13.sound.md', status: deferred, title: 'Sound' },
+          ],
+        }]}
+      />,
+    );
+    fireEvent.click(screen.getByText('10. Alpha'));
+
+    const badge = screen.getByText('Blocked');
+    expect(badge).toHaveAttribute('title', status);
+    expect(badge.className).toContain('bg-red-100');
+    expect(screen.queryByText(status)).not.toBeInTheDocument();
+    expect(screen.getByText('10.12. Alpha build')).toBeInTheDocument();
+    expect(screen.getByText('Deferred')).toHaveAttribute('title', deferred);
+  });
+
   // TC-EP-5: Epic with no stories shows "스토리 미작성" (AC4)
   it('shows "스토리 미작성" for epic with no stories', () => {
     render(<EpicProgressCard epics={[...mockEpics, mockEpicNoStories]} />);
@@ -140,5 +165,41 @@ describe('EpicProgressCard', () => {
     fireEvent.click(screen.getByText('2. Chat'));
     expect(screen.getByText('1.1.story.md')).toBeInTheDocument();
     expect(screen.getByText('2.1.story.md')).toBeInTheDocument();
+  });
+
+  // BS-30: keyboard reachability of the epic row
+  describe('keyboard (BS-30)', () => {
+    const epicRow = (label: string) =>
+      screen.getByText(label).closest('[role="button"]') as HTMLElement;
+
+    it('exposes an epic with stories as a tabbable button with aria-expanded', () => {
+      render(<EpicProgressCard epics={mockEpics} />);
+
+      const row = epicRow('1. Foundation');
+      expect(row).toHaveAttribute('tabindex', '0');
+      expect(row).toHaveAttribute('aria-expanded', 'false');
+
+      fireEvent.click(row);
+      expect(row).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it.each([['Enter'], [' ']])('toggles the story list with %j like a click', (key) => {
+      render(<EpicProgressCard epics={mockEpics} />);
+
+      const row = epicRow('1. Foundation');
+      // fireEvent returns false when the handler called preventDefault (no Space scroll).
+      expect(fireEvent.keyDown(row, { key })).toBe(false);
+      expect(screen.getByText('1.1.story.md')).toBeInTheDocument();
+
+      fireEvent.keyDown(row, { key });
+      expect(screen.queryByText('1.1.story.md')).not.toBeInTheDocument();
+    });
+
+    it('leaves an epic without stories out of the tab order and the button role', () => {
+      render(<EpicProgressCard epics={[mockEpicNoStories]} />);
+
+      expect(screen.getByText('3. Empty Epic').closest('[role="button"]')).toBeNull();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
   });
 });

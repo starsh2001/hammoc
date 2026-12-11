@@ -1,0 +1,28 @@
+{
+  "firstStatus": "paused",
+  "resumeEngineSends": 1,
+  "outcome": {
+    "status": "completed",
+    "value": {
+      "x": {
+        "t": 1790438719986,
+        "r": 0.7252362854318446,
+        "u": "101b7aa2-a7bb-45bc-8121-c15e3e12cced",
+        "a": "r(a 101b7aa2-a7bb-45bc-8121-c15e3e12cced)#1"
+      },
+      "y": {
+        "p": 262.0146,
+        "b": [
+          81,
+          13,
+          245,
+          191
+        ],
+        "out": "r(b)#1"
+      },
+      "d": 1790438720314,
+      "tail": "r(tail)#1"
+    }
+  },
+  "reason": null
+}

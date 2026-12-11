@@ -1,6 +1,10 @@
 /**
- * useFileWatcher - Subscribe to server-broadcast file:external-change events
- * and forward them to fileStore when the event targets the currently open file.
+ * useFileWatcher - Ask the server to watch the file open in the editor and
+ * forward its file:external-change events to fileStore.
+ *
+ * The server watches a file only while an editor has it open: `file:watch` on
+ * open, `file:unwatch` on close or switch, and `file:watch` again after a
+ * reconnect, because a new socket starts with no rooms.
  */
 
 import { useEffect } from 'react';
@@ -8,6 +12,9 @@ import { getSocket } from '../services/socket';
 import { useFileStore } from '../stores/fileStore';
 
 export function useFileWatcher(): void {
+  const projectSlug = useFileStore((s) => s.openFile?.projectSlug);
+  const path = useFileStore((s) => s.openFile?.path);
+
   useEffect(() => {
     const socket = getSocket();
 
@@ -30,4 +37,18 @@ export function useFileWatcher(): void {
       socket.off('file:external-change', handler);
     };
   }, []);
+
+  useEffect(() => {
+    if (!projectSlug || !path) return;
+    const socket = getSocket();
+    const watch = () => {
+      socket.emit('file:watch', { projectSlug, path });
+    };
+    watch();
+    socket.on('connect', watch);
+    return () => {
+      socket.off('connect', watch);
+      socket.emit('file:unwatch', { projectSlug, path });
+    };
+  }, [projectSlug, path]);
 }

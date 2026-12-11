@@ -32,6 +32,7 @@ beforeEach(() => {
   vi.mocked(api.fetchMcpCalls).mockResolvedValue({
     aggregates: [{ serverName: 'pw', toolName: 'mcp__pw__nav', count: 4, avgDurationMs: 30, errorCount: 0 }],
     timeline: [{ id: 'tu1', projectSlug: 'p', sessionId: 's', serverName: 'pw', toolName: 'mcp__pw__nav', startedAt: 1_700_000_000_000, durationMs: 20, argBytes: 5, resultBytes: 5, success: true }],
+    facets: [{ serverName: 'pw', toolName: 'mcp__pw__nav' }],
   });
   vi.mocked(api.fetchTokenAttribution).mockResolvedValue({
     items: [{ kind: 'claudeMd-project', label: 'CLAUDE.md', path: '/p/CLAUDE.md', bytes: 400, approxTokens: 100, contentHash: 'h1' }],

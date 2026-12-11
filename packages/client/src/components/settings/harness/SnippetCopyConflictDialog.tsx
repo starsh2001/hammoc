@@ -10,7 +10,8 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SNIPPET_NAME_RE } from './snippetShared';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { classifySnippetName } from './snippetShared';
 
 interface Props {
   snippetName: string;
@@ -22,14 +23,10 @@ interface Props {
 }
 
 function validateRenameName(value: string, original: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) return 'required';
-  if (trimmed === original) return 'unchanged';
-  if (trimmed === '..' || trimmed === '.' || trimmed.includes('/') || trimmed.includes('\\')) {
-    return 'reserved';
-  }
-  if (!SNIPPET_NAME_RE.test(trimmed)) return 'pattern';
-  return null;
+  const problem = classifySnippetName(value);
+  if (problem === 'required') return problem;
+  if (value.trim() === original) return 'unchanged';
+  return problem;
 }
 
 export function SnippetCopyConflictDialog({
@@ -41,6 +38,8 @@ export function SnippetCopyConflictDialog({
   onClose,
 }: Props) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [choice, setChoice] = useState<'overwrite' | 'abort' | 'rename'>('overwrite');
   const [renameName, setRenameName] = useState(defaultRenameName);
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -203,7 +202,7 @@ export function SnippetCopyConflictDialog({
             onClick={onClose}
             className="px-3 py-1.5 text-sm rounded-md text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            {t('common.close', { defaultValue: 'Close' })}
+            {t('button.close', { ns: 'common' })}
           </button>
           <button
             type="button"

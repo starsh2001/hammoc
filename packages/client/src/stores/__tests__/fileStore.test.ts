@@ -393,4 +393,204 @@ describe('useFileStore', () => {
       expect(useFileStore.getState().recentFiles['session-2']).toEqual(['b.ts']);
     });
   });
+
+  // RU-12.1.1 v2 — responses that answer an earlier request
+  describe('late responses (RU-12.1.1 v2 #2, #3)', () => {
+    function deferred<T>() {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => { resolve = r; });
+      return { promise, resolve };
+    }
+    const textFile = (content: string, mtime: string) =>
+      ({ content, isBinary: false, isTruncated: false, size: content.length, mimeType: 'text/plain', mtime });
+
+    it('#2 a slow read of the previous file does not land under the file opened since', async () => {
+      const slowA = deferred<ReturnType<typeof textFile>>();
+      mockedReadFile
+        .mockImplementationOnce(() => slowA.promise as never)
+        .mockResolvedValueOnce(textFile('B body', 'mtime-B') as never);
+
+      const openA = useFileStore.getState().openFileInEditor('p', 'a.ts');
+      await useFileStore.getState().openFileInEditor('p', 'b.ts');
+      slowA.resolve(textFile('A body', 'mtime-A'));
+      await openA;
+
+      const s = useFileStore.getState();
+      expect(s.openFile?.path).toBe('b.ts');
+      expect(s.content).toBe('B body');
+      expect(s.mtime).toBe('mtime-B');
+    });
+
+    it('#3 keeps what was typed during a save as unsaved', async () => {
+      useFileStore.setState({
+        openFile: { projectSlug: 'p', path: 'a.ts' }, content: 'v1', originalContent: 'v0', isDirty: true, mtime: 'm0',
+      });
+      const write = deferred<{ success: true; size: number; mtime: string }>();
+      mockedWriteFile.mockImplementationOnce(() => write.promise as never);
+
+      const saving = useFileStore.getState().saveFile();
+      useFileStore.getState().setContent('v1 and more');
+      write.resolve({ success: true, size: 2, mtime: 'm1' });
+      await saving;
+
+      const s = useFileStore.getState();
+      expect(s.originalContent).toBe('v1');
+      expect(s.content).toBe('v1 and more');
+      expect(s.isDirty).toBe(true);
+      expect(s.mtime).toBe('m1');
+    });
+
+    it('#3 a save answered after another file was opened leaves that file alone', async () => {
+      useFileStore.setState({
+        openFile: { projectSlug: 'p', path: 'a.ts' }, content: 'A edited', originalContent: 'A', isDirty: true, mtime: 'mA',
+      });
+      const write = deferred<{ success: true; size: number; mtime: string }>();
+      mockedWriteFile.mockImplementationOnce(() => write.promise as never);
+      mockedReadFile.mockResolvedValueOnce(textFile('B body', 'mB') as never);
+
+      const saving = useFileStore.getState().saveFile();
+      await useFileStore.getState().openFileInEditor('p', 'b.ts');
+      write.resolve({ success: true, size: 8, mtime: 'mA2' });
+      await saving;
+
+      const s = useFileStore.getState();
+      expect(s.openFile?.path).toBe('b.ts');
+      expect(s.originalContent).toBe('B body');
+      expect(s.mtime).toBe('mB');
+      expect(s.isSaving).toBe(false);
+    });
+  });
+
+  // RU-15.1 v2 #3 (hole 2): on a coarse-mtime volume an external write in the same
+  // tick keeps the mtime — the content version is what refuses the save.
+  describe('RU-15.1 v2 #3 — content version guard', () => {
+    const generation = { externalStatus: 'synced' as const, externalMtime: null, externalVersion: null };
+
+    it('a save sends the mtime and version the read returned, and keeps the ones the write returned', async () => {
+      mockedReadFile.mockResolvedValueOnce({
+        content: 'v0', isBinary: false, isTruncated: false, size: 2, mimeType: 'text/plain', mtime: 'm0', version: '2:aaa',
+      });
+      await useFileStore.getState().openFileInEditor('p', 'a.md');
+      useFileStore.getState().setContent('v1');
+      mockedWriteFile.mockResolvedValueOnce({ success: true, size: 2, mtime: 'm1', version: '2:bbb' });
+
+      await useFileStore.getState().saveFile();
+      expect(mockedWriteFile).toHaveBeenLastCalledWith('p', 'a.md', 'v1', { mtime: 'm0', version: '2:aaa' });
+      expect(useFileStore.getState()).toMatchObject({ mtime: 'm1', version: '2:bbb' });
+
+      useFileStore.getState().setContent('v2');
+      mockedWriteFile.mockResolvedValueOnce({ success: true, size: 2, mtime: 'm2', version: '2:ccc' });
+      await useFileStore.getState().saveFile();
+      expect(mockedWriteFile).toHaveBeenLastCalledWith('p', 'a.md', 'v2', { mtime: 'm1', version: '2:bbb' });
+    });
+
+    it('overwrite after a conflict resends the conflict mtime and version, not an unguarded write', async () => {
+      const { ApiError } = await import('../../services/api/client');
+      useFileStore.setState({
+        ...generation,
+        openFile: { projectSlug: 'p', path: 'a.md' }, content: 'mine', originalContent: 'v0', isDirty: true, mtime: 'm0', version: '2:aaa',
+      });
+      mockedWriteFile
+        .mockRejectedValueOnce(new ApiError(409, 'STALE_WRITE', 'stale', { currentMtime: 'm0', currentVersion: '6:theirs' }))
+        .mockResolvedValueOnce({ success: true, size: 4, mtime: 'm5', version: '4:mine' });
+
+      expect(await useFileStore.getState().saveFile()).toBe(false);
+      expect(useFileStore.getState()).toMatchObject({ externalStatus: 'saveConflict', externalMtime: 'm0', externalVersion: '6:theirs' });
+
+      expect(await useFileStore.getState().saveFile({ overwrite: true })).toBe(true);
+      expect(mockedWriteFile).toHaveBeenLastCalledWith('p', 'a.md', 'mine', { mtime: 'm0', version: '6:theirs' });
+      expect(useFileStore.getState()).toMatchObject({
+        externalStatus: 'synced', externalMtime: null, externalVersion: null, mtime: 'm5', version: '4:mine',
+      });
+    });
+
+    it('a conflict on a deleted file reports no generation, so overwrite re-creates it', async () => {
+      const { ApiError } = await import('../../services/api/client');
+      useFileStore.setState({
+        ...generation,
+        openFile: { projectSlug: 'p', path: 'a.md' }, content: 'mine', originalContent: 'v0', isDirty: true, mtime: 'm0', version: '2:aaa',
+      });
+      mockedWriteFile
+        .mockRejectedValueOnce(new ApiError(409, 'STALE_WRITE', 'stale', { currentMtime: '' }))
+        .mockResolvedValueOnce({ success: true, size: 4, mtime: 'm5', version: '4:mine' });
+
+      await useFileStore.getState().saveFile();
+      await useFileStore.getState().saveFile({ overwrite: true });
+      expect(mockedWriteFile).toHaveBeenLastCalledWith('p', 'a.md', 'mine', { mtime: '', version: null });
+    });
+  });
+
+  // RU-12.1.1 v2 #31: the watcher waits for writes to settle, so its event for the
+  // external write usually lands after the 409 — it must not replace the conflict.
+  describe('RU-12.1.1 v2 #31 — watcher event after a save conflict', () => {
+    async function conflicted() {
+      const { ApiError } = await import('../../services/api/client');
+      useFileStore.setState({
+        externalStatus: 'synced', externalMtime: null, externalVersion: null,
+        openFile: { projectSlug: 'p', path: 'a.md' }, content: 'mine', originalContent: 'v0', isDirty: true,
+        mtime: 'm-open', version: '2:open',
+      });
+      mockedWriteFile.mockRejectedValueOnce(new ApiError(409, 'STALE_WRITE', 'stale', { currentMtime: 'm-ext', currentVersion: '5:ext' }));
+      expect(await useFileStore.getState().saveFile()).toBe(false);
+    }
+
+    it('a late event for the same write keeps the conflict and its generation for overwrite', async () => {
+      await conflicted();
+      useFileStore.getState().notifyExternalChange('p', 'a.md', 'modified', 'm-ext');
+      expect(useFileStore.getState()).toMatchObject({
+        externalStatus: 'saveConflict', externalMtime: 'm-ext', externalVersion: '5:ext', isDirty: true,
+      });
+
+      mockedWriteFile.mockResolvedValueOnce({ success: true, size: 4, mtime: 'm5', version: '4:mine' });
+      expect(await useFileStore.getState().saveFile({ overwrite: true })).toBe(true);
+      expect(mockedWriteFile).toHaveBeenLastCalledWith('p', 'a.md', 'mine', { mtime: 'm-ext', version: '5:ext' });
+    });
+
+    it('an event for a newer write still keeps the conflict', async () => {
+      await conflicted();
+      useFileStore.getState().notifyExternalChange('p', 'a.md', 'modified', 'm-newer');
+      expect(useFileStore.getState()).toMatchObject({
+        externalStatus: 'saveConflict', externalMtime: 'm-ext', externalVersion: '5:ext',
+      });
+    });
+
+    it('a delete event replaces the conflict with the deleted state', async () => {
+      await conflicted();
+      useFileStore.getState().notifyExternalChange('p', 'a.md', 'deleted');
+      expect(useFileStore.getState()).toMatchObject({ externalStatus: 'externalDelete', externalVersion: null });
+    });
+
+    // RU-12.1.1 verify19 신규-A: the file was missing when the save checked it (a
+    // delete-then-recreate the watcher folds into one change), so the 409 names no
+    // generation. The event for the re-created file must guard the overwrite.
+    it('after a conflict on a missing file, the re-create event guards the overwrite', async () => {
+      const { ApiError } = await import('../../services/api/client');
+      useFileStore.setState({
+        externalStatus: 'synced', externalMtime: null, externalVersion: null,
+        openFile: { projectSlug: 'p', path: 'a.md' }, content: 'mine', originalContent: 'v0', isDirty: true,
+        mtime: 'm-open', version: '2:open',
+      });
+      mockedWriteFile.mockRejectedValueOnce(new ApiError(409, 'STALE_WRITE', 'deleted', { currentMtime: '' }));
+      expect(await useFileStore.getState().saveFile()).toBe(false);
+
+      useFileStore.getState().notifyExternalChange('p', 'a.md', 'modified', 'm-recreated');
+      expect(useFileStore.getState()).toMatchObject({
+        externalStatus: 'saveConflict', externalMtime: 'm-recreated', externalVersion: null, isDirty: true,
+      });
+
+      mockedWriteFile.mockResolvedValueOnce({ success: true, size: 4, mtime: 'm5', version: '4:mine' });
+      expect(await useFileStore.getState().saveFile({ overwrite: true })).toBe(true);
+      expect(mockedWriteFile).toHaveBeenLastCalledWith('p', 'a.md', 'mine', { mtime: 'm-recreated', version: null });
+    });
+
+    it('without a conflict a modified event still marks an external change', () => {
+      useFileStore.setState({
+        externalStatus: 'synced', externalMtime: null, externalVersion: null,
+        openFile: { projectSlug: 'p', path: 'a.md' }, content: 'mine', originalContent: 'v0', isDirty: true,
+        mtime: 'm-open', version: '2:open',
+      });
+      useFileStore.getState().notifyExternalChange('p', 'a.md', 'modified', 'm-ext');
+      expect(useFileStore.getState()).toMatchObject({ externalStatus: 'externalChange', externalMtime: 'm-ext' });
+    });
+  });
 });

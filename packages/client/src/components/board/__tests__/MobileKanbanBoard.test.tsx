@@ -3,8 +3,8 @@
  * [Source: Story 21.2 - Task 12]
  */
 
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { MobileKanbanBoard } from '../MobileKanbanBoard';
 import type { BoardItem } from '@hammoc/shared';
 import { DEFAULT_BOARD_CONFIG } from '@hammoc/shared';
@@ -157,5 +157,103 @@ describe('MobileKanbanBoard', () => {
       // Should stay on Close
       expect(screen.getByText('Close')).toBeInTheDocument();
     });
+  });
+});
+
+// RU-09.2.2 v2 #10·#11
+describe('MobileKanbanBoard — touch and width', () => {
+  it('#10 holds the vertical scroll during a horizontal swipe (non-passive touchmove)', () => {
+    const add = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+    const { container } = render(
+      <MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={DEFAULT_BOARD_CONFIG} />,
+    );
+    const viewport = container.querySelector('.overflow-hidden') as HTMLElement;
+    const nonPassive = add.mock.calls.filter(
+      ([type, , opts]) => type === 'touchmove' && typeof opts === 'object' && opts?.passive === false,
+    );
+    add.mockRestore();
+    expect(nonPassive).toHaveLength(1);
+
+    fireEvent.touchStart(viewport, { touches: [{ clientX: 300, clientY: 100 }] });
+    const move = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(move, 'touches', { value: [{ clientX: 200, clientY: 110 }] });
+    viewport.dispatchEvent(move);
+    expect(move.defaultPrevented).toBe(true);
+  });
+
+  it('#11 follows a width change of the viewport', () => {
+    let notify: (() => void) | undefined;
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: () => void) {
+        notify = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      const { container } = render(
+        <MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={DEFAULT_BOARD_CONFIG} />,
+      );
+      const viewport = container.querySelector('.overflow-hidden') as HTMLElement;
+      Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 600 });
+      act(() => notify?.());
+
+      const column = viewport.firstElementChild!.firstElementChild as HTMLElement;
+      expect(column.style.width).toBe('600px');
+    } finally {
+      globalThis.ResizeObserver = original;
+    }
+  });
+});
+
+// RU-09.2.2 v2 #13
+describe('MobileKanbanBoard — current column dot state', () => {
+  function getDots() {
+    return screen.getAllByRole('button').filter((btn) =>
+      btn.getAttribute('aria-label')?.includes('칼럼으로 이동'),
+    );
+  }
+  function currentIndexes() {
+    return getDots()
+      .map((dot, i) => (dot.getAttribute('aria-current') === 'true' ? i : -1))
+      .filter((i) => i >= 0);
+  }
+
+  it('#13 marks only the first dot as current on the first render', () => {
+    render(<MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={DEFAULT_BOARD_CONFIG} />);
+    expect(currentIndexes()).toEqual([0]);
+  });
+
+  it('#13 moves the current mark to the clicked dot', () => {
+    render(<MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={DEFAULT_BOARD_CONFIG} />);
+    fireEvent.click(getDots()[2]);
+    expect(currentIndexes()).toEqual([2]);
+  });
+
+  it('#13 moves the current mark on a horizontal swipe', () => {
+    const { container } = render(
+      <MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={DEFAULT_BOARD_CONFIG} />,
+    );
+    const viewport = container.querySelector('.overflow-hidden') as HTMLElement;
+    fireEvent.touchStart(viewport, { touches: [{ clientX: 300, clientY: 100 }] });
+    const move = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(move, 'touches', { value: [{ clientX: 200, clientY: 105 }] });
+    act(() => {
+      viewport.dispatchEvent(move);
+    });
+    fireEvent.touchEnd(viewport);
+    expect(currentIndexes()).toEqual([1]);
+  });
+
+  it('#13 keeps the current mark on the clamped dot when columns shrink', () => {
+    const { rerender } = render(
+      <MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={DEFAULT_BOARD_CONFIG} />,
+    );
+    fireEvent.click(getDots()[4]);
+    const fewer = { ...DEFAULT_BOARD_CONFIG, columns: DEFAULT_BOARD_CONFIG.columns.slice(0, 3) };
+    rerender(<MobileKanbanBoard itemsByColumn={createMockItemsByColumn()} boardConfig={fewer} />);
+    expect(currentIndexes()).toEqual([2]);
   });
 });

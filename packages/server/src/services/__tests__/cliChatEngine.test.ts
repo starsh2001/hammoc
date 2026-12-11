@@ -62,6 +62,7 @@ const h = vi.hoisted(() => {
     getSessionsDir: (_p: string) => state.sessionsDir,
     getProjectDir: (_slug: string) => state.sessionsDir,
     getSessionFilePath: (_slug: string, id: string) => path.join(state.sessionsDir, `${id}.jsonl`),
+    relinkOrphanedRecords: vi.fn(async (_p: string, _id: string) => 0),
   };
 
   const rewindSessionFiles = vi.fn();
@@ -109,7 +110,7 @@ vi.mock('../historyParser.js', async (importActual) => {
 });
 
 // Import after mocks. historyParser (real) is pulled in transitively for parseJSONLFile.
-import { CliChatEngine, buildMultiQuestionKeys, buildQuestionKeys } from '../cliChatEngine.js';
+import { CliChatEngine, appendAttachmentInstruction, buildMultiQuestionKeys, buildQuestionKeys } from '../cliChatEngine.js';
 // NOT mocked — the real singleton; spied per-test to drive the usage-limit corroboration guard.
 import { rateLimitProbeService } from '../rateLimitProbeService.js';
 
@@ -225,10 +226,26 @@ describe('buildMultiQuestionKeys (ISSUE-99 — multi-question answer → per-tab
     expect(keys).toEqual([[DOWN, DOWN, ENTER], [DOWN, SPACE]]);
   });
 
-  it('returns null for multiSelect custom but drives single-select custom via "Type something"', () => {
-    expect(buildMultiQuestionKeys([Q_COLOR, Q_SIZE], { 'Which color?': 'Green', 'Which sizes?': ['Nope'] })).toBeNull();
-    // single-select custom: ↓×optionCount → type text → Enter
+  it('drives single-select custom via "Type something" (↓×optionCount → type → Enter)', () => {
     expect(buildMultiQuestionKeys([Q_COLOR], { 'Which color?': 'Purple' })).toEqual([[DOWN, DOWN, DOWN, 'Purple', ENTER]]);
+  });
+
+  // RU-03.2.3 v2 #7 — measured on claude 2.1.310 (2026-10-28, PTY + scripted mock API, two-question
+  // modal recorded "Cat, Hamster" / "Red"): a multiSelect tab's free text is typed on its checkbox
+  // "Type something" row, then ↑ leaves the row so the engine's → advances to the next tab.
+  it('drives multiSelect free text on its tab: toggles, ↓ to "Type something", type, ↑', () => {
+    const UP = '\x1b[A';
+    expect(buildMultiQuestionKeys([Q_COLOR, Q_SIZE], { 'Which color?': 'Green', 'Which sizes?': ['Small', 'Huge'] }))
+      .toEqual([[DOWN, ENTER], [SPACE, DOWN, DOWN, DOWN, 'Huge', UP]]);
+    expect(buildMultiQuestionKeys([Q_SIZE], { 'Which sizes?': ['Nope'] })).toEqual([[DOWN, DOWN, DOWN, 'Nope', UP]]);
+  });
+
+  it('toggles a repeated multiSelect option once on its tab (RU-03.2.3 v2 verify3 new-1)', () => {
+    expect(buildMultiQuestionKeys([Q_SIZE], { 'Which sizes?': ['Small', 'Small'] })).toEqual([[SPACE]]);
+  });
+
+  it('cancels multiSelect free text on a tab WITHOUT the "Type something" row', () => {
+    expect(buildMultiQuestionKeys([{ ...Q_SIZE, hasCustomOption: false }], { 'Which sizes?': ['Small', 'Huge'] })).toBeNull();
   });
 
   it('returns null for a custom answer on a tab WITHOUT the "Type something" row (whole modal cancels)', () => {
@@ -267,8 +284,43 @@ describe('buildQuestionKeys (single-question — Story 37.15 custom/Other free-t
     expect(buildQuestionKeys(Q, 'Red')).toEqual([ENTER]);        // Red = index 0
   });
 
-  it('returns null for a custom answer in a multiSelect question (still unsupported → caller cancels)', () => {
-    expect(buildQuestionKeys({ ...Q, multiSelect: true }, 'Nope')).toBeNull();
+  // RU-03.2.3 v2 #7 — measured on claude 2.1.310 (2026-10-28, PTY + scripted mock API): the
+  // multiSelect "Type something" row is a checkbox row — typing checks it, Enter there only toggles
+  // it and → edits the text, so ↑ leaves the row before → (Submit review) + Enter. Recorded answers:
+  // "Hamster", "Cat, Hamster", "Cat, Fish, Golden fish big".
+  describe('multiSelect free text', () => {
+    const UP = '\x1b[A';
+    const RIGHT = '\x1b[C';
+    const SPACE = ' ';
+    const QM = { ...Q, multiSelect: true, options: [{ label: 'Cat' }, { label: 'Dog' }, { label: 'Fish' }] };
+
+    it('free text alone: ↓ to "Type something", type, ↑, → Submit, Enter', () => {
+      expect(buildQuestionKeys(QM, 'Hamster')).toEqual([DOWN, DOWN, DOWN, 'Hamster', UP, RIGHT, ENTER]);
+    });
+
+    it('picks + free text from the joined single-question answer', () => {
+      expect(buildQuestionKeys(QM, 'Cat, Hamster')).toEqual([SPACE, DOWN, DOWN, DOWN, 'Hamster', UP, RIGHT, ENTER]);
+      expect(buildQuestionKeys(QM, 'Cat, Fish, Golden fish big')).toEqual([SPACE, DOWN, DOWN, SPACE, DOWN, 'Golden fish big', UP, RIGHT, ENTER]);
+    });
+
+    it('keeps free text holding ", " whole', () => {
+      expect(buildQuestionKeys(QM, ['Dog', 'Hamster, Gerbil'])).toEqual([DOWN, SPACE, DOWN, DOWN, 'Hamster, Gerbil', UP, RIGHT, ENTER]);
+    });
+
+    it('listed picks alone are unchanged (toggles, → Submit, Enter)', () => {
+      expect(buildQuestionKeys(QM, 'Cat, Fish')).toEqual([SPACE, DOWN, DOWN, SPACE, RIGHT, ENTER]);
+    });
+
+    it('cancels free text on a modal without the "Type something" row', () => {
+      expect(buildQuestionKeys({ ...QM, hasCustomOption: false }, 'Cat, Hamster')).toBeNull();
+    });
+
+    // RU-03.2.3 v2 verify3 new-1 — Space TOGGLES, so a repeated option (ticked + typed as "Other")
+    // must be pressed once; a second Space would untick it and submit nothing.
+    it('toggles a repeated option once', () => {
+      expect(buildQuestionKeys(QM, 'Cat, Cat')).toEqual([SPACE, RIGHT, ENTER]);
+      expect(buildQuestionKeys(QM, ['Fish', 'Cat', 'Fish'])).toEqual([SPACE, DOWN, DOWN, SPACE, RIGHT, ENTER]);
+    });
   });
 
   it('returns null for a custom answer when the modal has NO "Type something" row', () => {
@@ -284,6 +336,20 @@ describe('buildQuestionKeys (single-question — Story 37.15 custom/Other free-t
 
   it('returns null when there is no answer', () => {
     expect(buildQuestionKeys(Q, undefined)).toBeNull();
+  });
+});
+
+describe('appendAttachmentInstruction (image attachments referenced by path)', () => {
+  it('puts the instruction after the typed text', () => {
+    expect(appendAttachmentInstruction('look', ['/a/x.png'])).toBe(
+      'look\n\n[Attached image — use your Read tool to open this file and view it:\n- /a/x.png]',
+    );
+  });
+
+  it('is the instruction alone for an attachment-only send — no leading blank lines (RU-03.3 v2 #27)', () => {
+    expect(appendAttachmentInstruction('', ['/a/x.png', '/a/y.png'])).toBe(
+      '[Attached images — use your Read tool to open these files and view them:\n- /a/x.png\n- /a/y.png]',
+    );
   });
 });
 
@@ -432,6 +498,47 @@ describe('CliChatEngine', () => {
 
       expect(onContextEstimate).toHaveBeenCalledWith(13, 200_000);
       expect(response.usage?.contextWindow).toBe(200_000);
+    });
+
+    it('never reports the `<synthetic>` placeholder as the model (engine-authored notice)', async () => {
+      // A turn that dies on an engine-authored notice — a usage limit, or the auth failure
+      // that follows an account switch — writes a transcript line whose model field holds the
+      // `<synthetic>` marker instead of a model id. Forwarding it put that marker in the model
+      // selector's Default hint and button label.
+      const engine = new CliChatEngine({ workingDirectory: '/proj' });
+      const onContextEstimate = vi.fn();
+      const onSessionInit = vi.fn();
+      const callbacks: StreamCallbacks = { onComplete: vi.fn(), onError: vi.fn(), onContextEstimate, onSessionInit };
+
+      const promise = engine.sendMessageWithCallbacks('hi', callbacks, { sessionId: SID, model: 'claude-opus-4-8' }, undefined, vi.fn());
+      await wait(30);
+      await writeSession(SID, [
+        userLine('u1'),
+        assistantLine('a1', { text: "You've hit your session limit · resets 5pm", model: '<synthetic>' }),
+      ]);
+      const response = await promise;
+
+      // No model claimed on either wire — the client keeps the last real one it saw.
+      expect(response.usage?.model).toBeUndefined();
+      expect(onSessionInit).toHaveBeenCalledWith(SID, expect.objectContaining({ model: undefined }));
+    });
+
+    it('also emits the exact split via onAssistantUsage (unratcheted channel — lets the ring DROP after a compaction)', async () => {
+      const engine = new CliChatEngine({ workingDirectory: '/proj' });
+      const onAssistantUsage = vi.fn();
+      const callbacks: StreamCallbacks = { onComplete: vi.fn(), onError: vi.fn(), onAssistantUsage };
+
+      const promise = engine.sendMessageWithCallbacks('hi', callbacks, { sessionId: SID, model: 'claude-opus-4-8' }, undefined, vi.fn());
+      await wait(30);
+      await writeSession(SID, [userLine('u1'), assistantLine('a1', { text: 'Hi', model: 'claude-opus-4-8' })]);
+      await promise;
+
+      expect(onAssistantUsage).toHaveBeenCalledWith({
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheCreationInputTokens: 1,
+        cacheReadInputTokens: 2,
+      });
     });
 
     it('builds interactive args: --session-id (new) + --permission-mode, never --print', async () => {
@@ -791,6 +898,7 @@ describe('CliChatEngine', () => {
       const response = await promise;
       expect(onComplete).toHaveBeenCalledTimes(1);
       expect(response.content).toBe('working…all done');
+      expect(response.lastMessage).toBe('all done');
     });
   });
 
@@ -924,6 +1032,20 @@ describe('CliChatEngine', () => {
       expect(response.done).toBe(true);
     });
 
+    it('surfaces the MANUAL boundary through onCompact before completing (stale-ring drop signal)', async () => {
+      const engine = new CliChatEngine({ workingDirectory: '/proj' });
+      const onCompact = vi.fn();
+      const promise = engine.sendMessageWithCallbacks('/compact', { onComplete: vi.fn(), onError: vi.fn(), onCompact }, { sessionId: SID }, undefined, vi.fn());
+
+      await wait(30);
+      await writeSession(SID, [userLine('u1'), compactBoundaryLine('cb1', { preTokens: 12345 })]);
+
+      await promise;
+      // Without this the client's grow-only estimate guard pins the ring at the
+      // pre-compact size — the manual boundary is what tells it to drop.
+      expect(onCompact).toHaveBeenCalledWith({ trigger: 'manual', preTokens: 12345 });
+    });
+
     it('ignores a PRIOR compact_boundary already in the transcript when resuming (no instant finish)', async () => {
       // Pre-existing transcript: a PAST compaction + a past assistant turn.
       await writeSession(SID, [userLine('u0'), compactBoundaryLine('cb-old'), assistantLine('a-old', { text: 'old' })]);
@@ -947,6 +1069,22 @@ describe('CliChatEngine', () => {
       const response = await promise;
       expect(onComplete).toHaveBeenCalledTimes(1);
       expect(response.content).toBe('fresh');
+    });
+
+    it('re-attaches orphaned records before claude resumes the session (RU-01.1.2 v2 verify22 곁가지 ⓑ)', async () => {
+      await writeSession(SID, [userLine('u0'), assistantLine('a-old', { text: 'old' })]);
+      h.sessionService.relinkOrphanedRecords.mockClear();
+
+      const engine = new CliChatEngine({ workingDirectory: '/proj' });
+      const promise = engine.sendMessageWithCallbacks('again', { onComplete: vi.fn(), onError: vi.fn() }, { resume: SID }, undefined, vi.fn());
+      await wait(30);
+
+      expect(h.sessionService.relinkOrphanedRecords).toHaveBeenCalledWith('/proj', SID);
+      expect(h.sessionService.relinkOrphanedRecords.mock.invocationCallOrder[0])
+        .toBeLessThan(h.cliSessionPool.spawnClaude.mock.invocationCallOrder.at(-1)!);
+
+      await writeSession(SID, [userLine('u0'), assistantLine('a-old', { text: 'old' }), assistantLine('a-new', { text: 'fresh' })]);
+      await promise;
     });
 
     it('does NOT finish on an AUTO compact_boundary — the response after it completes the turn', async () => {
@@ -3403,17 +3541,24 @@ describe('CliChatEngine', () => {
   });
 
   describe('background-task follow-up deadline (notification → evidence check, not a blind timer)', () => {
-    function taskNotificationLine(uuid: string, toolUseId: string): string {
+    function notificationRecord(uuid: string, body: string): string {
       return JSON.stringify({
         type: 'user',
         uuid,
         timestamp: '2026-06-04T00:00:04.000Z',
         cwd: '/proj',
-        message: {
-          role: 'user',
-          content: `<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>completed</status>\n<summary>background done</summary>\n</task-notification>`,
-        },
+        message: { role: 'user', content: `<task-notification>\n${body}\n</task-notification>` },
       });
+    }
+
+    function taskNotificationLine(uuid: string, toolUseId: string, status = 'completed'): string {
+      return notificationRecord(uuid, `<task-id>task-1</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n<summary>background done</summary>`);
+    }
+
+    /** Monitor progress report: a notification in SHAPE, a STEP in meaning —
+     *  no <status>, no <tool-use-id> (Story 47.4, AC5 shape 5). */
+    function progressEventLine(uuid: string): string {
+      return notificationRecord(uuid, `<task-id>task-m1</task-id>\n<event>STEP: waiting for the daemon to come up</event>`);
     }
 
     /** Start a turn wired like production: a real tracker holding one pending background task,
@@ -3453,6 +3598,42 @@ describe('CliChatEngine', () => {
       const res = (await turn) as { done: boolean };
       expect(res.done).toBe(true);
     }, 15000);
+
+    it('an UNKNOWN status (killed) resolves the same as any other completion (Story 47.4 AC1)', async () => {
+      // Both engines read the notification through the same parser, so the CLI
+      // path inherited the same defect: `killed` parsed as "not a notification",
+      // the drain never emitted, and the turn hung on a task that was over.
+      const { turn, onTaskNotification, base } = await startBgTurn();
+      await writeSession(SID, [...base, taskNotificationLine('n1', 't1', 'killed')]);
+      await vi.waitFor(() => expect(onTaskNotification).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      expect(onTaskNotification).toHaveBeenCalledWith(expect.objectContaining({ status: 'killed', toolUseId: 't1' }));
+      const res = (await turn) as { done: boolean };
+      expect(res.done).toBe(true);
+    }, 15000);
+
+    it('a status-less progress event is NOT a completion — no card, no turn end (Story 47.4 AC5 shape 5)', async () => {
+      // This drain is the ONE notification path with no tool-use-id guard, so it
+      // is where a status-less record can actually reach the screen: it would
+      // paint "Background task undefined" live and arm the follow-up deadline as
+      // if the work had finished. The status condition therefore sits at the
+      // parse verdict here, above the emit — and this case is what goes red if
+      // someone moves it down into the emit or removes it.
+      const { turn, onTaskNotification, base } = await startBgTurn();
+      await writeSession(SID, [...base, progressEventLine('p1')]);
+
+      const state = await Promise.race([
+        turn.then(() => 'settled'),
+        new Promise<string>((r) => setTimeout(() => r('pending'), 1500)),
+      ]);
+      expect(state).toBe('pending');
+      expect(onTaskNotification).not.toHaveBeenCalled();
+
+      // The real completion still works, unchanged.
+      await writeSession(SID, [...base, progressEventLine('p1'), taskNotificationLine('n1', 't1')]);
+      await vi.waitFor(() => expect(onTaskNotification).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      const res = (await turn) as { done: boolean };
+      expect(res.done).toBe(true);
+    }, 20000);
 
     it('does NOT kill a follow-up whose first block landed in the JSONL — its own end_turn finishes', async () => {
       const { turn, onTaskNotification, base } = await startBgTurn();

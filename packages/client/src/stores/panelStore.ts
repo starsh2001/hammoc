@@ -1,11 +1,17 @@
 /**
  * Panel Store - Unified quick panel state management
  * [Source: Story 19.1 - Task 1, Story 19.3 - Task 1]
+ *
+ * Story 63.5: `hami` is the quick panel's fifth tab (shown while the assistant is
+ * on — the chat page reads a remembered `hami` as sessions otherwise). The
+ * project screens' Hami window has its own open flag (memory only): it shares the
+ * panel's width and side, never its tab — a tab left open on the chat page must
+ * not open a window elsewhere.
  */
 
 import { create } from 'zustand';
 
-export type QuickPanelType = 'sessions' | 'files' | 'git' | 'terminal';
+export type QuickPanelType = 'sessions' | 'files' | 'git' | 'terminal' | 'hami';
 export type PanelSide = 'left' | 'right';
 
 const PANEL_WIDTH_KEY = 'bmad-panel-width';
@@ -13,12 +19,23 @@ const PANEL_SIDE_KEY = 'bmad-panel-side';
 
 export const DEFAULT_PANEL_WIDTH = 320; // 20rem = 320px
 
+/**
+ * Narrowest PC quick panel (resize handle floor and stored-width floor). The header row
+ * cannot shrink — five tabs (36px each + 4px gaps = 196), open-in-tab / move-side / close
+ * (24 + 24 + 28 + 4px gaps = 84), px-4 padding (32) and the 1px border make 313px — so a
+ * narrower panel pushes the close button out of the panel. Raise this when the header
+ * gains a button (RU-12.2 v2 #30: 280 dated from four tabs and clipped close once Hami
+ * became the fifth).
+ */
+export const QUICK_PANEL_MIN_WIDTH = 320;
+
 function readPanelWidth(): number {
   try {
     const raw = localStorage.getItem(PANEL_WIDTH_KEY);
     if (!raw) return DEFAULT_PANEL_WIDTH;
     const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed >= 280 ? parsed : DEFAULT_PANEL_WIDTH;
+    // A width saved under an older, lower floor is raised to the current one
+    return Number.isFinite(parsed) ? Math.max(parsed, QUICK_PANEL_MIN_WIDTH) : DEFAULT_PANEL_WIDTH;
   } catch {
     return DEFAULT_PANEL_WIDTH;
   }
@@ -71,6 +88,10 @@ interface PanelStore {
   _defaultApplied: boolean;
   /** Apply preferences-based defaults (called once after preferences load) */
   applyDefaults: (opts: { panelDefaultOpen?: boolean; panelDefaultSide?: 'left' | 'right' | 'last' }) => void;
+  /** Story 63.5: the project screens' Hami window (the quick panel's frame, opened outside the chat page). */
+  hamiWindowOpen: boolean;
+  openHamiWindow: () => void;
+  closeHamiWindow: () => void;
 }
 
 export const usePanelStore = create<PanelStore>((set) => ({
@@ -134,4 +155,8 @@ export const usePanelStore = create<PanelStore>((set) => ({
 
     return updates;
   }),
+
+  hamiWindowOpen: false,
+  openHamiWindow: () => set({ hamiWindowOpen: true }),
+  closeHamiWindow: () => set({ hamiWindowOpen: false }),
 }));

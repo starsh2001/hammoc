@@ -9,7 +9,7 @@ Each chapter lives in its own file so an agent can load only the part it needs i
 2. Check the audience tag — `[agent]` chapters are the ones written for an automated assistant to act on; `[user-setup]` chapters are reference material for the human operator and rarely help an agent.
 3. Read the chapter file you need with the file Read tool. Don't load the whole manual at once.
 
-When the user mentions a Hammoc-specific concept (queue, snippet, board, BMad agent, project, session, etc.) and you are not sure how the feature behaves, the matching chapter below is the source of truth — read it before guessing or improvising.
+When the user mentions a Hammoc-specific concept (script runner, snippet, board, BMad agent, project, session, etc.) and you are not sure how the feature behaves, the matching chapter below is the source of truth — read it before guessing or improvising.
 
 ## Chapters
 
@@ -24,34 +24,36 @@ When the user mentions a Hammoc-specific concept (queue, snippet, board, BMad ag
 - 8. [Terminal](./08-terminal.md)
 - 9. [Queue Runner](./09-queue-runner.md)
 - 10. [Project Board](./10-project-board.md)
-- 11. [BMAD-METHOD Integration](./11-bmad-method-integration.md)
+- 11. [Development Methodologies](./11-development-methodologies.md)
 - 12. [Harness Workbench](./12-harness-workbench.md)
 - 13. [Settings](./13-settings.md)
 - 14. [Keyboard Shortcuts](./14-keyboard-shortcuts.md)
 - 15. [Environment Variables](./15-environment-variables.md)
 - 16. [Troubleshooting](./16-troubleshooting.md)
+- 17. [Script Runner (HammocScript)](./17-script-runner-hammocscript.md)
 <!-- chapter-list:end -->
 
 ## Audience and trigger keywords
 
 | # | Chapter | Audience | Read when the user mentions / asks about |
 |---|---|---|---|
-| 1 | Getting Started | `[user-setup]` | Hammoc install, CLI flags, HTTPS / TLS, mobile access, reverse proxy. (Operator setup; rarely useful to an agent.) |
-| 2 | Chat | `[agent]` | streaming, message edit, conversation fork / branching, summarize & continue, code rewind, prompt chaining, extended thinking, model selector, thinking effort, context usage, abort behaviour |
-| 3 | Sessions | `[agent]` | session list, session search, rename / delete, quick session panel, active streaming indicator |
+| 1 | Getting Started | `[user-setup]` | Hammoc install, CLI flags, HTTPS / TLS, mobile access, reverse proxy, first-run setup code, login password rules and lockout, remote-access security (`--trust-proxy`, `--cors-origin`). (Operator setup; rarely useful to an agent.) |
+| 2 | Chat | `[agent]` | streaming, message edit, conversation fork / branching, summarize & continue, code rewind, prompt chaining, mid-turn steering, extended thinking, model selector, thinking effort, context usage, abort behaviour |
+| 3 | Sessions | `[agent]` | session list, session search, rename / delete, quick session panel (incl. the Hami tab), active streaming indicator, unread blue dot (when a conversation counts as viewed) |
 | 4 | Slash Commands & Favorites | `[agent]` **(important)** | `/` slash commands, `%` snippets, snippet arguments and context blocks, multi-prompt snippets, snippet hierarchy (project / global / bundled), star palette, favorites |
-| 5 | Projects | `[agent]` | project list, project creation (with optional BMad init), per-project settings, project overview page, hide / delete projects |
+| 5 | Projects | `[agent]` | project list, project creation (methodology picker + version — BMad / bundled methodologies, or None), per-project settings, project overview page, hide / delete projects, move location / relocate / rename a project folder with its session history (undo, unfinished moves), Hami / representative agent / 대표 (Hami card on the project list — to decide · unread chips and an input that starts a new Hami conversation, Hami's own screens with no project tabs, Hami news bar / Hami 소식 줄, To decide page / 결정할 일 페이지, Unread page / 안 읽음 페이지 (expand = read, mark all read, hand to Hami to continue), sidebar Hami tab and Hami window / 사이드바 Hami 탭 · Hami 창, Hami button total badge and Alt+H, Hami bubbles and small alerts / 말풍선, `@` project references, Hami settings — renaming Hami / assistant name, each engine's model and effort, engine order, hand over to the other engine when stuck (engine fallback), bubble switches, residence `~/.hammoc/representative`, note `NOTE.md`) — §5.8 |
 | 6 | File Explorer & Editor | `[user-setup]` | UI panel that the user operates by hand. The agent uses Read / Write / Edit tools directly instead. |
 | 7 | Git | `[user-setup]` | UI panel for staging / committing / branching. The agent uses git via Bash directly. |
 | 8 | Terminal | `[user-setup]` | UI terminal panel. The agent uses Bash / PowerShell tools directly. |
-| 9 | Queue Runner | `[agent]` **(important)** | queue editor, special commands (`@new`, `@save`, `@load`, `@pause`, `@model`, `@delay`, `@pauseword`, `@loop` / `@end`, `@(` / `@)`, `#` comments), multiline prompts, pauseword, loop blocks, templates, session locking, story-based generation, variable substitution |
+| 9 | Queue Runner | `[agent]` | **now the Script Runner (Story 55.5)** — bridge chapter: the Queue Runner was reworked into the Script Runner (ch. 17); maps each queue part to its successor (Queue tab → runner hub, `@`-directives → HammocScript `api`, queue templates → saved scripts with parameters, PRD queue generation → story launcher §17.6, `hammoc_queue_*` → `hammoc_runner_*` §12.21). Read when the user says queue / 큐 / 큐 러너, `@new` / `@loop` / `@pauseword`, or `.qlaude-queue`; then go to ch. 17 for current behaviour |
 | 10 | Project Board | `[agent]` | Kanban / list view, issue types (Bug / Improvement), severity (Low / Medium / High / Critical), status workflow (Open → Draft → Approved → In Progress → Blocked → Review → Done → Closed), card context menu, attachments |
-| 11 | BMAD-METHOD Integration | `[agent]` **(important)** | BMad agents (SM, PM, Architect, Dev, QA, PO, etc.), agent switching, `.bmad-core` setup, PRD → Queue automation, project overview dashboard, workflow phases, story workflows |
-| 12 | Harness Workbench | `[agent]` **(important)** | Editing `.claude/` items (skills, MCP, hooks, slash commands, sub-agents, `CLAUDE.md`), Hammoc `%snippets` and command favorites, share badges / mode banner, static lint, secret-on-shared guard. Also see the on-disk layout in `~/.hammoc/docs/internals/harness-files.md`. |
-| 13 | Settings | `[mixed]` | Read individual subsections only. `[agent]`-relevant: System Prompt (13.15), Default Permission Mode (13.4), Default Model (13.3), Default Thinking Effort (13.10), Advanced Settings (13.16). Per-project overrides now live with the project (see chapter 5.3 / chapter 12). The rest is `[user-setup]`. |
+| 11 | Development Methodologies | `[agent]` **(important)** | BMad agents (SM, PM, Architect, Dev, QA, PO, etc.), agent switching, `.bmad-core` setup, methodology install / switch (방법론 전환), file archive & restore (`~/.hammoc/methodology-archive`), CLAUDE.md managed `## Methodology` section, story launcher (PRD story extraction, ch. 17), project overview dashboard, workflow phases, story workflows, GroveSpec dashboard (task tree, `grovespec` skills), WeaveDoc dashboard (truth mine, `weavedoc` skills), dual-harness bundles (`.claude/skills` + `.agents/skills`, Claude/Codex both) |
+| 12 | Harness Workbench | `[agent]` **(important)** | Editing `.claude/` items (skills, MCP, hooks, slash commands, sub-agents, `CLAUDE.md`), Hammoc `%snippets` and command favorites, share badges / mode banner, static lint, secret-on-shared guard. Hammoc plugin / 플러그인, built-in `hammoc_*` MCP tools (chain / snippet / session / usage / runner / project / schedule), cross-project overview / new conversation in another project (`hammoc_overview` / `hammoc_session_start`), other-project `projectSlug` targets and `interruptRun`, project asset map / project ask (cross-project knowledge — `hammoc_project_asset_list` / `hammoc_project_ask`), bundled skills / 번들 스킬 (`hammoc:` namespace, Bundled badge, per-skill disable) — §12.21. Output styles / 출력 스타일 (active style, `outputStyle` save target, forced plugin style) — §12.22. Also see the on-disk layout in `~/.hammoc/docs/internals/harness-files.md`. |
+| 13 | Settings | `[mixed]` | Read individual subsections only. `[agent]`-relevant: System Prompt (13.16), Default Permission Mode (13.4), Default Model (13.3), Default Thinking Effort (13.10), Advanced Settings (13.18), Prompt Schedules (13.24). Per-project overrides now live with the project (see chapter 5.3 / chapter 12). The rest is `[user-setup]`. |
 | 14 | Keyboard Shortcuts | `[user-setup]` | Reference table for the human operator. The agent does not press keys. |
 | 15 | Environment Variables | `[user-setup]` | Server / Vite env vars for operator configuration. |
 | 16 | Troubleshooting | `[user-setup]` | Operator-facing diagnosis recipes (CLI not found, auth, port in use, etc.). |
+| 17 | Script Runner (HammocScript) | `[agent]` **(important)** | script runner / 러너, HammocScript, `.hm.js` saved scripts, `.hammoc-scripts/`, runner hub / instances / dry run, pause / resume / abort, edit-and-resume, session locks & release, saved-script parameters (`@hammoc-params`), story launcher (batch story runs from a PRD), Codex sessions in scripts (`session({ engine: 'codex' })`), `hammoc_runner_*` MCP tools, script-from-prompt skill, auto-resume of runner instances (§13.24), **Script API Reference** (§17.9 — `api.*`, session handle, globals, budgets) |
 
 ## Notes for maintainers
 

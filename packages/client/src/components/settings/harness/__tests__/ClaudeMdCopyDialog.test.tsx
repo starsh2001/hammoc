@@ -184,4 +184,56 @@ describe('ClaudeMdCopyDialog', () => {
     expect(copyAppendSections).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toBeInTheDocument();
   });
+
+  it('RU-11.3 v2 #25: Escape closes it like × and Cancel', () => {
+    render(
+      <ClaudeMdCopyDialog
+        direction="toUser"
+        projectSlug="slug"
+        sourceContent={'## Alpha\nbody'}
+        targetContent=""
+        targetExists={false}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+// RU-11.2 v2 verify27 new-A (verdict #45): each section checkbox is named by its heading
+// and toggled by clicking the heading text, like the mode radios in the same dialog.
+describe('ClaudeMdCopyDialog section checkboxes (RU-11.2 #45)', () => {
+  const renderDialog = () =>
+    render(
+      <ClaudeMdCopyDialog
+        direction="toProject"
+        projectSlug="slug"
+        sourceContent={'## Alpha\na\n\n## Bravo\nb\n\n## Charlie\nc'}
+        targetContent={'## Charlie\nfrom-target'}
+        targetExists={true}
+        onClose={onClose}
+      />,
+    );
+
+  it('names each checkbox after its section heading', () => {
+    renderDialog();
+    expect(screen.getByRole('checkbox', { name: /## Alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /## Bravo/ })).toBeInTheDocument();
+  });
+
+  it('includes the "already exists" badge in the name of a duplicate section', () => {
+    renderDialog();
+    expect(screen.getByRole('checkbox', { name: /## Charlie.*already exists/ })).toBeInTheDocument();
+  });
+
+  it('toggles the checkbox when the heading text is clicked', () => {
+    renderDialog();
+    const bravo = screen.getAllByRole('checkbox')[1];
+    expect(bravo).not.toBeChecked();
+    fireEvent.click(screen.getByText('## Bravo'));
+    expect(bravo).toBeChecked();
+    fireEvent.click(screen.getByText('## Bravo'));
+    expect(bravo).not.toBeChecked();
+  });
 });

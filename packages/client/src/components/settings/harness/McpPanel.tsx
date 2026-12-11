@@ -15,9 +15,12 @@
  * and the two `mcp.disabled.json` backups.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useClickOutside } from '../../../hooks/useClickOutside';
+import { toast } from 'sonner';
 import type {
   HarnessMcpCard,
   HarnessMcpCopyRequest,
@@ -33,8 +36,12 @@ import { updateMcp } from '../../../services/api/harnessMcpsApi';
 import { generateUUID } from '../../../utils/uuid';
 import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { McpEditor } from './McpEditor';
+import { McpCreateDialog } from './McpCreateDialog';
+import { WorkbenchHammocToolsCard } from './HammocToolsCard';
 import { McpCopyConflictDialog } from './McpCopyConflictDialog';
 import { McpSecretConfirmDialog } from './McpSecretConfirmDialog';
+import { EngineSkippedNotice } from './EngineSkippedNotice';
+import { LocalBackupNotOwnedNotice } from './LocalBackupNotOwnedNotice';
 import { CardShareBadge } from './CardShareBadge';
 import { LintMarker } from './LintMarker';
 import { LintIssueList } from './LintIssueList';
@@ -63,7 +70,6 @@ interface CopyMenuAction {
 }
 
 const ENV_REF_RE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
-const PLAIN_SECRET_LEN = 32;
 
 const SECRET_PATTERNS: RegExp[] = [
   /^Bearer\s+[A-Za-z0-9._-]{16,}$/,
@@ -97,7 +103,7 @@ function detectSecretsClient(value: unknown, basePath: string[] = []): string[] 
   return paths;
 }
 
-function buildCopyActions(card: HarnessMcpCard, projectSlug: string): CopyMenuAction[] {
+export function buildCopyActions(card: HarnessMcpCard, projectSlug: string): CopyMenuAction[] {
   const actions: CopyMenuAction[] = [];
   const active = card.sources.find((s) => s.scope === card.activeScope);
   if (!active) return actions;
@@ -111,6 +117,8 @@ function buildCopyActions(card: HarnessMcpCard, projectSlug: string): CopyMenuAc
         targetScope: 'user',
       },
     });
+  } else if (active.scope === 'local') {
+    // A local server stays on this PC — it is not offered to the shared or global files.
   } else if (active.scope === 'user') {
     actions.push({
       key: 'toProject',
@@ -126,6 +134,9 @@ function buildCopyActions(card: HarnessMcpCard, projectSlug: string): CopyMenuAc
       key: 'overrideToProject',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: active.projectSlug ?? projectSlug,
         sourcePluginKey: active.pluginKey,
         sourceFileKind: active.sourceFileKind,
         sourceName: card.name,
@@ -137,6 +148,9 @@ function buildCopyActions(card: HarnessMcpCard, projectSlug: string): CopyMenuAc
       key: 'overrideToUser',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: active.projectSlug ?? projectSlug,
         sourcePluginKey: active.pluginKey,
         sourceFileKind: active.sourceFileKind,
         sourceName: card.name,
@@ -153,25 +167,41 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
 
   const cards = useHarnessMcpStore((s) => s.cards);
   const malformed = useHarnessMcpStore((s) => s.malformed);
+  const engineSkipped = useHarnessMcpStore((s) => s.engineSkipped);
+  const localBackupNotOwned = useHarnessMcpStore((s) => s.localBackupNotOwned);
   const userFileKind = useHarnessMcpStore((s) => s.userFileKind);
   const isLoading = useHarnessMcpStore((s) => s.isLoading);
   const error = useHarnessMcpStore((s) => s.error);
+  const actionError = useHarnessMcpStore((s) => s.actionError);
   const bannerVisible = useHarnessMcpStore((s) => s.bannerVisible);
   const load = useHarnessMcpStore((s) => s.load);
   const copy = useHarnessMcpStore((s) => s.copy);
+  const clearEngineUnreadableNotice = useHarnessMcpStore((s) => s.clearEngineUnreadableNotice);
   const showFreshSpawnBanner = useHarnessMcpStore((s) => s.showFreshSpawnBanner);
   const dismissBanner = useHarnessMcpStore((s) => s.dismissBanner);
   const handleExternalChange = useHarnessMcpStore((s) => s.handleExternalChange);
 
   const lintIssues = useDomainLintIssues('mcp');
 
-  const [openCard, setOpenCard] = useState<HarnessMcpCard | null>(null);
+  // The scope is set only when a server was just added — the editor opens on that source (RU-11.1.2 v2 verify9 신규-A).
+  const [openCard, setOpenCard] = useState<{ card: HarnessMcpCard; scope?: 'project' | 'local' | 'user' } | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  // The copy menu closes like the app's other menus: Escape (the shared overlay stack)
+  // and a press outside the open card's ⋮ wrapper (which holds the button, so pressing
+  // the same ⋮ again stays a toggle).
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+  useOverlayEscape(openMenu !== null, closeMenu);
+  useClickOutside(menuWrapRef, closeMenu);
   const [pendingAction, setPendingAction] = useState<CopyMenuAction | null>(null);
   const [secretPaths, setSecretPaths] = useState<string[] | null>(null);
   const [conflictAction, setConflictAction] = useState<CopyMenuAction | null>(null);
   const [acknowledgedSecret, setAcknowledgedSecret] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  // The code goes with the message: a rewrite in the engine's format clears only the
+  // notice it resolves (RU-11.1.2 v2 #42).
+  const [toggleError, setToggleError] = useState<{ code?: string; message: string } | null>(null);
   const [pluginRootWarning, setPluginRootWarning] = useState<string | null>(null);
 
   // Malformed servers never produce a card — their lint cardName is the raw
@@ -182,7 +212,7 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const handleActivateLintIssue = (issue: LintIssue) => {
     const target = cards.find((c) => c.name === issue.cardName);
     if (target) {
-      setOpenCard(target);
+      setOpenCard({ card: target });
       return;
     }
     // No card to open — show the raw config file in the global editor overlay.
@@ -247,38 +277,51 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
         return;
       }
     }
-    setConflictAction(action);
-    setCopyError(null);
+    void runCopy(action, 'skip', action.request.sourceName, false, true);
   };
 
   const handleSecretConfirm = () => {
     if (!pendingAction) return;
+    const action = pendingAction;
     setAcknowledgedSecret(true);
     setSecretPaths(null);
-    setConflictAction(pendingAction);
     setPendingAction(null);
-    setCopyError(null);
+    void runCopy(action, 'skip', action.request.sourceName, true, true);
   };
 
-  const handleConflictSubmit = async (resolution: {
-    onConflict: 'overwrite' | 'skip' | 'rename';
-    targetName: string;
-  }) => {
-    if (!conflictAction) return;
+  // The name-conflict dialog opens only when the target has a server of that name: the first
+  // try skips on conflict, and only a skipped answer opens it (Story 28.3 AC3, RU-11.1.2 #24).
+  const runCopy = async (
+    action: CopyMenuAction,
+    onConflict: 'overwrite' | 'skip' | 'rename',
+    targetName: string,
+    ackSecret: boolean,
+    probe = false,
+  ) => {
     setCopyError(null);
     setPluginRootWarning(null);
     try {
       const result = await copy({
-        ...conflictAction.request,
-        targetName: resolution.targetName,
-        onConflict: resolution.onConflict,
-        ...(acknowledgedSecret ? { acknowledgedSecret: true } : {}),
+        ...action.request,
+        targetName,
+        onConflict,
+        ...(ackSecret ? { acknowledgedSecret: true } : {}),
       } as HarnessMcpCopyRequest);
-      if (result.warnings?.includes('plugin-root-reference')) {
-        setPluginRootWarning(t('harness.mcp.copy.conflict.pluginRootWarning'));
+      if (probe && result.skipped) {
+        setConflictAction(action);
+        return;
       }
       setConflictAction(null);
       setAcknowledgedSecret(false);
+      if (result.skipped) return;
+      if (result.warnings?.includes('plugin-root-reference')) {
+        setPluginRootWarning(t('harness.mcp.copy.conflict.pluginRootWarning'));
+      }
+      // Say the copy happened and where (RU-11.1.2 #26).
+      toast.success(t('harness.mcp.copy.conflict.success', {
+        name: result.finalName,
+        targetScope: t(`harness.mcp.scopeBadge.${action.request.targetScope}`),
+      }));
     } catch (err) {
       if (err instanceof ApiError) {
         if (
@@ -288,12 +331,16 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
           // The server says we still need confirmation — surface the modal.
           const paths = (err.details as { paths?: string[] } | undefined)?.paths ?? [];
           setSecretPaths(paths);
-          setPendingAction(conflictAction);
+          setPendingAction(action);
           setConflictAction(null);
           return;
         }
         if (err.code === 'HARNESS_MCP_NAME_CONFLICT') {
-          setCopyError(t('harness.mcp.copy.conflict.renameInvalid'));
+          // A rename the dialog's input check passed is refused for a name the target
+          // already uses — say so; any other conflict keeps the server's reason (RU-11.1.2 #39).
+          setCopyError(
+            onConflict === 'rename' ? t('harness.mcp.copy.conflict.nameInUse') : err.message,
+          );
           return;
         }
         if (
@@ -310,17 +357,34 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
     }
   };
 
+  const handleConflictSubmit = (resolution: {
+    onConflict: 'overwrite' | 'skip' | 'rename';
+    targetName: string;
+  }) => {
+    if (!conflictAction) return;
+    // "Skip" keeps what the target has — the first try already skipped, nothing to send.
+    if (resolution.onConflict === 'skip') {
+      setConflictAction(null);
+      setCopyError(null);
+      setAcknowledgedSecret(false);
+      return;
+    }
+    void runCopy(conflictAction, resolution.onConflict, resolution.targetName, acknowledgedSecret);
+  };
+
   const handleToggle = async (card: HarnessMcpCard) => {
     const active = card.sources.find((s) => s.scope === card.activeScope);
     if (!active || active.scope === 'plugin') return;
+    setToggleError(null);
     try {
       await updateMcp(
         card.name,
         {
-          scope: active.scope as 'project' | 'user',
+          scope: active.scope as 'project' | 'user' | 'local',
           projectSlug: active.projectSlug ?? projectSlug,
         },
-        { enabled: !card.enabled, expectedMtime: active.mtime },
+        // RU-15.1 v2 #3: the source's content version goes with its mtime.
+        { enabled: !card.enabled, expectedMtime: active.mtime, ...(active.version !== undefined ? { expectedVersion: active.version } : {}) },
       );
       // Spike A 결과(fresh-spawn) 에 따라 토글은 다음 user 메시지부터 적용된다.
       // 사용자에게 "지금 입력하면 아직 옛 상태에서 처리된다" 는 사실을 안내하고
@@ -331,8 +395,24 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
       // STALE_WRITE on toggle just reloads — the user can retry.
       if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
         void load(projectSlug);
+      } else {
+        setToggleError({
+          ...(err instanceof ApiError ? { code: err.code } : {}),
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
     }
+  };
+
+  // A new server, like a toggled one, runs from the next user message. The editor opens on it
+  // so its environment variables and headers can be added (RU-11.1.2 #25, Story 28.3 AC1(d)).
+  const handleCreated = async (name: string, scope: 'project' | 'local' | 'user') => {
+    setCreateOpen(false);
+    showFreshSpawnBanner();
+    toast.success(t('harness.mcp.create.success', { name, scope: t(`harness.mcp.scopeBadge.${scope}`) }));
+    await load(projectSlug);
+    const created = useHarnessMcpStore.getState().cards.find((c) => c.name === name);
+    if (created) setOpenCard({ card: created, scope });
   };
 
   const handleNewSession = () => {
@@ -343,6 +423,9 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Story 61.2: Hammoc's own tools first — they are not in .mcp.json. */}
+      <WorkbenchHammocToolsCard projectSlug={projectSlug} />
+
       {bannerVisible && (
         <div
           role="status"
@@ -391,6 +474,18 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
+      {/* A failed read or toggle shows its reason — a failed read is not an empty list (RU-11.1.2 #21). */}
+      {/* A copy's notice stays until the next copy — a background re-read keeps it (RU-11.1.2 #31). */}
+      {((error && !isForbidden) || toggleError || actionError) && (
+        <div
+          role="alert"
+          data-testid="mcp-panel-error"
+          className="rounded-md border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-900/30 px-3 py-2 text-sm text-red-900 dark:text-red-100"
+        >
+          {toggleError?.message ?? (error && !isForbidden ? error.message : actionError?.message)}
+        </div>
+      )}
+
       {isLoading && cards.length === 0 && (
         <div className="flex flex-col gap-2">
           {[0, 1, 2].map((n) => (
@@ -402,7 +497,7 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
-      {!isLoading && !isForbidden && cards.length === 0 && (
+      {!isLoading && !error && cards.length === 0 && (
         <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-600 dark:text-gray-400">
           <p className="font-medium text-gray-800 dark:text-gray-200">
             {t('harness.mcp.empty.title')}
@@ -416,6 +511,20 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
+      <EngineSkippedNotice
+        files={engineSkipped}
+        onNormalized={(rewritten) => {
+          if (rewritten) {
+            setToggleError((prev) => (prev?.code === 'HARNESS_ENGINE_UNREADABLE' ? null : prev));
+            // A copy refused for the same reason keeps its notice in the store (#45).
+            clearEngineUnreadableNotice();
+          }
+          return load(projectSlug);
+        }}
+      />
+
+      <LocalBackupNotOwnedNotice notOwned={localBackupNotOwned} />
+
       {malformed.length > 0 && (
         <div className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
           <p className="font-medium">{t('harness.mcp.malformed.title')}</p>
@@ -427,6 +536,19 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {!isForbidden && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-testid="mcp-add-server"
+            onClick={() => setCreateOpen(true)}
+            className="px-3 py-1.5 text-sm rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+          >
+            {t('harness.mcp.create.button')}
+          </button>
         </div>
       )}
 
@@ -448,26 +570,47 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
             <div
               key={cardKey}
               className="rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 flex flex-col gap-2 cursor-pointer hover:border-blue-300 dark:hover:border-blue-700"
-              onClick={() => setOpenCard(card)}
+              onClick={() => setOpenCard({ card })}
               role="button"
               aria-label={t('harness.mcp.cardOpen', {
                 name: card.name,
                 defaultValue: `Open ${card.name}`,
               })}
             >
+              {/* Only the name gives way to a long name (ellipsis) — the right-hand controls
+                  keep their width and their words on one line, as on the hook card (RU-11.1.2 #32). */}
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1" data-testid="mcp-card-name">
                   <div className="font-semibold text-gray-900 dark:text-gray-100 truncate">
                     {card.name}
                   </div>
                 </div>
-                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <div
+                  className="flex shrink-0 items-center gap-2"
+                  data-testid="mcp-card-controls"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {/* A turned-off plugin's server does not run — say so on its card (RU-11.1.2 #29). */}
+                  {isPlugin && !card.enabled && (
+                    <span
+                      data-testid="mcp-plugin-disabled"
+                      className="px-2 py-1 text-xs rounded font-medium whitespace-nowrap bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                      title={t('harness.mcp.toggle.pluginDisabledHint')}
+                    >
+                      {t('harness.mcp.toggle.pluginDisabled')}
+                    </span>
+                  )}
                   {!isPlugin && (
+                    // A switch: assistive tech hears what it turns on and whether it is on —
+                    // the visible word alone told neither (RU-11.1.2 v2 #35).
                     <button
                       type="button"
+                      role="switch"
+                      aria-checked={card.enabled}
+                      aria-label={t('harness.mcp.toggle.switchLabel', { name: card.name })}
                       onClick={() => handleToggle(card)}
                       className={
-                        'px-2 py-1 text-xs rounded font-medium '
+                        'px-2 py-1 text-xs rounded font-medium whitespace-nowrap '
                         + (card.enabled
                           ? 'bg-green-100 dark:bg-green-900/40 text-green-800 dark:text-green-200'
                           : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300')
@@ -479,12 +622,13 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
                     </button>
                   )}
                   {actions.length > 0 && (
-                    <div className="relative">
+                    <div ref={openMenu === cardKey ? menuWrapRef : undefined} className="relative">
                       <button
                         type="button"
                         aria-label={t('harness.mcp.copy.menuLabel', {
                           defaultValue: 'Copy actions',
                         })}
+                        aria-expanded={openMenu === cardKey}
                         onClick={() => setOpenMenu((curr) => (curr === cardKey ? null : cardKey))}
                         className="px-2 py-1 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
                       >
@@ -524,7 +668,11 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
                     projectSlug={projectSlug}
                     scope="project"
                     relativePath=".mcp.json"
+                    hasSecret={card.sources.some((s) => s.scope === 'project' && s.hasSecret)}
                   />
+                )}
+                {card.sources.some((s) => s.scope === 'local' && s.hasSecret) && (
+                  <CardShareBadge projectSlug={projectSlug} scope="local" relativePath={null} hasSecret />
                 )}
                 <McpLintMarker name={card.name} onActivate={handleActivateLintIssue} />
                 <TypeBadge type={card.activeType} />
@@ -534,11 +682,6 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
                   </span>
                 )}
               </div>
-              {hasPlainSecretInConfig(card) && (
-                <div className="text-[10px] text-amber-600 dark:text-amber-400">
-                  ● {t('harness.mcp.secret.marker')}
-                </div>
-              )}
             </div>
           );
         })}
@@ -546,9 +689,19 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
 
       {openCard && (
         <McpEditor
-          card={openCard}
+          card={openCard.card}
+          initialScope={openCard.scope}
           projectSlug={projectSlug}
           onClose={() => setOpenCard(null)}
+        />
+      )}
+
+      {createOpen && (
+        <McpCreateDialog
+          projectSlug={projectSlug}
+          cards={cards}
+          onCreated={(name, scope) => void handleCreated(name, scope)}
+          onClose={() => setCreateOpen(false)}
         />
       )}
 
@@ -581,28 +734,6 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
   );
 }
 
-function hasPlainSecretInConfig(card: HarnessMcpCard): boolean {
-  const active = card.sources.find((s) => s.scope === card.activeScope);
-  if (!active) return false;
-  let found = false;
-  const walk = (v: unknown): void => {
-    if (found) return;
-    if (typeof v === 'string') {
-      if (ENV_REF_RE.test(v)) return;
-      if (SECRET_PATTERNS.some((re) => re.test(v)) || v.length >= PLAIN_SECRET_LEN) {
-        found = true;
-      }
-      return;
-    }
-    if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === 'object') {
-      Object.values(v as Record<string, unknown>).forEach(walk);
-    }
-  };
-  walk(active.config);
-  return found;
-}
-
 function ScopeBadge({
   source,
   isActive,
@@ -617,6 +748,7 @@ function ScopeBadge({
   const { t } = useTranslation('settings');
   const scopeColor: Record<HarnessMcpSourceScope, string> = {
     project: 'bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-200',
+    local: 'bg-teal-100 dark:bg-teal-900/40 text-teal-800 dark:text-teal-200',
     user: 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200',
     plugin: 'bg-purple-100 dark:bg-purple-900/40 text-purple-800 dark:text-purple-200',
   };

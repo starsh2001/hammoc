@@ -9,11 +9,20 @@ type EventHandler = (...args: unknown[]) => void;
 
 export interface MockSocket {
   on: ReturnType<typeof vi.fn>;
+  /**
+   * One-shot listener (Story 47.5). Real socket.io semantics: fires at most once, then removes
+   * itself. NOT an alias for `on` — production code re-arms `once('stream:complete-messages')` on
+   * every stop, so an aliased listener would accumulate and one later confirmed copy would clear
+   * EVERY past stop's watchdog, letting a later test in the same file pass on that side effect.
+   */
+  once: ReturnType<typeof vi.fn>;
   off: ReturnType<typeof vi.fn>;
   emit: ReturnType<typeof vi.fn>;
   connect: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
   connected: boolean;
+  /** socket.io's `active`: connected or a (re)connection under way. */
+  active: boolean;
   io: {
     on: ReturnType<typeof vi.fn>;
     off: ReturnType<typeof vi.fn>;
@@ -32,6 +41,9 @@ export interface MockSocket {
 export function createMockSocket(): MockSocket {
   const handlers = new Map<string, Set<EventHandler>>();
   const ioHandlers = new Map<string, Set<EventHandler>>();
+  // Handlers registered via once() — same registry as on(), flagged so trigger() removes them
+  // after their single call. `off` clears the flag too, so a one-shot can be cancelled before firing.
+  const onceHandlers = new Set<EventHandler>();
 
   const addHandler = (event: string, handler: EventHandler) => {
     if (!handlers.has(event)) {
@@ -45,6 +57,7 @@ export function createMockSocket(): MockSocket {
     if (eventHandlers) {
       eventHandlers.delete(handler);
     }
+    onceHandlers.delete(handler);
   };
 
   const addIoHandler = (event: string, handler: EventHandler) => {
@@ -62,7 +75,17 @@ export function createMockSocket(): MockSocket {
   };
 
   const trigger = (event: string, data?: unknown) => {
-    handlers.get(event)?.forEach((handler) => handler(data));
+    const eventHandlers = handlers.get(event);
+    if (!eventHandlers) return;
+    // Snapshot: one-shot handlers de-register themselves during this walk, and a handler may
+    // register another listener for the same event (production re-arms `once` per stop).
+    for (const handler of [...eventHandlers]) {
+      if (onceHandlers.has(handler)) {
+        onceHandlers.delete(handler);
+        eventHandlers.delete(handler);
+      }
+      handler(data);
+    }
   };
 
   const triggerIo = (event: string, data?: unknown) => {
@@ -74,6 +97,11 @@ export function createMockSocket(): MockSocket {
       addHandler(event, handler);
       return mockSocket;
     }),
+    once: vi.fn((event: string, handler: EventHandler) => {
+      addHandler(event, handler);
+      onceHandlers.add(handler);
+      return mockSocket;
+    }),
     off: vi.fn((event: string, handler: EventHandler) => {
       removeHandler(event, handler);
       return mockSocket;
@@ -82,6 +110,7 @@ export function createMockSocket(): MockSocket {
     connect: vi.fn(),
     disconnect: vi.fn(),
     connected: false,
+    active: false,
     io: {
       on: vi.fn((event: string, handler: EventHandler) => {
         addIoHandler(event, handler);

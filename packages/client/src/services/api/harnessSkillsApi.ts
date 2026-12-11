@@ -6,6 +6,8 @@
  */
 
 import type {
+  HarnessBundledSkillToggleRequest,
+  HarnessBundledSkillToggleResponse,
   HarnessReadResponse,
   HarnessSkillCopyRequest,
   HarnessSkillCopyResponse,
@@ -68,10 +70,30 @@ export async function updateSkill(
   );
 }
 
+/** Remove one project / global skill folder with its files (RU-11.1.1 v2 verify29 신규-A). */
+export async function deleteSkill(
+  name: string,
+  params: UpdateParams,
+): Promise<{ success: true }> {
+  return api.delete<{ success: true }>(
+    `/harness/skills/${encodeURIComponent(name)}${qs({
+      scope: params.scope,
+      projectSlug: params.projectSlug,
+    })}`,
+  );
+}
+
 export async function copySkill(
   body: HarnessSkillCopyRequest,
 ): Promise<HarnessSkillCopyResponse> {
   return api.post<HarnessSkillCopyResponse>('/harness/skills/copy', body);
+}
+
+/** Story 40.6 (AC5): enable/disable one bundled (hammoc plugin) skill. */
+export async function toggleBundledSkill(
+  body: HarnessBundledSkillToggleRequest,
+): Promise<HarnessBundledSkillToggleResponse> {
+  return api.post<HarnessBundledSkillToggleResponse>('/harness/skills/bundled-toggle', body);
 }
 
 export async function readBundleFile(

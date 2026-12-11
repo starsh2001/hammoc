@@ -45,9 +45,9 @@ function shouldTruncate(content: string): boolean {
   return content.split('\n').length > PREVIEW_MAX_LINES || content.length > PREVIEW_MAX_CHARS;
 }
 
-/** Get preview of content (first N lines) */
+/** Get preview of content (first N lines, at most N characters — a long single line is cut too) */
 function getPreview(content: string): string {
-  return content.split('\n').slice(0, PREVIEW_MAX_LINES).join('\n');
+  return content.split('\n').slice(0, PREVIEW_MAX_LINES).join('\n').slice(0, PREVIEW_MAX_CHARS);
 }
 
 /** Expand/collapse button */
@@ -60,17 +60,12 @@ function ExpandButton({ expanded, onToggle, totalCount }: { expanded: boolean; o
       className="flex items-center gap-1 mt-1 text-xs text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
       aria-expanded={expanded}
     >
-      {expanded ? (
-        <>
-          <ChevronUp className="w-3 h-3" aria-hidden="true" />
-          {t('tool.collapseContent')}
-        </>
-      ) : (
-        <>
-          <ChevronDown className="w-3 h-3" aria-hidden="true" />
-          {totalCount != null ? t('tool.showMore', { count: totalCount }) : t('tool.showMoreSimple')}
-        </>
-      )}
+      {expanded ? <ChevronUp className="w-3 h-3" aria-hidden="true" /> : <ChevronDown className="w-3 h-3" aria-hidden="true" />}
+      <span>
+        {expanded
+          ? t('tool.collapseContent')
+          : totalCount != null ? t('tool.showMore', { count: totalCount }) : t('tool.showMoreSimple')}
+      </span>
     </button>
   );
 }

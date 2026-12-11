@@ -71,8 +71,8 @@ export function StarCommandPalette({
       <div
         id="star-command-palette"
         data-testid="star-command-palette"
-        className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-[#263240]
-                   border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg
+        className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-surface-raised
+                   border border-gray-300 dark:border-surface-line rounded-lg shadow-lg
                    max-h-[300px] overflow-y-auto z-50"
       >
         <div className="px-3 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider flex items-center gap-1.5">
@@ -93,8 +93,8 @@ export function StarCommandPalette({
       id="star-command-palette"
       aria-label={t('command.starListAria')}
       data-testid="star-command-palette"
-      className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-[#263240]
-                 border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg
+      className="absolute bottom-full left-0 right-0 mb-1 bg-white dark:bg-surface-raised
+                 border border-gray-300 dark:border-surface-line rounded-lg shadow-lg
                  max-h-[300px] overflow-y-auto z-50 py-1"
     >
       <li role="presentation">
@@ -115,7 +115,7 @@ export function StarCommandPalette({
                 className={`px-3 py-2 cursor-pointer flex items-start gap-2
                   ${isSelected
                     ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-900 dark:text-blue-100'
-                    : 'hover:bg-gray-100 dark:hover:bg-[#253040] text-gray-900 dark:text-gray-100'
+                    : 'hover:bg-gray-100 dark:hover:bg-surface-subtle text-gray-900 dark:text-gray-100'
                   }`}
               >
                 <div className="min-w-0 flex-1">
@@ -134,7 +134,7 @@ export function StarCommandPalette({
                       onToggleStarFavorite(cmd.command);
                     }}
                     aria-label={isStarFavorite(cmd.command) ? t('command.removeFavorite') : t('command.addFavorite')}
-                    className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-[#2d3a4a] transition-colors"
+                    className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-hover transition-colors"
                   >
                     <Star
                       className={`w-4 h-4 ${isStarFavorite(cmd.command) ? 'fill-yellow-400 text-yellow-400' : 'text-gray-400 hover:text-yellow-400'}`}

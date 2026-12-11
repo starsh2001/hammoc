@@ -15,24 +15,67 @@ import {
   shouldNotifyComplete,
   shouldRetryResumeAfterError,
   shouldWaitForBackgroundTasks,
+  shouldContinueBackgroundWait,
 } from '../stopStrategy.js';
 
 describe('resolveStopStrategy (Story 38.3 AC1)', () => {
   it('SDK engine with interrupt capability → turn-only interrupt', () => {
-    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: true })).toBe('interrupt');
+    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: true, engineAlive: true })).toBe('interrupt');
   });
 
   it('SDK engine WITHOUT interrupt (boot window, engine not yet created) → hard abort', () => {
-    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: false })).toBe('abort');
+    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: false, engineAlive: true })).toBe('abort');
   });
 
   it('CLI engine always hard-aborts, even if an interrupt capability were present', () => {
-    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: true })).toBe('abort');
-    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: false })).toBe('abort');
+    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: true, engineAlive: true })).toBe('abort');
+    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: false, engineAlive: true })).toBe('abort');
   });
 
   it('undefined engineMode with interrupt capability → interrupt (only cli opts out)', () => {
-    expect(resolveStopStrategy({ engineMode: undefined, canInterrupt: true })).toBe('interrupt');
+    expect(resolveStopStrategy({ engineMode: undefined, canInterrupt: true, engineAlive: true })).toBe('interrupt');
+  });
+});
+
+describe('resolveStopStrategy liveness input (Story 47.2 AC1)', () => {
+  it('(i) SDK + interrupt capability + ALIVE → interrupt (today\'s behavior preserved)', () => {
+    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: true, engineAlive: true })).toBe('interrupt');
+  });
+
+  it('(ii) SDK + interrupt capability but NOT alive → abort — the hole this closes', () => {
+    // The method exists on the class whether or not a query does, so `canInterrupt`
+    // alone routed here and interrupt() returned silently, reaching nothing.
+    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: true, engineAlive: false })).toBe('abort');
+  });
+
+  it('(iii) CLI hard-aborts regardless of liveness', () => {
+    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: true, engineAlive: true })).toBe('abort');
+    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: true, engineAlive: false })).toBe('abort');
+  });
+
+  it('(iv) an engine with NO isLive member (Codex/CLI shape) arrives as engineAlive:true → verdict unchanged', () => {
+    // Absence is treated as live (the residency registry's convention). Reading it as
+    // death would silently flip these branches — AC6's regression.
+    expect(resolveStopStrategy({ engineMode: 'sdk', canInterrupt: false, engineAlive: true })).toBe('abort');
+    expect(resolveStopStrategy({ engineMode: undefined, canInterrupt: true, engineAlive: true })).toBe('interrupt');
+  });
+});
+
+describe('resolveStopStrategy queued-steer input (Story BS-32 AC3/AC4)', () => {
+  const sdk = { engineMode: 'sdk', canInterrupt: true, engineAlive: true };
+
+  it('a steer the engine has not taken yet routes an otherwise-interrupt stop to the hard stop', () => {
+    expect(resolveStopStrategy({ ...sdk, hasQueuedSteers: true })).toBe('abort');
+  });
+
+  it('no queued steer (none, or all already taken) keeps the interrupt', () => {
+    expect(resolveStopStrategy({ ...sdk, hasQueuedSteers: false })).toBe('interrupt');
+    expect(resolveStopStrategy(sdk)).toBe('interrupt');
+  });
+
+  it('paths that already hard-abort stay abort either way', () => {
+    expect(resolveStopStrategy({ engineMode: 'cli', canInterrupt: true, engineAlive: true, hasQueuedSteers: false })).toBe('abort');
+    expect(resolveStopStrategy({ ...sdk, engineAlive: false, hasQueuedSteers: true })).toBe('abort');
   });
 });
 
@@ -78,6 +121,10 @@ describe('shouldRetryResumeAfterError (Story 38.3)', () => {
     expect(shouldRetryResumeAfterError({ ...base, userInterrupted: true })).toBe(false);
   });
 
+  it('RU-01.2.1 v2 #45 — does NOT retry an engine that refused to start (a retry meets the same refusal)', () => {
+    expect(shouldRetryResumeAfterError({ ...base, startupRefused: true })).toBe(false);
+  });
+
   it('does NOT retry when the controller was aborted', () => {
     expect(shouldRetryResumeAfterError({ ...base, aborted: true })).toBe(false);
   });
@@ -103,5 +150,24 @@ describe('shouldWaitForBackgroundTasks (Story 38.3)', () => {
 
   it('does NOT hold when nothing is waiting', () => {
     expect(shouldWaitForBackgroundTasks(false, false)).toBe(false);
+  });
+});
+
+describe('shouldContinueBackgroundWait (Story 47.2 AC3)', () => {
+  // The loop-time twin of the entry gate above: same question, asked every iteration.
+  it('keeps waiting while neither stop flag is set', () => {
+    expect(shouldContinueBackgroundWait(false, false)).toBe(true);
+  });
+
+  it('stops waiting on a user interrupt (Stop button / chain cancel)', () => {
+    expect(shouldContinueBackgroundWait(true, false)).toBe(false);
+  });
+
+  it('stops waiting on an inactivity timeout', () => {
+    expect(shouldContinueBackgroundWait(false, true)).toBe(false);
+  });
+
+  it('stops waiting when both flags are set', () => {
+    expect(shouldContinueBackgroundWait(true, true)).toBe(false);
   });
 });

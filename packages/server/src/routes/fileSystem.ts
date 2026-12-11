@@ -20,6 +20,9 @@ const largeBodyParser = express.json({ limit: '5mb' });
 const upload = multer({
   storage: multer.diskStorage({}),
   limits: { fileSize: 10 * 1024 * 1024, files: 10 },
+  // Browsers send multipart filenames as raw UTF-8; multer's latin1 default
+  // stored "한글.txt" as mojibake. Decode as UTF-8.
+  defParamCharset: 'utf8',
 });
 
 // Wrapper to convert multer errors to JSON responses

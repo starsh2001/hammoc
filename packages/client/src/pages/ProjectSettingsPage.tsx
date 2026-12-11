@@ -6,8 +6,8 @@
  * on mobile, they render as a 2nd horizontal pill row beneath the top nav.
  */
 
-import { Fragment, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Fragment, useEffect, useState } from 'react';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ProjectSettingsSection } from '../components/settings/ProjectSettingsSection';
 import {
@@ -17,27 +17,53 @@ import {
   type HarnessSubSection,
 } from '../components/settings/HarnessWorkbenchSection';
 import { BmadConfigPanel } from '../components/settings/BmadConfigPanel';
+import { MethodologyLoopMaxSetting } from '../components/settings/MethodologyLoopMaxSetting';
 import { ContextBuilderPanel } from '../components/settings/ContextBuilderPanel';
 import { ObservabilityPanel } from '../components/settings/ObservabilityPanel';
 import { MarketplacePanel } from '../components/settings/MarketplacePanel';
+import { AttachmentStoragePanel } from '../components/settings/AttachmentStoragePanel';
 import { LintCountBadge } from '../components/settings/harness/LintCountBadge';
 import { useProjectStore } from '../stores/projectStore';
 import { useHarnessLintStore } from '../stores/harnessLintStore';
 import type { LintCardDomain } from '@hammoc/shared';
 
-type TopSection = 'general' | 'bmad' | 'contextBuilder' | 'observability' | 'marketplace';
+type TopSection = 'general' | 'bmad' | 'grovespec' | 'contextBuilder' | 'observability' | 'marketplace' | 'attachmentStorage';
 type ActiveSection = TopSection | HarnessSubSection;
+
+const TOP_SECTIONS: readonly TopSection[] = [
+  'general', 'bmad', 'grovespec', 'contextBuilder', 'observability', 'marketplace', 'attachmentStorage',
+];
 
 function isHarnessSection(s: ActiveSection): s is HarnessSubSection {
   return (HARNESS_SUB_SECTIONS as readonly string[]).includes(s);
 }
 
+/** `?section=` deep link (Story BS-40) — known values only, anything else opens General. */
+function sectionFromQuery(value: string | null): ActiveSection {
+  const known = [...TOP_SECTIONS, ...HARNESS_SUB_SECTIONS] as readonly string[];
+  return value && known.includes(value) ? (value as ActiveSection) : 'general';
+}
+
 export function ProjectSettingsPage() {
   const { projectSlug } = useParams<{ projectSlug: string }>();
   const { t } = useTranslation(['settings', 'common']);
-  const [active, setActive] = useState<ActiveSection>('general');
+  const [searchParams] = useSearchParams();
+  const [active, setActive] = useState<ActiveSection>(() => sectionFromQuery(searchParams.get('section')));
+  // A deep link followed from inside this page (the plugin panel's "Hammoc built-in tools" link) switches section.
+  // Sub-section clicks do not change the URL, so the same link followed again keeps the same
+  // `?section=` value — the location key (new on every navigation) re-applies it.
+  const sectionParam = searchParams.get('section');
+  const { key: locationKey } = useLocation();
+  useEffect(() => {
+    if (sectionParam) setActive(sectionFromQuery(sectionParam));
+  }, [sectionParam, locationKey]);
+  // `&engine=codex` opens the hooks sub-section on its Codex side (the overview's Codex hook notice).
+  const initialHookEngine = searchParams.get('engine') === 'codex' ? 'codex' : 'claude';
   const isBmadProject = useProjectStore(
     (s) => s.projects.find((p) => p.projectSlug === projectSlug)?.isBmadProject ?? false,
+  );
+  const isGrovespecProject = useProjectStore(
+    (s) => s.projects.find((p) => p.projectSlug === projectSlug)?.methodology === 'grovespec',
   );
 
   const lintIssues = useHarnessLintStore((s) => s.issues);
@@ -59,7 +85,10 @@ export function ProjectSettingsPage() {
 
   if (!projectSlug) return null;
 
-  const activeSection: ActiveSection = active === 'bmad' && !isBmadProject ? 'general' : active;
+  const activeSection: ActiveSection =
+    (active === 'bmad' && !isBmadProject) || (active === 'grovespec' && !isGrovespecProject)
+      ? 'general'
+      : active;
   const harnessActive = isHarnessSection(activeSection);
 
   const navItems: { key: TopSection | 'harness'; label: string }[] = [
@@ -68,9 +97,13 @@ export function ProjectSettingsPage() {
     ...(isBmadProject
       ? [{ key: 'bmad' as const, label: t('settings:harness.bmad.nav.title', 'BMad 설정') }]
       : []),
+    ...(isGrovespecProject
+      ? [{ key: 'grovespec' as const, label: t('settings:harness.grovespec.nav.title', 'GroveSpec 설정') }]
+      : []),
     { key: 'contextBuilder', label: t('settings:harness.contextBuilder.nav.title', '컨텍스트 빌더') },
     { key: 'observability', label: t('settings:harness.observability.nav.title', '관측성') },
     { key: 'marketplace', label: t('settings:harness.marketplace.nav.title', '마켓플레이스') },
+    { key: 'attachmentStorage', label: t('settings:attachmentStorage.nav.title', '첨부 보관') },
   ];
 
   const handleNavClick = (key: TopSection | 'harness') => {
@@ -116,7 +149,7 @@ export function ProjectSettingsPage() {
                 >
                   {item.key === 'harness' && (
                     <svg
-                      className="hidden sm:block w-3 h-3 shrink-0 mr-1.5 transition-transform duration-200"
+                      className="hidden sm:block! w-3 h-3 shrink-0 mr-1.5 transition-transform duration-200"
                       style={harnessActive ? { transform: 'rotate(90deg)' } : undefined}
                       viewBox="0 0 12 12"
                       fill="none"
@@ -131,7 +164,7 @@ export function ProjectSettingsPage() {
                 </button>
                 {/* Desktop: harness sub-items inline after the header */}
                 {item.key === 'harness' && harnessActive && (
-                  <div className="hidden sm:flex sm:flex-col gap-0.5 ml-5">
+                  <div className="hidden sm:flex! sm:flex-col gap-0.5 ml-5">
                     {HARNESS_SUB_SECTIONS.map((sub) => {
                       const lintDomain = LINT_DOMAIN_BY_SECTION[sub];
                       const counts = lintDomain ? lintCounts[lintDomain] : undefined;
@@ -198,12 +231,27 @@ export function ProjectSettingsPage() {
         <div className="flex-1 min-w-0">
           {activeSection === 'general' && <ProjectSettingsSection projectSlug={projectSlug} />}
           {isHarnessSection(activeSection) && (
-            <HarnessWorkbenchSection projectSlug={projectSlug} activeSubSection={activeSection} />
+            <HarnessWorkbenchSection
+              projectSlug={projectSlug}
+              activeSubSection={activeSection}
+              initialHookEngine={initialHookEngine}
+            />
           )}
-          {activeSection === 'bmad' && <BmadConfigPanel projectSlug={projectSlug} />}
+          {activeSection === 'bmad' && (
+            <div className="space-y-8">
+              <MethodologyLoopMaxSetting projectSlug={projectSlug} settingKey="bmadLoopMax" />
+              <BmadConfigPanel projectSlug={projectSlug} />
+            </div>
+          )}
+          {activeSection === 'grovespec' && (
+            <MethodologyLoopMaxSetting projectSlug={projectSlug} settingKey="grovespecLoopMax" />
+          )}
           {activeSection === 'contextBuilder' && <ContextBuilderPanel projectSlug={projectSlug} />}
           {activeSection === 'observability' && <ObservabilityPanel projectSlug={projectSlug} />}
           {activeSection === 'marketplace' && <MarketplacePanel projectSlug={projectSlug} />}
+          {/* Keyed by project: its list and selection belong to one project, and the
+              same route serves every project (a history jump keeps the panel mounted). */}
+          {activeSection === 'attachmentStorage' && <AttachmentStoragePanel key={projectSlug} projectSlug={projectSlug} />}
         </div>
       </div>
     </div>

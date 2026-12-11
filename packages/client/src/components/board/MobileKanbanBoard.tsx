@@ -3,7 +3,7 @@
  * [Source: Story 21.2 - Task 10, Story 21.3 - Task 6]
  */
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BoardItem, BoardConfig } from '@hammoc/shared';
 import { BoardCard } from './BoardCard';
@@ -33,6 +33,8 @@ export function MobileKanbanBoard({
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
+  onGrovespecIssue,
+  getGrovespecLinks,
   onCardClick,
 }: MobileKanbanBoardProps) {
   const { t } = useTranslation('board');
@@ -69,23 +71,44 @@ export function MobileKanbanBoard({
     isHorizontalSwipe.current = null;
   };
 
-  const handleTouchMove = (e: React.TouchEvent) => {
-    const dx = e.touches[0].clientX - touchStartX.current;
-    const dy = e.touches[0].clientY - touchStartY.current;
+  // React attaches touchmove as a passive listener, where preventDefault is
+  // ignored — a horizontal swipe would also scroll the column vertically. A
+  // native non-passive listener can actually hold the vertical scroll.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const handleTouchMove = (e: TouchEvent) => {
+      const dx = e.touches[0].clientX - touchStartX.current;
+      const dy = e.touches[0].clientY - touchStartY.current;
 
-    // Determine swipe direction on first significant move
-    if (isHorizontalSwipe.current === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
-      isHorizontalSwipe.current = Math.abs(dx) > Math.abs(dy);
-    }
+      // Determine swipe direction on first significant move
+      if (isHorizontalSwipe.current === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+        isHorizontalSwipe.current = Math.abs(dx) > Math.abs(dy);
+      }
 
-    if (isHorizontalSwipe.current) {
-      e.preventDefault();
-      // Apply rubber-band resistance at edges
-      const atStart = activeColumnIndex === 0 && dx > 0;
-      const atEnd = activeColumnIndex === columns.length - 1 && dx < 0;
-      setDragOffset(atStart || atEnd ? dx * 0.3 : dx);
-    }
-  };
+      if (isHorizontalSwipe.current) {
+        e.preventDefault();
+        // Apply rubber-band resistance at edges
+        const atStart = activeColumnIndex === 0 && dx > 0;
+        const atEnd = activeColumnIndex === columns.length - 1 && dx < 0;
+        setDragOffset(atStart || atEnd ? dx * 0.3 : dx);
+      }
+    };
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    return () => el.removeEventListener('touchmove', handleTouchMove);
+  }, [activeColumnIndex, columns.length]);
+
+  // The strip's column width and offset follow the viewport's width — a
+  // rotation or split-screen resize inside the mobile range included.
+  const [containerWidth, setContainerWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    setContainerWidth(el.clientWidth);
+    const observer = new ResizeObserver(() => setContainerWidth(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const handleTouchEnd = () => {
     if (isHorizontalSwipe.current === null) {
@@ -117,7 +140,6 @@ export function MobileKanbanBoard({
   };
 
   // Compute the horizontal translate for the carousel strip
-  const containerWidth = containerRef.current?.clientWidth ?? 0;
   const translateX = -(activeColumnIndex * containerWidth) + dragOffset;
 
   return (
@@ -127,7 +149,6 @@ export function MobileKanbanBoard({
         ref={containerRef}
         className="flex-1 overflow-hidden"
         onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
       >
         {/* Sliding strip containing all columns */}
@@ -148,11 +169,11 @@ export function MobileKanbanBoard({
                 style={{ width: containerWidth || '100%' }}
               >
                 {/* Column header */}
-                <div className="px-3 py-2 flex items-center justify-between border-b border-gray-300 dark:border-[#3a4d5e]">
+                <div className="px-3 py-2 flex items-center justify-between border-b border-gray-300 dark:border-surface-line">
                   <span className="text-sm font-semibold text-gray-700 dark:text-gray-200">
                     {col.label}
                   </span>
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-200 dark:bg-[#253040] px-1.5 py-0.5 rounded-full">
+                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-200 dark:bg-surface-subtle px-1.5 py-0.5 rounded-full">
                     {items.length}
                   </span>
                 </div>
@@ -177,6 +198,8 @@ export function MobileKanbanBoard({
                       onRequestQAReview={onRequestQAReview}
                       onIssueStatusChange={onIssueStatusChange}
                       onCommitAndComplete={onCommitAndComplete}
+                      onGrovespecIssue={onGrovespecIssue}
+                      getGrovespecLinks={getGrovespecLinks}
                       onCardClick={onCardClick}
                     />
                   ))}
@@ -193,7 +216,7 @@ export function MobileKanbanBoard({
       </div>
 
       {/* Indicator dots */}
-      <div className="flex justify-center gap-2 py-3 flex-shrink-0 border-t border-gray-300 dark:border-[#3a4d5e]">
+      <div className="flex justify-center gap-2 py-3 flex-shrink-0 border-t border-gray-300 dark:border-surface-line">
         {columns.map((col, index) => (
           <button
             key={col.id}
@@ -204,6 +227,7 @@ export function MobileKanbanBoard({
                 : 'bg-gray-300 dark:bg-gray-600'
             }`}
             aria-label={t('mobileKanban.goToColumn', { column: col.label })}
+            aria-current={index === activeColumnIndex ? 'true' : undefined}
           />
         ))}
       </div>

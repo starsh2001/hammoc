@@ -330,6 +330,32 @@ describe('useStreaming — CLI engine standalone permission card', () => {
     expect(segments[0]).toMatchObject({ type: 'tool', permissionId: 'sdk-1' });
   });
 
+  it('permission:resolved marks a standalone permission card responded (another viewer resolved it)', () => {
+    renderHook(() => useStreaming());
+
+    act(() => {
+      emitSocketEvent('permission:request', {
+        id: 'codex-perm-1',
+        sessionId: 'test-session',
+        toolCall: { id: 'codex-perm-1', name: 'command_execution', input: { command: 'npm test' } },
+        requiresApproval: true,
+        standalone: true,
+      });
+    });
+
+    act(() => {
+      emitSocketEvent('permission:resolved', {
+        requestId: 'codex-perm-1',
+        approved: true,
+        interactionType: 'permission',
+      });
+    });
+
+    const segments = useChatStore.getState().streamingSegments;
+    expect(segments).toHaveLength(1);
+    expect(segments[0]).toMatchObject({ type: 'interactive', status: 'responded' });
+  });
+
   it('CLI AskUserQuestion (no preceding tool:call) DOES create a card — the asymmetry', () => {
     renderHook(() => useStreaming());
 

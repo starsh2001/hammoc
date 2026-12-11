@@ -8,6 +8,7 @@ import { fileSystemApi } from '../services/api/fileSystem';
 import { ApiError } from '../services/api/client';
 import { isMarkdownPath, isHtmlPath } from '../utils/languageDetect';
 import { usePreferencesStore } from './preferencesStore';
+import { registerUnsavedEditProbe } from '../utils/unsavedEdits';
 import i18n from '../i18n';
 
 /**
@@ -25,6 +26,12 @@ interface FileState {
   originalContent: string;
   /** Mtime reported for openFile when it was last loaded from disk. Null for new/unknown. */
   mtime: string | null;
+  /**
+   * Content version of the same read or save (RU-15.1 v2 #3) — the second half of
+   * the stale-write guard, catching an external write that kept the mtime. Null
+   * when unknown (truncated read, older server, new file).
+   */
+  version: string | null;
   isDirty: boolean;
   isLoading: boolean;
   isSaving: boolean;
@@ -40,6 +47,8 @@ interface FileState {
   externalStatus: ExternalChangeStatus;
   /** Mtime seen from the most recent external-change signal (server event or save conflict) */
   externalMtime: string | null;
+  /** Content version a save conflict reported — sent back with `externalMtime` by "overwrite" */
+  externalVersion: string | null;
   /** Size in bytes for the currently open file (known for binary and text) */
   fileSize: number | null;
 }
@@ -47,9 +56,13 @@ interface FileState {
 interface FileActions {
   openFileInEditor: (projectSlug: string, path: string, targetLine?: number) => Promise<void>;
   /**
-   * Save the current buffer to disk. By default sends the tracked mtime so
-   * the server can reject stale writes. Pass { overwrite: true } to bypass
-   * the mtime check (used by the "덮어쓰기" option in the conflict banner).
+   * Save the current buffer to disk. By default sends the tracked mtime and
+   * content version so the server can reject stale writes. Pass { overwrite: true }
+   * (the "덮어쓰기" option in the conflict banner) to write over the file the
+   * conflict reported — its mtime and version are sent instead, so a further
+   * external write after the conflict is still refused. A conflict on a deleted
+   * file reports no generation, and the overwrite re-creates it unguarded — unless
+   * a watcher event saw the file come back, whose mtime then guards the overwrite.
    */
   saveFile: (options?: { overwrite?: boolean }) => Promise<boolean>;
   requestFileNavigation: (projectSlug: string, path: string, targetLine?: number) => void;
@@ -67,6 +80,12 @@ interface FileActions {
   reloadFromDisk: () => Promise<void>;
   /** Dismiss the external-change banner without reloading (keeps local edits) */
   dismissExternalChange: () => void;
+  /**
+   * SR-C v2 #5: the open file's project was relocated — keep the file (and unsaved
+   * edits) open on the new slug, so saving, re-reading and the change watch reach it.
+   * `foldCase` compares slugs case-insensitively (a Windows server).
+   */
+  followRelocatedProject: (fromSlug: string, toSlug: string, foldCase: boolean) => void;
 }
 
 type FileStore = FileState & FileActions;
@@ -76,6 +95,7 @@ const initialState: FileState = {
   content: '',
   originalContent: '',
   mtime: null,
+  version: null,
   isDirty: false,
   isLoading: false,
   isSaving: false,
@@ -87,8 +107,18 @@ const initialState: FileState = {
   recentFiles: {},
   externalStatus: 'synced',
   externalMtime: null,
+  externalVersion: null,
   fileSize: null,
 };
+
+/**
+ * Identity of the current open (bumped by every open and by close) and of the
+ * latest save. A read or save answers the request that sent it: a response for an
+ * earlier open, or for a save a later save superseded, must not land on what the
+ * editor shows now.
+ */
+let openSeq = 0;
+let saveSeq = 0;
 
 export const useFileStore = create<FileStore>((set, get) => ({
   ...initialState,
@@ -96,23 +126,28 @@ export const useFileStore = create<FileStore>((set, get) => ({
   openFileInEditor: async (projectSlug, path, targetLine) => {
     const defaultPreview = isHtmlPath(path)
       || (isMarkdownPath(path) && usePreferencesStore.getState().preferences.markdownDefaultMode === 'preview');
+    const seq = ++openSeq;
     set({
       openFile: { projectSlug, path },
       isLoading: true,
+      isSaving: false,
       error: null,
       isTruncated: false,
       isMarkdownPreview: defaultPreview,
       content: '',
       originalContent: '',
       mtime: null,
+      version: null,
       isDirty: false,
       targetLine: targetLine ?? null,
       externalStatus: 'synced',
       externalMtime: null,
+      externalVersion: null,
       fileSize: null,
     });
     try {
       const response = await fileSystemApi.readFile(projectSlug, path);
+      if (seq !== openSeq) return;
       if (response.isBinary) {
         set({
           error: i18n.t('notification:file.binaryNotEditable'),
@@ -126,39 +161,55 @@ export const useFileStore = create<FileStore>((set, get) => ({
         content: fileContent,
         originalContent: fileContent,
         mtime: response.mtime,
+        version: response.version ?? null,
         isLoading: false,
         isTruncated: response.isTruncated,
         fileSize: response.size,
       });
     } catch (err) {
+      if (seq !== openSeq) return;
       set({ error: (err as Error).message, isLoading: false });
     }
   },
 
   saveFile: async (options = {}) => {
-    const { openFile, content, mtime } = get();
+    const { openFile, content, mtime, version, externalMtime, externalVersion } = get();
     if (!openFile) return false;
+    const open = openSeq;
+    const save = ++saveSeq;
+    const isCurrent = () => open === openSeq && save === saveSeq;
     set({ isSaving: true });
     try {
-      const expectedMtime = options.overwrite ? undefined : (mtime ?? undefined);
-      const response = await fileSystemApi.writeFile(openFile.projectSlug, openFile.path, content, expectedMtime);
+      // The generation the write is checked against: the one this buffer was read
+      // from, or — overwriting after a conflict — the one the conflict reported.
+      const expected = options.overwrite
+        ? { mtime: externalMtime, version: externalVersion }
+        : { mtime, version };
+      const response = await fileSystemApi.writeFile(openFile.projectSlug, openFile.path, content, expected);
+      if (!isCurrent()) return true;
+      // What reached the disk is the snapshot sent; anything typed while the save
+      // was in flight is still unsaved.
       set({
         originalContent: content,
-        isDirty: false,
+        isDirty: get().content !== content,
         isSaving: false,
         mtime: response.mtime,
+        version: response.version ?? null,
         // A successful save clears any pending external-change or conflict flag.
         externalStatus: 'synced',
         externalMtime: null,
+        externalVersion: null,
       });
       return true;
     } catch (err) {
+      if (!isCurrent()) return false;
       if (err instanceof ApiError && err.code === 'STALE_WRITE') {
-        const details = err.details as { currentMtime?: string } | undefined;
+        const details = err.details as { currentMtime?: string; currentVersion?: string } | undefined;
         set({
           isSaving: false,
           externalStatus: 'saveConflict',
           externalMtime: details?.currentMtime ?? null,
+          externalVersion: details?.currentVersion ?? null,
         });
         return false;
       }
@@ -167,14 +218,41 @@ export const useFileStore = create<FileStore>((set, get) => ({
     }
   },
 
+  followRelocatedProject: (fromSlug, toSlug, foldCase) => {
+    const moved = (slug: string) => slug === fromSlug || (foldCase && slug.toLowerCase() === fromSlug.toLowerCase());
+    const { openFile, pendingNavigation } = get();
+    set({
+      ...(openFile && moved(openFile.projectSlug) ? { openFile: { ...openFile, projectSlug: toSlug } } : {}),
+      ...(pendingNavigation && moved(pendingNavigation.projectSlug)
+        ? { pendingNavigation: { ...pendingNavigation, projectSlug: toSlug } }
+        : {}),
+    });
+  },
+
   notifyExternalChange: (projectSlug, path, type, mtime) => {
-    const { openFile, mtime: currentMtime } = get();
+    const { openFile, mtime: currentMtime, externalStatus, externalMtime, externalVersion } = get();
     if (!openFile || openFile.projectSlug !== projectSlug || openFile.path !== path) return;
     // Ignore stale events where the disk mtime equals what we already have on record.
     if (type === 'modified' && mtime && mtime === currentMtime) return;
+    // A save conflict already knows the disk changed; the watcher (debounced, so it
+    // usually lands after the 409) must not replace it. When the conflict holds the
+    // generation the server reported, the event adds nothing — even a newer write is
+    // safe, since an overwrite sends that generation and the server refuses it. A
+    // conflict on a file that was missing at save time holds none (an overwrite
+    // would be unguarded); if the file is back, the event's mtime becomes the
+    // conflict's generation, so a write after it is still refused.
+    if (type === 'modified' && externalStatus === 'saveConflict') {
+      if (externalMtime || externalVersion) return;
+      if (mtime) {
+        set({ externalMtime: mtime });
+        return;
+      }
+    }
     set({
       externalStatus: type === 'deleted' ? 'externalDelete' : 'externalChange',
       externalMtime: mtime ?? null,
+      // The watcher names no content version.
+      externalVersion: null,
     });
   },
 
@@ -189,11 +267,11 @@ export const useFileStore = create<FileStore>((set, get) => ({
     const { externalStatus } = get();
     // After the file was deleted externally, "dismiss" implies the user wants
     // to keep editing and re-create the file on next save. Drop the tracked
-    // mtime so the stale-write guard accepts the write.
+    // mtime and version so the stale-write guard accepts the write.
     if (externalStatus === 'externalDelete') {
-      set({ externalStatus: 'synced', externalMtime: null, mtime: null });
+      set({ externalStatus: 'synced', externalMtime: null, externalVersion: null, mtime: null, version: null });
     } else {
-      set({ externalStatus: 'synced', externalMtime: null });
+      set({ externalStatus: 'synced', externalMtime: null, externalVersion: null });
     }
   },
 
@@ -219,6 +297,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
 
   closeEditor: () => {
     const { recentFiles } = get();
+    openSeq++;
     set({ ...initialState, recentFiles });
   },
 
@@ -240,3 +319,6 @@ export const useFileStore = create<FileStore>((set, get) => ({
     set({ recentFiles: { ...get().recentFiles, [sessionId]: updated } });
   },
 }));
+
+// The editor buffer lives only here — a reload while it is dirty would drop it.
+registerUnsavedEditProbe(() => useFileStore.getState().isDirty);

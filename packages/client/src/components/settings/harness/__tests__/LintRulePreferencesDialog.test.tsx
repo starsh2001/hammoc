@@ -42,6 +42,16 @@ describe('LintRulePreferencesDialog', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('RU-11.3 v2 #25: Escape fires onClose while open, not while closed', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<LintRulePreferencesDialog open={false} onClose={onClose} />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(<LintRulePreferencesDialog open={true} onClose={onClose} />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('clicking close fires onClose', () => {
     const onClose = vi.fn();
     render(<LintRulePreferencesDialog open={true} onClose={onClose} />);

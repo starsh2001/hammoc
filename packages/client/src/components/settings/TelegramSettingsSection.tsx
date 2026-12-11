@@ -141,8 +141,8 @@ export function TelegramSettingsSection() {
         <button
           onClick={() => setFetchKey((k) => k + 1)}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium
-                     bg-gray-100 dark:bg-[#253040] text-gray-700 dark:text-gray-200
-                     hover:bg-gray-200 dark:hover:bg-[#2d3a4a] transition-colors"
+                     bg-gray-100 dark:bg-surface-subtle text-gray-700 dark:text-gray-200
+                     hover:bg-gray-200 dark:hover:bg-surface-hover transition-colors"
         >
           <RefreshCw className="w-4 h-4" />
           {t('telegram.retry')}
@@ -159,7 +159,7 @@ export function TelegramSettingsSection() {
   return (
     <div className="space-y-8">
       {/* Setup Guide */}
-      <div className="bg-gray-50 dark:bg-[#263240] rounded-lg p-4">
+      <div className="bg-gray-50 dark:bg-surface-raised rounded-lg p-4">
         <p className="text-sm text-gray-600 dark:text-gray-300">
           {t('telegram.setupGuide')}
         </p>
@@ -215,22 +215,22 @@ export function TelegramSettingsSection() {
               onChange={(e) => setEditValue(e.target.value)}
               placeholder={t('telegram.enterBotToken')}
               autoFocus
-              className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                         bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+              className="w-full max-w-xs min-w-0 flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                          focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button
               onClick={handleSaveEdit}
               disabled={!editValue.trim() || updating}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white
+              className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white
                          hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {t('common:button.save')}
             </button>
             <button
               onClick={handleCancelEdit}
-              className="px-4 py-2 rounded-lg text-sm font-medium
-                         text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] transition-colors"
+              className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium
+                         text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle transition-colors"
             >
               {t('common:button.cancel')}
             </button>
@@ -243,15 +243,15 @@ export function TelegramSettingsSection() {
               value={settings.maskedBotToken || ''}
               readOnly
               placeholder={t('telegram.notConfigured')}
-              className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                         bg-gray-50 dark:bg-[#1c2129] text-gray-500 dark:text-gray-300 cursor-default"
+              className="w-full max-w-xs min-w-0 flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         bg-gray-50 dark:bg-surface-page text-gray-500 dark:text-gray-300 cursor-default"
             />
             <button
               onClick={() => handleStartEdit('botToken')}
               disabled={updating}
-              className="px-4 py-2 rounded-lg text-sm font-medium
-                         text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-[#455568]
-                         hover:bg-gray-100 dark:hover:bg-[#253040] disabled:opacity-50 transition-colors"
+              className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium
+                         text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-surface-line-strong
+                         hover:bg-gray-100 dark:hover:bg-surface-subtle disabled:opacity-50 transition-colors"
             >
               {t('telegram.change')}
             </button>
@@ -259,7 +259,7 @@ export function TelegramSettingsSection() {
               <button
                 onClick={() => handleDelete('botToken')}
                 disabled={updating}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-red-600 dark:text-red-400
+                className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium text-red-600 dark:text-red-400
                            hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 transition-colors"
               >
                 {t('common:button.delete')}
@@ -296,22 +296,22 @@ export function TelegramSettingsSection() {
               onChange={(e) => setEditValue(e.target.value)}
               placeholder={t('telegram.enterChatId')}
               autoFocus
-              className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                         bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+              className="w-full max-w-xs min-w-0 flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                          focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button
               onClick={handleSaveEdit}
               disabled={!editValue.trim() || updating}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white
+              className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white
                          hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {t('common:button.save')}
             </button>
             <button
               onClick={handleCancelEdit}
-              className="px-4 py-2 rounded-lg text-sm font-medium
-                         text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] transition-colors"
+              className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium
+                         text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle transition-colors"
             >
               {t('common:button.cancel')}
             </button>
@@ -324,15 +324,15 @@ export function TelegramSettingsSection() {
               value={settings.chatId || ''}
               readOnly
               placeholder={t('telegram.notConfigured')}
-              className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                         bg-gray-50 dark:bg-[#1c2129] text-gray-500 dark:text-gray-300 cursor-default"
+              className="w-full max-w-xs min-w-0 flex-1 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         bg-gray-50 dark:bg-surface-page text-gray-500 dark:text-gray-300 cursor-default"
             />
             <button
               onClick={() => handleStartEdit('chatId')}
               disabled={updating}
-              className="px-4 py-2 rounded-lg text-sm font-medium
-                         text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-[#455568]
-                         hover:bg-gray-100 dark:hover:bg-[#253040] disabled:opacity-50 transition-colors"
+              className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium
+                         text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-surface-line-strong
+                         hover:bg-gray-100 dark:hover:bg-surface-subtle disabled:opacity-50 transition-colors"
             >
               {t('telegram.change')}
             </button>
@@ -340,7 +340,7 @@ export function TelegramSettingsSection() {
               <button
                 onClick={() => handleDelete('chatId')}
                 disabled={updating}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-red-600 dark:text-red-400
+                className="shrink-0 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium text-red-600 dark:text-red-400
                            hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 transition-colors"
               >
                 {t('common:button.delete')}
@@ -378,8 +378,8 @@ export function TelegramSettingsSection() {
               handleUpdate({ baseUrl: normalized || null });
             }}
             placeholder={t('telegram.baseUrlPlaceholder')}
-            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                       bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                        focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -401,7 +401,7 @@ export function TelegramSettingsSection() {
             )}
             disabled={!canToggle || updating}
             aria-disabled={!canToggle}
-            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+            className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                        text-blue-600 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <label
@@ -418,16 +418,23 @@ export function TelegramSettingsSection() {
         )}
       </div>
 
+      {/* Always Notify + Notification Types are shared by Telegram and Web Push
+          (the server reads them for both channels), so they stay operable and
+          undimmed regardless of the Telegram channel state. */}
+      <p className="text-xs text-gray-500 dark:text-gray-300">
+        {t('telegram.sharedWithWebPushHint')}
+      </p>
+
       {/* Always Notify Toggle */}
-      <div className={!settings.enabled ? 'opacity-50' : ''}>
+      <div>
         <div className="flex items-center gap-3">
           <input
             type="checkbox"
             id="always-notify"
             checked={settings.alwaysNotify}
             onChange={() => handleUpdate({ alwaysNotify: !settings.alwaysNotify })}
-            disabled={!settings.enabled || updating}
-            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+            disabled={updating}
+            className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                        text-blue-600 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <label
@@ -443,7 +450,7 @@ export function TelegramSettingsSection() {
       </div>
 
       {/* Notification Type Toggles */}
-      <fieldset className={!settings.enabled ? 'opacity-50' : ''}>
+      <fieldset>
         <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
           {t('telegram.notificationType')}
         </legend>
@@ -455,7 +462,7 @@ export function TelegramSettingsSection() {
               checked={settings.notifyPermission}
               onChange={() => handleUpdate({ notifyPermission: !settings.notifyPermission })}
               disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+              className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                          text-blue-600 focus:ring-blue-500 disabled:opacity-50"
             />
             <span className="text-sm text-gray-700 dark:text-gray-200">
@@ -469,7 +476,7 @@ export function TelegramSettingsSection() {
               checked={settings.notifyComplete}
               onChange={() => handleUpdate({ notifyComplete: !settings.notifyComplete })}
               disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+              className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                          text-blue-600 focus:ring-blue-500 disabled:opacity-50"
             />
             <span className="text-sm text-gray-700 dark:text-gray-200">
@@ -483,76 +490,28 @@ export function TelegramSettingsSection() {
               checked={settings.notifyError}
               onChange={() => handleUpdate({ notifyError: !settings.notifyError })}
               disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+              className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                          text-blue-600 focus:ring-blue-500 disabled:opacity-50"
             />
             <span className="text-sm text-gray-700 dark:text-gray-200">
               {t('telegram.notifyError')}
             </span>
           </label>
-        </div>
-      </fieldset>
-
-      {/* Queue Notification Toggles */}
-      <fieldset className={!settings.enabled ? 'opacity-50' : ''}>
-        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
-          {t('telegram.queueNotificationType')}
-        </legend>
-        <div className="space-y-3 ml-1">
+          {/* Story 49.2: backup rounds are long machine-level jobs the owner walks away from,
+              so this is sent on the toggle alone, regardless of whether a browser happens to
+              be connected. */}
           <label className="flex items-center gap-3 cursor-pointer">
             <input
               type="checkbox"
-              id="notify-queue-start"
-              checked={settings.notifyQueueStart}
-              onChange={() => handleUpdate({ notifyQueueStart: !settings.notifyQueueStart })}
+              id="notify-backup"
+              checked={settings.notifyBackup}
+              onChange={() => handleUpdate({ notifyBackup: !settings.notifyBackup })}
               disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+              className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                          text-blue-600 focus:ring-blue-500 disabled:opacity-50"
             />
             <span className="text-sm text-gray-700 dark:text-gray-200">
-              {t('telegram.notifyQueueStart')}
-            </span>
-          </label>
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              id="notify-queue-complete"
-              checked={settings.notifyQueueComplete}
-              onChange={() => handleUpdate({ notifyQueueComplete: !settings.notifyQueueComplete })}
-              disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
-                         text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-            />
-            <span className="text-sm text-gray-700 dark:text-gray-200">
-              {t('telegram.notifyQueueComplete')}
-            </span>
-          </label>
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              id="notify-queue-error"
-              checked={settings.notifyQueueError}
-              onChange={() => handleUpdate({ notifyQueueError: !settings.notifyQueueError })}
-              disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
-                         text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-            />
-            <span className="text-sm text-gray-700 dark:text-gray-200">
-              {t('telegram.notifyQueueError')}
-            </span>
-          </label>
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              id="notify-queue-input"
-              checked={settings.notifyQueueInputRequired}
-              onChange={() => handleUpdate({ notifyQueueInputRequired: !settings.notifyQueueInputRequired })}
-              disabled={updating}
-              className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
-                         text-blue-600 focus:ring-blue-500 disabled:opacity-50"
-            />
-            <span className="text-sm text-gray-700 dark:text-gray-200">
-              {t('telegram.notifyQueueInput')}
+              {t('telegram.notifyBackup')}
             </span>
           </label>
         </div>
@@ -572,7 +531,7 @@ export function TelegramSettingsSection() {
           ) : (
             <Send className="w-4 h-4" />
           )}
-          {testing ? t('telegram.testSending') : t('telegram.testSend')}
+          <span>{testing ? t('telegram.testSending') : t('telegram.testSend')}</span>
         </button>
 
         {/* Test Result */}

@@ -3,16 +3,16 @@
  * [Source: Story 16.3 - Task 10.1]
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { GitTab } from '../GitTab';
 import type { GitStatusResponse, GitBranchesResponse, GitCommitInfo } from '@hammoc/shared';
 
 // Mock DiffViewer
-vi.mock('../../DiffViewer', () => ({
-  DiffViewer: ({ filePath }: { filePath: string }) => (
-    <div data-testid="diff-viewer">{filePath}</div>
+vi.mock('../../LazyDiffViewer', () => ({
+  LazyDiffViewer: ({ filePath, original }: { filePath: string; original: string }) => (
+    <div data-testid="diff-viewer" data-original={original}>{filePath}</div>
   ),
 }));
 
@@ -234,6 +234,23 @@ describe('GitTab', () => {
     expect(screen.getByText('Push failed: no remote')).toBeInTheDocument();
   });
 
+  // RU-12.1.2 v2 verify4 #19
+  it("#19 shows git's reason under the error message", () => {
+    Object.assign(storeState, {
+      error: 'Git 작업이 실패했습니다.',
+      errorDetails: 'eslint: src/x.ts:3 no-unused-vars\nsrc/y.ts:9 no-console',
+    });
+    renderGitTab();
+    expect(screen.getByText('Git 작업이 실패했습니다.')).toBeInTheDocument();
+    expect(screen.getByTestId('git-error-details').textContent).toBe('eslint: src/x.ts:3 no-unused-vars\nsrc/y.ts:9 no-console');
+  });
+
+  it('#19 shows no reason block for an error without one', () => {
+    storeState.error = 'Push failed: no remote';
+    renderGitTab();
+    expect(screen.queryByTestId('git-error-details')).toBeNull();
+  });
+
   // Empty file list state
   it('shows empty state when no changed files', () => {
     storeState.status = {
@@ -305,5 +322,124 @@ describe('GitTab', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(mockCreateBranch).toHaveBeenCalledWith('test-project', 'feature/new-branch');
+  });
+});
+
+// ── RU-12.1.2 v2 verdict regressions (Story 65.4) ──
+
+describe('GitTab — RU-12.1.2 v2', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storeState = {
+      status: mockStatus,
+      commits: mockCommits,
+      branches: mockBranches,
+      isLoading: false,
+      error: null,
+    };
+  });
+
+  // #11: a failed commit / branch creation must keep what the user typed.
+  it('#11 keeps the commit message when the commit fails', async () => {
+    mockCommit.mockResolvedValue(false);
+    renderGitTab();
+    const textarea = screen.getByPlaceholderText('커밋 메시지를 입력하세요...');
+    fireEvent.change(textarea, { target: { value: 'long message' } });
+    fireEvent.click(screen.getByRole('button', { name: '커밋' }));
+
+    await waitFor(() => expect(mockCommit).toHaveBeenCalled());
+    expect(textarea).toHaveValue('long message');
+  });
+
+  it('#11 clears the commit message when the commit succeeds', async () => {
+    mockCommit.mockResolvedValue(true);
+    renderGitTab();
+    const textarea = screen.getByPlaceholderText('커밋 메시지를 입력하세요...');
+    fireEvent.change(textarea, { target: { value: 'long message' } });
+    fireEvent.click(screen.getByRole('button', { name: '커밋' }));
+
+    await waitFor(() => expect(textarea).toHaveValue(''));
+  });
+
+  it('#11 keeps the new branch name and the dropdown when creation fails', async () => {
+    mockCreateBranch.mockResolvedValue(false);
+    renderGitTab();
+    fireEvent.click(screen.getByText('main'));
+    const input = await screen.findByPlaceholderText('새 브랜치 이름...');
+    fireEvent.change(input, { target: { value: 'feature/x' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(mockCreateBranch).toHaveBeenCalled());
+    expect(screen.getByPlaceholderText('새 브랜치 이름...')).toHaveValue('feature/x');
+  });
+
+  // #12: a late response or close timer from an earlier diff must not land on the open one.
+  it('#12 ignores a late diff response from a file opened earlier', async () => {
+    let resolveFirst: (v: { before: string; after: string; isBinary: boolean }) => void = () => {};
+    mockFetchDiff
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+      .mockResolvedValueOnce({ before: 'utils-before', after: 'x', isBinary: false });
+    renderGitTab();
+
+    fireEvent.click(screen.getByText('src/index.ts'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByText('src/utils.ts'));
+    await waitFor(() => expect(screen.getByTestId('diff-viewer')).toHaveAttribute('data-original', 'utils-before'));
+
+    await act(async () => { resolveFirst({ before: 'index-before', after: 'y', isBinary: false }); });
+
+    expect(screen.getByTestId('diff-viewer')).toHaveAttribute('data-original', 'utils-before');
+    expect(screen.getByTestId('diff-viewer')).toHaveTextContent('src/utils.ts');
+  });
+
+  it('#12 does not let the previous close timer close a diff opened right after', async () => {
+    mockFetchDiff.mockResolvedValue({ before: 'b', after: 'a', isBinary: false });
+    renderGitTab();
+
+    fireEvent.click(screen.getByText('src/index.ts'));
+    await screen.findByTestId('diff-viewer');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByText('src/utils.ts'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+
+    expect(screen.getByTestId('diff-viewer')).toHaveTextContent('src/utils.ts');
+  });
+
+  // #9: a file over the size limit shows a notice instead of an empty diff.
+  it('#9 shows the too-large notice instead of the diff viewer', async () => {
+    mockFetchDiff.mockResolvedValueOnce({ before: '', after: '', isBinary: false, tooLarge: true });
+    renderGitTab();
+
+    fireEvent.click(screen.getByText('src/utils.ts'));
+
+    const notice = await screen.findByTestId('git-diff-too-large-notice');
+    expect(notice).toHaveTextContent('파일이 너무 커서 변경 내용을 표시하지 않습니다');
+    expect(screen.queryByTestId('diff-viewer')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+
+  // #13: Enter in the new-branch input must not also check out the highlighted branch.
+  it('#13 creates the branch without checking out the highlighted one', async () => {
+    mockCreateBranch.mockResolvedValue(true);
+    renderGitTab();
+    fireEvent.click(screen.getByText('main'));
+    const input = await screen.findByPlaceholderText('새 브랜치 이름...');
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    fireEvent.change(input, { target: { value: 'feature/new' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(mockCreateBranch).toHaveBeenCalledWith('test-project', 'feature/new'));
+    expect(mockCheckout).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('confirm-modal')).not.toBeInTheDocument();
+  });
+
+  // #18: with no git binary, offering to initialize a repository cannot help.
+  it('#18 shows the install guide instead of the init screen when Git is not installed', () => {
+    storeState.status = { initialized: false, gitInstalled: false };
+    renderGitTab();
+
+    expect(screen.getByTestId('git-not-installed')).toBeInTheDocument();
+    expect(screen.queryByText('Git Init')).not.toBeInTheDocument();
   });
 });

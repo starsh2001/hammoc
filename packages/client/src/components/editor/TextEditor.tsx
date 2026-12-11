@@ -6,9 +6,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EditorView } from '@codemirror/view';
-import type { Extension } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
+import type { EditorView } from '@codemirror/view';
 import { FileText, X, Loader2, Eye, Pencil, Download, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -17,14 +15,20 @@ import { fileSystemApi } from '../../services/api/fileSystem';
 import { usePanelStore } from '../../stores/panelStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useOverlayBackHandler } from '../../hooks/useOverlayBackHandler';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTheme } from '../../hooks/useTheme';
 import { useFileWatcher } from '../../hooks/useFileWatcher';
 import { ConfirmModal } from '../ConfirmModal';
 import { MarkdownPreview } from './MarkdownPreview';
 import { HtmlPreview } from './HtmlPreview';
-import { getLanguageExtension, isMarkdownPath, isHtmlPath } from '../../utils/languageDetect';
+import { isMarkdownPath, isHtmlPath } from '../../utils/languageDetect';
+import { useLanguageExtension } from '../../utils/languageExtension';
+import { loadChunk } from '../../utils/chunkReload';
 
-const LazyCodeMirror = lazy(() => import('@uiw/react-codemirror'));
+// The editor core (react-codemirror + the CodeMirror view/theme it carries) is fetched when a
+// file is first opened — this component is mounted globally, so a static import would pin it
+// into the entry chunk.
+const LazyCodeMirror = lazy(() => loadChunk('editor:codemirror', () => import('./WrappedCodeMirror')));
 
 // Compact human-readable byte size (1024-base): "104 B", "5.0 MB", "1.2 GB".
 function formatBytes(bytes: number): string {
@@ -95,19 +99,10 @@ export function TextEditor() {
   const isHtmlFile = openFile ? isHtmlPath(openFile.path) : false;
   const isPreviewable = isMarkdownFile || isHtmlFile;
 
-  const extensions = useMemo(() => {
-    const exts: Extension[] = [
-      EditorView.lineWrapping,
-    ];
-    if (openFile) {
-      const lang = getLanguageExtension(openFile.path);
-      if (lang) exts.push(lang);
-    }
-    if (isTruncated) {
-      exts.push(EditorView.editable.of(false));
-    }
-    return exts;
-  }, [openFile, isTruncated]);
+  // The file opens as plain text; the grammar is reconfigured in when its chunk arrives, which
+  // keeps the document, selection and scroll (react-codemirror reconfigures, not remounts).
+  const language = useLanguageExtension(openFile?.path ?? null);
+  const extensions = useMemo(() => (language ? [language] : []), [language]);
 
   const handleSave = useCallback(async (options?: { overwrite?: boolean }) => {
     if (!isDirty || isSaving) return;
@@ -155,7 +150,7 @@ export function TextEditor() {
   // Close/reopen overlay on browser back/forward navigation
   useOverlayBackHandler(!!openFile, handleClose, handleReopen);
 
-  // Ctrl+S / Cmd+S save and Escape close
+  // Ctrl+S / Cmd+S save
   useEffect(() => {
     if (!openFile) return;
 
@@ -163,24 +158,23 @@ export function TextEditor() {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
         handleSave();
-        return;
-      }
-      if (e.key === 'Escape') {
-        // Prevent QuickPanel (and other document-level listeners) from also closing
-        e.stopImmediatePropagation();
-        // Pending navigation ConfirmModal is open — let it handle its own Escape
-        if (pendingNavigation) return;
-        if (showConfirm) {
-          setShowConfirm(false);
-          return;
-        }
-        handleClose();
       }
     };
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [openFile, handleSave, handleClose, showConfirm, pendingNavigation]);
+  }, [openFile, handleSave]);
+
+  // Escape closes the editor when it is the topmost overlay
+  useOverlayEscape(!!openFile, () => {
+    // Pending navigation ConfirmModal is open — let it handle its own Escape
+    if (pendingNavigation) return;
+    if (showConfirm) {
+      setShowConfirm(false);
+      return;
+    }
+    handleClose();
+  });
 
   // Body scroll lock
   useEffect(() => {
@@ -208,9 +202,11 @@ export function TextEditor() {
       try {
         const clampedLine = Math.min(line, view.state.doc.lines);
         const docLine = view.state.doc.line(clampedLine);
+        // EditorView is only in the lazily loaded editor chunk — reach its static through the instance
+        const { scrollIntoView } = view.constructor as typeof EditorView;
         view.dispatch({
           selection: { anchor: docLine.from },
-          effects: EditorView.scrollIntoView(docLine.from, { y: 'start', yMargin: 8 }),
+          effects: scrollIntoView(docLine.from, { y: 'start', yMargin: 8 }),
         });
       } catch {
         // Line number out of range — ignore
@@ -237,11 +233,11 @@ export function TextEditor() {
 
       {/* Editor Panel */}
       <div
-        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-[#1c2129] transition-[left,right] duration-300 ease-in-out"
+        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-surface-page transition-[left,right] duration-300 ease-in-out"
         style={panelSide === 'right' ? { right: editorInset } : { left: editorInset }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-[#3a4d5e] bg-gray-50 dark:bg-[#263240]">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-raised">
           <div className="flex items-center gap-2 min-w-0">
             <FileText className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" />
             <span className="truncate text-sm font-mono text-gray-700 dark:text-gray-200">
@@ -255,7 +251,7 @@ export function TextEditor() {
             {isPreviewable && (
               <button
                 onClick={toggleMarkdownPreview}
-                className="flex items-center gap-1 px-3 py-1 text-sm font-medium whitespace-nowrap text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-[#253040] hover:bg-gray-200 dark:hover:bg-[#2d3a4a] rounded transition-colors"
+                className="flex items-center gap-1 px-3 py-1 text-sm font-medium whitespace-nowrap text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-surface-subtle hover:bg-gray-200 dark:hover:bg-surface-hover rounded transition-colors"
                 title={isMarkdownPreview ? t('editor.editMode') : t('editor.previewLabel')}
                 aria-label={isMarkdownPreview ? t('editor.editMode') : t('editor.previewLabel')}
               >
@@ -282,7 +278,7 @@ export function TextEditor() {
             </button>
             <button
               onClick={handleClose}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('editor.close')}
             >
               <X className="w-5 h-5" />
@@ -300,7 +296,7 @@ export function TextEditor() {
           </div>
         ) : error ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 text-gray-500 dark:text-gray-400">
-            <p>{error}</p>
+            <p className="max-w-full">{error}</p>
             {error === t('notification:file.binaryNotEditable') ? (
               <>
                 {fileSize !== null && (
@@ -359,7 +355,7 @@ export function TextEditor() {
                   {externalStatus !== 'externalDelete' && (
                     <button
                       onClick={handleReload}
-                      className="px-2 py-1 rounded text-xs font-medium bg-white dark:bg-[#253040] hover:bg-gray-100 dark:hover:bg-[#2d3a4a] text-gray-700 dark:text-gray-200 transition-colors"
+                      className="px-2 py-1 rounded text-xs font-medium bg-white dark:bg-surface-subtle hover:bg-gray-100 dark:hover:bg-surface-hover text-gray-700 dark:text-gray-200 transition-colors"
                     >
                       {t('editor.reloadFromDisk')}
                     </button>
@@ -375,7 +371,7 @@ export function TextEditor() {
                   {externalStatus === 'externalChange' && (
                     <button
                       onClick={dismissExternalChange}
-                      className="px-2 py-1 rounded text-xs font-medium bg-white dark:bg-[#253040] hover:bg-gray-100 dark:hover:bg-[#2d3a4a] text-gray-700 dark:text-gray-200 transition-colors"
+                      className="px-2 py-1 rounded text-xs font-medium bg-white dark:bg-surface-subtle hover:bg-gray-100 dark:hover:bg-surface-hover text-gray-700 dark:text-gray-200 transition-colors"
                     >
                       {t('editor.dismiss')}
                     </button>
@@ -383,7 +379,7 @@ export function TextEditor() {
                   {externalStatus === 'externalDelete' && (
                     <button
                       onClick={dismissExternalChange}
-                      className="px-2 py-1 rounded text-xs font-medium bg-white dark:bg-[#253040] hover:bg-gray-100 dark:hover:bg-[#2d3a4a] text-gray-700 dark:text-gray-200 transition-colors"
+                      className="px-2 py-1 rounded text-xs font-medium bg-white dark:bg-surface-subtle hover:bg-gray-100 dark:hover:bg-surface-hover text-gray-700 dark:text-gray-200 transition-colors"
                     >
                       {t('editor.dismiss')}
                     </button>
@@ -398,7 +394,7 @@ export function TextEditor() {
             ) : (
               <div
                 className="flex-1 min-h-0 [&_.cm-editor]:h-full [&_.cm-scroller]:!overflow-auto"
-                aria-label={`Editing ${filePath}`}
+                aria-label={t('editor.editingAria', { path: filePath })}
               >
                 <Suspense fallback={
                   <div className="h-full flex items-center justify-center">
@@ -411,7 +407,7 @@ export function TextEditor() {
                   <LazyCodeMirror
                     value={content}
                     extensions={extensions}
-                    theme={resolvedTheme === 'dark' ? oneDark : 'light'}
+                    theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
                     onChange={(value: string) => setContent(value)}
                     onCreateEditor={handleEditorCreated}
                     height="100%"
@@ -423,6 +419,7 @@ export function TextEditor() {
                       foldGutter: false,
                     }}
                     readOnly={isTruncated}
+                    editable={!isTruncated}
                   />
                 </Suspense>
               </div>

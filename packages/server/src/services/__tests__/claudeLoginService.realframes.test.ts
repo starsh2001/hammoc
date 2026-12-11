@@ -37,6 +37,7 @@ import {
   detectCodePrompt,
   detectTrustPrompt,
   extractOAuthUrl,
+  detectLoginOutcome,
 } from '../claudeLoginService.js';
 
 function decodeFixture(name: string): string {
@@ -93,6 +94,22 @@ describe('Story BS-7 — real captured login-flow frames', () => {
     expect(/\s/.test(url!)).toBe(false);
   });
 
+  it('never yields a partial URL while the real stream is still arriving (RU-06.1 v2 #23)', () => {
+    // The service reads the stream chunk by chunk and sends the first URL it extracts, once. A
+    // chunk boundary inside the URL used to yield the cut-off prefix — a dead login link.
+    const full = extractOAuthUrl(CAPTURE)!;
+    const start = CAPTURE.indexOf('https://claude.com/cai/oauth/authorize?');
+    for (let cut = start + 1; cut < CAPTURE.length; cut++) {
+      const url = extractOAuthUrl(CAPTURE.slice(0, cut));
+      if (url !== null) expect(url).toBe(full);
+    }
+  });
+
+  it('reads no outcome off a login still in progress (RU-06.1 v2 #16)', async () => {
+    const upToCode = CAPTURE.slice(0, CAPTURE.indexOf('Press Ctrl-C again'));
+    expect(detectLoginOutcome(await renderGrid(upToCode))).toBeNull();
+  });
+
   // Trust prompt did not appear in this capture (os.tmpdir() was already trusted), so it is
   // verified with a hand-built line — the documented defensive case.
   it('detectTrustPrompt matches the trust-prompt wording', () => {
@@ -101,7 +118,40 @@ describe('Story BS-7 — real captured login-flow frames', () => {
   });
 });
 
+/**
+ * RU-06.1 v2 #16 — the attempt's own failure screen. Captured without an account: the real CLI
+ * (v2.1.310) in an isolated home, `/login` → method 1 → a WRONG code
+ * (`scripts/probe-ru061-login-completion.mjs claude-fail`). Nothing was written; the engine painted
+ * "OAuth error: Request failed with status code 400" + "Press Enter to retry.".
+ */
+describe('RU-06.1 v2 #16 — real captured login FAILURE frames', () => {
+  const FAILURE = decodeFixture('cli-login-failure.b64.txt');
+
+  it('decodes a real failure capture (fixture sanity)', () => {
+    expect(FAILURE).toContain('Paste code here');
+    expect(FAILURE).toContain('OAuth error:');
+  });
+
+  it('the settled grid reads as this attempt failing, with the error line as the detail', async () => {
+    expect(detectLoginOutcome(await renderGrid(FAILURE))).toEqual({
+      kind: 'failure',
+      detail: 'OAuth error: Request failed with status code 400',
+    });
+  });
+
+  it('the grid just before the error is painted reads as no outcome yet', async () => {
+    expect(detectLoginOutcome(await renderGrid(FAILURE.slice(0, FAILURE.indexOf('OAuth error'))))).toBeNull();
+  });
+});
+
 describe('Story BS-7 — pure detector unit cases (hand-built rows)', () => {
+  it('detectLoginOutcome reads the success line even when the terminal wrapped it (RU-06.1 v2 #16)', () => {
+    expect(detectLoginOutcome('  Logged in as someone\n  Login successful. Press Enter to continue…')).toEqual({ kind: 'success' });
+    expect(detectLoginOutcome('  Login succ\nessful. Press Enter')).toEqual({ kind: 'success' });
+    expect(detectLoginOutcome('  Sign-in completed in the browser, but your credentials could not be\nsaved to the credentials file')?.kind).toBe('failure');
+    expect(detectLoginOutcome('  Paste code here if prompted >\n  Esc to cancel')).toBeNull();
+  });
+
   it('detectLoginMethodPrompt needs both the anchor and the cancel footer', () => {
     const full = ['  Select login method:', '  1. Claude account', '  Esc to cancel'].join('\n');
     expect(detectLoginMethodPrompt(full)).toBe(true);
@@ -124,6 +174,13 @@ describe('Story BS-7 — pure detector unit cases (hand-built rows)', () => {
     expect(extractOAuthUrl(wrapped)).toBe(
       'https://claude.com/cai/oauth/authorize?code=true&client_id=abcdef&code_challenge=XYZ&state=qqq',
     );
+  });
+
+  it('extractOAuthUrl waits when a chunk ends inside the URL or right on a line break', () => {
+    const head = 'https://claude.com/cai/oauth/authorize?code=true&client_id=abc';
+    expect(extractOAuthUrl(head)).toBeNull();
+    expect(extractOAuthUrl(`${head}\n`)).toBeNull(); // could still be a hard wrap
+    expect(extractOAuthUrl(`${head}\ndef&state=q\n\n`)).toBe(`${head}def&state=q`);
   });
 
   it('extractOAuthUrl returns null when no URL is present', () => {

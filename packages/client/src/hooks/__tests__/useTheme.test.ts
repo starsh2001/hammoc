@@ -2,13 +2,14 @@
  * useTheme Hook Tests
  * Story 1.5: End-to-End Test Page
  * Story 10.2: Added 'system' theme support tests
- * Updated: Now backed by preferencesStore (global, server-persisted)
+ * Story 56.2: Backed by the shared themeStore (mode + per-mode preset slots)
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useTheme } from '../useTheme';
 import { usePreferencesStore } from '../../stores/preferencesStore';
+import { resetThemeStoreForTests } from '../../stores/themeStore';
 
 describe('useTheme', () => {
   // Mock matchMedia
@@ -41,8 +42,11 @@ describe('useTheme', () => {
       value: mockMatchMedia,
       writable: true,
     });
-    // Reset document classes
+    // Reset document classes + the shared theme store (lazy re-init on next render)
     document.documentElement.classList.remove('dark');
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.style.removeProperty('color-scheme');
+    resetThemeStoreForTests();
   });
 
   afterEach(() => {
@@ -244,6 +248,157 @@ describe('useTheme', () => {
       });
 
       expect(document.documentElement.classList.contains('dark')).toBe(true);
+    });
+  });
+
+  // RU-13.2 #17: the stylesheet's `color-scheme: dark light` lets the browser pick by
+  // OS preference, so uncolored text followed the OS instead of the app theme.
+  describe('root color-scheme follows the app theme (RU-13.2 #17)', () => {
+    const scheme = () => document.documentElement.style.getPropertyValue('color-scheme');
+
+    it('app dark on an OS-light browser pins color-scheme to dark', () => {
+      mediaQueryMatches = false;
+      localStorage.setItem('hammoc-theme', 'dark');
+      renderHook(() => useTheme());
+      expect(scheme()).toBe('dark');
+    });
+
+    it('app light on an OS-dark browser pins color-scheme to light', () => {
+      mediaQueryMatches = true;
+      localStorage.setItem('hammoc-theme', 'light');
+      renderHook(() => useTheme());
+      expect(scheme()).toBe('only light');
+    });
+
+    // RU-13.2 verify6 A: a bare `light` declares the page light-only, which lets a browser's
+    // forced dark (Chrome auto-darken web contents) repaint the chosen light theme.
+    // `only light` opts the page out of that, as the stylesheet's `dark light` did before #17.
+    it('light mode opts out of browser forced dark (only light)', () => {
+      mediaQueryMatches = true;
+      localStorage.setItem('hammoc-theme', 'system');
+      const { result } = renderHook(() => useTheme());
+      act(() => {
+        mediaQueryMatches = false;
+        mockChangeListeners.forEach(handler => handler({ matches: false } as MediaQueryListEvent));
+      });
+      expect(scheme()).toBe('only light');
+      act(() => { result.current.setTheme('light'); });
+      expect(scheme()).toBe('only light');
+    });
+
+    it('changes together with .dark when the theme is switched', () => {
+      localStorage.setItem('hammoc-theme', 'light');
+      const { result } = renderHook(() => useTheme());
+      act(() => {
+        result.current.setTheme('dark');
+        expect(document.documentElement.classList.contains('dark')).toBe(true);
+        expect(scheme()).toBe('dark');
+      });
+    });
+
+    it('system mode follows an OS scheme change', () => {
+      mediaQueryMatches = false;
+      localStorage.setItem('hammoc-theme', 'system');
+      renderHook(() => useTheme());
+      expect(scheme()).toBe('only light');
+      act(() => {
+        mediaQueryMatches = true;
+        mockChangeListeners.forEach(handler => handler({ matches: true } as MediaQueryListEvent));
+      });
+      expect(scheme()).toBe('dark');
+    });
+  });
+
+  describe('shared store + presets (Story 56.2)', () => {
+    const html = document.documentElement;
+
+    it('a change in one instance reaches every other instance immediately', () => {
+      const a = renderHook(() => useTheme());
+      const b = renderHook(() => useTheme());
+
+      act(() => {
+        a.result.current.setTheme('light');
+      });
+      expect(b.result.current.theme).toBe('light');
+      expect(b.result.current.resolvedTheme).toBe('light');
+
+      act(() => {
+        b.result.current.setPreset('light', 'warm-paper');
+        a.result.current.setTheme('dark');
+      });
+      expect(b.result.current.resolvedTheme).toBe('dark');
+      expect(a.result.current.activePresetId).toBe('navy');
+    });
+
+    it('setPreset touches only its own slot', () => {
+      localStorage.setItem('hammoc-theme-preset-light', 'warm-paper');
+      const { result } = renderHook(() => useTheme());
+
+      act(() => {
+        result.current.setPreset('dark', 'navy');
+      });
+      expect(result.current.presets.light).toBe('warm-paper');
+      expect(localStorage.getItem('hammoc-theme-preset-dark')).toBe('navy');
+      expect(localStorage.getItem('hammoc-theme-preset-light')).toBe('warm-paper');
+
+      act(() => {
+        result.current.setPreset('light', 'warm-paper');
+      });
+      expect(result.current.presets.dark).toBe('navy');
+    });
+
+    it('system mode follows an OS scheme change with the other slot preset', () => {
+      mediaQueryMatches = false;
+      localStorage.setItem('hammoc-theme', 'system');
+      const { result } = renderHook(() => useTheme());
+      expect(html.getAttribute('data-theme')).toBe('warm-paper');
+
+      act(() => {
+        mockChangeListeners.forEach(handler => handler({ matches: true } as MediaQueryListEvent));
+      });
+
+      expect(html.getAttribute('data-theme')).toBe('navy');
+      expect(html.classList.contains('dark')).toBe(true);
+      expect(result.current.activePresetId).toBe('navy');
+    });
+
+    it('unknown or mode-mismatched stored preset ids fall back to the mode default', () => {
+      localStorage.setItem('hammoc-theme', 'light');
+      localStorage.setItem('hammoc-theme-preset-light', 'navy');
+      localStorage.setItem('hammoc-theme-preset-dark', 'bogus');
+      let hook: ReturnType<typeof renderHook<ReturnType<typeof useTheme>, unknown>> | undefined;
+      expect(() => {
+        hook = renderHook(() => useTheme());
+      }).not.toThrow();
+      expect(hook!.result.current.presets).toEqual({ light: 'warm-paper', dark: 'navy' });
+      expect(html.getAttribute('data-theme')).toBe('warm-paper');
+    });
+
+    it('setPreset normalizes an unregistered id to the mode default', () => {
+      const { result } = renderHook(() => useTheme());
+      act(() => {
+        result.current.setPreset('dark', 'bogus');
+      });
+      expect(result.current.presets.dark).toBe('navy');
+    });
+
+    it('.dark and data-theme change in the same call', () => {
+      localStorage.setItem('hammoc-theme', 'light');
+      const { result } = renderHook(() => useTheme());
+      // Synchronously after the call (inside act, before any effect could run),
+      // both reflect the new mode.
+      act(() => {
+        result.current.setTheme('dark');
+        expect(html.classList.contains('dark')).toBe(true);
+        expect(html.getAttribute('data-theme')).toBe('navy');
+      });
+    });
+
+    it('sets data-theme on first apply together with the mode', () => {
+      localStorage.setItem('hammoc-theme', 'dark');
+      renderHook(() => useTheme());
+      expect(html.classList.contains('dark')).toBe(true);
+      expect(html.getAttribute('data-theme')).toBe('navy');
     });
   });
 });

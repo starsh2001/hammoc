@@ -8,11 +8,11 @@
  *
  * Route surface (mounted at /api/harness from routes/harness.ts):
  *   GET    /hooks?projectSlug=<slug>?
- *   GET    /hooks/:event/:groupIndex/:hookIndex?scope=<project|user|plugin>&projectSlug?&pluginKey?&disabledByBackup?
+ *   GET    /hooks/:event/:groupIndex/:hookIndex?scope=<project|user|local|plugin>&projectSlug?&pluginKey?&disabledByBackup?
  *   POST   /hooks
- *   PUT    /hooks/:event/:groupIndex/:hookIndex?scope=<project|user>&projectSlug?&disabledByBackup?
+ *   PUT    /hooks/:event/:groupIndex/:hookIndex?scope=<project|user|local>&projectSlug?&disabledByBackup?
  *   POST   /hooks/copy
- *   DELETE /hooks/:event/:groupIndex/:hookIndex?scope=<project|user>&projectSlug?
+ *   DELETE /hooks/:event/:groupIndex/:hookIndex?scope=<project|user|local>&projectSlug?
  */
 
 import { Request, Response } from 'express';
@@ -28,13 +28,16 @@ import {
   harnessHookService,
   resolveSourceLocation,
 } from '../services/harnessHookService.js';
-
-const hookScopeSchema = z.enum(['project', 'user', 'plugin']);
-const editableHookScopeSchema = z.enum(['project', 'user']);
-const hookEventSchema = z.enum(
-  HARNESS_HOOK_EVENTS as unknown as readonly [HarnessHookEvent, ...HarnessHookEvent[]],
-);
-const hookTypeSchema = z.enum(['command', 'prompt']);
+import {
+  editableHookScopeSchema,
+  hookConfigSchema,
+  hookEventSchema,
+  hookLocationScopeSchema,
+  hookMatcherSchema,
+  hookScopeSchema,
+  hookUpdateBodySchema,
+} from '../utils/harnessRequestSchemas.js';
+import { LOCAL_BACKUP_NOT_OWNED_CAUSE } from '../utils/harnessPaths.js';
 
 const listQuery = z.object({
   projectSlug: z.string().min(1).optional(),
@@ -51,7 +54,7 @@ const readQuery = z.object({
 });
 
 const updateQuery = z.object({
-  scope: editableHookScopeSchema,
+  scope: hookLocationScopeSchema,
   projectSlug: z.string().min(1).optional(),
   disabledByBackup: z
     .union([z.literal('true'), z.literal('false'), z.boolean()])
@@ -60,79 +63,14 @@ const updateQuery = z.object({
 });
 
 const deleteQuery = z.object({
-  scope: editableHookScopeSchema,
+  scope: hookLocationScopeSchema,
   projectSlug: z.string().min(1).optional(),
+  // A turned-off hook is deleted from the backup file it lives in (RU-11.1.2 #25).
+  disabledByBackup: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
 });
-
-const hookConfigSchema = z
-  .object({
-    type: hookTypeSchema,
-    command: z.string().optional(),
-    prompt: z.string().optional(),
-    timeout: z.number().int().min(0).optional(),
-  })
-  .superRefine((v, ctx) => {
-    if (v.type === 'command' && !v.command) {
-      ctx.addIssue({ code: 'custom', message: 'command is required for type=command', path: ['command'] });
-    }
-    if (v.type === 'prompt' && !v.prompt) {
-      ctx.addIssue({ code: 'custom', message: 'prompt is required for type=prompt', path: ['prompt'] });
-    }
-    if (v.type === 'command' && v.prompt) {
-      ctx.addIssue({ code: 'custom', message: 'prompt forbidden for type=command', path: ['prompt'] });
-    }
-    if (v.type === 'prompt' && v.command) {
-      ctx.addIssue({ code: 'custom', message: 'command forbidden for type=prompt', path: ['command'] });
-    }
-  });
-
-const matcherSchema = z.string().refine(
-  (v) => {
-    if (v === '') return true;
-    try {
-      // eslint-disable-next-line no-new
-      new RegExp(v);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  { message: 'matcher must be a valid regex (pipes and wildcards allowed)' },
-);
-
-const updateBody = z
-  .object({
-    config: hookConfigSchema.optional(),
-    matcher: z.union([matcherSchema, z.null()]).optional(),
-    raw: z.string().optional(),
-    enabled: z.boolean().optional(),
-    expectedMtime: z.string().optional(),
-    expectedBackupMtime: z.string().optional(),
-    splitFromGroup: z.boolean().optional(),
-    /**
-     * Story 30.7 (Task A.3): when present and equal to `'local'`, the
-     * controller routes the save to `.claude/settings.local.json` via
-     * `harnessHookService.writeLocalSibling()` instead of touching the
-     * shared `settings.json`. Only valid alongside `config` — sibling save
-     * is append-only (new event/group), so matcher/raw/enabled paths are
-     * not honored. The route still requires the existing path params so
-     * the editor's resave maintains a stable URL.
-     */
-    scope: z.literal('local').optional(),
-  })
-  .refine(
-    (v) =>
-      v.scope === 'local'
-        ? v.config !== undefined
-        : [v.config, v.matcher !== undefined ? 1 : undefined, v.raw, v.enabled].filter(
-            (x) => x !== undefined,
-          ).length === 1,
-    { message: "exactly one of config / matcher / raw / enabled is required (scope='local' requires config)" },
-  )
-  .refine(
-    (v) => v.splitFromGroup === undefined || v.matcher !== undefined,
-    { message: 'splitFromGroup may only be set together with matcher', path: ['splitFromGroup'] },
-  );
 
 const copyBody = z
   .object({
@@ -142,18 +80,23 @@ const copyBody = z
     sourceEvent: hookEventSchema,
     sourceGroupIndex: z.number().int().min(0),
     sourceHookIndex: z.number().int().min(0),
+    sourceDisabledByBackup: z.boolean().optional(),
     targetScope: editableHookScopeSchema,
     targetProjectSlug: z.string().min(1).optional(),
     onConflict: z.enum(['overwrite', 'skip', 'duplicate']),
     acknowledgedWarning: z.boolean(),
   })
   .refine(
-    (v) => v.sourceScope !== 'project' || !!v.sourceProjectSlug,
-    { message: 'sourceProjectSlug is required when sourceScope is project' },
+    (v) => (v.sourceScope !== 'project' && v.sourceScope !== 'local') || !!v.sourceProjectSlug,
+    { message: 'sourceProjectSlug is required when sourceScope is project or local' },
   )
   .refine(
     (v) => v.sourceScope !== 'plugin' || !!v.sourcePluginKey,
     { message: 'sourcePluginKey is required when sourceScope is plugin' },
+  )
+  .refine(
+    (v) => v.sourceScope !== 'plugin' || v.sourceDisabledByBackup !== true,
+    { message: 'a plugin hook is never turned off into a backup file' },
   )
   .refine(
     (v) => v.targetScope !== 'project' || !!v.targetProjectSlug,
@@ -162,21 +105,32 @@ const copyBody = z
 
 const createBody = z
   .object({
-    scope: editableHookScopeSchema,
+    // The hook editor's "Add as a new hook" appends to the file its hook lived in — a local
+    // or turned-off one included, and the hook as typed in Raw (RU-11.1.2 #11).
+    scope: hookLocationScopeSchema,
     projectSlug: z.string().min(1).optional(),
     event: hookEventSchema,
-    matcher: matcherSchema.optional(),
-    config: hookConfigSchema,
+    matcher: hookMatcherSchema.optional(),
+    config: hookConfigSchema.optional(),
+    raw: z.string().optional(),
+    disabledByBackup: z.boolean().optional(),
     expectedMtime: z.string().optional(),
+    expectedVersion: z.string().optional(),
   })
   .refine(
-    (v) => v.scope !== 'project' || !!v.projectSlug,
-    { message: 'projectSlug is required when scope is project' },
+    (v) => (v.config !== undefined) !== (v.raw !== undefined),
+    { message: 'exactly one of config / raw is required' },
+  )
+  .refine(
+    (v) => v.scope === 'user' || !!v.projectSlug,
+    { message: 'projectSlug is required when scope is project or local' },
   );
 
 const deleteBody = z
   .object({
     expectedMtime: z.string().optional(),
+    // RU-15.1 v2 #3: the content version beside the mtime.
+    expectedVersion: z.string().optional(),
   })
   .optional();
 
@@ -197,6 +151,8 @@ const MAPPED_CODES = [
   'HARNESS_SKILL_NAME_CONFLICT',
   'HARNESS_MCP_NAME_CONFLICT',
   'HARNESS_PARSE_ERROR',
+  'HARNESS_ENGINE_UNREADABLE',
+  'HARNESS_RECORD_HELD',
   'HARNESS_SECRET_ON_SHARED',
 ] as const;
 
@@ -217,18 +173,22 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
   HARNESS_SKILL_NAME_CONFLICT: 'harness.error.skillNameConflict',
   HARNESS_MCP_NAME_CONFLICT: 'harness.error.mcpNameConflict',
   HARNESS_PARSE_ERROR: 'harness.error.parseError',
+  HARNESS_ENGINE_UNREADABLE: 'harness.error.engineUnreadable',
+  HARNESS_RECORD_HELD: 'harness.error.recordHeld',
   HARNESS_SECRET_ON_SHARED: 'harness.error.secretOnShared',
 };
 
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
+    currentVersion?: string;
     cause?: string;
     staleFile?: 'main' | 'backup';
     details?: Record<string, unknown>;
     relativePath?: string;
     lines?: number[];
     paths?: string[];
+    localSiblingExists?: boolean;
   };
   for (const key of MAPPED_CODES) {
     const entry = HARNESS_ERRORS[key];
@@ -237,9 +197,16 @@ function handleError(req: Request, res: Response, error: unknown): void {
         code: entry.code,
         message: req.t ? req.t(MESSAGE_KEY[key]) : entry.code,
       };
+      // The turned-off local items' folder is not known to be this project's: the owner record
+      // to repair, not an unfinished move (RU-10.1.2 v2 verify16 new-A).
+      if (key === 'HARNESS_RECORD_HELD' && nodeError.cause === LOCAL_BACKUP_NOT_OWNED_CAUSE) {
+        body.message = req.t ? req.t('harness.error.recordNotOwned') : entry.code;
+        body.details = { cause: nodeError.cause, ...(nodeError.details ?? {}) };
+      }
       if (key === 'HARNESS_STALE_WRITE') {
         body.details = {
           currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
           ...(nodeError.staleFile ? { staleFile: nodeError.staleFile } : {}),
         };
       }
@@ -251,6 +218,7 @@ function handleError(req: Request, res: Response, error: unknown): void {
           relativePath: nodeError.relativePath ?? '',
           ...(nodeError.lines ? { lines: nodeError.lines } : {}),
           ...(nodeError.paths ? { paths: nodeError.paths } : {}),
+          ...(nodeError.localSiblingExists !== undefined ? { localSiblingExists: nodeError.localSiblingExists } : {}),
         };
       }
       res.status(entry.httpStatus).json({ error: body });
@@ -361,7 +329,7 @@ export const harnessHookController = {
       });
       return;
     }
-    const body = updateBody.safeParse(req.body ?? {});
+    const body = hookUpdateBodySchema.safeParse(req.body ?? {});
     if (!body.success) {
       res.status(400).json({
         error: { code: 'INVALID_REQUEST', message: body.error.issues[0]?.message ?? 'invalid body' },
@@ -370,34 +338,43 @@ export const harnessHookController = {
     }
     try {
       const { event, groupIndex, hookIndex } = parsePathParams(req);
-      // Story 30.7 (Task A.3): { scope: 'local' } reroutes to the
-      // `.claude/settings.local.json` sibling. The path params are still
-      // required (the editor's stable URL) but the sibling save appends a
-      // new event/group rather than overwriting `groupIndex/hookIndex` in
-      // the shared file.
-      if (body.data.scope === 'local') {
+      // Story 30.7 (Task A.3): { scope: 'local' } on a shared project card moves
+      // that hook to this PC's local file — the saved hook lands in
+      // `.claude/settings.local.json` and the original at the path params
+      // leaves the shared file, guarded by the card file's generation
+      // (RU-11.3 v2 #5). A `config` save keeps the original's fields outside
+      // the form (RU-10.1.2 #5). A card that already lives in the local file
+      // (query scope=local, RU-10.1.2 #9) is saved where it is by the normal
+      // path below; a new hook goes to local through POST /hooks.
+      if (body.data.scope === 'local' && query.data.scope !== 'local') {
         if (query.data.scope !== 'project' || !query.data.projectSlug) {
           res.status(400).json({
             error: { code: 'INVALID_REQUEST', message: "scope='local' requires project scope with projectSlug" },
           });
           return;
         }
-        if (!body.data.config) {
+        if (!body.data.expectedMtime) {
           res.status(400).json({
-            error: { code: 'INVALID_REQUEST', message: "scope='local' requires config payload" },
+            error: { code: 'INVALID_REQUEST', message: "scope='local' requires expectedMtime (the moved hook leaves the shared file)" },
           });
           return;
         }
-        const local = await harnessHookService.writeLocalSibling({
-          projectSlug: query.data.projectSlug,
-          event,
-          matcher: body.data.matcher === null ? undefined : body.data.matcher,
-          config: body.data.config,
+        const local = await harnessHookService.moveToLocal({
+          source: await resolveSourceLocation({
+            scope: 'project',
+            event,
+            groupIndex,
+            hookIndex,
+            projectSlug: query.data.projectSlug,
+            disabledByBackup: query.data.disabledByBackup,
+          }),
+          expectedMtime: body.data.expectedMtime,
+          expectedVersion: body.data.expectedVersion,
+          ...(body.data.raw !== undefined
+            ? { raw: body.data.raw }
+            : { config: body.data.config, matcher: body.data.matcher === null ? undefined : body.data.matcher }),
         });
-        // hookIndex is dropped — sibling save always appends. The response
-        // surfaces the new location so the editor can reseat its cursor.
-        void hookIndex;
-        void groupIndex;
+        // The response surfaces the new location so the editor can reseat its cursor.
         res.json(local);
         return;
       }
@@ -409,7 +386,16 @@ export const harnessHookController = {
         projectSlug: query.data.projectSlug,
         disabledByBackup: query.data.disabledByBackup,
       });
-      const result = await harnessHookService.updateHook(source, body.data);
+      // "Move to local" of a local card: its form or raw save, in place — the
+      // matcher it carries is the card's own, which a form save leaves as it is.
+      const update = body.data.scope === 'local'
+        ? {
+            ...(body.data.raw !== undefined ? { raw: body.data.raw } : { config: body.data.config }),
+            expectedMtime: body.data.expectedMtime,
+            expectedVersion: body.data.expectedVersion,
+          }
+        : body.data;
+      const result = await harnessHookService.updateHook(source, update);
       res.json(result);
     } catch (error) {
       handleError(req, res, error);
@@ -458,6 +444,8 @@ export const harnessHookController = {
         groupIndex,
         hookIndex,
         expectedMtime: body.data?.expectedMtime,
+        expectedVersion: body.data?.expectedVersion,
+        disabledByBackup: query.data.disabledByBackup,
       });
       res.json(result);
     } catch (error) {

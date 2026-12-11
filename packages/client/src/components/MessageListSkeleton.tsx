@@ -29,7 +29,7 @@ function SkeletonMessage({ isUser }: { isUser: boolean }) {
         className={`max-w-[90%] md:max-w-[80%] p-3 shadow-sm ${
           isUser
             ? 'bg-blue-100 dark:bg-blue-600/40 rounded-l-lg rounded-tr-lg'
-            : 'bg-gray-50 dark:bg-[#263240] rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e]'
+            : 'bg-gray-50 dark:bg-surface-raised rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-surface-line'
         }`}
       >
         {/* Bot icon + name for assistant */}
@@ -43,13 +43,13 @@ function SkeletonMessage({ isUser }: { isUser: boolean }) {
         <div className="space-y-2">
           <div
             className={`h-4 rounded ${
-              isUser ? 'bg-blue-200 dark:bg-blue-500/30' : 'bg-gray-200 dark:bg-[#253040]'
+              isUser ? 'bg-blue-200 dark:bg-blue-500/30' : 'bg-gray-200 dark:bg-surface-subtle'
             }`}
             style={{ width: '85%' }}
           />
           <div
             className={`h-4 rounded ${
-              isUser ? 'bg-blue-200 dark:bg-blue-500/30' : 'bg-gray-200 dark:bg-[#253040]'
+              isUser ? 'bg-blue-200 dark:bg-blue-500/30' : 'bg-gray-200 dark:bg-surface-subtle'
             }`}
             style={{ width: '60%' }}
           />
@@ -57,7 +57,7 @@ function SkeletonMessage({ isUser }: { isUser: boolean }) {
         {/* Timestamp */}
         <div
           className={`mt-2 h-3 w-16 rounded ${
-            isUser ? 'bg-blue-200 dark:bg-blue-500/30' : 'bg-gray-200 dark:bg-[#253040]'
+            isUser ? 'bg-blue-200 dark:bg-blue-500/30' : 'bg-gray-200 dark:bg-surface-subtle'
           }`}
         />
       </div>

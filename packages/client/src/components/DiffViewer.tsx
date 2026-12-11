@@ -6,21 +6,24 @@
  * or unifiedMergeView (inline)
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { MergeView, unifiedMergeView, getChunks } from '@codemirror/merge';
+import { MergeView, unifiedMergeView, getChunks, getOriginalDoc, type Chunk } from '@codemirror/merge';
 import { EditorView } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState, type Extension, type Text } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { FileText, X, Loader2, AlertCircle, AlertTriangle, Columns2, Rows2, ChevronUp, ChevronDown } from 'lucide-react';
 
 import { useTheme } from '../hooks/useTheme';
 import { useDiffLayout } from '../hooks/useDiffLayout';
 import { useOverlayBackHandler } from '../hooks/useOverlayBackHandler';
+import { useOverlayEscape } from '../hooks/useOverlayEscape';
 import { usePanelStore } from '../stores/panelStore';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
-import { getLanguageExtension } from '../utils/languageDetect';
+import { useLanguageExtension } from '../utils/languageExtension';
+import { formatNumber } from '../utils/formatters';
+import { alignTrailingNewlines, changedLineSpan } from '../utils/lineDiff';
 
 export interface DiffViewerProps {
   /** Original file path (required) */
@@ -67,9 +70,52 @@ export interface DiffViewerProps {
 // still leaves headroom under the 300ms "clearly sluggish" line.
 export const LARGE_FILE_THRESHOLD = 200000;
 
-function countLines(text: string): number {
-  if (!text) return 0;
-  return text.split('\n').length;
+// Line count alone misses minified bundles: a few enormous lines, each of which line
+// wrapping has to lay out whole once it scrolls into view. A line this long gates the
+// diff too (ordinary source, lock files and logs stay far below it).
+export const LONG_LINE_THRESHOLD = 50000;
+
+/** Line count and longest line of a text, for the large-file gate. */
+function measureText(text: string): { lines: number; longestLine: number } {
+  if (!text) return { lines: 0, longestLine: 0 };
+  let lines = 0;
+  let longestLine = 0;
+  let start = 0;
+  for (;;) {
+    const end = text.indexOf('\n', start);
+    const stop = end === -1 ? text.length : end;
+    lines++;
+    if (stop - start > longestLine) longestLine = stop - start;
+    if (end === -1) return { lines, longestLine };
+    start = end + 1;
+  }
+}
+
+/**
+ * Lines added and removed across a diff's chunks — the header summary. Chunks are
+ * line-based: a chunk covers lines in a document when `to > from`, and `end` is the
+ * end of its last line, which equals `from` when that line is empty (a blank line
+ * added) — so coverage is tested on `to`, never `end`. Both layouts count from the
+ * same chunks and documents, so the summary does not change with the layout. A
+ * document's empty last line is not counted (RU-12.2 v2 #28 — `changedLineSpan`).
+ */
+function coveredLines(doc: Text, from: number, to: number, end: number): number {
+  const span = changedLineSpan(doc, from, to, end);
+  return span ? span[1] - span[0] + 1 : 0;
+}
+
+export function countChangedLines(
+  chunks: readonly Chunk[],
+  a: Text,
+  b: Text,
+): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const chunk of chunks) {
+    removed += coveredLines(a, chunk.fromA, chunk.toA, chunk.endA);
+    added += coveredLines(b, chunk.fromB, chunk.toB, chunk.endB);
+  }
+  return { added, removed };
 }
 
 interface DiffViewerState {
@@ -85,9 +131,15 @@ interface DiffViewerState {
 // Abstraction over MergeView (side-by-side) and EditorView+unifiedMergeView (inline)
 interface DiffHandle {
   destroy(): void;
+  setLanguage(language: Extension): void;
   getChunkCount(): number;
   scrollToChunk(index: number): void;
 }
+
+// The grammar slot in every diff editor. The diff opens as plain text and the grammar is
+// swapped into this compartment when its chunk arrives, so the computed diff, the scroll
+// position and the current-change cursor survive (rebuilding the MergeView would reset them).
+const languageCompartment = new Compartment();
 
 const DEFAULT_PROPS = {
   layout: 'side-by-side' as const,
@@ -115,6 +167,7 @@ export function DiffViewer({
   const isMobileViewport = useIsMobile();
   const activePanel = usePanelStore((s) => s.activePanel);
   const panelWidth = usePanelStore((s) => s.panelWidth);
+  const panelSide = usePanelStore((s) => s.panelSide);
   const MIN_CONTENT_WIDTH = 480;
   const [windowWidth, setWindowWidth] = useState(
     () => typeof window !== 'undefined' ? window.innerWidth : 1024
@@ -125,7 +178,11 @@ export function DiffViewer({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
   const panelOverlay = isMobileViewport || (activePanel !== null && windowWidth - panelWidth < MIN_CONTENT_WIDTH);
-  const editorRight = fullscreen && !panelOverlay && activePanel ? panelWidth : 0;
+  const editorInset = fullscreen && !panelOverlay && activePanel ? panelWidth : 0;
+  // Leave the panel's side free — the panel can sit on either side (same as the editor)
+  const insetStyle = editorInset
+    ? panelSide === 'right' ? { right: editorInset } : { left: editorInset }
+    : undefined;
   const effectiveLayout = responsiveLayout ? diffLayoutHook.layout : layout;
 
   // Close/reopen overlay on browser back/forward navigation (fullscreen only)
@@ -144,26 +201,39 @@ export function DiffViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const diffHandleRef = useRef<DiffHandle | null>(null);
 
+  const originalSize = useMemo(() => measureText(original), [original]);
+  const modifiedSize = useMemo(() => measureText(modified), [modified]);
+  const maxLines = Math.max(originalSize.lines, modifiedSize.lines);
+  const longestLine = Math.max(originalSize.longestLine, modifiedSize.longestLine);
+  const isLargeFile = maxLines >= LARGE_FILE_THRESHOLD || longestLine >= LONG_LINE_THRESHOLD;
+
+  const language = useLanguageExtension(filePath);
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
   // Build base CodeMirror extensions
   const buildBaseExtensions = useCallback((isDark: boolean) => {
-    const exts: import('@codemirror/state').Extension[] = [
+    const exts: Extension[] = [
       EditorView.lineWrapping,
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
+      // A view rebuilt later (theme/layout change) starts with whatever grammar has arrived
+      languageCompartment.of(languageRef.current ?? []),
     ];
-    const lang = getLanguageExtension(filePath);
-    if (lang) exts.push(lang);
     if (isDark) exts.push(oneDark);
     return exts;
-  }, [filePath]);
+  }, []);
 
   // Create/recreate diff view
   useEffect(() => {
     if (!containerRef.current) return;
     if (state.error || _testForceError) return;
 
-    const isLargeFile = Math.max(countLines(original), countLines(modified)) >= LARGE_FILE_THRESHOLD;
     if (isLargeFile && !state.largeFileAccepted) return;
+
+    // Both layouts draw these: the final newlines lined up so a document's empty last line
+    // is never drawn as a changed line (RU-12.2 v2 #45)
+    const shown = alignTrailingNewlines(original, modified);
 
     // Clear previous content
     containerRef.current.innerHTML = '';
@@ -221,33 +291,24 @@ export function DiffViewer({
         // Side-by-side: use MergeView (two editors)
         const view = new MergeView({
           parent: containerRef.current,
-          a: { doc: original, extensions: [...baseExts, deletedSideTheme] },
-          b: { doc: modified, extensions: [...baseExts, addedSideTheme] },
+          a: { doc: shown.original, extensions: [...baseExts, deletedSideTheme] },
+          b: { doc: shown.modified, extensions: [...baseExts, addedSideTheme] },
           orientation: 'a-b',
           collapseUnchanged: { margin: 3 },
           highlightChanges: true,
           gutter: true,
+          diffConfig: shown.diffConfig,
         });
 
-        const chunks = view.chunks;
-        totalDiffs = chunks.length;
-        for (const chunk of chunks) {
-          const aDoc = view.a.state.doc;
-          const bDoc = view.b.state.doc;
-          if (chunk.endA > chunk.fromA) {
-            const fromLine = aDoc.lineAt(chunk.fromA).number;
-            const toLine = aDoc.lineAt(Math.min(chunk.endA - 1, aDoc.length - 1)).number;
-            removed += toLine - fromLine + 1;
-          }
-          if (chunk.endB > chunk.fromB) {
-            const fromLine = bDoc.lineAt(chunk.fromB).number;
-            const toLine = bDoc.lineAt(Math.min(chunk.endB - 1, bDoc.length - 1)).number;
-            added += toLine - fromLine + 1;
-          }
-        }
+        totalDiffs = view.chunks.length;
+        ({ added, removed } = countChangedLines(view.chunks, view.a.state.doc, view.b.state.doc));
 
         handle = {
           destroy: () => view.destroy(),
+          setLanguage: (ext: Extension) => {
+            view.a.dispatch({ effects: languageCompartment.reconfigure(ext) });
+            view.b.dispatch({ effects: languageCompartment.reconfigure(ext) });
+          },
           getChunkCount: () => view.chunks.length,
           scrollToChunk: (index: number) => {
             const c = view.chunks[index];
@@ -261,16 +322,17 @@ export function DiffViewer({
       } else {
         // Inline: use unifiedMergeView (single editor with original as extension)
         const unifiedExts = unifiedMergeView({
-          original,
+          original: shown.original,
           highlightChanges: true,
           gutter: true,
           syntaxHighlightDeletions: true,
           mergeControls: false,
           collapseUnchanged: { margin: 3 },
+          diffConfig: shown.diffConfig,
         });
 
         const editorView = new EditorView({
-          doc: modified,
+          doc: shown.modified,
           extensions: [...baseExts, ...unifiedExts, unifiedDiffTheme],
           parent: containerRef.current,
         });
@@ -279,23 +341,19 @@ export function DiffViewer({
         const chunkInfo = getChunks(editorView.state);
         if (chunkInfo) {
           totalDiffs = chunkInfo.chunks.length;
-          for (const chunk of chunkInfo.chunks) {
-            const doc = editorView.state.doc;
-            if (chunk.endA > chunk.fromA) {
-              // Deleted lines count - use character positions as rough line estimates
-              // In unified view, fromA/toA are positions in the original document
-              removed += Math.max(1, Math.round((chunk.endA - chunk.fromA) / 40));
-            }
-            if (chunk.endB > chunk.fromB) {
-              const fromLine = doc.lineAt(chunk.fromB).number;
-              const toLine = doc.lineAt(Math.min(chunk.endB - 1, doc.length - 1)).number;
-              added += toLine - fromLine + 1;
-            }
-          }
+          // A-side positions are in the original document, kept by the unified view
+          ({ added, removed } = countChangedLines(
+            chunkInfo.chunks,
+            getOriginalDoc(editorView.state),
+            editorView.state.doc,
+          ));
         }
 
         handle = {
           destroy: () => editorView.destroy(),
+          setLanguage: (ext: Extension) => {
+            editorView.dispatch({ effects: languageCompartment.reconfigure(ext) });
+          },
           getChunkCount: () => {
             const info = getChunks(editorView.state);
             return info ? info.chunks.length : 0;
@@ -331,7 +389,12 @@ export function DiffViewer({
     } catch (err) {
       setState(prev => ({ ...prev, isLoading: false, error: err as Error }));
     }
-  }, [original, modified, resolvedTheme, effectiveLayout, buildBaseExtensions, state.largeFileAccepted, state.error, _testForceError]);
+  }, [original, modified, isLargeFile, resolvedTheme, effectiveLayout, buildBaseExtensions, state.largeFileAccepted, state.error, _testForceError]);
+
+  // Grammar arrived (or the file changed) — swap it into the live views without rebuilding them
+  useEffect(() => {
+    diffHandleRef.current?.setLanguage(language ?? []);
+  }, [language]);
 
   // Navigate to next/previous change
   const goToChange = useCallback(
@@ -371,19 +434,8 @@ export function DiffViewer({
     });
   }, []);
 
-  // Handle Escape key for fullscreen mode
-  useEffect(() => {
-    if (!fullscreen || !onClose) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [fullscreen, onClose]);
+  // Escape closes the fullscreen diff when it is the topmost overlay
+  useOverlayEscape(fullscreen && !!onClose, onClose ?? noop);
 
   // Handle F7 / Shift+F7 keyboard shortcuts for diff navigation
   useEffect(() => {
@@ -410,16 +462,13 @@ export function DiffViewer({
     }
   }, [_testForceError]);
 
-  const maxLines = Math.max(countLines(original), countLines(modified));
-  const isLargeFile = maxLines >= LARGE_FILE_THRESHOLD;
-
   // Error UI
   if (state.error) {
     return (
       <div
         className="flex flex-col items-center justify-center p-8 text-center"
         role="region"
-        aria-label={`Diff viewer for ${filePath}`}
+        aria-label={t('diff.viewerAria', { path: filePath })}
       >
         <AlertCircle className="w-12 h-12 text-red-500 mb-4" aria-hidden="true" />
         <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">{t('diff.loadFailed')}</p>
@@ -436,32 +485,24 @@ export function DiffViewer({
 
   // Wrapper classes for fullscreen mode
   const wrapperClasses = fullscreen
-    ? 'fixed inset-0 z-50 flex flex-col bg-white dark:bg-[#1c2129] transition-[right] duration-300 ease-in-out'
+    ? 'fixed inset-0 z-50 flex flex-col bg-white dark:bg-surface-page transition-[left,right] duration-300 ease-in-out'
     : 'flex flex-col h-full';
-  const wrapperStyle = fullscreen && editorRight ? { right: editorRight } : undefined;
+  const wrapperStyle = fullscreen ? insetStyle : undefined;
 
-  // Overlay for fullscreen mode
-  const overlay = fullscreen ? (
-    <div
-      className="fixed inset-0 bg-black/50 z-40 transition-[right] duration-300 ease-in-out"
-      style={editorRight ? { right: editorRight } : undefined}
-      onClick={onClose}
-      aria-hidden="true"
-    />
-  ) : null;
-
+  // No backdrop in fullscreen: the opaque wrapper covers the same inset box, so a
+  // backdrop would sit fully hidden underneath and its click-to-close could never fire.
+  // Fullscreen closes via the × button, Escape, or browser back (RU-12.2 v2 #37).
   const content = (
     <>
-      {overlay}
       <div
         className={wrapperClasses}
         style={wrapperStyle}
         role="region"
-        aria-label={`Diff viewer for ${filePath}`}
+        aria-label={t('diff.viewerAria', { path: filePath })}
       >
         {/* File Header */}
         <header
-          className="flex flex-wrap items-center gap-2 px-3 py-2 bg-gray-100 dark:bg-[#263240] border-b border-gray-300 dark:border-[#3a4d5e]"
+          className="flex flex-wrap items-center gap-2 px-3 py-2 bg-gray-100 dark:bg-surface-raised border-b border-gray-300 dark:border-surface-line"
           role="heading"
           aria-level={3}
         >
@@ -482,7 +523,7 @@ export function DiffViewer({
             <button
               onClick={() => goToChange('previous')}
               disabled={state.totalDiffs === 0}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
               aria-label={t('diff.prevChange')}
             >
               <ChevronUp className="w-4 h-4 text-gray-500 dark:text-gray-300" aria-hidden="true" />
@@ -499,7 +540,7 @@ export function DiffViewer({
             <button
               onClick={() => goToChange('next')}
               disabled={state.totalDiffs === 0}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 disabled:cursor-not-allowed"
               aria-label={t('diff.nextChange')}
             >
               <ChevronDown className="w-4 h-4 text-gray-500 dark:text-gray-300" aria-hidden="true" />
@@ -512,7 +553,7 @@ export function DiffViewer({
                     effectiveLayout === 'side-by-side' ? 'inline' : 'side-by-side'
                   )
                 }
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle focus:outline-none focus:ring-2 focus:ring-blue-500"
                 aria-label={
                   effectiveLayout === 'side-by-side'
                     ? t('diff.switchToInline')
@@ -535,7 +576,7 @@ export function DiffViewer({
             {fullscreen && onClose && (
               <button
                 onClick={onClose}
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle focus:outline-none focus:ring-2 focus:ring-blue-500"
                 aria-label={t('diff.closeDiffViewer')}
               >
                 <X className="w-5 h-5 text-gray-500 dark:text-gray-300" aria-hidden="true" />
@@ -548,7 +589,7 @@ export function DiffViewer({
         <div className="flex-1 relative min-h-0 overflow-hidden" tabIndex={-1}>
           {/* Loading Spinner */}
           {state.isLoading && (!isLargeFile || state.largeFileAccepted) && (
-            <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-[#1c2129] z-10">
+            <div className="absolute inset-0 flex items-center justify-center bg-white dark:bg-surface-page z-10">
               <Loader2 className="w-8 h-8 animate-spin text-gray-400" aria-hidden="true" />
               <span className="ml-2 text-sm text-gray-500 dark:text-gray-300">
                 {t('diff.loading')}
@@ -561,7 +602,9 @@ export function DiffViewer({
             <div className="flex flex-col items-center justify-center p-8 text-center" role="alert">
               <AlertTriangle className="w-12 h-12 text-amber-500 mb-4" aria-hidden="true" />
               <p className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">
-                {t('diff.largeFileTitle', { lines: maxLines.toLocaleString() })}
+                {maxLines >= LARGE_FILE_THRESHOLD
+                  ? t('diff.largeFileTitle', { lines: formatNumber(maxLines) })
+                  : t('diff.longLineTitle', { chars: formatNumber(longestLine) })}
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-300 mb-4">
                 {t('diff.largeFileDesc')}

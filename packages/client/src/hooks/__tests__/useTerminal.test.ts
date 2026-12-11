@@ -41,7 +41,9 @@ describe('useTerminal', () => {
     useTerminalStore.setState({
       terminals: new Map(),
       activeTerminalId: null,
-      currentProjectSlug: null,
+      // The store holds terminals only for the project it last listed (listTerminals /
+      // terminal:created are gated on it) — here, the hook's own project.
+      currentProjectSlug: 'test-project',
       setupTerminalListeners: mockSetup,
       cleanupTerminalListeners: mockCleanup,
       createTerminal: mockCreate,
@@ -70,7 +72,16 @@ describe('useTerminal', () => {
     act(() => {
       result.current.create();
     });
-    expect(mockCreate).toHaveBeenCalledWith('test-project');
+    expect(mockCreate).toHaveBeenCalledWith('test-project', undefined);
+  });
+
+  // RU-12.2 v2 verify20 #39: the screen size travels with the create request
+  it('create passes the screen size to terminalStore.createTerminal', () => {
+    const { result } = renderHook(() => useTerminal('test-project'));
+    act(() => {
+      result.current.create({ cols: 37, rows: 19 });
+    });
+    expect(mockCreate).toHaveBeenCalledWith('test-project', { cols: 37, rows: 19 });
   });
 
   // TC-TERM-H3: close delegates to terminalStore.closeTerminal
@@ -165,5 +176,30 @@ describe('useTerminal', () => {
     const { result } = renderHook(() => useTerminal('test-project'));
     expect(result.current.isConnected).toBe(false);
     expect(result.current.status).toBe('exited');
+  });
+
+  // RU-12.2 v2 verify16 #34: on another project's first render the store still holds the
+  // previous project's terminals — the screen must not show (and mount an emulator for) them.
+  it("shows no terminals while the store still holds another project's", () => {
+    useTerminalStore.setState({
+      terminals: new Map([['term-a', { terminalId: 'term-a', shell: '/bin/bash', status: 'connected' }]]),
+      activeTerminalId: 'term-a',
+      currentProjectSlug: 'project-a',
+    });
+
+    const { result } = renderHook(() => useTerminal('project-b'));
+    expect(result.current.terminalId).toBeNull();
+    expect(result.current.terminals.size).toBe(0);
+    expect(result.current.status).toBeNull();
+
+    act(() => {
+      useTerminalStore.setState({
+        terminals: new Map([['term-b', { terminalId: 'term-b', shell: '/bin/zsh', status: 'connected' }]]),
+        activeTerminalId: 'term-b',
+        currentProjectSlug: 'project-b',
+      });
+    });
+    expect(result.current.terminalId).toBe('term-b');
+    expect(result.current.terminals.size).toBe(1);
   });
 });

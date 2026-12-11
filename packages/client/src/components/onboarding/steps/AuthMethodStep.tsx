@@ -21,7 +21,7 @@ export function AuthMethodStep({ onSelectClaude, onSelectApiKey }: Props) {
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
           {t('wizard.authMethod.title')}
         </h1>
-        <p className="mt-2 text-gray-600 dark:text-gray-300">
+        <p className="mt-2 text-balance text-gray-600 dark:text-gray-300">
           {t('wizard.authMethod.description')}
         </p>
       </div>
@@ -31,9 +31,9 @@ export function AuthMethodStep({ onSelectClaude, onSelectApiKey }: Props) {
           ref={firstCardRef}
           type="button"
           onClick={onSelectClaude}
-          className="w-full p-4 rounded-lg border-2 border-gray-200 dark:border-[#455568]
+          className="w-full p-4 rounded-lg border-2 border-gray-200 dark:border-surface-line-strong
                      hover:border-blue-500 dark:hover:border-blue-500
-                     bg-white dark:bg-[#1c2129] transition-colors text-left
+                     bg-white dark:bg-surface-page transition-colors text-left
                      focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
         >
           <div className="flex items-center gap-3">
@@ -54,9 +54,9 @@ export function AuthMethodStep({ onSelectClaude, onSelectApiKey }: Props) {
         <button
           type="button"
           onClick={onSelectApiKey}
-          className="w-full p-4 rounded-lg border-2 border-gray-200 dark:border-[#455568]
+          className="w-full p-4 rounded-lg border-2 border-gray-200 dark:border-surface-line-strong
                      hover:border-blue-500 dark:hover:border-blue-500
-                     bg-white dark:bg-[#1c2129] transition-colors text-left
+                     bg-white dark:bg-surface-page transition-colors text-left
                      focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
         >
           <div className="flex items-center gap-3">

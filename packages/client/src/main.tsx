@@ -1,52 +1,40 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
-import './i18n'; // i18n initialization (Epic 22) — must be before App
+import { i18nReady } from './i18n'; // i18n initialization (Epic 22) — must be before App
 import App from './App';
+import { chunkIdOfError, isChunkLoadError, isOwnedChunkError, reloadOnceForChunk } from './utils/chunkReload';
+import { registerServiceWorker } from './utils/serviceWorkerUpdate';
 import './index.css';
 
-// Auto-update PWA: reload page when a new service worker is available
-registerSW({
-  onNeedRefresh() {
-    window.location.reload();
-  },
-});
+// PWA: a new service worker reloads the tab unless that would lose an unsaved edit (utils/serviceWorkerUpdate)
+void registerServiceWorker();
 
-// Auto-reload once on stale chunk errors (e.g. after server rebuild).
-// Uses sessionStorage guard to prevent infinite reload loops.
-const CHUNK_RELOAD_KEY = 'chunk-reload-attempted';
-
-function tryChunkReload() {
-  if (!sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
-    sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
-    window.location.reload();
-  }
+// Stale-chunk recovery for dynamic imports that are not owned by loadChunk/lazyChunk (those
+// decide for themselves). One automatic reload per failing chunk per tab session — the guard
+// is cleared only when that chunk later loads, never at boot (see utils/chunkReload).
+function reloadForUnownedChunkError(error: unknown) {
+  if (isChunkLoadError(error) && !isOwnedChunkError(error)) reloadOnceForChunk(chunkIdOfError(error));
 }
 
-function isChunkError(msg: string) {
-  return msg.includes('Failed to fetch dynamically imported module')
-    || msg.includes('Importing a module script failed')
-    || msg.includes('error loading dynamically imported module');
-}
-
-// Handle Vite preload errors (CSS/JS chunk preload failures)
-window.addEventListener('vite:preloadError', () => {
-  tryChunkReload();
+// Vite's preload helper fires this, then rethrows into the importer. Owned loads mark the error
+// in their own catch, which runs after this listener — so decide on the next task.
+window.addEventListener('vite:preloadError', (event) => {
+  const error = (event as Event & { payload?: unknown }).payload;
+  setTimeout(() => reloadForUnownedChunkError(error), 0);
 });
 
-// Handle unhandled promise rejections from dynamic imports
+// Unhandled rejections from bare dynamic imports
 window.addEventListener('unhandledrejection', (event) => {
-  const msg = event.reason?.message || '';
-  if (isChunkError(msg)) {
-    tryChunkReload();
-  }
+  reloadForUnownedChunkError(event.reason);
 });
 
-// Clear the guard on successful load
-sessionStorage.removeItem(CHUNK_RELOAD_KEY);
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+// First render waits for the active language's chunks (Story BS-28): the UI's `t()` calls assume
+// their resources are present, so rendering earlier would flash English or raw keys.
+// i18nReady never rejects — a failed locale load renders on the English fallback.
+void i18nReady.then(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+});

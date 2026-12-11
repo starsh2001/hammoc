@@ -5,18 +5,22 @@
  */
 
 // @vitest-environment jsdom
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BrowserRouter } from 'react-router-dom';
 import { ProjectListPage } from '../ProjectListPage';
 import { useProjectStore } from '../../stores/projectStore';
-import type { ProjectInfo, DashboardProjectStatus } from '@hammoc/shared';
+import { usePreferencesStore } from '../../stores/preferencesStore';
+import { useDashboardStore } from '../../stores/dashboardStore';
+import { api } from '../../services/api/client';
+import type { ProjectInfo, DashboardProjectStatus, CreateProjectResponse } from '@hammoc/shared';
+import { toast } from 'sonner';
 
 // Mock useDashboard hook
 const mockGetProjectStatus = vi.fn();
 const mockUseDashboard = {
   projectStatuses: new Map(),
-  totals: { totalSessions: 0, activeSessions: 0, queueRunning: 0, terminals: 0 },
+  totals: { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 },
   isLoading: false,
   getProjectStatus: mockGetProjectStatus,
 };
@@ -42,14 +46,19 @@ vi.mock('../../stores/projectStore');
 let _capturedDialogProps: {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (projectSlug: string, isExisting: boolean) => void;
+  onSuccess: (
+    projectSlug: string,
+    isExisting: boolean,
+    bmadSetupError?: string,
+    bmadSetupErrorCode?: CreateProjectResponse['bmadSetupErrorCode'],
+  ) => void;
 } | null = null;
 
 vi.mock('../../components/NewProjectDialog', () => ({
   NewProjectDialog: (props: {
     isOpen: boolean;
     onClose: () => void;
-    onSuccess: (projectSlug: string, isExisting: boolean) => void;
+    onSuccess: (projectSlug: string, isExisting: boolean, bmadSetupError?: string, bmadSetupErrorCode?: CreateProjectResponse['bmadSetupErrorCode']) => void;
   }) => {
     _capturedDialogProps = props;
     return props.isOpen ? (
@@ -69,6 +78,7 @@ describe('ProjectListPage', () => {
       projectSlug: 'abc123',
       sessionCount: 5,
       lastModified: '2026-02-01T10:00:00Z',
+      methodology: 'bmad',
       isBmadProject: true,
     },
     {
@@ -76,6 +86,7 @@ describe('ProjectListPage', () => {
       projectSlug: 'def456',
       sessionCount: 2,
       lastModified: '2026-01-31T15:00:00Z',
+      methodology: 'none',
       isBmadProject: false,
     },
   ];
@@ -104,6 +115,10 @@ describe('ProjectListPage', () => {
     setupBmad: vi.fn().mockResolvedValue({ success: true }),
     bmadVersions: [],
     fetchBmadVersions: vi.fn(),
+    // Story 43.4 - methodology install wiring (ProjectListPage now consumes these)
+    installMethodology: vi.fn().mockResolvedValue({ success: true }),
+    methodologyBundles: [],
+    fetchMethodologyBundles: vi.fn(),
     showHidden: false,
     hideProject: vi.fn(),
     unhideProject: vi.fn(),
@@ -115,7 +130,11 @@ describe('ProjectListPage', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-02-01T12:00:00Z'));
     vi.clearAllMocks();
+    // Statuses decide which section a card lands in — never carry one over
+    mockGetProjectStatus.mockReset();
     _capturedDialogProps = null;
+    // Sort order / pinned-collapse persist in localStorage — reset between tests
+    localStorage.clear();
     // Set default mock state
     vi.mocked(useProjectStore).mockReturnValue(createMockState());
   });
@@ -131,6 +150,38 @@ describe('ProjectListPage', () => {
       </BrowserRouter>
     );
   };
+
+  // RU-13.1 v2 #42: a bind to one IPv6 address now reaches this header
+  describe('server address', () => {
+    const renderWithServerInfo = async (localIP: string | null) => {
+      vi.spyOn(api, 'get').mockImplementation(async (path: string) =>
+        path === '/server/info' ? { version: '1.0.0', hostname: 'h', localIP, port: 3000 } : {}
+      );
+      renderPage();
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('shows an IPv4 address as host:port', async () => {
+      await renderWithServerInfo('192.168.1.11');
+      expect(screen.getByText('192.168.1.11:3000')).toBeInTheDocument();
+    });
+
+    it('brackets an IPv6 address', async () => {
+      await renderWithServerInfo('2001:db8::1');
+      expect(screen.getByText('[2001:db8::1]:3000')).toBeInTheDocument();
+    });
+
+    it('falls back to localhost when the server reports no address', async () => {
+      await renderWithServerInfo(null);
+      expect(screen.getByText('localhost:3000')).toBeInTheDocument();
+    });
+  });
 
   describe('loading state', () => {
     it('renders skeleton loading state', () => {
@@ -232,6 +283,112 @@ describe('ProjectListPage', () => {
       // Only the project card badge renders "BMad" (BrandLogo no longer contains "BMad" text)
       const bmadElements = screen.getAllByText('BMad');
       expect(bmadElements.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('pinned section & sort order', () => {
+    it('renders pinned projects inside a collapsible section above the grid', () => {
+      const projects = [
+        { ...mockProjects[0] },
+        { ...mockProjects[1], pinned: true },
+      ];
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects }));
+
+      renderPage();
+
+      const section = screen.getByTestId('pinned-projects-section');
+      expect(within(section).getByText('another-project')).toBeInTheDocument();
+      expect(within(section).queryByText('my-project')).not.toBeInTheDocument();
+      // Rest section header separates the pinned section from the plain grid
+      expect(screen.getByTestId('rest-projects-toggle')).toHaveTextContent('일반 프로젝트');
+
+      fireEvent.click(screen.getByTestId('pinned-projects-toggle'));
+      expect(within(section).queryByText('another-project')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('pinned-projects-toggle'));
+      expect(within(section).getByText('another-project')).toBeInTheDocument();
+    });
+
+    it('hides the pinned section when no project is pinned', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+
+      renderPage();
+
+      expect(screen.queryByTestId('pinned-projects-section')).not.toBeInTheDocument();
+      // Rest section renders even when it's the only group
+      expect(screen.getByTestId('rest-projects-toggle')).toHaveTextContent('일반 프로젝트');
+    });
+
+    it('groups projects like the session list: pinned > active > unread > rest, first match wins', () => {
+      const names = ['idle', 'finished', 'streaming', 'busy-pinned', 'both'];
+      const projects = names.map((name): ProjectInfo => ({
+        ...mockProjects[1],
+        originalPath: `/Users/user/${name}`,
+        projectSlug: name,
+        pinned: name === 'busy-pinned',
+      }));
+      const statuses: Record<string, DashboardProjectStatus> = {
+        finished: { projectSlug: 'finished', activeSessionCount: 0, totalSessionCount: 3, terminalCount: 0, unreadSessionCount: 2 },
+        streaming: { projectSlug: 'streaming', activeSessionCount: 1, totalSessionCount: 3, terminalCount: 0 },
+        'busy-pinned': { projectSlug: 'busy-pinned', activeSessionCount: 1, totalSessionCount: 3, terminalCount: 0, unreadSessionCount: 1 },
+        both: { projectSlug: 'both', activeSessionCount: 1, totalSessionCount: 3, terminalCount: 0, unreadSessionCount: 1 },
+      };
+      mockGetProjectStatus.mockImplementation((slug: string) => statuses[slug]);
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects }));
+
+      renderPage();
+
+      const namesIn = (section: string) =>
+        names.filter((name) => within(screen.getByTestId(`${section}-projects-section`)).queryByText(name));
+      expect(namesIn('pinned')).toEqual(['busy-pinned']);
+      expect(namesIn('active')).toEqual(['streaming', 'both']);
+      expect(namesIn('unread')).toEqual(['finished']);
+      expect(namesIn('rest')).toEqual(['idle']);
+      expect(screen.getByTestId('active-projects-toggle')).toHaveTextContent('활성화됨');
+      expect(screen.getByTestId('unread-projects-toggle')).toHaveTextContent('읽지 않음');
+
+      const order = ['pinned', 'active', 'unread', 'rest'].map((s) => screen.getByTestId(`${s}-projects-section`));
+      for (let i = 1; i < order.length; i++) {
+        expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+
+      fireEvent.click(screen.getByTestId('active-projects-toggle'));
+      expect(within(screen.getByTestId('active-projects-section')).queryByText('streaming')).not.toBeInTheDocument();
+      expect(localStorage.getItem('hammoc:activeProjectsCollapsed')).toBe('1');
+    });
+
+    it('moves a card to another section when its live status changes', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+      const { rerender } = renderPage();
+      expect(within(screen.getByTestId('rest-projects-section')).getByText('my-project')).toBeInTheDocument();
+      expect(screen.queryByTestId('active-projects-section')).not.toBeInTheDocument();
+
+      // useDashboard hands out a new lookup whenever a status event lands
+      const streaming: DashboardProjectStatus = { projectSlug: 'abc123', activeSessionCount: 1, totalSessionCount: 5, terminalCount: 0 };
+      mockUseDashboard.getProjectStatus = vi.fn((slug: string) => (slug === 'abc123' ? streaming : undefined));
+      try {
+        rerender(<BrowserRouter><ProjectListPage /></BrowserRouter>);
+        expect(within(screen.getByTestId('active-projects-section')).getByText('my-project')).toBeInTheDocument();
+        expect(within(screen.getByTestId('rest-projects-section')).queryByText('my-project')).not.toBeInTheDocument();
+      } finally {
+        mockUseDashboard.getProjectStatus = mockGetProjectStatus;
+      }
+    });
+
+    it('sorts by display name when the sort select switches to name', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+
+      renderPage();
+
+      // Default 'recent' keeps store order: my-project first
+      const before = screen.getByText('my-project').compareDocumentPosition(screen.getByText('another-project'));
+      expect(before & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      fireEvent.change(screen.getByTestId('project-sort-select'), { target: { value: 'name' } });
+
+      // Name order: another-project < my-project
+      const after = screen.getByText('another-project').compareDocumentPosition(screen.getByText('my-project'));
+      expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(localStorage.getItem('hammoc:projectSortOrder')).toBe('name');
     });
   });
 
@@ -362,6 +519,33 @@ describe('ProjectListPage', () => {
 
       expect(mockNavigate).toHaveBeenCalledWith('/project/existing-slug');
     });
+
+    // RU-13.6 v2 verify30 #40 (Story 9.2 AC6): a failed install tells how to install it again —
+    // only when the card menu's "Install methodology" can succeed.
+    it('a failed create-time methodology install names the card menu item to retry with', () => {
+      const info = vi.spyOn(toast, 'info');
+      renderPage();
+      fireEvent.click(screen.getByRole('button', { name: '새 프로젝트' }));
+
+      act(() => _capturedDialogProps!.onSuccess('new-project-slug', false, '방법론 설치 중 오류가 발생했습니다.', 'METHODOLOGY_SETUP_FAILED'));
+
+      const message = info.mock.calls[0][0] as string;
+      expect(message).toContain('방법론 설치 중 오류가 발생했습니다.');
+      expect(message).toContain("'방법론 설치'");
+      expect(mockNavigate).toHaveBeenCalledWith('/project/new-project-slug');
+    });
+
+    it('a refused install (home folder) gets no retry hint — the card menu would refuse it too', () => {
+      const info = vi.spyOn(toast, 'info');
+      renderPage();
+      fireEvent.click(screen.getByRole('button', { name: '새 프로젝트' }));
+
+      act(() => _capturedDialogProps!.onSuccess('new-project-slug', false, '홈 폴더에는 방법론을 설치할 수 없습니다.', 'METHODOLOGY_HOME_REFUSED'));
+
+      const message = info.mock.calls[0][0] as string;
+      expect(message).toContain('홈 폴더에는 방법론을 설치할 수 없습니다.');
+      expect(message).not.toContain("'방법론 설치'");
+    });
   });
 
   describe('dashboard integration (Story 20.3)', () => {
@@ -369,7 +553,6 @@ describe('ProjectListPage', () => {
       projectSlug: 'abc123',
       activeSessionCount: 2,
       totalSessionCount: 5,
-      queueStatus: 'running',
       terminalCount: 1,
     };
 
@@ -377,13 +560,12 @@ describe('ProjectListPage', () => {
       projectSlug: 'def456',
       activeSessionCount: 1,
       totalSessionCount: 3,
-      queueStatus: 'idle',
       terminalCount: 0,
     };
 
     it('renders DashboardSummaryBar with totals from useDashboard hook', () => {
       vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
-      mockUseDashboard.totals = { totalSessions: 10, activeSessions: 3, queueRunning: 1, terminals: 1 };
+      mockUseDashboard.totals = { totalSessions: 10, activeSessions: 3, runnersRunning: 0, terminals: 1 };
 
       renderPage();
 
@@ -391,12 +573,11 @@ describe('ProjectListPage', () => {
       const summary = screen.getByRole('status', { name: '대시보드 요약' });
       expect(summary).toBeInTheDocument();
       expect(within(summary).getByText('활성')).toBeInTheDocument();
-      expect(within(summary).getByText('큐')).toBeInTheDocument();
       expect(within(summary).getByText('터미널')).toBeInTheDocument();
       expect(within(summary).getByText('프로젝트')).toBeInTheDocument();
 
       // Reset
-      mockUseDashboard.totals = { totalSessions: 0, activeSessions: 0, queueRunning: 0, terminals: 0 };
+      mockUseDashboard.totals = { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 };
     });
 
     it('passes correct dashboardStatus to each ProjectCard via getProjectStatus', () => {
@@ -416,7 +597,7 @@ describe('ProjectListPage', () => {
 
     it('preserves existing project list functionality with dashboard wired', () => {
       vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
-      mockUseDashboard.totals = { totalSessions: 5, activeSessions: 1, queueRunning: 0, terminals: 0 };
+      mockUseDashboard.totals = { totalSessions: 5, activeSessions: 1, runnersRunning: 0, terminals: 0 };
 
       renderPage();
 
@@ -435,17 +616,167 @@ describe('ProjectListPage', () => {
       }
 
       // Reset
-      mockUseDashboard.totals = { totalSessions: 0, activeSessions: 0, queueRunning: 0, terminals: 0 };
+      mockUseDashboard.totals = { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 };
     });
 
     it('DashboardSummaryBar always renders even when all totals are zero', () => {
       vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
-      mockUseDashboard.totals = { totalSessions: 0, activeSessions: 0, queueRunning: 0, terminals: 0 };
+      mockUseDashboard.totals = { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 };
 
       renderPage();
 
       // DashboardSummaryBar should always render
       expect(screen.getByRole('status', { name: '대시보드 요약' })).toBeInTheDocument();
+    });
+  });
+
+  describe('Representative residence (Story 60.1)', () => {
+    const residence: ProjectInfo = {
+      originalPath: '/Users/user/.hammoc/representative',
+      projectSlug: '-Users-user--hammoc-representative',
+      sessionCount: 4,
+      lastModified: '2026-02-01T11:00:00Z',
+      methodology: 'none',
+      isBmadProject: false,
+      isRepresentativeResidence: true,
+    };
+
+    it('never shows the residence as a card, in the project count, or in the hidden count', () => {
+      vi.mocked(useProjectStore).mockReturnValue(
+        createMockState({ projects: [residence, ...mockProjects, { ...mockProjects[1], projectSlug: 'hid', hidden: true }] }),
+      );
+
+      renderPage();
+
+      expect(mockGetProjectStatus).not.toHaveBeenCalledWith(residence.projectSlug);
+      expect(mockGetProjectStatus).toHaveBeenCalledWith('abc123');
+      const summary = screen.getByRole('status', { name: '대시보드 요약' });
+      const projectsCard = within(summary).getByText('프로젝트').parentElement!;
+      expect(within(projectsCard).getByText('2')).toBeInTheDocument();
+    });
+
+    it('stays out even with "show hidden" on', () => {
+      vi.mocked(useProjectStore).mockReturnValue(
+        createMockState({ projects: [{ ...residence, hidden: true }, ...mockProjects], showHidden: true }),
+      );
+
+      renderPage();
+
+      expect(mockGetProjectStatus).not.toHaveBeenCalledWith(residence.projectSlug);
+      expect(screen.getByText('~/my-project')).toBeInTheDocument();
+    });
+
+    it('shows the Hami card first, right above the summary bar, when projects are visible (BS-45)', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+
+      renderPage();
+
+      const card = screen.getByTestId('hami-card');
+      const summary = screen.getByRole('status', { name: '대시보드 요약' });
+      expect(card.nextElementSibling).toBe(summary);
+    });
+
+    it('BS-47: hides the card while the assistant is turned off', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+      usePreferencesStore.setState({ preferences: { assistantEnabled: false } });
+
+      renderPage();
+
+      expect(screen.queryByTestId('hami-card')).not.toBeInTheDocument();
+      usePreferencesStore.setState({ preferences: {} });
+    });
+
+    it('hides the card when no project is visible (the residence alone does not count)', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: [residence] }));
+
+      renderPage();
+
+      expect(screen.queryByTestId('hami-card')).not.toBeInTheDocument();
+    });
+  });
+
+  // RU-09.2.1 v2 #16: the summary totals add up the dashboard status rows; no full status
+  // response follows a delete, so the page drops the deleted project's row itself.
+  describe('project delete × summary totals', () => {
+    const deleteFirstCard = async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: '프로젝트 메뉴' })[0]);
+      fireEvent.click(screen.getByRole('menuitem', { name: '프로젝트 삭제' }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }));
+      });
+    };
+
+    it("a delete that succeeds removes the project's status row", async () => {
+      const removeProject = vi.spyOn(useDashboardStore.getState(), 'removeProject').mockImplementation(() => {});
+      const deleteProject = vi.fn().mockResolvedValue(true);
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: [mockProjects[0]], deleteProject }));
+      renderPage();
+      await deleteFirstCard();
+      expect(deleteProject).toHaveBeenCalledWith('abc123', false);
+      expect(removeProject).toHaveBeenCalledWith('abc123');
+      removeProject.mockRestore();
+    });
+
+    it('a refused delete leaves the row', async () => {
+      const removeProject = vi.spyOn(useDashboardStore.getState(), 'removeProject').mockImplementation(() => {});
+      const deleteProject = vi.fn().mockResolvedValue(false);
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: [mockProjects[0]], deleteProject }));
+      renderPage();
+      await deleteFirstCard();
+      expect(deleteProject).toHaveBeenCalled();
+      expect(removeProject).not.toHaveBeenCalled();
+      removeProject.mockRestore();
+    });
+  });
+
+  // RU-09.2.1 v2 verify18 #27: the narrow-screen ⋮ menu (role="menu") closes on Escape
+  describe('overflow menu', () => {
+    it.each([
+      ['with projects', mockProjects],
+      ['with no projects', []],
+    ])('closes on Escape (%s)', (_label, projects) => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects }));
+      renderPage();
+      const toggle = screen.getAllByRole('button', { name: '메뉴' })[0];
+      fireEvent.click(toggle);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    });
+  });
+
+  // RU-09.2.1 v2 #30: jsdom computes no stacking, so this is a fence on the
+  // z values only — the layout sweep (Z-02-01) is the real check. The list box
+  // makes no stacking context, so the cards' kebab wrappers (z-10, and z-20 on
+  // the open card) compete with the sticky header in the page's root layer;
+  // the header must outrank them, yet stay under the dialogs (z-50).
+  describe('header stacking (RU-09.2.1 v2 #30)', () => {
+    const zOf = (el: Element | null): number => {
+      const m = el?.className.toString().match(/(?:^|\s)z-(\d+)(?:\s|$)/);
+      if (!m) throw new Error(`no z class on ${el?.outerHTML.slice(0, 80)}`);
+      return Number(m[1]);
+    };
+
+    it('main header sits above every card kebab wrapper and the open card', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+      const { container } = renderPage();
+      const header = container.querySelector('header');
+      const kebabs = screen.getAllByRole('button', { name: '프로젝트 메뉴' });
+      expect(kebabs.length).toBeGreaterThan(0);
+      for (const k of kebabs) expect(zOf(header)).toBeGreaterThan(zOf(k.parentElement));
+      fireEvent.click(kebabs[0]);
+      const openCard = kebabs[0].parentElement!.parentElement;
+      expect(zOf(header)).toBeGreaterThan(zOf(openCard));
+      expect(zOf(header)).toBeLessThan(50);
+    });
+
+    it('error-state header uses the same layer', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ error: '에러 발생' }));
+      const { container } = renderPage();
+      const z = zOf(container.querySelector('header'));
+      expect(z).toBeGreaterThan(20);
+      expect(z).toBeLessThan(50);
     });
   });
 });

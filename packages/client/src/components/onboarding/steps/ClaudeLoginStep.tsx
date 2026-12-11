@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ExternalLink, Copy, Check, RefreshCw, AlertCircle } from 'lucide-react';
-import { useClaudeLogin } from '../../../hooks/useClaudeLogin';
+import { claudeLoginFailureKey, useClaudeLogin } from '../../../hooks/useClaudeLogin';
 
 interface Props {
   onNext: () => void;
@@ -24,7 +24,7 @@ export function ClaudeLoginStep({ onNext }: Props) {
   );
 
   const {
-    phase, url, code, errorMsg, setCode,
+    phase, url, code, errorMsg, errorReason, setCode,
     start, submitCode,
   } = useClaudeLogin({ onComplete: handleComplete, onError: handleError, autoStart: true });
 
@@ -49,9 +49,9 @@ export function ClaudeLoginStep({ onNext }: Props) {
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
           {t('wizard.claudeLogin.title')}
         </h1>
-        <p className="mt-2 text-gray-600 dark:text-gray-300">
-          {(phase === 'awaiting-auth' || phase === 'code-input') && t('loginFlow.phase.awaitingAuth')}
-          {busy && t('loginFlow.phase.initializing')}
+        <p className="mt-2 text-balance text-gray-600 dark:text-gray-300">
+          {(phase === 'awaiting-auth' || phase === 'code-input') && <span>{t('loginFlow.phase.awaitingAuth')}</span>}
+          {busy && <span>{t('loginFlow.phase.initializing')}</span>}
         </p>
       </div>
 
@@ -73,15 +73,15 @@ export function ClaudeLoginStep({ onNext }: Props) {
             <button
               type="button"
               onClick={copyUrl}
-              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border border-gray-300 dark:border-[#455568]
-                         hover:bg-gray-50 dark:hover:bg-[#263240] transition-colors min-h-[44px]
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         hover:bg-gray-50 dark:hover:bg-surface-raised transition-colors min-h-[44px]
                          whitespace-nowrap text-sm text-gray-700 dark:text-gray-200"
             >
               {copied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4 text-gray-500" />}
-              {t('loginFlow.url.copy')}
+              <span>{t('loginFlow.url.copy')}</span>
             </button>
           </div>
-          <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
+          <p className="text-xs text-balance text-gray-500 dark:text-gray-400 text-center">
             {t('loginFlow.url.hint')}
           </p>
         </div>
@@ -102,8 +102,8 @@ export function ClaudeLoginStep({ onNext }: Props) {
               onKeyDown={(e) => { if (e.key === 'Enter') submitCode(); }}
               placeholder={t('loginFlow.code.placeholder')}
               autoFocus
-              className="flex-1 px-4 py-3 rounded-lg bg-white dark:bg-[#1c2129]
-                         border border-gray-300 dark:border-[#455568] text-gray-900 dark:text-white
+              className="flex-1 px-4 py-3 rounded-lg bg-white dark:bg-surface-page
+                         border border-gray-300 dark:border-surface-line-strong text-gray-900 dark:text-white
                          focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
             />
             <button
@@ -132,9 +132,14 @@ export function ClaudeLoginStep({ onNext }: Props) {
         <div className="space-y-3">
           <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
             <AlertCircle className="w-4 h-4 mt-0.5 text-red-500 shrink-0" />
-            <p className="text-sm text-red-600 dark:text-red-400 break-words">
-              {errorMsg || t('loginFlow.errorToast')}
-            </p>
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm text-red-600 dark:text-red-400 break-words">
+                {t(claudeLoginFailureKey(errorReason))}
+              </p>
+              {errorMsg && (
+                <p className="text-xs text-red-500/80 dark:text-red-400/70 break-words">{errorMsg}</p>
+              )}
+            </div>
           </div>
           <button
             ref={focusRef}

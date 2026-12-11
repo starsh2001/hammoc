@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { X } from 'lucide-react';
 import { BUNDLE_SECTIONS, type BundleSection, type SecretsPolicy } from '@hammoc/shared';
 import { useHarnessBundleStore } from '../../../stores/harnessBundleStore';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
 
 interface Props {
   projectSlug: string;
@@ -54,7 +55,6 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
   const setSecretsPolicy = useHarnessBundleStore((s) => s.setSecretsPolicy);
   const setAck = useHarnessBundleStore((s) => s.setAcknowledgedSecretInclusion);
   const executeExport = useHarnessBundleStore((s) => s.executeExport);
-  const clearExportSuccess = useHarnessBundleStore((s) => s.clearExportSuccess);
   const close = useHarnessBundleStore((s) => s.close);
 
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -63,9 +63,13 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
     if (open && closeBtnRef.current) closeBtnRef.current.focus();
   }, [open]);
 
+  // Escape closes it like × (RU-11.3 v2 #25).
+  useOverlayEscape(open, close);
+
   // Fire the included-explicit 5-second toast exactly once when the
-  // download completes, then clear the success payload so re-renders do not
-  // duplicate the toast.
+  // download completes, then close the dialog — the toast outlives it
+  // (Story 30.6 AC2-UI.b). Closing also clears the success payload, so
+  // re-renders do not duplicate the toast (RU-11.3 v2 #24).
   useEffect(() => {
     if (!lastExportSuccess) return;
     if (lastExportSuccess.hadPlaintextSecrets) {
@@ -77,8 +81,8 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
         t('harness.tools.bundle.export.downloadSuccess', { filename: lastExportSuccess.filename }),
       );
     }
-    clearExportSuccess();
-  }, [lastExportSuccess, t, clearExportSuccess]);
+    close();
+  }, [lastExportSuccess, t, close]);
 
   if (!open) return null;
 
@@ -86,14 +90,18 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
     (s) => bmadEnabled || s !== 'bmad',
   );
 
+  // What is exported is what the dialog shows checked — the default selection holds
+  // every section, a hidden one included (RU-11.3 v2 #8).
+  const checkedSections = exportConfig.includes.filter((s) => visibleSections.includes(s));
+
   const policy = exportConfig.secretsPolicy;
   const needsAck = policy === 'included-explicit';
   const isExportEnabled =
-    !isExporting && exportConfig.includes.length > 0 && (!needsAck || exportConfig.acknowledgedSecretInclusion);
+    !isExporting && checkedSections.length > 0 && (!needsAck || exportConfig.acknowledgedSecretInclusion);
 
   const handleExport = async () => {
     try {
-      await executeExport(projectSlug);
+      await executeExport(projectSlug, checkedSections);
     } catch {
       /* error is surfaced via the store; the banner shows the message. */
     }
@@ -110,7 +118,7 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="w-full max-w-xl rounded-lg bg-white dark:bg-gray-900 shadow-xl flex flex-col max-h-[90vh] mx-4">
+      <div className="w-full max-w-xl rounded-lg bg-white dark:bg-gray-900 shadow-xl flex flex-col max-h-[90vh] mx-4 min-w-0">
         <header className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
           <h2 id="bundle-export-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {t('harness.tools.bundle.export.title')}
@@ -118,7 +126,7 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
           <button
             type="button"
             ref={closeBtnRef}
-            aria-label="Close"
+            aria-label={t('button.close', { ns: 'common' })}
             onClick={close}
             className="p-1 rounded-md text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
@@ -153,11 +161,17 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
                       onChange={(e) => toggleSection(section, e.target.checked)}
                       className="h-4 w-4"
                     />
-                    <span>{section}</span>
+                    <span>{t(`harness.tools.bundle.sections.${section}`)}</span>
                   </label>
                 );
               })}
             </div>
+            {/* The export never collects methodology-installed paths (RU-10.2.1 v2 verify7). */}
+            {(visibleSections.includes('commands') || visibleSections.includes('skills')) && (
+              <p data-testid="bundle-export-methodology-note" className="mt-1.5 text-xs text-gray-600 dark:text-gray-300">
+                {t('harness.tools.bundle.export.methodologyOwnedNote')}
+              </p>
+            )}
           </fieldset>
 
           <fieldset>
@@ -239,7 +253,7 @@ export function BundleExportDialog({ projectSlug, bmadEnabled = false }: Props) 
             onClick={close}
             className="px-3 py-1.5 text-sm rounded text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            {t('common.cancel', { defaultValue: 'Cancel' })}
+            {t('button.cancel', { ns: 'common' })}
           </button>
           <button
             type="button"

@@ -43,6 +43,8 @@ export function BoardListView({
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
+  onGrovespecIssue,
+  getGrovespecLinks,
   onCardClick,
 }: BoardListViewProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
@@ -85,13 +87,13 @@ export function BoardListView({
         return (
           <div
             key={col.id}
-            className="border border-gray-300 dark:border-[#3a4d5e] rounded-lg overflow-hidden"
+            className="border border-gray-300 dark:border-surface-line rounded-lg overflow-hidden"
           >
             {/* Accordion header */}
             <button
               onClick={() => toggleGroup(col.id)}
               aria-expanded={isExpanded}
-              className="w-full px-4 py-2.5 flex items-center justify-between bg-gray-50 dark:bg-[#263240] hover:bg-gray-100 dark:hover:bg-[#202a38] transition-colors"
+              className="w-full px-4 py-2.5 flex items-center justify-between bg-gray-50 dark:bg-surface-raised hover:bg-gray-100 dark:hover:bg-surface-row-hover transition-colors"
             >
               <div className="flex items-center gap-2">
                 <ChevronDown
@@ -102,7 +104,7 @@ export function BoardListView({
                 <span className="text-sm font-semibold text-gray-700 dark:text-gray-200">
                   {col.label}
                 </span>
-                <span className="text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-200 dark:bg-[#253040] px-1.5 py-0.5 rounded-full" data-testid={`column-count-${col.id}`}>
+                <span className="text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-200 dark:bg-surface-subtle px-1.5 py-0.5 rounded-full" data-testid={`column-count-${col.id}`}>
                   {items.length}
                 </span>
               </div>
@@ -129,6 +131,8 @@ export function BoardListView({
                     onRequestQAReview={onRequestQAReview}
                     onIssueStatusChange={onIssueStatusChange}
                     onCommitAndComplete={onCommitAndComplete}
+                    onGrovespecIssue={onGrovespecIssue}
+                    getGrovespecLinks={getGrovespecLinks}
                     onCardClick={onCardClick}
                   />
                 ))}

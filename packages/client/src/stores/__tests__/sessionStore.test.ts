@@ -12,6 +12,8 @@ import type { SessionListItem } from '@hammoc/shared';
 vi.mock('../../services/api/sessions', () => ({
   sessionsApi: {
     list: vi.fn(),
+    updatePin: vi.fn(),
+    markAllRead: vi.fn(),
   },
 }));
 
@@ -54,6 +56,139 @@ describe('useSessionStore', () => {
       expect(state.isRefreshing).toBe(false);
       expect(state.error).toBeNull();
       expect(state.errorType).toBe('none');
+    });
+  });
+
+  describe('setSessionPinned', () => {
+    const baseSessions: SessionListItem[] = [
+      { sessionId: 'streaming', firstPrompt: 'Live', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-04T00:00:00Z', isStreaming: true },
+      { sessionId: 'recent', firstPrompt: 'Recent', messageCount: 2, created: '2026-01-01T00:00:00Z', modified: '2026-01-03T00:00:00Z' },
+      { sessionId: 'old', firstPrompt: 'Old', messageCount: 3, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+    ];
+
+    beforeEach(() => {
+      useSessionStore.setState({ sessions: baseSessions.map(s => ({ ...s })), currentProjectSlug: 'proj' });
+    });
+
+    it('pins a session above everything else, streaming sessions included', async () => {
+      vi.mocked(sessionsApi.updatePin).mockResolvedValue({ sessionId: 'old', pinned: true });
+
+      const ok = await useSessionStore.getState().setSessionPinned('proj', 'old', true);
+
+      expect(ok).toBe(true);
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['old', 'streaming', 'recent']);
+      expect(sessions[0].pinned).toBe(true);
+      expect(sessionsApi.updatePin).toHaveBeenCalledWith('proj', 'old', true);
+    });
+
+    it('reverts the pin flag and ordering when the API call fails', async () => {
+      vi.mocked(sessionsApi.updatePin).mockRejectedValue(new Error('boom'));
+
+      const ok = await useSessionStore.getState().setSessionPinned('proj', 'old', true);
+
+      expect(ok).toBe(false);
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['streaming', 'recent', 'old']);
+      expect(sessions[2].pinned).toBeUndefined();
+    });
+
+    it('only flags without re-sorting while a search is active', async () => {
+      vi.mocked(sessionsApi.updatePin).mockResolvedValue({ sessionId: 'old', pinned: true });
+      useSessionStore.setState({ searchQuery: 'task' });
+
+      await useSessionStore.getState().setSessionPinned('proj', 'old', true);
+
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['streaming', 'recent', 'old']);
+      expect(sessions[2].pinned).toBe(true);
+    });
+  });
+
+  describe('markAllSessionsRead', () => {
+    const unreadSessions: SessionListItem[] = [
+      { sessionId: 'a', firstPrompt: 'A', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-02T00:00:00Z', unread: true },
+      { sessionId: 'b', firstPrompt: 'B', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+    ];
+
+    beforeEach(() => {
+      useSessionStore.setState({ sessions: unreadSessions.map(s => ({ ...s })), currentProjectSlug: 'proj' });
+    });
+
+    it('clears every unread flag and calls the API', async () => {
+      vi.mocked(sessionsApi.markAllRead).mockResolvedValue({ cleared: 1 });
+
+      const ok = await useSessionStore.getState().markAllSessionsRead('proj');
+
+      expect(ok).toBe(true);
+      expect(useSessionStore.getState().sessions.every(s => !s.unread)).toBe(true);
+      expect(sessionsApi.markAllRead).toHaveBeenCalledWith('proj');
+    });
+
+    it('restores the unread flags when the API call fails', async () => {
+      vi.mocked(sessionsApi.markAllRead).mockRejectedValue(new Error('boom'));
+
+      const ok = await useSessionStore.getState().markAllSessionsRead('proj');
+
+      expect(ok).toBe(false);
+      expect(useSessionStore.getState().sessions[0].unread).toBe(true);
+    });
+
+    // RU-03.1 v2 #15: the revert puts back only the marks this call cleared — the list
+    // the user moved to (or rows that changed) during the request stays as it is.
+    it('a failed request reverts only its own marks, never the list the screen moved to', async () => {
+      let reject!: (e: Error) => void;
+      vi.mocked(sessionsApi.markAllRead).mockReturnValue(new Promise((_, r) => { reject = r; }));
+      const otherProject: SessionListItem[] = [
+        { sessionId: 'x', firstPrompt: 'X', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+      ];
+
+      const pending = useSessionStore.getState().markAllSessionsRead('proj');
+      useSessionStore.setState({ currentProjectSlug: 'other', sessions: otherProject.map(s => ({ ...s })) });
+      reject(new Error('network'));
+
+      expect(await pending).toBe(false);
+      expect(useSessionStore.getState().currentProjectSlug).toBe('other');
+      expect(useSessionStore.getState().sessions.map(s => s.sessionId)).toEqual(['x']);
+    });
+
+    it('a failed request keeps rows added meanwhile and restores the cleared mark', async () => {
+      let reject!: (e: Error) => void;
+      vi.mocked(sessionsApi.markAllRead).mockReturnValue(new Promise((_, r) => { reject = r; }));
+
+      const pending = useSessionStore.getState().markAllSessionsRead('proj');
+      const added: SessionListItem = { sessionId: 'new', firstPrompt: 'N', messageCount: 1, created: '2026-01-03T00:00:00Z', modified: '2026-01-03T00:00:00Z' };
+      useSessionStore.setState((s) => ({ sessions: [added, ...s.sessions] }));
+      reject(new Error('network'));
+
+      expect(await pending).toBe(false);
+      const sessions = useSessionStore.getState().sessions;
+      expect(sessions.map(s => s.sessionId)).toEqual(['new', 'a', 'b']);
+      expect(sessions.find(s => s.sessionId === 'a')?.unread).toBe(true);
+    });
+
+    it('verify12 #25: still asks the server when the loaded rows have nothing unread', async () => {
+      const loaded = [{ ...unreadSessions[1] }];
+      useSessionStore.setState({ sessions: loaded });
+      vi.mocked(sessionsApi.markAllRead).mockResolvedValue({ cleared: 3 });
+
+      const ok = await useSessionStore.getState().markAllSessionsRead('proj');
+
+      expect(ok).toBe(true);
+      expect(sessionsApi.markAllRead).toHaveBeenCalledTimes(1);
+      expect(sessionsApi.markAllRead).toHaveBeenCalledWith('proj');
+      expect(useSessionStore.getState().sessions).toEqual(loaded);
+    });
+
+    it('verify12 #25: a failed request with nothing unread loaded reports failure and leaves rows alone', async () => {
+      const loaded = [{ ...unreadSessions[1] }];
+      useSessionStore.setState({ sessions: loaded });
+      vi.mocked(sessionsApi.markAllRead).mockRejectedValue(new Error('network'));
+
+      const ok = await useSessionStore.getState().markAllSessionsRead('proj');
+
+      expect(ok).toBe(false);
+      expect(useSessionStore.getState().sessions).toEqual(loaded);
     });
   });
 
@@ -426,6 +561,70 @@ describe('useSessionStore', () => {
     });
   });
 
+  describe('searchMoreContent', () => {
+    const firstBatch = [
+      { sessionId: 'a', firstPrompt: 'hit', messageCount: 1, created: '2026-02-01T10:00:00Z', modified: '2026-02-01T11:00:00Z' },
+    ];
+    const widened = [
+      ...firstBatch,
+      { sessionId: 'b', firstPrompt: 'older hit', messageCount: 1, created: '2026-01-01T10:00:00Z', modified: '2026-01-01T11:00:00Z' },
+    ];
+
+    beforeEach(() => {
+      useSessionStore.setState({ currentProjectSlug: 'my-project' });
+    });
+
+    it('widens the scan window by one step and replaces results', async () => {
+      // Seed an active content search that still has older sessions to scan.
+      vi.mocked(sessionsApi.list).mockResolvedValueOnce({
+        sessions: firstBatch, total: 1, hasMore: false, contentScan: { scanned: 100, scannable: 250 },
+      });
+      await useSessionStore.getState().searchSessions('my-project', 'hit', true);
+      expect(useSessionStore.getState().contentScanLimit).toBe(100);
+
+      // "search more" widens the window to 200 and re-runs the content search.
+      vi.mocked(sessionsApi.list).mockResolvedValueOnce({
+        sessions: widened, total: 2, hasMore: false, contentScan: { scanned: 200, scannable: 250 },
+      });
+      await useSessionStore.getState().searchMoreContent('my-project');
+
+      const lastCall = vi.mocked(sessionsApi.list).mock.calls.at(-1)!;
+      expect(lastCall[1]).toMatchObject({
+        query: 'hit', searchContent: true, contentScanLimit: 200, limit: 200, offset: 0,
+      });
+      expect(useSessionStore.getState().sessions).toEqual(widened);
+      expect(useSessionStore.getState().contentScanLimit).toBe(200);
+      expect(useSessionStore.getState().contentScan).toEqual({ scanned: 200, scannable: 250 });
+      expect(useSessionStore.getState().isSearchingMore).toBe(false);
+    });
+
+    it('is a no-op once the scan is exhausted (scanned === scannable)', async () => {
+      vi.mocked(sessionsApi.list).mockResolvedValueOnce({
+        sessions: firstBatch, total: 1, hasMore: false, contentScan: { scanned: 40, scannable: 40 },
+      });
+      await useSessionStore.getState().searchSessions('my-project', 'hit', true);
+      vi.mocked(sessionsApi.list).mockClear();
+
+      await useSessionStore.getState().searchMoreContent('my-project');
+
+      expect(sessionsApi.list).not.toHaveBeenCalled();
+      expect(useSessionStore.getState().contentScanLimit).toBe(100);
+    });
+
+    it('is a no-op when no content search is active', async () => {
+      // Metadata search (searchContent=false) leaves contentScan null.
+      vi.mocked(sessionsApi.list).mockResolvedValueOnce({
+        sessions: firstBatch, total: 1, hasMore: false,
+      });
+      await useSessionStore.getState().searchSessions('my-project', 'hit', false);
+      vi.mocked(sessionsApi.list).mockClear();
+
+      await useSessionStore.getState().searchMoreContent('my-project');
+
+      expect(sessionsApi.list).not.toHaveBeenCalled();
+    });
+  });
+
   describe('searchSessions race conditions', () => {
     beforeEach(() => {
       useSessionStore.setState({ currentProjectSlug: 'my-project' });
@@ -628,6 +827,32 @@ describe('useSessionStore', () => {
       const callArgs = vi.mocked(sessionsApi.list).mock.calls[0][1]!;
       expect(callArgs.query).toBeUndefined();
       expect(callArgs.searchContent).toBeUndefined();
+    });
+
+    // RU-03.1 v2 #14: a plain list fetch started before a search must not land on top
+    // of the search's (newer) results.
+    it('a plain fetch answered after a newer search does not overwrite the search results', async () => {
+      useSessionStore.setState({ currentProjectSlug: 'my-project', sessions: [] });
+      const full: SessionListItem[] = [
+        { sessionId: 'all-1', firstPrompt: 'one', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+        { sessionId: 'all-2', firstPrompt: 'two', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+      ];
+      const hit: SessionListItem[] = [full[1]];
+      let answerPlain!: (v: { sessions: SessionListItem[]; total: number; hasMore: boolean }) => void;
+      vi.mocked(sessionsApi.list)
+        .mockReturnValueOnce(new Promise((r) => { answerPlain = r; }))
+        .mockResolvedValueOnce({ sessions: hit, total: 1, hasMore: false });
+
+      const plain = useSessionStore.getState().fetchSessions('my-project');
+      await useSessionStore.getState().searchSessions('my-project', 'two', false);
+      answerPlain({ sessions: full, total: 2, hasMore: false });
+      await plain;
+
+      const state = useSessionStore.getState();
+      expect(state.searchQuery).toBe('two');
+      expect(state.sessions.map((s) => s.sessionId)).toEqual(['all-2']);
+      expect(state.isRefreshing).toBe(false);
+      expect(state.isLoading).toBe(false);
     });
   });
 });

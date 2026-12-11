@@ -20,7 +20,12 @@ type LogLevelName = keyof typeof LogLevel;
 export function parseLogLevel(value: string | undefined): LogLevel | undefined {
   if (value === undefined) return undefined;
   const upper = value.toUpperCase();
-  if (upper in LogLevel) return LogLevel[upper as LogLevelName];
+  // A numeric enum also maps "0".."4" back to the names — only a name lookup that
+  // yields a number is a level; numeric strings fall through to the parse below.
+  const named = Object.prototype.hasOwnProperty.call(LogLevel, upper)
+    ? LogLevel[upper as LogLevelName]
+    : undefined;
+  if (typeof named === 'number') return named;
   const num = parseInt(value, 10);
   if (!isNaN(num) && num >= 0 && num <= 4) return num as LogLevel;
   return undefined;

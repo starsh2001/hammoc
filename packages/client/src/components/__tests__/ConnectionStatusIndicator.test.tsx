@@ -114,7 +114,21 @@ describe('ConnectionStatusIndicator', () => {
         />
       );
 
-      expect(screen.getByText('재연결 중 (3/5)')).toBeInTheDocument();
+      expect(screen.getByText('재연결 중 (3)')).toBeInTheDocument();
+    });
+
+    // RU-13.6 v2 #7: reconnection is unlimited, so a fixed "/5" read "(6/5)", "(23/5)".
+    it('shows attempts past five without an out-of-range total', () => {
+      render(
+        <ConnectionStatusIndicator
+          {...defaultProps}
+          status="reconnecting"
+          reconnectAttempt={23}
+        />
+      );
+
+      expect(screen.getByText('재연결 중 (23)')).toBeInTheDocument();
+      expect(screen.queryByText(/\/5\)/)).not.toBeInTheDocument();
     });
 
     it('should have correct aria-label with attempt count', () => {

@@ -1,8 +1,9 @@
 /**
  * Story 28.3: harnessMcpService unit tests.
  *
- * User scope is redirected via HAMMOC_HARNESS_HOME_OVERRIDE so the real
- * ~/.claude is never touched. Project scope is mocked through `projectService`.
+ * User scope is redirected via HAMMOC_HARNESS_HOME_OVERRIDE (the harness root)
+ * and HAMMOC_ENGINE_CONFIG_OVERRIDE (the engine's ~/.claude.json, where the user
+ * and local scopes live — RU-10.1.2 #3·#7) so the real home is never touched. Project scope is mocked through `projectService`.
  * Plugin scope is exercised through a hand-written installed_plugins.json that
  * points at a separate temp dir.
  */
@@ -18,6 +19,7 @@ import {
   resolveSourceLocation,
 } from '../harnessMcpService.js';
 import { projectService } from '../projectService.js';
+import { engineProjectKey } from '../../utils/harnessPaths.js';
 
 const PLUGIN_KEY = 'sample-plugin@market';
 
@@ -25,8 +27,13 @@ async function writeProjectMcp(projectRoot: string, content: object): Promise<vo
   await fs.writeFile(path.join(projectRoot, '.mcp.json'), JSON.stringify(content, null, 2), 'utf-8');
 }
 
-async function writeUserMcp(userRoot: string, content: object): Promise<void> {
-  await fs.writeFile(path.join(userRoot, '.mcp.json'), JSON.stringify(content, null, 2), 'utf-8');
+/** The user scope — `mcpServers` of the engine's ~/.claude.json (the test's override). */
+async function writeUserMcp(_userRoot: string, content: object): Promise<void> {
+  await fs.writeFile(process.env.HAMMOC_ENGINE_CONFIG_OVERRIDE!, JSON.stringify(content, null, 2), 'utf-8');
+}
+
+async function readEngineConfig(): Promise<{ mcpServers?: Record<string, { command?: string; args?: string[]; type?: string; url?: string }>; projects?: Record<string, { mcpServers?: Record<string, { command?: string; env?: Record<string, string> }> }> }> {
+  return JSON.parse(await fs.readFile(process.env.HAMMOC_ENGINE_CONFIG_OVERRIDE!, 'utf-8'));
 }
 
 async function writePluginMcp(pluginRoot: string, content: object): Promise<void> {
@@ -74,9 +81,12 @@ describe('harnessMcpService', () => {
   let userRoot: string;
   let projectRoot: string;
   let pluginRoot: string;
+  let engineRoot: string;
 
   beforeEach(async () => {
     userRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-user-'));
+    engineRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-engine-'));
+    process.env.HAMMOC_ENGINE_CONFIG_OVERRIDE = path.join(engineRoot, '.claude.json');
     projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-project-'));
     pluginRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-plugin-'));
     await fs.mkdir(path.join(projectRoot, '.claude'), { recursive: true });
@@ -86,7 +96,9 @@ describe('harnessMcpService', () => {
 
   afterEach(async () => {
     delete process.env.HAMMOC_HARNESS_HOME_OVERRIDE;
+    delete process.env.HAMMOC_ENGINE_CONFIG_OVERRIDE;
     vi.restoreAllMocks();
+    await fs.rm(engineRoot, { recursive: true, force: true });
     await fs.rm(userRoot, { recursive: true, force: true });
     await fs.rm(projectRoot, { recursive: true, force: true });
     await fs.rm(pluginRoot, { recursive: true, force: true });
@@ -157,7 +169,7 @@ describe('harnessMcpService', () => {
     });
 
     it('records malformed entries separately and excludes them from cards', async () => {
-      await fs.writeFile(path.join(userRoot, '.mcp.json'), 'not json {{{', 'utf-8');
+      await fs.writeFile(process.env.HAMMOC_ENGINE_CONFIG_OVERRIDE!, 'not json {{{', 'utf-8');
 
       const res = await harnessMcpService.listCards();
 
@@ -167,7 +179,7 @@ describe('harnessMcpService', () => {
 
     it('reports the spike outcomes via userFileKind / disableStrategy', async () => {
       const res = await harnessMcpService.listCards();
-      expect(res.userFileKind).toBe('mcp.json');
+      expect(res.userFileKind).toBe('claude.json');
       expect(res.disableStrategy).toBe('backup');
     });
 
@@ -214,7 +226,7 @@ describe('harnessMcpService', () => {
         config: { command: 'new', args: ['flag'] },
       });
       expect(res.success).toBe(true);
-      const onDisk = JSON.parse(await fs.readFile(path.join(userRoot, '.mcp.json'), 'utf-8'));
+      const onDisk = await readEngineConfig();
       expect(onDisk.mcpServers.foo.command).toBe('new');
       expect(onDisk.mcpServers.foo.args).toEqual(['flag']);
     });
@@ -225,7 +237,7 @@ describe('harnessMcpService', () => {
       await harnessMcpService.updateServer(source, 'foo', {
         raw: '{"type":"http","url":"https://example.com"}',
       });
-      const onDisk = JSON.parse(await fs.readFile(path.join(userRoot, '.mcp.json'), 'utf-8'));
+      const onDisk = await readEngineConfig();
       expect(onDisk.mcpServers.foo.type).toBe('http');
       expect(onDisk.mcpServers.foo.url).toBe('https://example.com');
     });
@@ -248,9 +260,7 @@ describe('harnessMcpService', () => {
       const source = await resolveSourceLocation({ scope: 'user', name: 'foo' });
       // Disable
       await harnessMcpService.updateServer(source, 'foo', { enabled: false });
-      const mainAfterDisable = JSON.parse(
-        await fs.readFile(path.join(userRoot, '.mcp.json'), 'utf-8'),
-      );
+      const mainAfterDisable = await readEngineConfig();
       expect(mainAfterDisable.mcpServers.foo).toBeUndefined();
       const backupAfterDisable = JSON.parse(
         await fs.readFile(path.join(userRoot, 'mcp.disabled.json'), 'utf-8'),
@@ -258,9 +268,7 @@ describe('harnessMcpService', () => {
       expect(backupAfterDisable.mcpServers.foo.command).toBe('echo');
       // Enable
       await harnessMcpService.updateServer(source, 'foo', { enabled: true });
-      const mainAfterEnable = JSON.parse(
-        await fs.readFile(path.join(userRoot, '.mcp.json'), 'utf-8'),
-      );
+      const mainAfterEnable = await readEngineConfig();
       expect(mainAfterEnable.mcpServers.foo.command).toBe('echo');
     });
 
@@ -379,7 +387,7 @@ describe('harnessMcpService', () => {
       });
       const source = await resolveSourceLocation({ scope: 'user', name: 'drop' });
       await harnessMcpService.deleteServer(source, 'drop', { scope: 'user' });
-      const onDisk = JSON.parse(await fs.readFile(path.join(userRoot, '.mcp.json'), 'utf-8'));
+      const onDisk = await readEngineConfig();
       expect(onDisk.mcpServers.drop).toBeUndefined();
       expect(onDisk.mcpServers.keep).toBeDefined();
     });
@@ -425,72 +433,51 @@ describe('harnessMcpService', () => {
   });
 
   /**
-   * Story 30.7 (Task A.4): sibling-save into `<projectRoot>/.mcp.local.json`.
-   * The accessor bypasses `harnessService.write` because the target lives
-   * outside `.claude/`. Tests pin the share-scope verdict to `local` so the
-   * `assertNoSecretOnShared` guard does not fire — the gitignore-missing case
-   * is exercised separately at the share-scope layer.
+   * Story 30.7 (Task A.4) → RU-10.1.2 #7: "Move to local" saves to this project's local
+   * scope, `projects[<projectRoot>].mcpServers` of the engine's ~/.claude.json — the one
+   * the engine reads, private to this PC, so no `.gitignore` is involved.
    */
   describe('writeLocalSibling (Story 30.7 Task A.1)', () => {
-    beforeEach(async () => {
-      // Pretend the project gitignores `*.local.*` so the secret guard sees
-      // the sibling as `local`, not `shared`.
-      await fs.writeFile(path.join(projectRoot, '.gitignore'), '**/*.local.*\n', 'utf-8');
-    });
-
-    it('creates .mcp.local.json with the supplied config when the file is missing', async () => {
+    it("creates the project's local entry with the supplied config when ~/.claude.json lacks it", async () => {
       const res = await harnessMcpService.writeLocalSibling({
         projectSlug: 'slug',
         name: 'context7',
         config: { command: 'node', args: ['ctx.js'], env: { TOKEN: 'Bearer aaaaaaaaaaaaaaaaaaaaaaaa' } },
       });
       expect(res.success).toBe(true);
-      expect(res.siblingRelativePath).toBe('.mcp.local.json');
-      const text = await fs.readFile(path.join(projectRoot, '.mcp.local.json'), 'utf-8');
-      const parsed = JSON.parse(text);
-      expect(parsed.mcpServers.context7.command).toBe('node');
-      expect(parsed.mcpServers.context7.env.TOKEN).toContain('Bearer');
+      expect(res.siblingRelativePath).toBe('~/.claude.json');
+      const local = (await readEngineConfig()).projects?.[engineProjectKey(projectRoot)]?.mcpServers;
+      expect(local?.context7.command).toBe('node');
+      expect(local?.context7.env?.TOKEN).toContain('Bearer');
+      await expect(fs.access(path.join(projectRoot, '.mcp.local.json'))).rejects.toThrow();
     });
 
-    it('merges a new entry into an existing .mcp.local.json without clobbering siblings', async () => {
-      await fs.writeFile(
-        path.join(projectRoot, '.mcp.local.json'),
-        JSON.stringify({ mcpServers: { existing: { command: 'echo' } } }, null, 2),
-        'utf-8',
-      );
+    it("adds an entry beside the project's other local servers and keeps the engine's own keys", async () => {
+      await fs.writeFile(process.env.HAMMOC_ENGINE_CONFIG_OVERRIDE!, JSON.stringify({
+        numStartups: 7,
+        projects: { [engineProjectKey(projectRoot)]: { hasTrustDialogAccepted: true, mcpServers: { existing: { command: 'echo' } } } },
+      }, null, 2), 'utf-8');
       await harnessMcpService.writeLocalSibling({
         projectSlug: 'slug',
         name: 'newone',
         config: { command: 'node' },
       });
-      const text = await fs.readFile(path.join(projectRoot, '.mcp.local.json'), 'utf-8');
-      const parsed = JSON.parse(text);
-      expect(parsed.mcpServers.existing.command).toBe('echo');
-      expect(parsed.mcpServers.newone.command).toBe('node');
+      const cfg = await readEngineConfig() as Record<string, unknown> & Awaited<ReturnType<typeof readEngineConfig>>;
+      const entry = cfg.projects![engineProjectKey(projectRoot)] as { hasTrustDialogAccepted?: boolean; mcpServers?: Record<string, { command?: string }> };
+      expect(entry.mcpServers?.existing.command).toBe('echo');
+      expect(entry.mcpServers?.newone.command).toBe('node');
+      expect(entry.hasTrustDialogAccepted).toBe(true);
+      expect(cfg.numStartups).toBe(7);
     });
 
-    it('registers the sibling write with fileWatcherService so the own-write echo is suppressed', async () => {
-      const { fileWatcherService } = await import('../fileWatcherService.js');
-      const spy = vi.spyOn(fileWatcherService, 'noteLocalWrite');
+    it('saves a secret-bearing server without any .gitignore — the engine file never reaches the repository', async () => {
+      await fs.writeFile(path.join(projectRoot, '.gitignore'), '# empty\n', 'utf-8');
       await harnessMcpService.writeLocalSibling({
         projectSlug: 'slug',
         name: 'context7',
-        config: { command: 'node' },
+        config: { command: 'node', env: { T: 'Bearer aaaaaaaaaaaaaaaaaaaaaaaa' } },
       });
-      expect(spy).toHaveBeenCalledWith(path.join(projectRoot, '.mcp.local.json'));
-    });
-
-    it('re-throws HARNESS_SECRET_ON_SHARED when the sibling itself is not gitignored', async () => {
-      // Project has NO gitignore for `*.local.*` — share-scope verdict
-      // for `.mcp.local.json` is `shared`, so the guard fires.
-      await fs.writeFile(path.join(projectRoot, '.gitignore'), '# empty\n', 'utf-8');
-      await expect(
-        harnessMcpService.writeLocalSibling({
-          projectSlug: 'slug',
-          name: 'context7',
-          config: { command: 'node', env: { T: 'Bearer aaaaaaaaaaaaaaaaaaaaaaaa' } },
-        }),
-      ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_SECRET_ON_SHARED.code });
+      expect((await readEngineConfig()).projects?.[engineProjectKey(projectRoot)]?.mcpServers?.context7.env?.T).toContain('Bearer');
     });
   });
 });

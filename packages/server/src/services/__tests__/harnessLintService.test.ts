@@ -210,8 +210,9 @@ describe('evaluateNamingDuplicates', () => {
   });
 
   it('edge: same name twice within ONE scope warns every colliding entry', () => {
-    // e.g. an MCP server declared in both `.mcp.json` and `.claude/.mcp.json`
-    // of the same project — one silently wins with no visible signal.
+    // Synthetic: two declarations of one MCP server inside the same scope
+    // (in practice: one plugin's `.mcp.json` + `plugin.json` mcpServers — see
+    // harnessLintService.ru1021v2verify11.test.ts) — one silently wins.
     const dup = mcpCard({ name: 'github' });
     dup.sources = [
       dup.sources[0]!,
@@ -345,21 +346,21 @@ describe('evaluateMcpCommandOnPath', () => {
     vi.restoreAllMocks();
   });
 
-  it('happy: resolved command produces no warning', () => {
-    vi.spyOn(serverPathResolver, 'resolveCommandOnServerPath').mockReturnValue({
+  it('happy: resolved command produces no warning', async () => {
+    vi.spyOn(serverPathResolver, 'resolveCommandOnServerPathAsync').mockResolvedValue({
       resolved: '/usr/bin/npx',
     });
-    const issues = evaluateMcpCommandOnPath(
+    const issues = await evaluateMcpCommandOnPath(
       emptyMcps([mcpCard({ name: 'github', command: 'npx' })]),
     );
     expect(issues).toHaveLength(0);
   });
 
-  it('edge: missing command on PATH warns with the resolved=null path', () => {
-    vi.spyOn(serverPathResolver, 'resolveCommandOnServerPath').mockReturnValue({
+  it('edge: missing command on PATH warns with the resolved=null path', async () => {
+    vi.spyOn(serverPathResolver, 'resolveCommandOnServerPathAsync').mockResolvedValue({
       resolved: null,
     });
-    const issues = evaluateMcpCommandOnPath(
+    const issues = await evaluateMcpCommandOnPath(
       emptyMcps([mcpCard({ name: 'mystery', command: 'no-such-bin' })]),
     );
     expect(issues).toHaveLength(1);
@@ -372,11 +373,11 @@ describe('evaluateMcpCommandOnPath', () => {
     });
   });
 
-  it('skips non-stdio servers (sse / http / ws)', () => {
-    vi.spyOn(serverPathResolver, 'resolveCommandOnServerPath').mockReturnValue({
+  it('skips non-stdio servers (sse / http / ws)', async () => {
+    vi.spyOn(serverPathResolver, 'resolveCommandOnServerPathAsync').mockResolvedValue({
       resolved: null,
     });
-    const issues = evaluateMcpCommandOnPath(
+    const issues = await evaluateMcpCommandOnPath(
       emptyMcps([mcpCard({ name: 'sse-server', type: 'sse', url: 'https://x' })]),
     );
     expect(issues).toHaveLength(0);

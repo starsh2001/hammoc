@@ -4,8 +4,18 @@ import { Server as SocketIOServer } from 'socket.io';
 import { io as ioc, Socket as ClientSocket } from 'socket.io-client';
 import {
   initializeWebSocket,
+  pushChainItems,
+  getChainItems,
+  getChainSnapshot,
+  getQueuedChainPermissionModes,
+  reorderChainItems,
+  removeChainItem,
+  clearChain,
+  applySessionPermissionMode,
 } from '../websocket.js';
-import { ERROR_CODES } from '@hammoc/shared';
+import { projectService } from '../../services/projectService.js';
+import { imageStorageService } from '../../services/imageStorageService.js';
+import { ERROR_CODES, CHAIN_MAX_ITEMS } from '@hammoc/shared';
 import type { PromptChainItem } from '@hammoc/shared';
 
 // Shared mock state
@@ -40,6 +50,9 @@ vi.mock('../../services/chatService.js', () => ({
     constructor(...args: unknown[]) { mockState.lastCtorArgs = args[0]; }
     sendMessageWithCallbacks(...args: unknown[]) { return mockState.sendImpl(...args); }
     setPermissionMode() {}
+    // Turn-end paths read the live mode via `stream.chatService?.getPermissionMode()`;
+    // undefined = "nothing to persist" (a missing method would TypeError in stale drains).
+    getPermissionMode() { return undefined; }
   },
 }));
 
@@ -47,6 +60,9 @@ vi.mock('../../services/chatService.js', () => ({
 vi.mock('../../services/sessionService.js', () => {
   class MockSessionService {
     saveSessionId = vi.fn().mockResolvedValue(undefined);
+    // Resume ground-truth guard inputs (chat:send) — default: no record on disk.
+    sessionFileExists = vi.fn().mockReturnValue(false);
+    getSessionIndexEntry = vi.fn().mockResolvedValue(null);
     getSessionId = vi.fn().mockResolvedValue(null);
     listSessions = vi.fn().mockResolvedValue([]);
     encodeProjectPath = vi.fn().mockReturnValue('mock-project-slug');
@@ -94,17 +110,6 @@ vi.mock('../../services/notificationService.js', () => ({
   formatAskQuestionPrompt: vi.fn(),
 }));
 
-vi.mock('../../controllers/queueController.js', () => ({
-  getOrCreateQueueService: vi.fn().mockReturnValue({
-    isRunning: false,
-    start: vi.fn(),
-    pause: vi.fn(),
-    resume: vi.fn(),
-    abort: vi.fn(),
-  }),
-  getQueueInstances: vi.fn().mockReturnValue(new Map()),
-}));
-
 // Mock snippetResolver for BS-2 snippet integration tests
 const mockResolveSnippet = vi.fn();
 const mockIsSnippetRef = vi.fn().mockReturnValue(false);
@@ -124,11 +129,14 @@ vi.mock('../../utils/networkUtils.js', () => ({
   extractClientIP: vi.fn().mockReturnValue('127.0.0.1'),
 }));
 
-vi.mock('../../utils/errors.js', () => ({
+vi.mock('../../utils/errors.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/errors.js')>()),
   parseSDKError: vi.fn().mockImplementation((err: unknown) => err),
   AbortedError: class AbortedError extends Error {
     constructor(message?: string) { super(message ?? 'Aborted'); this.name = 'AbortedError'; }
   },
+  // Story 50.3: the chat-send error path now reads SDKErrorCode.RATE_LIMIT_EXCEEDED.
+  SDKErrorCode: { UNKNOWN: 'UNKNOWN', CONTEXT_OVERFLOW: 'CONTEXT_OVERFLOW', RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED' },
 }));
 
 vi.mock('../../services/rateLimitProbeService.js', () => ({
@@ -157,12 +165,15 @@ vi.mock('../../services/ptyService.js', () => ({
 
 vi.mock('../../services/projectService.js', () => ({
   projectService: {
+    setSessionUnread: vi.fn().mockResolvedValue(false),
     resolveProjectPath: vi.fn().mockResolvedValue('/mock/project/path'),
     findProjectByPath: vi.fn().mockResolvedValue({ projectSlug: 'test-project' }),
     readChainFailures: vi.fn().mockResolvedValue([]),
     writeChainFailures: vi.fn().mockResolvedValue(undefined),
     // Story 33.3: chat-send resolves the effective engine mode (default 'sdk' here).
     getEffectiveEngineMode: vi.fn().mockResolvedValue('sdk'),
+    getEffectiveProvider: vi.fn().mockResolvedValue('claude'),
+    getEffectivePermissionMode: vi.fn().mockResolvedValue('default'),
     // chat:send resolves BMad-ness for the system prompt; default non-BMad.
     checkBmadProject: vi.fn().mockResolvedValue(false),
   },
@@ -170,6 +181,7 @@ vi.mock('../../services/projectService.js', () => ({
 
 vi.mock('../../services/dashboardService.js', () => ({
   dashboardService: {
+    invalidate: vi.fn(),
     getProjectStatus: vi.fn().mockResolvedValue({
       projectSlug: 'test-project',
       activeSessionCount: 0,
@@ -225,6 +237,52 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
     });
   });
 
+  describe('permission:mode-change → runner-watch entry sync (SR-B 신규-2, 2nd verify wiring gap)', () => {
+    it('the handler updates THIS session\'s watch entries alongside the pending items', async () => {
+      const { registerRunnerWatch, listRunnerWatches, resetRunnerWatchRegistry } = await import(
+        '../../utils/runnerWatchRegistry.js'
+      );
+      resetRunnerWatchRegistry();
+      try {
+        const mine = registerRunnerWatch({
+          registrantSessionId: SESSION_ID,
+          projectSlug: 'test-project',
+          workingDirectory: '/test/path',
+          targets: ['inst-1'],
+          ttlMs: 60_000,
+          permissionMode: 'bypassPermissions',
+        });
+        const other = registerRunnerWatch({
+          registrantSessionId: 'someone-else',
+          projectSlug: 'test-project',
+          workingDirectory: '/test/path',
+          targets: ['inst-2'],
+          ttlMs: 60_000,
+          permissionMode: 'bypassPermissions',
+        });
+        if (!mine.ok || !other.ok) throw new Error('registration failed');
+
+        clientSocket = await connectClient();
+        clientSocket.emit('session:join', SESSION_ID);
+        await new Promise((r) => setTimeout(r, 50));
+        clientSocket.emit('permission:mode-change', { mode: 'plan', projectSlug: 'test-project' });
+
+        const synced = await (async () => {
+          const start = Date.now();
+          while (Date.now() - start < 5000) {
+            if (listRunnerWatches().find((e) => e.id === mine.entry.id)?.permissionMode === 'plan') return true;
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          return false;
+        })();
+        expect(synced).toBe(true);
+        expect(listRunnerWatches().find((e) => e.id === other.entry.id)?.permissionMode).toBe('bypassPermissions');
+      } finally {
+        resetRunnerWatchRegistry();
+      }
+    });
+  });
+
   describe('PromptChainItem type', () => {
     it('should have correct shape', () => {
       const item: PromptChainItem = {
@@ -265,13 +323,13 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       expect(update.items[0].status).toBe('pending');
     });
 
-    it('should reject when exceeding max 10 items', async () => {
+    it('should reject when exceeding max CHAIN_MAX_ITEMS items', async () => {
       clientSocket = await connectClient();
       clientSocket.emit('session:join', SESSION_ID);
       await new Promise((r) => setTimeout(r, 50));
 
-      // Add 10 items
-      for (let i = 0; i < 10; i++) {
+      // Fill the chain to the cap
+      for (let i = 0; i < CHAIN_MAX_ITEMS; i++) {
         clientSocket.emit('chain:add', {
           sessionId: SESSION_ID,
           content: `Prompt ${i}`,
@@ -280,7 +338,7 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       }
       await new Promise((r) => setTimeout(r, 100));
 
-      // 11th should trigger error
+      // The add past the cap should trigger error
       const errorPromise = new Promise<{ code: string; message: string }>((resolve) => {
         clientSocket.on('error', (data) => resolve(data));
       });
@@ -293,6 +351,57 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
 
       const error = await errorPromise;
       expect(error.code).toBe(ERROR_CODES.CHAIN_MAX_EXCEEDED);
+      // RU-03.1 v2 #1: a chain refusal is not the running turn's failure.
+      expect((error as { turnUnaffected?: boolean }).turnUnaffected).toBe(true);
+    });
+
+    it('respects the chainMaxItems preference: a lowered cap rejects the next add', async () => {
+      const { preferencesService } = await import('../../services/preferencesService.js');
+      const mockedPrefs = vi.mocked(preferencesService.getEffectivePreferences);
+      mockedPrefs.mockResolvedValue({ chainMaxItems: 2 } as never);
+      try {
+        clientSocket = await connectClient();
+        clientSocket.emit('session:join', SESSION_ID);
+        await new Promise((r) => setTimeout(r, 50));
+
+        for (let i = 0; i < 2; i++) {
+          clientSocket.emit('chain:add', {
+            sessionId: SESSION_ID,
+            content: `Prompt ${i}`,
+            workingDirectory: '/test/path',
+          });
+        }
+        await new Promise((r) => setTimeout(r, 100));
+
+        const errorPromise = new Promise<{ code: string; message: string }>((resolve) => {
+          clientSocket.on('error', (data) => resolve(data));
+        });
+        clientSocket.emit('chain:add', {
+          sessionId: SESSION_ID,
+          content: 'Over the lowered cap',
+          workingDirectory: '/test/path',
+        });
+        const error = await errorPromise;
+        expect(error.code).toBe(ERROR_CODES.CHAIN_MAX_EXCEEDED);
+      } finally {
+        // Restore the default mock AND the module-level cap snapshot the
+        // lowered preference refreshed, so later tests see the default cap.
+        mockedPrefs.mockResolvedValue({
+          theme: 'dark',
+          defaultModel: '',
+          permissionMode: 'default',
+          chatTimeoutMs: 300000,
+        } as never);
+        clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+        clientSocket.emit('chain:add', {
+          sessionId: SESSION_ID,
+          content: 'snapshot refresh probe',
+          workingDirectory: '/test/path',
+        });
+        await new Promise((r) => setTimeout(r, 100));
+        clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+        await new Promise((r) => setTimeout(r, 50));
+      }
     });
 
     it('should store chain context (workingDirectory, permissionMode, model)', async () => {
@@ -318,6 +427,49 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       const update = await updatePromise;
       expect(update.items).toHaveLength(1);
       // Context is stored server-side, verified by successful add
+    });
+
+    it("sends a person's attachments with the item's turn (RU-03.2.1 v2 #1)", async () => {
+      // The chain branch used to send the text alone — the attachments the input box had
+      // already cleared never reached the server, so the turn ran without them.
+      const store = vi.spyOn(imageStorageService, 'storeImages').mockResolvedValue([]);
+      const paths = vi.spyOn(imageStorageService, 'resolveImagePaths').mockReturnValue([]);
+      try {
+        clientSocket = await connectClient();
+        clientSocket.emit('session:join', SESSION_ID);
+        await new Promise((r) => setTimeout(r, 50));
+
+        const image = { mimeType: 'image/png', data: 'iVBORw0KGgo=', name: 'shot.png' };
+        clientSocket.emit('chain:add', { sessionId: SESSION_ID, content: 'look at this', workingDirectory: '/test/path', images: [image] });
+
+        await new Promise((r) => setTimeout(r, 1800));
+        const mine = mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === 'look at this');
+        expect(mine).toHaveLength(1);
+        expect((mine[0][2] as { images?: unknown[] }).images).toEqual([image]);
+      } finally {
+        store.mockRestore();
+        paths.mockRestore();
+      }
+    });
+
+    it("runs an unborn conversation's item on the engine the person picked, not the default (RU-03.2.1 v2 #5)", async () => {
+      // Default engine Codex, Claude picked: without the pick on the item the drain's
+      // provider-less send followed the default chain and the turn went to Codex.
+      vi.mocked(projectService.getEffectiveProvider).mockResolvedValue('codex');
+      try {
+        clientSocket = await connectClient();
+        clientSocket.emit('session:join', SESSION_ID);
+        await new Promise((r) => setTimeout(r, 50));
+
+        clientSocket.emit('chain:add', { sessionId: SESSION_ID, content: 'first, on claude', workingDirectory: '/test/path', provider: 'claude' });
+
+        await new Promise((r) => setTimeout(r, 1800));
+        // Only the Claude engine path reaches this (mocked) ChatService.
+        const mine = mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === 'first, on claude');
+        expect(mine).toHaveLength(1);
+      } finally {
+        vi.mocked(projectService.getEffectiveProvider).mockResolvedValue('claude');
+      }
     });
   });
 
@@ -637,13 +789,13 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       mockResolveSnippet.mockReset();
     });
 
-    it('should reject snippet when total items exceed 10 (9 existing + 2-item snippet)', async () => {
+    it('should reject snippet when total items exceed the cap (cap-1 existing + 2-item snippet)', async () => {
       clientSocket = await connectClient();
       clientSocket.emit('session:join', SESSION_ID);
       await new Promise((r) => setTimeout(r, 50));
 
-      // Add 9 regular items
-      for (let i = 0; i < 9; i++) {
+      // Add cap-1 regular items
+      for (let i = 0; i < CHAIN_MAX_ITEMS - 1; i++) {
         clientSocket.emit('chain:add', {
           sessionId: SESSION_ID,
           content: `Item ${i}`,
@@ -652,7 +804,7 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       }
       await new Promise((r) => setTimeout(r, 200));
 
-      // Now try a snippet that expands to 2 items (9+2=11>10)
+      // Now try a snippet that expands to 2 items ((cap-1)+2 > cap)
       mockIsSnippetRef.mockImplementation((text: string) => text.trim().startsWith('%'));
       mockResolveSnippet.mockResolvedValue(['prompt one', 'prompt two']);
 
@@ -673,13 +825,13 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       mockResolveSnippet.mockReset();
     });
 
-    it('should allow snippet when total items equal 10 (8 existing + 2-item snippet)', async () => {
+    it('should allow snippet when total items equal the cap (cap-2 existing + 2-item snippet)', async () => {
       clientSocket = await connectClient();
       clientSocket.emit('session:join', SESSION_ID);
       await new Promise((r) => setTimeout(r, 50));
 
-      // Add 8 regular items
-      for (let i = 0; i < 8; i++) {
+      // Add cap-2 regular items
+      for (let i = 0; i < CHAIN_MAX_ITEMS - 2; i++) {
         clientSocket.emit('chain:add', {
           sessionId: SESSION_ID,
           content: `Item ${i}`,
@@ -688,13 +840,13 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       }
       await new Promise((r) => setTimeout(r, 200));
 
-      // Snippet that expands to 2 items (8+2=10, allowed)
+      // Snippet that expands to 2 items ((cap-2)+2 = cap, allowed)
       mockIsSnippetRef.mockImplementation((text: string) => text.trim().startsWith('%'));
       mockResolveSnippet.mockResolvedValue(['prompt one', 'prompt two']);
 
       const updatePromise = new Promise<{ items: PromptChainItem[] }>((resolve) => {
         clientSocket.on('chain:update', (data) => {
-          if (data.items.length === 10) resolve(data);
+          if (data.items.length === CHAIN_MAX_ITEMS) resolve(data);
         });
       });
 
@@ -705,19 +857,19 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       });
 
       const update = await updatePromise;
-      expect(update.items).toHaveLength(10);
+      expect(update.items).toHaveLength(CHAIN_MAX_ITEMS);
 
       mockIsSnippetRef.mockReturnValue(false);
       mockResolveSnippet.mockReset();
     });
 
-    it('should allow snippet when total items equal 10 (9 existing + 1-item snippet)', async () => {
+    it('should allow snippet when total items equal the cap (cap-1 existing + 1-item snippet)', async () => {
       clientSocket = await connectClient();
       clientSocket.emit('session:join', SESSION_ID);
       await new Promise((r) => setTimeout(r, 50));
 
-      // Add 9 regular items
-      for (let i = 0; i < 9; i++) {
+      // Add cap-1 regular items
+      for (let i = 0; i < CHAIN_MAX_ITEMS - 1; i++) {
         clientSocket.emit('chain:add', {
           sessionId: SESSION_ID,
           content: `Item ${i}`,
@@ -726,13 +878,13 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       }
       await new Promise((r) => setTimeout(r, 200));
 
-      // Snippet that expands to 1 item (9+1=10, allowed)
+      // Snippet that expands to 1 item ((cap-1)+1 = cap, allowed)
       mockIsSnippetRef.mockImplementation((text: string) => text.trim().startsWith('%'));
       mockResolveSnippet.mockResolvedValue(['single prompt']);
 
       const updatePromise = new Promise<{ items: PromptChainItem[] }>((resolve) => {
         clientSocket.on('chain:update', (data) => {
-          if (data.items.length === 10) resolve(data);
+          if (data.items.length === CHAIN_MAX_ITEMS) resolve(data);
         });
       });
 
@@ -743,7 +895,7 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
       });
 
       const update = await updatePromise;
-      expect(update.items).toHaveLength(10);
+      expect(update.items).toHaveLength(CHAIN_MAX_ITEMS);
 
       mockIsSnippetRef.mockReturnValue(false);
       mockResolveSnippet.mockReset();
@@ -922,6 +1074,260 @@ describe('WebSocket Chain Handler (Story 24.1)', () => {
 
       mockIsSnippetRef.mockReturnValue(false);
       mockResolveSnippet.mockReset();
+    });
+  });
+
+  describe('Story 40.4: pushChainItems (MCP chain-store entry point)', () => {
+    it('pushes prompts, broadcasts chain:update, and reports the chain length', async () => {
+      clientSocket = await connectClient();
+
+      const updatePromise = new Promise<{ sessionId: string; items: PromptChainItem[] }>((resolve) => {
+        clientSocket.on('chain:update', (data) => {
+          if (data.items.length === 2) resolve(data);
+        });
+      });
+
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      const res = pushChainItems(SESSION_ID, ['first', 'second'], { workingDirectory: '/test/path' });
+      expect(res).toEqual({ ok: true, chainLength: 2 });
+
+      const update = await updatePromise;
+      expect(update.sessionId).toBe(SESSION_ID);
+      expect(update.items.map((i) => i.content)).toEqual(['first', 'second']);
+      expect(update.items.every((i) => i.status === 'pending')).toBe(true);
+
+      // Drop the items so their idle-drain timer never leaks into later tests.
+      clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    it('inherits the chain cap with the current count reported (cap-1 + 2 rejected)', async () => {
+      clientSocket = await connectClient();
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      const seed = pushChainItems(
+        SESSION_ID,
+        Array.from({ length: CHAIN_MAX_ITEMS - 1 }, (_, i) => `Item ${i}`),
+        { workingDirectory: '/test/path' },
+      );
+      expect(seed).toEqual({ ok: true, chainLength: CHAIN_MAX_ITEMS - 1 });
+
+      const res = pushChainItems(SESSION_ID, ['a', 'b'], { workingDirectory: '/test/path' });
+      expect(res).toEqual({ ok: false, kind: 'cap', currentCount: CHAIN_MAX_ITEMS - 1, cap: CHAIN_MAX_ITEMS });
+
+      clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    it('synchronous check-and-push is atomic: the second call sees the updated count', async () => {
+      clientSocket = await connectClient();
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      pushChainItems(
+        SESSION_ID,
+        Array.from({ length: CHAIN_MAX_ITEMS - 1 }, (_, i) => `Item ${i}`),
+        { workingDirectory: '/test/path' },
+      );
+      // Two back-to-back synchronous calls with no await between them (the parallel tool_use shape).
+      const first = pushChainItems(SESSION_ID, ['last-in'], { workingDirectory: '/test/path' });
+      const second = pushChainItems(SESSION_ID, ['overflow'], { workingDirectory: '/test/path' });
+      expect(first).toEqual({ ok: true, chainLength: CHAIN_MAX_ITEMS });
+      expect(second).toEqual({ ok: false, kind: 'cap', currentCount: CHAIN_MAX_ITEMS, cap: CHAIN_MAX_ITEMS });
+
+      clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    it('rejects an oversized prompt with its index, adding nothing', async () => {
+      clientSocket = await connectClient();
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      const res = pushChainItems(SESSION_ID, ['ok', 'x'.repeat(100_001)], { workingDirectory: '/test/path' });
+      expect(res).toEqual({ ok: false, kind: 'content-too-long', index: 1 });
+
+      // Nothing was added: the next push starts from an empty chain.
+      const after = pushChainItems(SESSION_ID, ['fine'], { workingDirectory: '/test/path' });
+      expect(after).toEqual({ ok: true, chainLength: 1 });
+
+      clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    it('schedules an immediate drain when the session is idle', async () => {
+      clientSocket = await connectClient();
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      const res = pushChainItems(SESSION_ID, ['drain me now'], { workingDirectory: '/test/path' });
+      expect(res).toEqual({ ok: true, chainLength: 1 });
+
+      // The 1s drain timer fires and executes the item through the (mocked) engine.
+      // Content-scoped assertion: stale drains left by earlier tests may also hit the
+      // shared engine mock during this window — only THIS item's execution counts.
+      await new Promise((r) => setTimeout(r, 1800));
+      const mine = mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === 'drain me now');
+      expect(mine).toHaveLength(1);
+    });
+
+    it('sends the attachments an item was queued with (RU-02 v2 #2 — engine fallback re-send)', async () => {
+      // The engine fallback queues a failed person turn on its earlier target conversation;
+      // the item used to have no place for the turn's images, so the target answered a
+      // screenshot question without the screenshot while the move was reported as done.
+      const store = vi.spyOn(imageStorageService, 'storeImages').mockResolvedValue([]);
+      const paths = vi.spyOn(imageStorageService, 'resolveImagePaths').mockReturnValue([]);
+      try {
+        clientSocket = await connectClient();
+        clientSocket.emit('session:join', SESSION_ID);
+        await new Promise((r) => setTimeout(r, 50));
+
+        const image = { mimeType: 'image/png', data: 'iVBORw0KGgo=', name: 'shot.png' };
+        const res = pushChainItems(SESSION_ID, ['what is on this screen'], {
+          workingDirectory: '/test/path',
+          personOrigin: true,
+          images: [image],
+        });
+        expect(res).toEqual({ ok: true, chainLength: 1 });
+
+        await new Promise((r) => setTimeout(r, 1800));
+        const mine = mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === 'what is on this screen');
+        expect(mine).toHaveLength(1);
+        expect((mine[0][2] as { images?: unknown[] }).images).toEqual([image]);
+      } finally {
+        store.mockRestore();
+        paths.mockRestore();
+      }
+    });
+
+    it('does not schedule a drain while a stream is active (mid-turn self-push holds)', async () => {
+      let release!: (v: Record<string, never>) => void;
+      // Hang ONLY this test's turn; anything else (a stale drain from an earlier test)
+      // resolves immediately so it cannot capture the release handle.
+      mockState.sendImpl = vi.fn((content: unknown) => {
+        if (content === 'long turn') return new Promise((resolve) => { release = resolve; });
+        return Promise.resolve({});
+      });
+
+      clientSocket = await connectClient();
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+
+      clientSocket.emit('chat:send', {
+        content: 'long turn',
+        workingDirectory: '/test/path',
+        sessionId: SESSION_ID,
+      });
+      await new Promise((r) => setTimeout(r, 150)); // stream now active, held by the pending engine call
+
+      const res = pushChainItems(SESSION_ID, ['queued for after the turn'], { workingDirectory: '/test/path' });
+      expect(res).toEqual({ ok: true, chainLength: 1 });
+
+      await new Promise((r) => setTimeout(r, 1300)); // well past the 1s drain delay
+      // The pushed item never reached the engine — it held as pending behind the live turn.
+      const drained = mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === 'queued for after the turn');
+      expect(drained).toHaveLength(0);
+      const manual = mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === 'long turn');
+      expect(manual).toHaveLength(1);
+
+      // Cleanup: drop the pending item BEFORE releasing so the turn-end finally has nothing to drain.
+      clientSocket.emit('chain:clear', { sessionId: SESSION_ID });
+      await new Promise((r) => setTimeout(r, 50));
+      release({});
+      await new Promise((r) => setTimeout(r, 200));
+    });
+  });
+  // Story 61.5: the queue / permission cores the handlers now call — the tools call them too.
+  describe('Story 61.5: shared queue and permission-mode cores', () => {
+    async function joined(): Promise<void> {
+      clientSocket = await connectClient();
+      clientSocket.emit('session:join', SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+
+    it('snapshot = memory items + persisted failures (the chain:update payload); memory-only read', async () => {
+      await joined();
+      pushChainItems(SESSION_ID, ['one', 'two'], { workingDirectory: '/test/path', permissionMode: 'default' });
+      const failed: PromptChainItem = { id: 'chain-f', content: 'failed one', status: 'failed', createdAt: 1 };
+      // The push's own broadcast reads the failures too — let it settle first.
+      await new Promise((r) => setTimeout(r, 50));
+      vi.mocked(projectService.readChainFailures).mockResolvedValueOnce([failed]);
+      const snap = await getChainSnapshot(SESSION_ID);
+      expect(snap.map((i) => i.content)).toEqual(['one', 'two', 'failed one']);
+      expect(getChainItems(SESSION_ID).map((i) => i.content)).toEqual(['one', 'two']);
+      // The public shape never carries the internal mode; the server-only read does.
+      expect(Object.keys(snap[0]).sort()).toEqual(['content', 'createdAt', 'id', 'status']);
+      expect(getQueuedChainPermissionModes(SESSION_ID)).toEqual(['default', 'default']);
+      clearChain(SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    // SR-D v2 #4: a failure moved to disk must ride every later chain:update —
+    // the client replaces its list wholesale, so a memory-only broadcast (the next
+    // item turning `sending`, an add / remove / reorder / push) erased it in every tab.
+    it('every chain:update after a failure was persisted still carries that failure', async () => {
+      await joined();
+      const failed: PromptChainItem = { id: 'chain-f', content: 'failed one', status: 'failed', createdAt: 1 };
+      vi.mocked(projectService.readChainFailures).mockResolvedValue([failed]);
+      try {
+        const updates: PromptChainItem[][] = [];
+        clientSocket.on('chain:update', (data: { sessionId: string; items: PromptChainItem[] }) => {
+          if (data.sessionId === SESSION_ID) updates.push(data.items);
+        });
+        pushChainItems(SESSION_ID, ['a', 'b'], { workingDirectory: '/test/path' });
+        const [a, b] = getChainItems(SESSION_ID).map((i) => i.id);
+        reorderChainItems(SESSION_ID, [b, a]);
+        removeChainItem(SESSION_ID, a);
+        await new Promise((r) => setTimeout(r, 100));
+        expect(updates.length).toBeGreaterThanOrEqual(3);
+        for (const items of updates) expect(items.map((i) => i.id)).toContain('chain-f');
+        // The last broadcast reflects the latest memory state plus the disk failure.
+        expect(updates[updates.length - 1].map((i) => i.content)).toEqual(['b', 'failed one']);
+      } finally {
+        vi.mocked(projectService.readChainFailures).mockResolvedValue([]);
+        clientSocket.removeAllListeners('chain:update');
+        clearChain(SESSION_ID);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    });
+
+    it('reorder moves waiting items only and keeps unnamed ones after; no chain → null', async () => {
+      await joined();
+      pushChainItems(SESSION_ID, ['a', 'b', 'c'], { workingDirectory: '/test/path' });
+      const [a, b, c] = getChainItems(SESSION_ID).map((i) => i.id);
+      expect(reorderChainItems(SESSION_ID, [c, 'unknown', a])).toEqual([c, a, b]);
+      expect(getChainItems(SESSION_ID).map((i) => i.content)).toEqual(['c', 'a', 'b']);
+      expect(reorderChainItems(crypto.randomUUID(), [a])).toBeNull();
+      clearChain(SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    it('remove returns the removed item; clear returns what it cleared; neither stops a turn without one', async () => {
+      await joined();
+      pushChainItems(SESSION_ID, ['a', 'b'], { workingDirectory: '/test/path' });
+      const [a] = getChainItems(SESSION_ID);
+      const removed = removeChainItem(SESSION_ID, a.id);
+      await removed.failureRemoval;
+      expect(removed).toMatchObject({ removed: { id: a.id, content: 'a', status: 'pending' }, stoppedTurn: false });
+      expect(getChainItems(SESSION_ID).map((i) => i.content)).toEqual(['b']);
+      const cleared = clearChain(SESSION_ID);
+      await cleared.failureClear;
+      expect(cleared.cleared.map((i) => i.content)).toEqual(['b']);
+      expect(cleared.stoppedTurn).toBe(false);
+      expect(getChainItems(SESSION_ID)).toEqual([]);
+    });
+
+    it('applySessionPermissionMode syncs the waiting items and persists (no engine for an idle session)', async () => {
+      await joined();
+      pushChainItems(SESSION_ID, ['a'], { workingDirectory: '/test/path', permissionMode: 'bypassPermissions' });
+      const res = await applySessionPermissionMode(SESSION_ID, 'default', { projectSlug: 'test-project', reason: 'mcp:test' });
+      expect(res).toEqual({ ok: true, appliedMode: 'default', diverged: false, engineApplied: false });
+      expect(getQueuedChainPermissionModes(SESSION_ID)).toEqual(['default']);
+      clearChain(SESSION_ID);
+      await new Promise((r) => setTimeout(r, 50));
     });
   });
 });

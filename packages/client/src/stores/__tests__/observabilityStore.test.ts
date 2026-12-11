@@ -62,7 +62,7 @@ describe('loadMcpCalls', () => {
 
 describe('setFilter', () => {
   it('merges filters, drops empty strings, and reloads', async () => {
-    vi.mocked(api.fetchMcpCalls).mockResolvedValue({ aggregates: [], timeline: [] });
+    vi.mocked(api.fetchMcpCalls).mockResolvedValue({ aggregates: [], timeline: [], facets: [] });
     const store = useObservabilityStore.getState();
     await store.loadMcpCalls('proj'); // sets projectSlug
     vi.mocked(api.fetchMcpCalls).mockClear();

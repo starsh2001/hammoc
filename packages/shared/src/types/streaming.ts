@@ -3,7 +3,8 @@
  * Types for processing SDK streaming responses
  */
 
-import type { StreamChunk, ToolCall, ChatResponse, ChatUsage } from './sdk.js';
+import type { StreamChunk, ToolCall, ChatResponse, ChatUsage, CodexSessionSettings, EngineProvider } from './sdk.js';
+import type { ImageRef } from './message.js';
 
 // ===== Message Type Enums =====
 
@@ -119,6 +120,18 @@ export interface ParsedAssistantMessage extends ParsedSDKMessageBase {
     cacheCreationInputTokens: number;
     cacheReadInputTokens: number;
   };
+  /**
+   * SDK API-error marker (SDKAssistantMessage.error): set when this assistant
+   * message wraps a FAILED API call (synthetic engine notice, not a model
+   * response) — e.g. 'rate_limit', 'billing_error', 'overloaded'. The engine
+   * may never follow it with a result message, so the stream consumer must
+   * treat a main-chain occurrence as turn-ending.
+   */
+  apiError?: string;
+  /** True when produced by a subagent sidechain (parent_tool_use_id set). */
+  isSidechain?: boolean;
+  /** Wire uuid of the assistant message (id attribution for an error-final response). */
+  uuid?: string;
 }
 
 /**
@@ -146,6 +159,13 @@ export interface ParsedResultMessage extends ParsedSDKMessageBase {
   totalCostUSD?: number;
   /** Number of turns used */
   numTurns?: number;
+  /**
+   * Why the engine refused to start (SDK `startup_failure_reason`) — set only on the
+   * zeroed error result an engine writes before exiting on a known startup failure;
+   * `errors` then carries the engine's own explanation. Kept as a string: the SDK's
+   * list of reasons grows, and every one of them is the same shape to Hammoc.
+   */
+  startupFailureReason?: string;
 }
 
 /**
@@ -154,7 +174,15 @@ export interface ParsedResultMessage extends ParsedSDKMessageBase {
 /** Task notification data from system subtype */
 export interface TaskNotificationData {
   taskId: string;
-  status: 'completed' | 'failed' | 'stopped';
+  /**
+   * Story 47.4 (AC1): NOT a closed union. The SDK declares three values on its
+   * task_notification type but the same engine writes `killed` in the injected
+   * text form, and pinning the three here is what made an unknown status look
+   * like "not a notification" all the way down the chain. Renderers interpolate
+   * this value, so an unknown one displays as itself in the neutral bucket.
+   * The wire event's field names and shape are unchanged — only the value range.
+   */
+  status: string;
   outputFile?: string;
   summary?: string;
   toolUseId?: string;
@@ -169,12 +197,67 @@ export interface TaskStartedData {
   taskType?: string;
 }
 
+/**
+ * An engine status line the user should see that no model output carries: API
+ * retries, a refused response answered by a fallback model, a refusal that ended
+ * the turn. Live from the SDK's system messages, on reload from the transcript.
+ */
+export type EngineNotice =
+  | {
+      kind: 'api_retry';
+      /** Latest attempt — a run of retries folds into one notice */
+      attempt: number;
+      maxRetries: number;
+      /** One short line per attempt, oldest first */
+      errors: string[];
+    }
+  | { kind: 'model_fallback'; fromModel?: string; toModel?: string; message?: string }
+  | { kind: 'model_refusal'; model?: string; message?: string }
+  /**
+   * RU-01.1.2 v2 #15: the conversation's model was switched (the engine's `/model <id>`
+   * command record, written on a live switch or a typed `/model`). History only — the
+   * live screen gets it from the turn-end canonical. `model` is the id the engine was
+   * given, `[1m]` included when it was sent with it. `oneM`: whether it runs at 1M, judged by
+   * the server for the session's engine (1M can be off for it — the id alone cannot say;
+   * RU-01.1.2 v2 verify13 신규-B). Absent = not judged, shown without "1M".
+   */
+  | { kind: 'model_switch'; model: string; oneM?: boolean }
+  | {
+      /** Codex approval auto-review verdict (BS-44) — one per reviewed action */
+      kind: 'auto_review';
+      /** Terminal review state (schema 0.159.3: approved / denied / timedOut / aborted) */
+      status: string;
+      /** low / medium / high / critical */
+      riskLevel?: string;
+      /** unknown / low / medium / high */
+      userAuthorization?: string;
+      /** What was reviewed: the MCP tool name, the command, the files, the host */
+      target: string;
+      rationale?: string;
+    }
+  | {
+      /**
+       * BS-46 · SR-D v2 #5: the engine fallback sent this conversation's failed message
+       * to a new conversation on the other engine. Never from the engine — Hammoc's own
+       * record (`.hammoc/session-handoffs.json`), placed in the failed conversation's
+       * history at the moment it moved, so a screen that opens it later sees where the
+       * message went.
+       */
+      kind: 'engine_handoff';
+      fromProvider: EngineProvider;
+      toProvider: EngineProvider;
+      toSessionId: string;
+      /** limit = a usage/rate limit; error = another engine failure */
+      reason: 'limit' | 'error';
+    };
+
 export interface ParsedSystemMessage extends ParsedSDKMessageBase {
   type: SDKMessageType.SYSTEM;
-  subtype?: 'init' | 'compact_boundary' | 'task_notification' | 'task_started';
+  subtype?: 'init' | 'compact_boundary' | 'task_notification' | 'task_started' | 'engine_notice';
   compactMetadata?: CompactMetadata;
   taskNotification?: TaskNotificationData;
   taskStarted?: TaskStartedData;
+  engineNotice?: EngineNotice;
 }
 
 /**
@@ -253,6 +336,16 @@ export interface ToolResult {
   success: boolean;
   output?: string;
   error?: string;
+  /**
+   * Images the tool produced, as URL references into the session's image
+   * directory — never inline bytes. Some tools answer with a picture rather
+   * than text (Codex `imageGeneration`, MCP tools returning image content
+   * blocks), and `output` alone can only describe one, not show it. The
+   * producer materializes the bytes through imageStorageService first, so what
+   * travels here is a handful of short URLs; a megabyte of base64 on the stream
+   * is exactly the failure this field replaces.
+   */
+  images?: ImageRef[];
 }
 
 /**
@@ -261,6 +354,7 @@ export interface ToolResult {
 export interface SessionMetadata {
   model?: string;
   cwd?: string;
+  codexSettings?: CodexSessionSettings;
 }
 
 /**
@@ -314,9 +408,13 @@ export interface StreamCallbacks {
    * whether work is still in flight by either gate (amber card on),
    * `pendingCount` is the larger of the two counts. Single source for the
    * `background:waiting` emit + inactivity-timer pause/resume.
+   * `waitingElapsedMs` (waiting:true only): how long THIS wait has run at the emit,
+   * measured by the server from the verdict that first raised it — a follow-up that
+   * only lowers the card while the same work keeps running does not restart it.
    */
-  onBackgroundState?: (state: { waiting: boolean; pendingCount: number }) => void;
+  onBackgroundState?: (state: { waiting: boolean; pendingCount: number; waitingElapsedMs?: number }) => void;
   onToolUseSummary?: (summary: string, precedingToolUseIds: string[]) => void;
+  onEngineNotice?: (notice: EngineNotice) => void;
   onResultError?: (data: { subtype: string; errors?: string[]; totalCostUSD?: number; numTurns?: number; result: string }) => void;
   /** Assistant message usage (main chain only) for context window tracking */
   onAssistantUsage?: (usage: { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number }) => void;
@@ -324,6 +422,18 @@ export interface StreamCallbacks {
   onContextEstimate?: (estimatedTokens: number, contextWindow: number) => void;
   /** Fired for every SDK message received — used for activity-based timeout reset */
   onActivity?: (messageType: string) => void;
+  /** Codex: the engine-side id of the turn the prompt opened (once per send,
+   * the first turn only). The script runner records it so crash recovery
+   * finds its turn by id rather than by prompt text (ISSUE-161). */
+  onTurnStarted?: (turnId: string) => void;
+  /** Codex: a question card's answer handed to the engine — it is the user's
+   * next message, so it lands in the conversation where it was handed over. */
+  onUserInput?: (content: string) => void;
+  /** Codex: question card answers still queued when the turn ended on a path
+   * that does not carry them on (interrupted, failed, Stop) — they never reached
+   * Codex and are handed back to the user. `id` is the card's request id.
+   * Fired once, just before the turn settles. */
+  onAnswersUndelivered?: (answers: Array<{ id: string; content: string }>) => void;
 }
 
 /**
@@ -332,6 +442,12 @@ export interface StreamCallbacks {
 export interface CompactMetadata {
   trigger: 'manual' | 'auto';
   preTokens: number;
+  /**
+   * 'start' = compaction just BEGAN (SDK PreCompact hook / Codex contextCompaction
+   * item/started) — an accurate in-progress signal carrying no token counts
+   * (preTokens is 0). Absent = the post-compaction boundary marker (legacy shape).
+   */
+  phase?: 'start';
 }
 
 /**

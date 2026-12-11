@@ -1,0 +1,56 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:05.000
+A working app. One new feature.
+Add CSV export to Aurora Notes, a fictional team notes app.
+
+2
+00:00:05.000 --> 00:00:14.000
+First, clarify the request.
+Codex asks which notes to export and which fields to include.
+
+3
+00:00:14.000 --> 00:00:22.000
+You set the requirements.
+Admins can export team-shared notes. Private and other-team notes stay out.
+
+4
+00:00:22.000 --> 00:00:29.000
+Codex builds the change.
+The endpoint, button, and tests are ready. The agreed criteria are saved.
+
+5
+00:00:29.000 --> 00:00:41.000
+Claude finds a test gap.
+The Unicode test only checks ASCII characters. Claude catches the gap.
+
+6
+00:00:41.000 --> 00:00:47.000
+The review stays with the project.
+Script Runner keeps the result and a link to the Claude conversation.
+
+7
+00:00:47.000 --> 00:00:55.000
+Fix the test. Run it again.
+Codex repairs the Unicode test. All 12 tests pass.
+
+8
+00:00:55.000 --> 00:01:05.000
+Try it in the actual app.
+Members cannot export. Admins can download all team-shared notes.
+
+9
+00:01:05.000 --> 00:01:14.000
+Check the downloaded file.
+5 shared notes. No private or other-team notes. Checked outside Hammoc.
+
+10
+00:01:14.000 --> 00:01:21.000
+Review the actual changes.
+Inspect the diff before the next change.
+
+11
+00:01:21.000 --> 00:01:30.000
+Keep building with Hammoc.
+Use Claude, Codex, or both. Choose their roles for each task.

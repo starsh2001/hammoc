@@ -5,9 +5,13 @@
  */
 
 import { Request, Response } from 'express';
+import { promises as fsPromises } from 'node:fs';
+import path from 'node:path';
 import { FILE_SYSTEM_ERRORS } from '@hammoc/shared';
 import { projectService } from '../services/projectService.js';
 import { fileSystemService } from '../services/fileSystemService.js';
+import { grantHtmlPreviewFolder, htmlPreviewAssetBase } from '../services/htmlPreviewAssetService.js';
+import { validateReadPathOnDisk } from '../middleware/pathGuard.js';
 
 export const fileSystemController = {
   /**
@@ -79,6 +83,17 @@ export const fileSystemController = {
       res.setHeader('Content-Type', mimeType);
       res.setHeader('Content-Length', size);
       res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      // Scriptable document types get a sandbox CSP: a repo-controlled
+      // .html/.svg opened top-level on this URL would otherwise execute with
+      // the Hammoc origin's cookies and could call every authenticated API.
+      // `sandbox` puts the document in a unique origin with scripts disabled;
+      // it does not affect <img>/<video>/fetch consumers of the same bytes.
+      const scriptableTypes = ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'text/xml', 'application/xml'];
+      if (scriptableTypes.some((t) => mimeType.toLowerCase().startsWith(t))) {
+        res.setHeader('Content-Security-Policy', 'sandbox');
+      }
 
       // Support download mode with Content-Disposition header (RFC 5987)
       if (req.query.download === 'true') {
@@ -246,7 +261,11 @@ export const fileSystemController = {
 
       const includeHidden = req.query.includeHidden === 'true';
       const projectRoot = await projectService.resolveOriginalPath(projectSlug);
-      const result = await fileSystemService.searchFiles(projectRoot, query.trim(), 100, includeHidden);
+      // A client that typed on aborts the request; stop walking the tree for it.
+      const abort = new AbortController();
+      res.on('close', () => { if (!res.writableFinished) abort.abort(); });
+      const result = await fileSystemService.searchFiles(projectRoot, query.trim(), 100, includeHidden, abort.signal);
+      if (abort.signal.aborted) return;
       res.json(result);
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException;
@@ -263,16 +282,18 @@ export const fileSystemController = {
   /**
    * PUT /api/projects/:projectSlug/fs/write?path=
    * Write content to a file within a project.
-   * Body: { content: string; expectedMtime?: string }
-   *   expectedMtime — the ISO 8601 mtime the client last observed. When supplied and the
-   *   file has been modified on disk since, the controller returns 409 STALE_WRITE
-   *   (with the current mtime) so the UI can surface a conflict dialog.
+   * Body: { content: string; expectedMtime?: string; expectedVersion?: string }
+   *   expectedMtime / expectedVersion — the ISO 8601 mtime and the content version the
+   *   client last observed. When supplied and the file has been modified on disk since
+   *   (the version also catches a write that kept the mtime — RU-15.1 v2 #3), the
+   *   controller returns 409 STALE_WRITE (with the current mtime and version) so the
+   *   UI can surface a conflict dialog.
    */
   async writeFile(req: Request, res: Response): Promise<void> {
     try {
       const { projectSlug } = req.params;
       const filePath = req.query.path as string;
-      const { content, expectedMtime } = req.body || {};
+      const { content, expectedMtime, expectedVersion } = req.body || {};
 
       if (!projectSlug) {
         res.status(400).json({ error: { code: 'INVALID_REQUEST', message: req.t!('fs.validation.slugRequired') } });
@@ -290,14 +311,32 @@ export const fileSystemController = {
         res.status(400).json({ error: { code: 'INVALID_REQUEST', message: req.t!('fs.validation.expectedMtimeType') } });
         return;
       }
+      if (expectedVersion !== undefined && typeof expectedVersion !== 'string') {
+        res.status(400).json({ error: { code: 'INVALID_REQUEST', message: req.t!('auth.validation.invalidRequest') } });
+        return;
+      }
 
       const projectRoot = await projectService.resolveOriginalPath(projectSlug);
-      const result = await fileSystemService.writeFile(projectRoot, filePath, content, expectedMtime);
+      const originSocketId = req.header('x-hammoc-socket-id')?.trim() || undefined;
+      const result = await fileSystemService.writeFile(
+        projectRoot,
+        filePath,
+        content,
+        {
+          ...(expectedMtime !== undefined ? { expectedMtime } : {}),
+          ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+        },
+        originSocketId,
+      );
       res.json(result);
     } catch (error) {
-      const nodeError = error as NodeJS.ErrnoException & { currentMtime?: string };
+      const nodeError = error as NodeJS.ErrnoException & { currentMtime?: string; currentVersion?: string };
       if (nodeError.code === 'PROJECT_NOT_FOUND') {
         res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') } });
+        return;
+      }
+      if (nodeError.code === 'INVALID_FILE_NAME') {
+        res.status(400).json({ error: { code: 'INVALID_FILE_NAME', message: req.t!('fs.error.invalidFileName') } });
         return;
       }
       if (nodeError.code === FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code) {
@@ -317,7 +356,10 @@ export const fileSystemController = {
           error: {
             code: FILE_SYSTEM_ERRORS.STALE_WRITE.code,
             message: req.t!('fs.error.staleWrite'),
-            details: { currentMtime: nodeError.currentMtime ?? '' },
+            details: {
+              currentMtime: nodeError.currentMtime ?? '',
+              ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+            },
           },
         });
         return;
@@ -359,6 +401,10 @@ export const fileSystemController = {
       const nodeError = error as NodeJS.ErrnoException;
       if (nodeError.code === 'PROJECT_NOT_FOUND') {
         res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') } });
+        return;
+      }
+      if (nodeError.code === 'INVALID_FILE_NAME') {
+        res.status(400).json({ error: { code: 'INVALID_FILE_NAME', message: req.t!('fs.error.invalidFileName') } });
         return;
       }
       if (nodeError.code === FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code) {
@@ -469,6 +515,10 @@ export const fileSystemController = {
         res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') } });
         return;
       }
+      if (nodeError.code === 'INVALID_FILE_NAME') {
+        res.status(400).json({ error: { code: 'INVALID_FILE_NAME', message: req.t!('fs.error.invalidFileName') } });
+        return;
+      }
       if (nodeError.code === FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code) {
         res.status(FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.httpStatus).json({
           error: { code: FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code, message: req.t!('fs.error.pathTraversal') },
@@ -529,9 +579,21 @@ export const fileSystemController = {
       const result = await fileSystemService.uploadFiles(projectRoot, targetDir, files);
       res.status(201).json(result);
     } catch (error) {
+      // Multer already wrote the temp files before this handler ran; the
+      // service's own cleanup only runs when it is reached. An error before
+      // or inside the service must not strand up to 10×10MB in the OS temp
+      // dir — unlink best-effort (ENOENT after the service's cleanup is fine).
+      const uploaded = (req.files as Express.Multer.File[] | undefined) ?? [];
+      await Promise.allSettled(
+        uploaded.filter((f) => f.path).map((f) => fsPromises.unlink(f.path).catch(() => {})),
+      );
       const nodeError = error as NodeJS.ErrnoException;
       if (nodeError.code === 'PROJECT_NOT_FOUND') {
         res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') } });
+        return;
+      }
+      if (nodeError.code === 'INVALID_FILE_NAME') {
+        res.status(400).json({ error: { code: 'INVALID_FILE_NAME', message: req.t!('fs.error.invalidFileName') } });
         return;
       }
       if (nodeError.code === FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code) {
@@ -602,6 +664,10 @@ export const fileSystemController = {
         res.status(404).json({ error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') } });
         return;
       }
+      if (nodeError.code === 'INVALID_FILE_NAME') {
+        res.status(400).json({ error: { code: 'INVALID_FILE_NAME', message: req.t!('fs.error.invalidFileName') } });
+        return;
+      }
       if (nodeError.code === FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code) {
         res.status(FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.httpStatus).json({
           error: { code: FILE_SYSTEM_ERRORS.PATH_TRAVERSAL.code, message: req.t!('fs.error.pathTraversal') },
@@ -636,6 +702,10 @@ export const fileSystemController = {
    * POST /api/projects/:projectSlug/fs/html-preview
    * Echo HTML content back with a relaxed CSP so external resources
    * (Google Fonts, CDN scripts/stylesheets) load inside a sandboxed iframe.
+   * With the previewed file's `path`, relative references (`./style.css`,
+   * `./logo.png`) resolve against a short-lived, read-only token for that file's
+   * folder (RU-12.2 v2 #22) — the sandbox has no origin, so no cookie would let
+   * them through.
    */
   async htmlPreview(req: Request, res: Response): Promise<void> {
     const content = req.body?.content;
@@ -644,9 +714,32 @@ export const fileSystemController = {
       return;
     }
 
+    let assetBase: string | null = null;
+    const filePath = req.body?.path;
+    if (typeof filePath === 'string' && filePath) {
+      try {
+        const projectRoot = await projectService.resolveOriginalPath(req.params.projectSlug);
+        // Same rules as reading the file itself.
+        const absolutePath = await validateReadPathOnDisk(projectRoot, filePath);
+        assetBase = htmlPreviewAssetBase(grantHtmlPreviewFolder(path.dirname(absolutePath)));
+      } catch {
+        // Unknown project or a refused path — the preview still renders, without local assets.
+      }
+    }
+
+    const baseTag = assetBase ? `<base href="${assetBase}" target="_blank">` : '<base target="_blank">';
     let result = content;
-    if (/<head[^>]*>/i.test(result)) {
-      result = result.replace(/(<head[^>]*>)/i, '$1<base target="_blank">');
+    // `<head>` only — not `<header>`, which lives in the body.
+    const headTag = /<head(?:\s[^>]*)?>/i;
+    if (headTag.test(result)) {
+      result = result.replace(headTag, (tag) => tag + baseTag);
+    } else if (assetBase) {
+      // `<head>` may be omitted: the parser opens the implied head for a <base>.
+      // Insert it after the prolog (BOM, comments, doctype) and the <html> start tag —
+      // anything ahead of the doctype would put the preview in quirks mode.
+      const prolog = /^\uFEFF?(?:\s|<!--[\s\S]*?-->)*(?:<!doctype[^>]*>)?(?:\s|<!--[\s\S]*?-->)*(?:<html(?:\s[^>]*)?>)?/i;
+      const at = prolog.exec(result)![0].length;
+      result = result.slice(0, at) + baseTag + result.slice(at);
     }
 
     result += `<script>
@@ -654,6 +747,15 @@ document.addEventListener('click', function(e) {
   var el = e.target;
   while (el && el.tagName !== 'A') el = el.parentElement;
   if (!el || !el.href) return;
+  var raw = el.getAttribute('href') || '';
+  if (raw.charAt(0) === '#') {
+    // In-page link: the base URL points at the asset folder, so let it scroll here instead.
+    e.preventDefault();
+    var id = decodeURIComponent(raw.slice(1));
+    var target = id ? (document.getElementById(id) || document.getElementsByName(id)[0]) : document.body;
+    if (target) target.scrollIntoView();
+    return;
+  }
   if (el.protocol === location.protocol && el.hostname === location.hostname
       && el.pathname === location.pathname) return;
   e.preventDefault();
@@ -662,7 +764,12 @@ document.addEventListener('click', function(e) {
 }, true);
 </script>`;
 
+    // The response carries its own sandbox (same flags as the editor's iframe, never
+    // allow-same-origin): the iframe's sandbox only holds if the response lands in that iframe,
+    // and the previewed document can hand the iframe's name to another same-origin window
+    // (RU-12.2 v2 verify13 #31).
     res.setHeader('Content-Security-Policy',
+      'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms; ' +
       "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; " +
       "font-src * data:; style-src * 'unsafe-inline'; " +
       "img-src * data: blob:; script-src * 'unsafe-inline' 'unsafe-eval'");

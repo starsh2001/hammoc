@@ -27,7 +27,7 @@ interface PermissionModeOption {
 const COLOR = {
   plan: 'bg-blue-100 border-blue-500 text-blue-700 dark:bg-blue-900/40 dark:border-blue-400 dark:text-blue-300',
   ask: 'bg-orange-100 border-orange-500 text-orange-700 dark:bg-orange-900/40 dark:border-orange-400 dark:text-orange-300',
-  edits: 'bg-gray-50 border-gray-400 text-gray-700 dark:bg-[#263240] dark:border-gray-400 dark:text-gray-200',
+  edits: 'bg-gray-50 border-gray-400 text-gray-700 dark:bg-surface-raised dark:border-gray-400 dark:text-gray-200',
   auto: 'bg-cyan-100 border-cyan-500 text-cyan-700 dark:bg-cyan-900/40 dark:border-cyan-400 dark:text-cyan-300',
   bypass: 'bg-red-100 border-red-500 text-red-700 dark:bg-red-900/40 dark:border-red-400 dark:text-red-300',
 } as const;
@@ -48,7 +48,8 @@ export const PERMISSION_CYCLE: PermissionMode[] = PERMISSION_MODES.map((m) => m.
 
 interface PermissionModeSelectorProps {
   mode: PermissionMode;
-  onModeChange: (mode: PermissionMode) => void;
+  /** `origin` names the affordance that drove the change (diagnostics — see PERM-TRACE). */
+  onModeChange: (mode: PermissionMode, origin?: string) => void;
   disabled?: boolean;
 }
 
@@ -72,7 +73,7 @@ export function PermissionModeSelector({ mode, onModeChange, disabled }: Permiss
   const handleClick = useCallback(() => {
     if (disabled) return;
     const nextIndex = (currentIndex + 1) % options.length; // currentIndex -1 ⇒ starts at 0
-    onModeChange(options[nextIndex].value);
+    onModeChange(options[nextIndex].value, 'button-click');
   }, [disabled, currentIndex, onModeChange, options]);
 
   const handleKeyDown = useCallback(
@@ -85,11 +86,11 @@ export function PermissionModeSelector({ mode, onModeChange, disabled }: Permiss
       } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         e.preventDefault();
         const nextIndex = (currentIndex + 1) % options.length;
-        onModeChange(options[nextIndex].value);
+        onModeChange(options[nextIndex].value, 'button-arrow-forward');
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
         e.preventDefault();
         const prevIndex = (currentIndex - 1 + options.length) % options.length;
-        onModeChange(options[prevIndex].value);
+        onModeChange(options[prevIndex].value, 'button-arrow-back');
       }
     },
     [disabled, currentIndex, onModeChange, handleClick, options]

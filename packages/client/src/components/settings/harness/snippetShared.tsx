@@ -12,6 +12,21 @@ import type { SnippetScope } from '@hammoc/shared';
 
 export const SNIPPET_NAME_RE = /^[a-zA-Z0-9._-]+$/;
 
+/**
+ * Why a snippet name is refused, so each dialog says the real reason (RU-11.2 v2 #37):
+ * `.` / `..` pass the character rule yet name a directory, so they are told apart from a
+ * character outside it. `null` = a valid name (scope-specific checks come after).
+ */
+export type SnippetNameProblem = 'required' | 'reserved' | 'pattern';
+
+export function classifySnippetName(value: string): SnippetNameProblem | null {
+  const trimmed = value.trim();
+  if (!trimmed) return 'required';
+  if (trimmed === '..' || trimmed === '.' || trimmed.includes('/') || trimmed.includes('\\')) return 'reserved';
+  if (!SNIPPET_NAME_RE.test(trimmed)) return 'pattern';
+  return null;
+}
+
 interface ScopePillProps {
   scope: SnippetScope;
   className?: string;

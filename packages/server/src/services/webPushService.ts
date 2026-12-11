@@ -98,21 +98,36 @@ class WebPushService {
     if (this.vapidKeys) return this.vapidKeys;
 
     const vapidPath = this.getVapidPath();
+    // The keys reach the cache only once they are known good — read and validated, or
+    // generated AND saved (RU-13.3 v2 #13: a key cached before its save failed was handed
+    // to browsers, then replaced by a fresh one at the next start, voiding every
+    // subscription made against it).
     try {
       const content = await fs.readFile(vapidPath, 'utf-8');
-      this.vapidKeys = JSON.parse(content) as VapidKeys;
-      if (!this.vapidKeys.publicKey || !this.vapidKeys.privateKey) {
+      const read = JSON.parse(content) as VapidKeys;
+      if (!read.publicKey || !read.privateKey) {
         throw new Error('Invalid VAPID keys file: missing publicKey or privateKey');
       }
+      this.vapidKeys = read;
     } catch (err: unknown) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') {
         // First run — generate new keys
         const keys = webpush.generateVAPIDKeys();
-        this.vapidKeys = { publicKey: keys.publicKey, privateKey: keys.privateKey };
+        const generated: VapidKeys = { publicKey: keys.publicKey, privateKey: keys.privateKey };
         const dataDir = this.getDataDir();
         await fs.mkdir(dataDir, { recursive: true });
-        await fs.writeFile(vapidPath, JSON.stringify(this.vapidKeys, null, 2), 'utf-8');
+        // Atomic + owner-only: this file carries the VAPID PRIVATE key.
+        const tmp = `${vapidPath}.tmp-${process.pid}`;
+        await this.writeOwnerOnly(tmp, JSON.stringify(generated, null, 2));
+        try {
+          await fs.rename(tmp, vapidPath);
+        } catch (renameErr) {
+          await fs.rm(tmp, { force: true }).catch(() => {});
+          throw renameErr;
+        }
+        await this.narrowPermissions(vapidPath);
+        this.vapidKeys = generated;
         logger.info('[WebPush] Generated new VAPID keys');
       } else {
         // Parse/permission error — don't silently regenerate, fail fast
@@ -126,26 +141,71 @@ class WebPushService {
 
   /** Load subscriptions from disk (only ENOENT is treated as empty) */
   private async loadSubscriptions(): Promise<void> {
+    let content: string;
     try {
-      const content = await fs.readFile(this.getSubscriptionsPath(), 'utf-8');
-      this.subscriptions = JSON.parse(content) as StoredSubscription[];
+      content = await fs.readFile(this.getSubscriptionsPath(), 'utf-8');
     } catch (err: unknown) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') {
         this.subscriptions = [];
-      } else {
-        logger.error(`[WebPush] Failed to load subscriptions: ${(err as Error).message}`);
-        throw err;
+        this.loaded = true;
+        return;
       }
+      logger.error(`[WebPush] Failed to load subscriptions: ${(err as Error).message}`);
+      throw err;
+    }
+    try {
+      const parsed = JSON.parse(content) as StoredSubscription[];
+      this.subscriptions = Array.isArray(parsed) ? parsed : [];
+    } catch (parseErr) {
+      // A torn/corrupt file must not freeze web push forever (every load used
+      // to rethrow). Quarantine it (content preserved) and start empty — the
+      // preferences.json recovery pattern.
+      const quarantine = `${this.getSubscriptionsPath()}.corrupt-${Date.now()}`;
+      await fs.rename(this.getSubscriptionsPath(), quarantine).catch(() => {});
+      logger.warn(
+        `[WebPush] subscriptions file unparseable — moved to ${quarantine} (${parseErr instanceof Error ? parseErr.message : String(parseErr)})`,
+      );
+      this.subscriptions = [];
     }
     this.loaded = true;
   }
 
-  /** Persist subscriptions to disk */
+  /** Persist subscriptions to disk (atomic temp+rename, owner-only perms) */
   private async saveSubscriptions(): Promise<void> {
     const dataDir = this.getDataDir();
     await fs.mkdir(dataDir, { recursive: true });
-    await fs.writeFile(this.getSubscriptionsPath(), JSON.stringify(this.subscriptions, null, 2), 'utf-8');
+    const target = this.getSubscriptionsPath();
+    // Atomic write: a hard kill mid-write used to leave a torn JSON that
+    // permanently broke every later load (500 on subscribe, no pushes).
+    const tmp = `${target}.tmp-${process.pid}`;
+    await this.writeOwnerOnly(tmp, JSON.stringify(this.subscriptions, null, 2));
+    try {
+      await fs.rename(tmp, target);
+    } catch (err) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+    await this.narrowPermissions(target);
+  }
+
+  /**
+   * Write a secret file that is owner-only FROM CREATION (RU-13.3 v2 #14): created with
+   * the default mode and narrowed after the rename, the temp file stood world-readable
+   * (umask 022) for the write, and a crash between rename and chmod left the final file
+   * that way. The rename keeps the mode, so narrowPermissions only matters for a file a
+   * previous process left behind.
+   */
+  private async writeOwnerOnly(filePath: string, content: string): Promise<void> {
+    await fs.writeFile(filePath, content, { encoding: 'utf-8', mode: 0o600 });
+  }
+
+  /** Owner-only permissions, best-effort (push endpoints/keys are per-user secrets). */
+  private async narrowPermissions(filePath: string): Promise<void> {
+    if (process.platform === 'win32') return; // home-dir ACLs already scope to the user
+    await fs.chmod(filePath, 0o600).catch((err) => {
+      logger.warn(`[WebPush] chmod 0600 failed for ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
+    });
   }
 
   /** Initialize: load VAPID keys and subscriptions */
@@ -216,12 +276,13 @@ class WebPushService {
     return removed;
   }
 
-  /** Send a push notification to all subscriptions */
-  async sendPush(payload: WebPushPayload): Promise<void> {
+  /** Send a push notification to all subscriptions. Returns delivery counts
+   *  so callers (sendTest) can tell "sent" from "every endpoint refused". */
+  async sendPush(payload: WebPushPayload): Promise<{ success: number; failure: number }> {
     await this.ensureLoaded();
     if (this.subscriptions.length === 0) {
       logger.debug(`[WebPush] sendPush skipped: no subscriptions (tag=${payload.tag ?? 'none'})`);
-      return;
+      return { success: 0, failure: 0 };
     }
 
     const keys = await this.ensureVapidKeys();
@@ -280,6 +341,8 @@ class WebPushService {
         logger.info(`[WebPush] Removed ${expiredEndpoints.length} expired subscription(s)`);
       });
     }
+
+    return { success: successCount, failure: failureCount };
   }
 
   /** Send a test push notification */
@@ -295,13 +358,21 @@ class WebPushService {
         return { success: false, error: 'No subscriptions registered' };
       }
 
-      await this.sendPush({
+      const result = await this.sendPush({
         title: 'Hammoc',
         body: '🔔 Test push notification from Hammoc',
         tag: 'test',
         url: '/',
       });
 
+      // "Test succeeded" must mean at least one endpoint ACCEPTED the push —
+      // all-refused used to report success, hiding e.g. a VAPID key mismatch.
+      if (result.success === 0) {
+        return {
+          success: false,
+          error: `All ${result.failure} push endpoint(s) rejected the test notification`,
+        };
+      }
       return { success: true };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';

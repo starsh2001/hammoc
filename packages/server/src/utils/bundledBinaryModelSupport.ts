@@ -12,7 +12,6 @@
  */
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 import { createRequire } from 'module';
 import { isNative1MModel } from '@hammoc/shared';
 import { createLogger } from './logger.js';
@@ -25,22 +24,93 @@ const MODEL_ID_RE = /claude-(?:opus|sonnet|haiku|fable|mythos)-[0-9]+(?:-[0-9]+)
 let cache: { path: string; mtimeMs: number; models: Set<string> } | null = null;
 let scanPromise: Promise<Set<string>> | null = null;
 
+const SDK_PKG = '@anthropic-ai/claude-agent-sdk';
+
+let muslRuntime: boolean | undefined;
+
+/** `excludeNetwork` exists at runtime on current Node 22 but is missing from @types/node. */
+type DiagnosticReport = NodeJS.ProcessReport & { excludeNetwork?: boolean };
+
+function diagnosticReport(): DiagnosticReport | undefined {
+  return process.report as DiagnosticReport | undefined;
+}
+
+/**
+ * Whether this Node runs on musl libc — the SDK's own rule (no glibc runtime version in the
+ * diagnostic report header), decided ONCE. The SDK makes the same check on every `query()`
+ * that lacks `pathToClaudeCodeExecutable`, and a default report reverse-resolves every open
+ * TCP/UDP handle's addresses with synchronous DNS on the main thread: on Linux with a slow
+ * reverse lookup (Docker Desktop port mapping ≈1s per connection, an unreachable DNS 10s per
+ * address) the whole server froze (RU-02 v2 #7). Here the report is built with network
+ * handles excluded where Node supports it; boot also primes this before the server listens.
+ */
+export function isMuslRuntime(): boolean {
+  if (muslRuntime !== undefined) return muslRuntime;
+  muslRuntime = false;
+  if (process.platform !== 'linux') return muslRuntime;
+  const report = diagnosticReport();
+  if (typeof report?.getReport !== 'function') return muslRuntime;
+  const canExclude = typeof report.excludeNetwork === 'boolean';
+  const previous = canExclude ? report.excludeNetwork : undefined;
+  if (canExclude) report.excludeNetwork = true;
+  try {
+    const header = (report.getReport() as { header?: { glibcVersionRuntime?: string } }).header;
+    muslRuntime = header?.glibcVersionRuntime === undefined;
+  } catch {
+    // keep false — the glibc package first, the SDK's order when it cannot tell
+  } finally {
+    if (canExclude) report.excludeNetwork = previous as boolean;
+  }
+  return muslRuntime;
+}
+
+/**
+ * Boot-time preparation (call before the server listens): stop diagnostic reports from
+ * reverse-resolving network handles — nothing in Hammoc reads those host names, and any
+ * other library that builds a report to tell libc apart would otherwise block on DNS the
+ * same way — and settle the libc check while no connection is open (Node versions without
+ * `process.report.excludeNetwork` cannot exclude them later).
+ */
+export function prepareBundledEngineResolution(): void {
+  const report = diagnosticReport();
+  if (report && typeof report.excludeNetwork === 'boolean') {
+    report.excludeNetwork = true;
+  } else if (process.platform === 'linux') {
+    log.warn('process.report.excludeNetwork is unavailable on this Node — the engine libc check runs once at boot instead');
+  }
+  isMuslRuntime();
+}
+
 /**
  * Resolve the platform binary path (claude.exe on Windows, claude elsewhere) bundled inside
- * @anthropic-ai/claude-agent-sdk, or null if not installed. Exported so CLI mode
- * (cliSessionPool) can prefer this version-pinned engine over a system install — it is the
- * same Claude Code CLI binary, so SDK and CLI modes run the identical engine.
+ * @anthropic-ai/claude-agent-sdk, or null if not installed. Same package order as the SDK's
+ * own lookup — on Linux both the glibc and the `-musl` package can be installed, so the libc
+ * decides which goes first. Every SDK `query()` passes this as `pathToClaudeCodeExecutable`
+ * so the SDK skips its per-call lookup (RU-02 v2 #7); CLI mode (cliSessionPool) prefers this
+ * version-pinned engine over a system install — the same Claude Code CLI binary, so SDK and
+ * CLI modes run the identical engine.
  */
 export function resolveBundledBinaryPath(): string | null {
-  const pkg = `@anthropic-ai/claude-agent-sdk-${os.platform()}-${os.arch()}`;
-  const exe = os.platform() === 'win32' ? 'claude.exe' : 'claude';
-  try {
-    const require = createRequire(import.meta.url);
-    const pkgJsonPath = require.resolve(`${pkg}/package.json`);
-    return path.join(path.dirname(pkgJsonPath), exe);
-  } catch {
-    return null;
+  const platform = process.platform;
+  const arch = process.arch;
+  const exe = platform === 'win32' ? 'claude.exe' : 'claude';
+  const pkgs = platform === 'android'
+    ? [`${SDK_PKG}-linux-${arch}-android`]
+    : platform === 'linux'
+      ? (isMuslRuntime()
+          ? [`${SDK_PKG}-linux-${arch}-musl`, `${SDK_PKG}-linux-${arch}`]
+          : [`${SDK_PKG}-linux-${arch}`, `${SDK_PKG}-linux-${arch}-musl`])
+      : [`${SDK_PKG}-${platform}-${arch}`];
+  const require = createRequire(import.meta.url);
+  for (const pkg of pkgs) {
+    try {
+      const binPath = path.join(path.dirname(require.resolve(`${pkg}/package.json`)), exe);
+      if (fs.existsSync(binPath)) return binPath;
+    } catch {
+      // not installed — try the next package
+    }
   }
+  return null;
 }
 
 /** Stream the (large) binary in chunks and collect every Claude model id it contains. */
@@ -98,8 +168,18 @@ export async function modelMissingNative1MSupport(model?: string): Promise<boole
   if (recognized.size === 0) return false; // couldn't read the binary → don't false-warn
 
   for (const r of recognized) {
-    // exact, or either is the date-suffixed snapshot of the other (suffix always starts with '-')
-    if (r === base || r.startsWith(`${base}-`) || base.startsWith(`${r}-`)) return false;
+    // exact, or either is the date-suffixed snapshot of the other
+    if (r === base || isDateSnapshotOf(r, base) || isDateSnapshotOf(base, r)) return false;
   }
   return true;
+}
+
+/**
+ * True when `longer` is `shorter` plus a date suffix (claude-opus-4-5-20251101 vs
+ * claude-opus-4-5). The suffix must be date-shaped: a bare `-N` version segment is
+ * a DIFFERENT model, not a snapshot — a binary that only knows claude-opus-5 must
+ * not count as recognizing claude-opus-5-5.
+ */
+function isDateSnapshotOf(longer: string, shorter: string): boolean {
+  return longer.startsWith(`${shorter}-`) && /^\d{8}$/.test(longer.slice(shorter.length + 1));
 }

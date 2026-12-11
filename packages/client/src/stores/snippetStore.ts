@@ -12,6 +12,7 @@
  */
 
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import type {
   SnippetCard,
   SnippetCopyRequest,
@@ -20,6 +21,7 @@ import type {
   SnippetScope,
 } from '@hammoc/shared';
 import { ApiError } from '../services/api/client';
+import i18n from '../i18n';
 import {
   copySnippet,
   createSnippet,
@@ -27,6 +29,7 @@ import {
   listSnippets,
   readSnippet,
   updateSnippet,
+  type SnippetGeneration,
 } from '../services/api/snippetsApi';
 
 export interface SnippetStoreError {
@@ -58,8 +61,12 @@ interface SnippetStoreState {
   setActiveDraft(content: string): void;
   /** Persist the current `active.draft`; returns the new mtime when successful. */
   save(workingDirectory?: string): Promise<{ ok: true } | { ok: false; error: SnippetStoreError }>;
-  /** Bypass STALE_WRITE for the next save (used after the conflict modal "overwrite"). */
-  forceOverwriteNext(currentMtime: string): void;
+  /**
+   * Take the file a STALE_WRITE conflict reported as the next save's baseline (the conflict
+   * modal "overwrite"): its mtime and content version (RU-15.1 v2 #3), so a further outside
+   * write after the conflict is still refused. An empty mtime (the file is gone) re-creates it.
+   */
+  forceOverwriteNext(currentMtime: string, currentVersion?: string): void;
   create(input: {
     scope: 'project' | 'user';
     projectSlug?: string;
@@ -72,6 +79,8 @@ interface SnippetStoreState {
     projectSlug?: string;
     name: string;
     expectedMtime?: string;
+    /** Content version last read (RU-15.1 v2 #3) — refuses the delete if the body changed since. */
+    expectedVersion?: string;
     workingDirectory?: string;
   }): Promise<void>;
   copy(req: SnippetCopyRequest, workingDirectory?: string): Promise<SnippetCopyResponse>;
@@ -87,6 +96,47 @@ function toError(err: unknown): SnippetStoreError {
     };
   }
   return { code: 'UNKNOWN_ERROR', message: err instanceof Error ? err.message : String(err) };
+}
+
+/** Same snippet file? (scope + name + the project it belongs to) */
+function sameSnippet(
+  a: { scope: SnippetScope; name: string; projectSlug?: string } | null,
+  b: { scope: SnippetScope; name: string; projectSlug?: string },
+): boolean {
+  return !!a && a.scope === b.scope && a.name === b.name && a.projectSlug === b.projectSlug;
+}
+
+/**
+ * Bumped by every open and close: a read answered after a newer open (or a close) is for a
+ * snippet the editor no longer shows and must not become the active one.
+ */
+let openSeq = 0;
+/** Saves started and not finished yet — the saving cue is on while any is. */
+let savesRunning = 0;
+/**
+ * The write on the wire per snippet file, resolving to the file generation it produced (mtime
+ * and content version — undefined when it failed). Saves of one snippet run one at a time and
+ * the next carries that generation — two saves sent on the same one would make the second meet
+ * the first as an outside change.
+ */
+const inFlight = new Map<string, Promise<SnippetGeneration | undefined>>();
+
+async function serializeWrite(
+  key: string,
+  write: (prev: SnippetGeneration | undefined) => Promise<SnippetGeneration | undefined>,
+): Promise<SnippetGeneration | undefined> {
+  let prevGeneration: SnippetGeneration | undefined;
+  for (let prev = inFlight.get(key); prev; prev = inFlight.get(key)) {
+    prevGeneration = await prev.catch(() => undefined);
+    if (inFlight.get(key) === prev) inFlight.delete(key);
+  }
+  const p = write(prevGeneration);
+  inFlight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    if (inFlight.get(key) === p) inFlight.delete(key);
+  }
 }
 
 export const useSnippetStore = create<SnippetStoreState>((set, get) => ({
@@ -119,6 +169,7 @@ export const useSnippetStore = create<SnippetStoreState>((set, get) => ({
   },
 
   async open(card) {
+    const seq = ++openSeq;
     set({ isOpening: true, error: undefined, saveAcked: false });
     try {
       const res = await readSnippet({
@@ -126,17 +177,20 @@ export const useSnippetStore = create<SnippetStoreState>((set, get) => ({
         name: card.name,
         projectSlug: card.projectSlug,
       });
+      if (seq !== openSeq) return;
       set({
         active: { ...res, draft: res.content, projectSlug: card.projectSlug },
         isOpening: false,
       });
     } catch (err) {
+      if (seq !== openSeq) return;
       set({ isOpening: false, error: toError(err) });
     }
   },
 
   closeActive() {
-    set({ active: null, saveAcked: false });
+    openSeq++;
+    set({ active: null, isOpening: false, saveAcked: false });
   },
 
   setActiveDraft(content: string) {
@@ -155,32 +209,56 @@ export const useSnippetStore = create<SnippetStoreState>((set, get) => ({
         error: { code: 'HARNESS_BUNDLED_READONLY', message: 'bundled snippets are read-only' },
       };
     }
+    // The snippet and its text are taken now: by the time the write runs (after one still on the
+    // wire) the editor may show another snippet, or none.
+    const target = { scope: cur.scope, name: cur.name, projectSlug: cur.projectSlug };
+    const draft = cur.draft;
+    const snapshot: SnippetGeneration = { mtime: cur.mtime, version: cur.version };
+    savesRunning++;
     set({ isSaving: true, error: undefined });
-    try {
-      const res = await updateSnippet(
-        { scope: cur.scope, name: cur.name, projectSlug: cur.projectSlug },
-        cur.draft,
-        cur.mtime,
-        workingDirectory ? { workingDirectory } : undefined,
-      );
-      set((s) => ({
-        isSaving: false,
-        saveAcked: true,
-        active: s.active ? { ...s.active, content: cur.draft, mtime: res.mtime } : s.active,
-      }));
-      // Refresh the card list so the preview / mtime stays in sync.
-      await get().load(get().lastProjectSlug);
-      return { ok: true as const };
-    } catch (err) {
-      const error = toError(err);
-      set({ isSaving: false, error });
-      return { ok: false as const, error };
+    let failure: SnippetStoreError | undefined;
+    await serializeWrite(`${cur.scope}:${cur.projectSlug ?? ''}:${cur.name}`, async (prev) => {
+      try {
+        const res = await updateSnippet(
+          target,
+          draft,
+          prev ?? snapshot,
+          workingDirectory ? { workingDirectory } : undefined,
+        );
+        set((s) =>
+          sameSnippet(s.active, target)
+            ? {
+                // Text typed during the round trip is not on disk yet (its own save follows).
+                saveAcked: s.active!.draft === draft,
+                active: { ...s.active!, content: draft, mtime: res.mtime, version: res.version },
+              }
+            : {},
+        );
+        return { mtime: res.mtime, version: res.version };
+      } catch (err) {
+        failure = toError(err);
+        return undefined;
+      }
+    });
+    savesRunning--;
+    set({ isSaving: savesRunning > 0 });
+    if (failure) {
+      if (sameSnippet(get().active, target)) {
+        set({ error: failure });
+      } else {
+        // Closed before its save failed: the editor that would show it is gone.
+        toast.error(i18n.t('settings:harness.lateSaveFailed', { file: `%${target.name}%`, message: failure.message }));
+      }
+      return { ok: false as const, error: failure };
     }
+    // Refresh the card list so the preview / mtime stays in sync.
+    await get().load(get().lastProjectSlug);
+    return { ok: true as const };
   },
 
-  forceOverwriteNext(currentMtime: string) {
+  forceOverwriteNext(currentMtime: string, currentVersion?: string) {
     set((s) =>
-      s.active ? { active: { ...s.active, mtime: currentMtime }, error: undefined } : s,
+      s.active ? { active: { ...s.active, mtime: currentMtime, version: currentVersion }, error: undefined } : s,
     );
   },
 
@@ -204,7 +282,7 @@ export const useSnippetStore = create<SnippetStoreState>((set, get) => ({
     try {
       await deleteSnippet(
         { scope: input.scope, projectSlug: input.projectSlug, name: input.name },
-        input.expectedMtime,
+        { mtime: input.expectedMtime, version: input.expectedVersion },
         input.workingDirectory ? { workingDirectory: input.workingDirectory } : undefined,
       );
       // If the deleted snippet was active, drop it.
@@ -240,6 +318,7 @@ export const useSnippetStore = create<SnippetStoreState>((set, get) => ({
   },
 
   reset() {
+    openSeq++;
     set({
       cards: [],
       active: null,

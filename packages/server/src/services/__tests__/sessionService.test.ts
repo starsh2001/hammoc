@@ -58,9 +58,11 @@ describe('SessionService', () => {
   });
 
   describe('encodeProjectPath', () => {
-    it('should encode Unix-style paths correctly', () => {
+    it('should keep the leading hyphen on Unix-style paths (matches Claude CLI)', () => {
+      // The CLI encodes the leading / to - as well; stripping it splits the
+      // project across two ~/.claude/projects/ directories on POSIX.
       const result = service.encodeProjectPath('/Users/username/myproject');
-      expect(result).toBe('Users-username-myproject');
+      expect(result).toBe('-Users-username-myproject');
     });
 
     it('should encode Windows-style paths correctly', () => {
@@ -71,7 +73,24 @@ describe('SessionService', () => {
 
     it('should handle paths with multiple separators', () => {
       const result = service.encodeProjectPath('/path/to/deep/project');
-      expect(result).toBe('path-to-deep-project');
+      expect(result).toBe('-path-to-deep-project');
+    });
+  });
+
+  describe('getSessionIndexEntries', () => {
+    it('reads one metadata index and returns only the requested conversations', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(mockSessionsIndex));
+      const entries = await service.getSessionIndexEntries('project', ['session-123', 'missing']);
+      expect([...entries.keys()]).toEqual(['session-123']);
+      expect(entries.get('session-123')).toEqual(mockSessionsIndex.entries[0]);
+      expect(mockFs.readFile).toHaveBeenCalledTimes(1);
+      expect(mockFs.readdir).not.toHaveBeenCalled();
+    });
+
+    it('keeps unavailable labels empty when the metadata index cannot be read', async () => {
+      mockFs.readFile.mockRejectedValue(new Error('EIO'));
+      expect(await service.getSessionIndexEntries('project', ['session-123'])).toEqual(new Map());
+      expect(mockFs.readdir).not.toHaveBeenCalled();
     });
   });
 
@@ -80,7 +99,7 @@ describe('SessionService', () => {
       const projectPath = '/Users/test/project';
       const result = service.getSessionsDir(projectPath);
 
-      const expected = path.join(os.homedir(), '.claude', 'projects', 'Users-test-project');
+      const expected = path.join(os.homedir(), '.claude', 'projects', '-Users-test-project');
       expect(result).toBe(expected);
     });
   });
@@ -94,62 +113,10 @@ describe('SessionService', () => {
         os.homedir(),
         '.claude',
         'projects',
-        'Users-test-project',
+        '-Users-test-project',
         'sessions-index.json'
       );
       expect(result).toBe(expected);
-    });
-  });
-
-  describe('saveSessionId', () => {
-    it('should save session ID to tracking file', async () => {
-      mockFs.mkdir.mockResolvedValue(undefined);
-      mockFs.writeFile.mockResolvedValue(undefined);
-
-      await service.saveSessionId('/project/path', 'test-session-id');
-
-      expect(mockFs.writeFile).toHaveBeenCalledWith(
-        expect.stringContaining('.bmad-current-session'),
-        'test-session-id',
-        'utf-8'
-      );
-    });
-
-    it('should create directory if it does not exist', async () => {
-      const { existsSync } = await import('fs');
-      vi.mocked(existsSync).mockReturnValue(false);
-      mockFs.mkdir.mockResolvedValue(undefined);
-      mockFs.writeFile.mockResolvedValue(undefined);
-
-      await service.saveSessionId('/project/path', 'test-session-id');
-
-      expect(mockFs.mkdir).toHaveBeenCalledWith(expect.any(String), { recursive: true });
-    });
-  });
-
-  describe('getSessionId', () => {
-    it('should return saved session ID', async () => {
-      mockFs.readFile.mockResolvedValue('saved-session-id');
-
-      const result = await service.getSessionId('/project/path');
-
-      expect(result).toBe('saved-session-id');
-    });
-
-    it('should return null if file does not exist', async () => {
-      mockFs.readFile.mockRejectedValue(new Error('ENOENT'));
-
-      const result = await service.getSessionId('/project/path');
-
-      expect(result).toBeNull();
-    });
-
-    it('should return null for empty session ID', async () => {
-      mockFs.readFile.mockResolvedValue('   ');
-
-      const result = await service.getSessionId('/project/path');
-
-      expect(result).toBeNull();
     });
   });
 
@@ -196,7 +163,7 @@ describe('SessionService', () => {
 
       const result = await service.listSessions('/project/path');
 
-      expect(result[0].projectSlug).toBe('project-path');
+      expect(result[0].projectSlug).toBe('-project-path');
     });
   });
 
@@ -332,6 +299,18 @@ describe('SessionService', () => {
 
       expect(result).toBe('Hello...');
       expect(result.length).toBe(8);
+    });
+
+    // Story BS-16 / UX-001: the SDK transcript keeps the engine-only saved-path
+    // note, and the session list reads that transcript. Without the strip, a
+    // session started by attaching a file with no prompt would be titled with the
+    // bracketed instruction — an internal string leaking into a naming surface.
+    it('ignores the text-attachment saved-path note when picking a preview', () => {
+      const note =
+        '[Attached text file saved into the project — read it with the Read tool when needed:\n- /proj/.hammoc/uploads/notes.md]';
+
+      expect(service.truncateFirstPrompt(note)).toBe('');
+      expect(service.truncateFirstPrompt(`이 파일 봐줘\n\n${note}`)).toBe('이 파일 봐줘');
     });
   });
 
@@ -533,8 +512,12 @@ describe('SessionService', () => {
 
     it('full path: overrides modified and sorts a streaming session first', async () => {
       mockFs.readFile.mockResolvedValue(JSON.stringify(staleIndex));
+      // A Claude session is listed by its file (RU-09.1.2 v2 #20).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      mockFs.readdir.mockResolvedValue([] as any);
+      mockFs.readdir.mockResolvedValue(['streaming.jsonl', 'idle.jsonl'] as any);
+      // ...and dated by it, as the page path is (RU-09.1.2 v2 #52).
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockResolvedValue(mockStat(new Date('2026-01-10T00:00:00Z')) as any);
 
       const before = Date.now();
       const result = await service.listSessionsBySlug('project-hash', {
@@ -544,7 +527,127 @@ describe('SessionService', () => {
       expect(result).not.toBeNull();
       expect(result!.sessions.map(s => s.sessionId)).toEqual(['streaming', 'idle']);
       expect(new Date(result!.sessions[0].modified).getTime()).toBeGreaterThanOrEqual(before);
-      expect(result!.sessions[1].modified).toBe('2026-01-10T00:00:00Z');
+      expect(result!.sessions[1].modified).toBe('2026-01-10T00:00:00.000Z');
+    });
+  });
+
+  describe('listSessionsBySlug - pinned sessions', () => {
+    const pinIndex = {
+      entries: [
+        { sessionId: 'pinned-old', firstPrompt: 'Old pinned task', messageCount: 1, created: '2026-01-01T00:00:00Z', modified: '2026-01-01T00:00:00Z' },
+        { sessionId: 'recent', firstPrompt: 'Recent task', messageCount: 2, created: '2026-01-10T00:00:00Z', modified: '2026-01-10T00:00:00Z' },
+      ],
+    };
+
+    const mockStat = (mtime: Date) => ({
+      mtimeMs: mtime.getTime(),
+      mtime,
+      birthtime: mtime,
+    });
+    // Each transcript's mtime matches its index entry (the list's time is the file's — RU-09.1.2 v2 #52).
+    const statLikeIndex = () =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockImplementation((async (p: string) => mockStat(new Date(String(p).includes('pinned-old') ? '2026-01-01T00:00:00Z' : '2026-01-10T00:00:00Z'))) as any);
+
+    it('fast path: sorts a pinned session above newer unpinned ones (lands on page 1)', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(pinIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(['pinned-old.jsonl', 'recent.jsonl'] as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockResolvedValue(mockStat(new Date('2026-01-01T00:00:00Z')) as any);
+
+      const result = await service.listSessionsBySlug('project-hash', {
+        limit: 10,
+        pinnedSessionIds: new Set(['pinned-old']),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['pinned-old', 'recent']);
+    });
+
+    it('fast path: a pinned session outranks a streaming one (owner-decided tier order)', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(pinIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(['pinned-old.jsonl', 'recent.jsonl'] as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockResolvedValue(mockStat(new Date('2026-01-01T00:00:00Z')) as any);
+
+      const result = await service.listSessionsBySlug('project-hash', {
+        limit: 10,
+        pinnedSessionIds: new Set(['pinned-old']),
+        activeStreamStartTimes: new Map([['recent', Date.now()]]),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['pinned-old', 'recent']);
+    });
+
+    it('full path: sorts a pinned session above newer unpinned ones', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(pinIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(['pinned-old.jsonl', 'recent.jsonl'] as any);
+      statLikeIndex();
+
+      const result = await service.listSessionsBySlug('project-hash', {
+        pinnedSessionIds: new Set(['pinned-old']),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['pinned-old', 'recent']);
+    });
+
+    it('search: pin does not re-rank results (recency ordering kept)', async () => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(pinIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(['pinned-old.jsonl', 'recent.jsonl'] as any);
+      statLikeIndex();
+
+      const result = await service.listSessionsBySlug('project-hash', {
+        query: 'task',
+        pinnedSessionIds: new Set(['pinned-old']),
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(['recent', 'pinned-old']);
+    });
+  });
+
+  describe('listSessionsBySlug - BS-34 runner groups', () => {
+    // Newest first: s1 … s6 (s1 newest). Group G = s2, s5, s6.
+    const ids = ['s1', 's2', 's3', 's4', 's5', 's6'];
+    const groupIndex = {
+      entries: ids.map((sessionId, i) => ({
+        sessionId,
+        firstPrompt: `task ${sessionId}`,
+        messageCount: 1,
+        created: '2026-01-01T00:00:00Z',
+        modified: new Date(Date.UTC(2026, 0, 20 - i)).toISOString(),
+      })),
+    };
+    const groupOf = (sessionId: string) => (['s2', 's5', 's6'].includes(sessionId) ? 'G' : undefined);
+
+    beforeEach(() => {
+      mockFs.readFile.mockResolvedValue(JSON.stringify(groupIndex));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(ids.map(id => `${id}.jsonl`) as any);
+      const mtime = new Date('2026-01-01T00:00:00Z');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockResolvedValue({ mtimeMs: mtime.getTime(), mtime, birthtime: mtime } as any);
+    });
+
+    it('pulls a group up to its best-ranked member and never ends a page inside it', async () => {
+      const first = await service.listSessionsBySlug('project-hash', { limit: 2, groupOf });
+      // s1, then G (s2, s5, s6) runs past the limit of 2.
+      expect(first!.sessions.map(s => s.sessionId)).toEqual(['s1', 's2', 's5', 's6']);
+
+      // The next page's offset is the rows already delivered.
+      const second = await service.listSessionsBySlug('project-hash', { limit: 2, offset: 4, groupOf });
+      expect(second!.sessions.map(s => s.sessionId)).toEqual(['s3', 's4']);
+    });
+
+    it('search results ignore groups (flat recency list)', async () => {
+      const result = await service.listSessionsBySlug('project-hash', { limit: 10, query: 'task', groupOf });
+      expect(result!.sessions.map(s => s.sessionId)).toEqual(ids);
     });
   });
 
@@ -804,10 +907,57 @@ describe('SessionService', () => {
       });
 
       expect(result).not.toBeNull();
-      // Only 100 sessions should be content-searched (cap), even though 120 exist
+      // Only 100 sessions should be content-searched (default cap), even though 120 exist
       expect(mockParseJSONL).toHaveBeenCalledTimes(100);
       // All 100 searched sessions match, so total should be 100
       expect(result!.total).toBe(100);
+      // Scan progress signals that 20 older sessions remain unscanned
+      expect(result!.contentScan).toEqual({ scanned: 100, scannable: 120 });
+    });
+
+    it('should widen the content-search window when contentScanLimit is raised', async () => {
+      const { existsSync } = await import('fs');
+      vi.mocked(existsSync).mockReturnValue(true);
+
+      // 120 sessions, none matching by metadata
+      const entries = Array.from({ length: 120 }, (_, i) => ({
+        sessionId: `s${i}`,
+        firstPrompt: 'No match',
+        messageCount: 1,
+        created: '2026-01-01T00:00:00Z',
+        modified: `2026-01-01T00:00:${String(i).padStart(2, '0')}Z`,
+      }));
+
+      mockFs.readFile.mockResolvedValue(JSON.stringify({ entries }));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.readdir.mockResolvedValue(entries.map(e => `${e.sessionId}.jsonl`) as any);
+
+      const mockStat = (i: number) => ({ mtimeMs: i, mtime: new Date(i), birthtime: new Date(i) });
+      for (let i = 0; i < 120; i++) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        mockFs.stat.mockResolvedValueOnce(mockStat(i) as any);
+      }
+
+      const { parseJSONLFile: mockParseJSONL } = await import('../historyParser.js');
+      vi.mocked(mockParseJSONL).mockResolvedValue([
+        { type: 'user', message: { content: 'target keyword found' }, uuid: '1', timestamp: '2026-01-01T00:00:00Z' },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ] as any);
+
+      const result = await service.listSessionsBySlug('project-hash', {
+        query: 'target',
+        searchContent: true,
+        contentScanLimit: 200, // widened window
+        limit: 200,
+        offset: 0,
+      });
+
+      expect(result).not.toBeNull();
+      // With the window widened to 200, all 120 unmatched sessions are scanned
+      expect(mockParseJSONL).toHaveBeenCalledTimes(120);
+      expect(result!.total).toBe(120);
+      // Nothing left to scan → scanned equals scannable
+      expect(result!.contentScan).toEqual({ scanned: 120, scannable: 120 });
     });
   });
 

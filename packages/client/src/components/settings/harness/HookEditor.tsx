@@ -6,7 +6,7 @@
  *           (`command` | `prompt` — prompt may be disabled by spike result) +
  *           multi-line body + timeout. PreToolUse + command shows an extra
  *           collapsible "decision builder" panel that emits a single
- *           `echo '{"hookSpecificOutput":...}'` snippet.
+ *           `printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse",...}}'` snippet.
  *   - Raw : single hook entry + parent matcher group, JSON-encoded.
  *
  * 300ms debounced auto-save with STALE_WRITE reload/overwrite resolution. New
@@ -15,21 +15,27 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   HarnessExternalChangeEvent,
   HarnessHookCard,
   HarnessHookConfig,
   HarnessHookEvent,
+  HarnessHookReadResponse,
   HarnessHookSourceLocation,
   HarnessHookType,
   HarnessHookUpdateRequest,
+  HarnessHookUpdateResponse,
 } from '@hammoc/shared';
 import { HARNESS_HOOK_EVENTS } from '@hammoc/shared';
 import { ApiError } from '../../../services/api/client';
 import {
   createHook,
+  deleteHook,
+  listHooks,
   readHook,
   updateHook,
 } from '../../../services/api/harnessHooksApi';
@@ -39,9 +45,11 @@ import {
   getActionLabelKey,
   routeToLocal,
   appendGitignorePattern,
+  describeSiblingNotIgnorable,
   REQUIRED_LOCAL_PATTERN,
 } from '../../../services/secretOnSharedRouter';
 import { getSocket } from '../../../services/socket';
+import { EditorDeleteConfirm } from './EditorDeleteConfirm';
 
 interface ExistingProps {
   card: HarnessHookCard;
@@ -64,19 +72,194 @@ type Props = ExistingProps | CreateProps;
 const DEBOUNCE_MS = 300;
 const MATCHER_DEBOUNCE_MS = 100;
 
-const PRE_TOOL_USE_TEMPLATES = {
-  allow: `echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'`,
-  deny: `echo '{"hookSpecificOutput":{"permissionDecision":"deny","systemMessage":"reason"}}'`,
-  ask: `echo '{"hookSpecificOutput":{"permissionDecision":"ask"}}'`,
+type PreToolUseDecision = 'allow' | 'deny' | 'ask';
+
+/**
+ * A shell line printing a PreToolUse decision the way the engine reads one: `hookEventName`
+ * is required and the reason is `permissionDecisionReason` — without them the engine logs a
+ * validation error and drops the decision, so the tool runs anyway (RU-11.1.2 #22).
+ */
+function decisionSnippet(decision: PreToolUseDecision, reason?: string, updatedInput?: unknown): string {
+  const output: Record<string, unknown> = { hookEventName: 'PreToolUse', permissionDecision: decision };
+  if (reason) output.permissionDecisionReason = reason;
+  if (updatedInput !== undefined) output.updatedInput = updatedInput;
+  // A `'` in the reason or input must not end the shell quote (RU-11.1.2 #13). `printf '%s\n'`
+  // prints its argument as is — the engine runs hooks with `/bin/sh`, and the `echo` of dash
+  // (Debian, the Docker image) and macOS turns the JSON's `\n`, `\\`, `\t` into the characters
+  // they name, so a reason with a line break or an input with a backslash came out as broken
+  // JSON or another value and the decision was dropped (RU-11.1.2 verify5 #22).
+  return `printf '%s\\n' ${shellSingleQuote(JSON.stringify({ hookSpecificOutput: output }))}`;
+}
+
+const PRE_TOOL_USE_TEMPLATES: Record<PreToolUseDecision, string> = {
+  allow: decisionSnippet('allow'),
+  deny: decisionSnippet('deny', 'reason'),
+  ask: decisionSnippet('ask'),
 };
+
+/**
+ * The decision line in front of an existing body. The engine reads the hook's whole stdout
+ * as one JSON document — anything the body prints beside it turns the output into plain
+ * text and the decision is lost without a trace — so the body still runs, its stdout sent
+ * to stderr (RU-11.1.2 #22).
+ */
+function prependDecision(snippet: string, body: string): string {
+  return body.trim() === '' ? snippet : `${snippet}\n{\n${body}\n} >&2`;
+}
 
 function basename(p: string): string {
   return p.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
 }
 
+/** The form's fields as a hook config — null while the body is empty. */
+function buildHookConfig(type: HarnessHookType, body: string, timeout: string): HarnessHookConfig | null {
+  if (!body) return null;
+  const config: HarnessHookConfig = { type };
+  if (type === 'command') config.command = body;
+  else config.prompt = body;
+  if (timeout.trim() !== '') {
+    const n = Number.parseInt(timeout, 10);
+    if (Number.isFinite(n) && n >= 0) config.timeout = n;
+  }
+  return config;
+}
+
+/** Identity of the form fields a save writes — equal keys mean nothing to save. */
+function configKey(config: HarnessHookConfig | null): string {
+  return JSON.stringify(config ? [config.type, config.command ?? config.prompt ?? '', config.timeout ?? null] : null);
+}
+
+/** `configKey` of a config read from disk, through the same form conversion a draft takes. */
+function diskConfigKey(config: HarnessHookConfig): string {
+  return configKey(buildHookConfig(
+    config.type,
+    config.command ?? config.prompt ?? '',
+    config.timeout !== undefined ? String(config.timeout) : '',
+  ));
+}
+
+/** The hook fields the form owns — the server's form save replaces these and keeps the rest. */
+const FORM_FIELDS = ['type', 'command', 'prompt', 'timeout'] as const;
+
+interface RawHook {
+  matcher?: unknown;
+  hooks: [Record<string, unknown>];
+}
+
+function parseRawHookText(raw: string): RawHook | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const hooks = (parsed as { hooks?: unknown }).hooks;
+    if (!Array.isArray(hooks) || hooks.length !== 1) return null;
+    const entry = hooks[0] as unknown;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    return parsed as RawHook;
+  } catch {
+    return null;
+  }
+}
+
+/** The form drafts a raw `{ matcher?, hooks: [<hook>] }` text stands for — null when it does not parse. */
+function formDraftsFromRaw(raw: string): { matcher: string; type: HarnessHookType; body: string; timeout: string } | null {
+  const parsed = parseRawHookText(raw);
+  if (!parsed) return null;
+  const entry = parsed.hooks[0];
+  const type: HarnessHookType = entry.type === 'prompt' ? 'prompt' : 'command';
+  const body = type === 'command' ? entry.command : entry.prompt;
+  return {
+    matcher: typeof parsed.matcher === 'string' ? parsed.matcher : '',
+    type,
+    body: typeof body === 'string' ? body : '',
+    timeout: typeof entry.timeout === 'number' ? String(entry.timeout) : '',
+  };
+}
+
+/**
+ * The raw text with the form's fields written into it the way the server's form save
+ * merges them — the hook's other fields stay (RU-11.1.2 #4).
+ */
+function patchRawHook(raw: string, config: HarnessHookConfig | null, matcher: string): string {
+  const parsed = parseRawHookText(raw);
+  if (!parsed) return raw;
+  const entry: Record<string, unknown> = { ...parsed.hooks[0] };
+  if (config) {
+    for (const field of FORM_FIELDS) {
+      if (config[field] !== undefined) entry[field] = config[field];
+      else delete entry[field];
+    }
+  }
+  const next: Record<string, unknown> = { ...parsed, hooks: [entry] };
+  if (matcher === '') delete next.matcher;
+  else next.matcher = matcher;
+  // Nothing changed — the text stays as the user or the server wrote it.
+  if (JSON.stringify(next) === JSON.stringify(parsed)) return raw;
+  return JSON.stringify(next, null, 2);
+}
+
+/**
+ * A raw text's hook part, its group matcher left out — two texts with the same key differ in
+ * the matcher at most. A text that does not parse is its own key.
+ */
+function rawHookKey(raw: string): string {
+  const parsed = parseRawHookText(raw);
+  if (!parsed) return raw;
+  const { matcher: _matcher, ...rest } = parsed;
+  return JSON.stringify(rest);
+}
+
+/** Single-quotes `text` for a POSIX shell — a `'` inside closes, escapes and reopens the quote. */
+function shellSingleQuote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * What the editor knows its hook to be on disk — its group's matcher and the fields the
+ * panel reads. Hooks carry no id, so "Overwrite" finds its hook again by these instead of
+ * trusting a position an outside edit may have shifted (RU-11.1.2 #11).
+ */
+interface KnownHook {
+  matcher: string;
+  config: HarnessHookConfig | null;
+}
+
+function knownHook(matcher: unknown, config: HarnessHookConfig | null): KnownHook {
+  return { matcher: typeof matcher === 'string' ? matcher : '', config };
+}
+
+function knownHookKey(known: KnownHook): string {
+  const c = known.config;
+  return JSON.stringify([known.matcher, c?.type ?? null, c?.command ?? null, c?.prompt ?? null, c?.timeout ?? null]);
+}
+
+/** The hook a raw text stands for, its fields read the way the server reads a hook entry. */
+function knownHookFromRaw(raw: string): KnownHook | null {
+  const parsed = parseRawHookText(raw);
+  if (!parsed) return null;
+  const entry = parsed.hooks[0];
+  let config: HarnessHookConfig | null = null;
+  if (entry.type === 'command' || entry.type === 'prompt') {
+    config = { type: entry.type };
+    if (typeof entry.command === 'string') config.command = entry.command;
+    if (typeof entry.prompt === 'string') config.prompt = entry.prompt;
+    if (typeof entry.timeout === 'number' && Number.isFinite(entry.timeout)) config.timeout = entry.timeout;
+  }
+  return knownHook(parsed.matcher, config);
+}
+
+/**
+ * The save the disk refused, for "Overwrite" to send again (#10). `rawHook` is a Raw text
+ * saved by the Form/Raw switch: it writes the hook only and keeps the group matcher on disk
+ * (verify25 신규-A), so its retry does too (verify26 신규-A).
+ */
+type StaleKind = 'config' | 'matcher' | 'raw' | 'rawHook';
+
 export function HookEditor(props: Props) {
   const { t } = useTranslation('settings');
   const reload = useHarnessHookStore((s) => s.load);
+  // A written hook, like a toggled one, takes effect from the next user message — the panel
+  // says so with the same banner (RU-11.1.2 #23).
+  const announceWritten = useHarnessHookStore((s) => s.showFreshSpawnBanner);
   const promptTypeSupport = useHarnessHookStore((s) => s.promptTypeSupport);
 
   const isCreateMode = !props.card;
@@ -114,15 +297,29 @@ export function HookEditor(props: Props) {
   const [freshFromDisk, setFreshFromDisk] = useState<{
     matcher?: string;
     config: HarnessHookConfig;
+    raw: string;
     mtime: string;
+    version?: string;
+    // Where it was read — the hook's position now, which an outside edit may have moved (#11).
+    at: HarnessHookSourceLocation;
+    // The size of its group, when the hook list was read to place it (RU-11.1.2 v2 #44).
+    groupSize?: number;
   } | null>(null);
+  // The save the disk version refused — "Overwrite" sends that one again (RU-11.1.2 #10).
+  const [staleKind, setStaleKind] = useState<StaleKind | null>(null);
+  // "Overwrite" found no single hook on disk matching the one being edited (#11).
+  const [targetMissing, setTargetMissing] = useState(false);
+
+  // Where the hook sits now. An "only this hook" matcher save moves it into a new group,
+  // and every later read and write follows it there (RU-11.1.2 #1).
+  const [loc, setLoc] = useState<HarnessHookSourceLocation | undefined>(card);
 
   const [splitFromGroup, setSplitFromGroup] = useState(false);
   const [siblingsBanner, setSiblingsBanner] = useState<number | null>(null);
 
   const [decisionPanelOpen, setDecisionPanelOpen] = useState(false);
-  const [decisionMode, setDecisionMode] = useState<'allow' | 'deny' | 'ask'>('allow');
-  const [decisionSystemMessage, setDecisionSystemMessage] = useState('');
+  const [decisionMode, setDecisionMode] = useState<PreToolUseDecision>('allow');
+  const [decisionReason, setDecisionReason] = useState('');
   const [decisionUpdatedInput, setDecisionUpdatedInput] = useState('');
   const [decisionUpdatedInputError, setDecisionUpdatedInputError] = useState<string | null>(null);
   const [decisionInsertMode, setDecisionInsertMode] = useState<'prepend' | 'replace'>('prepend');
@@ -132,7 +329,60 @@ export function HookEditor(props: Props) {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const matcherDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Writes run one at a time, each with the file generation and position the one before
+  // it left — an edit typed while a save is in flight no longer goes out with the mtime
+  // that save replaced (RU-11.1.2 #9).
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const mtimeRef = useRef<string>(card?.mtime ?? '');
+  // RU-15.1 v2 #3: the content version of the file as last read or written — sent with
+  // the mtime so a write that kept the mtime (coarse-mtime volume) is still caught.
+  // Absent from an older server: the mtime alone then guards, as before.
+  const versionRef = useRef<string | undefined>(card?.version);
+  const locRef = useRef<HarnessHookSourceLocation | undefined>(card);
+  // The form fields as last read or queued for writing — the auto-save sends only a change
+  // from them, so opening the editor or switching modes writes nothing (RU-11.1.2 #4, #6).
+  const queuedKeyRef = useRef<string | null>(card ? diskConfigKey(card.config) : null);
+  // A form change waiting out the debounce — sent at once on close or a switch to Raw (#8).
+  const pendingConfigRef = useRef<HarnessHookConfig | null>(null);
+  // The Raw text as it stood on disk when Raw was entered or last read or written — a switch
+  // to the form saves a Raw edit that differs from it whole (RU-11.1.2 v2 #48).
+  const rawBaselineRef = useRef('');
+  // The hook as last read or written — what "Overwrite" looks for on disk (#11).
+  const knownRef = useRef<KnownHook | null>(card ? knownHook(card.matcher, card.config) : null);
+  // How many hooks its matcher group held as last seen (RU-11.1.2 v2 #44): an outside delete
+  // of the edited hook shrinks the group, a change in place does not. Unknown from an older
+  // server that sends no group size.
+  const knownGroupSizeRef = useRef<number | undefined>(card?.groupHookCount);
+
   const isReadOnly = card?.scope === 'plugin';
+
+  const adoptGeneration = useCallback((nextMtime: string, nextVersion: string | undefined) => {
+    mtimeRef.current = nextMtime;
+    versionRef.current = nextVersion;
+    setMtime(nextMtime);
+  }, []);
+
+  // The hook now sits in the group the server extracted it into.
+  const followSplit = useCallback((from: HarnessHookSourceLocation, res: HarnessHookUpdateResponse) => {
+    if (typeof res.newGroupIndex !== 'number' || typeof res.newHookIndex !== 'number') return;
+    const next = { ...from, groupIndex: res.newGroupIndex, hookIndex: res.newHookIndex };
+    locRef.current = next;
+    knownGroupSizeRef.current = 1;
+    setLoc(next);
+    setSplitFromGroup(false);
+    toast.success(t('harness.hook.editor.matcher.applyOption.afterSplitToast'));
+  }, [t]);
+
+  const moveTo = useCallback((next: HarnessHookSourceLocation) => {
+    locRef.current = next;
+    setLoc(next);
+  }, []);
+
+  const enqueueWrite = useCallback((run: () => Promise<void>): Promise<void> => {
+    const next = writeChainRef.current.then(run);
+    writeChainRef.current = next.catch(() => {});
+    return next;
+  }, []);
 
   // --- Initial load (existing card) ----------------------------------------
 
@@ -147,7 +397,10 @@ export function HookEditor(props: Props) {
         setType(res.config.type);
         setBodyDraft(res.config.command ?? res.config.prompt ?? '');
         setTimeoutDraft(res.config.timeout !== undefined ? String(res.config.timeout) : '');
-        setMtime(res.mtime);
+        queuedKeyRef.current = diskConfigKey(res.config);
+        knownRef.current = knownHook(res.matcher, res.config);
+        adoptGeneration(res.mtime, res.version);
+        rawBaselineRef.current = res.raw;
         setRawDraft(res.raw);
       } catch (err) {
         // 404 — card was deleted externally. Surface the error and bail out.
@@ -157,23 +410,43 @@ export function HookEditor(props: Props) {
     return () => {
       cancelled = true;
     };
-  }, [card, isCreateMode]);
+  }, [adoptGeneration, card, isCreateMode]);
 
   // --- Sibling count discovery (existing card, edit mode) ------------------
   // Pulled from the store's cardsByEvent — count cards in the same matcher
-  // group (same scope + projectSlug + groupIndex) excluding ourselves.
+  // group (same scope + projectSlug + file + groupIndex) excluding ourselves. A turned-off
+  // hook's coordinates index the backup file, so its group numbers are that file's — a
+  // card of the other file at the same number is no sibling (RU-11.1.2 #28 신규-A).
+  // The group may also hold hooks the panel lists no card for (`http`, `agent`) — the
+  // server's group size counts them, as the matcher save does (RU-11.1.2 #37); counting
+  // the cards is the fallback for an older server that sends no size.
   const cardsForEvent = useHarnessHookStore((s) => s.cardsByEvent[event] ?? []);
   useEffect(() => {
-    if (isCreateMode || !card) return;
-    const siblings = cardsForEvent.filter(
+    if (isCreateMode || !loc) return;
+    const sameGroup = cardsForEvent.filter(
       (c) =>
-        c.scope === card.scope &&
-        (c.projectSlug ?? '') === (card.projectSlug ?? '') &&
-        c.groupIndex === card.groupIndex &&
-        !(c.hookIndex === card.hookIndex && c.disabledByBackup === card.disabledByBackup),
-    ).length;
+        c.scope === loc.scope &&
+        (c.projectSlug ?? '') === (loc.projectSlug ?? '') &&
+        c.disabledByBackup === loc.disabledByBackup &&
+        c.groupIndex === loc.groupIndex,
+    );
+    const self = sameGroup.find((c) => c.hookIndex === loc.hookIndex);
+    // The list still has the edited hook where it is: its group size is the one now known.
+    const known = knownRef.current;
+    if (
+      self &&
+      typeof self.groupHookCount === 'number' &&
+      known &&
+      knownHookKey(knownHook(self.matcher, self.config)) === knownHookKey(known)
+    ) {
+      knownGroupSizeRef.current = self.groupHookCount;
+    }
+    const siblings =
+      typeof self?.groupHookCount === 'number'
+        ? Math.max(0, self.groupHookCount - 1)
+        : sameGroup.filter((c) => c.hookIndex !== loc.hookIndex).length;
     setSiblingCount(siblings);
-  }, [cardsForEvent, card, isCreateMode]);
+  }, [cardsForEvent, loc, isCreateMode]);
 
   // --- Matcher live validation --------------------------------------------
 
@@ -219,17 +492,96 @@ export function HookEditor(props: Props) {
 
   // --- Auto-save (existing card) -------------------------------------------
 
+  // Hooks have no id: the hooks on disk, in the same file and event as `at`, that match what
+  // the edited one last was — exactly one is the hook being edited (#11).
+  // `sameFile` also gets the cards of that file and event as listed (none read: nothing known).
+  const findKnownHook = useCallback(async (
+    at: HarnessHookSourceLocation,
+    sameFile?: (cards: HarnessHookCard[]) => void,
+  ): Promise<HarnessHookCard[]> => {
+    const known = knownRef.current;
+    if (!known) return [];
+    const list = await listHooks(props.projectSlug);
+    const cards = (list.cardsByEvent[at.event] ?? []).filter(
+      (c) =>
+        c.scope === at.scope &&
+        (c.projectSlug ?? '') === (at.projectSlug ?? '') &&
+        c.disabledByBackup === at.disabledByBackup,
+    );
+    sameFile?.(cards);
+    return cards.filter((c) => knownHookKey(knownHook(c.matcher, c.config)) === knownHookKey(known));
+  }, [props.projectSlug]);
+
+  // `refused` is the save the disk just refused (null: none to send again — a refused delete).
+  // A change seen on disk (`undefined`) only refreshes the disk version: the refusal already
+  // recorded stays until that save goes through or the banner is closed (RU-11.1.2 v2 #33).
+  const loadFreshFromDisk = useCallback(async (refused: StaleKind | null | undefined) => {
+    const recordRefusal = () => {
+      if (refused !== undefined) setStaleKind(refused);
+    };
+    let at = locRef.current;
+    if (!at) return;
+    try {
+      let res: HarnessHookReadResponse | null = null;
+      try {
+        res = await readHook(at);
+      } catch (err) {
+        if (!(err instanceof ApiError && err.code === 'HARNESS_HOOK_NOT_FOUND')) throw err;
+      }
+      // The read answers with whatever hook sits at the position. When the position is gone
+      // or holds a hook other than the one last known there, an outside edit may have moved
+      // the edited hook: find it by content, as "Overwrite" does (#11, #44). No match while
+      // the position still holds a hook means that hook — the edited one — was changed in
+      // place — unless its group no longer holds as many hooks as it did: then the edited hook
+      // was deleted and a later one moved up into its place (#44, verify22). A lost hook, or
+      // one no longer told apart from a twin, offers "Add as a new hook".
+      const known = knownRef.current;
+      let groupSize: number | undefined;
+      if (!res || (known && knownHookKey(knownHook(res.matcher, res.config)) !== knownHookKey(known))) {
+        let sameFile: HarnessHookCard[] = [];
+        const matches = await findKnownHook(at, (cards) => {
+          sameFile = cards;
+        });
+        const there = sameFile.find((c) => c.groupIndex === at!.groupIndex && c.hookIndex === at!.hookIndex);
+        const resized =
+          typeof there?.groupHookCount === 'number' &&
+          knownGroupSizeRef.current !== undefined &&
+          there.groupHookCount !== knownGroupSizeRef.current;
+        if (matches.length === 1) {
+          at = { ...at, groupIndex: matches[0].groupIndex, hookIndex: matches[0].hookIndex };
+          groupSize = matches[0].groupHookCount;
+          res = await readHook(at);
+        } else if (!res || matches.length > 1 || resized) {
+          setFreshFromDisk(null);
+          recordRefusal();
+          setTargetMissing(true);
+          setStaleBanner(true);
+          return;
+        } else {
+          groupSize = there?.groupHookCount;
+        }
+      }
+      setFreshFromDisk({ matcher: res.matcher, config: res.config, raw: res.raw, mtime: res.mtime, version: res.version, at, groupSize });
+      recordRefusal();
+      setTargetMissing(false);
+      setStaleBanner(true);
+    } catch (err) {
+      // The disk version could not be read — say so rather than leave the edit unsaved unseen.
+      setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+    }
+  }, [findKnownHook]);
+
   // Story 30.7 (Task C.3): when the server hard-blocks a save with
   // `HARNESS_SECRET_ON_SHARED`, open the cross-panel dialog with the hook
   // domain's label + a real sibling-save routing callback. The callback
-  // hits `PUT /api/harness/hooks/<event>/0/0?scope=project&projectSlug=…`
+  // hits `PUT /api/harness/hooks/<event>/<group>/<hook>?scope=project&projectSlug=…`
   // with `{scope:'local'}` body which writes the hook into
   // `.claude/settings.local.json`. NOTE (S1): this editor uses
   // `setSaveError` (not `setError`) — the polled grep in Task F.5 must
   // OR-match both names so the fallback removal verification finds the
   // patched call site here.
   const handleSecretOnSharedError = useCallback(
-    (err: unknown, hookConfig: HarnessHookConfig | null): boolean => {
+    (err: unknown, hookConfig: HarnessHookConfig | null, hookRaw?: string, keepGroupMatcher?: boolean): boolean => {
       if (!(err instanceof ApiError) || err.code !== 'HARNESS_SECRET_ON_SHARED') {
         return false;
       }
@@ -237,34 +589,106 @@ export function HookEditor(props: Props) {
         relativePath?: string;
         lines?: number[];
         paths?: string[];
+        localSiblingExists?: boolean;
       };
       const locations = [
         ...(details.lines?.map((n) => `line ${n}`) ?? []),
         ...(details.paths ?? []),
       ];
-      const fallbackPath = card
-        ? card.scope === 'project'
+      const at = locRef.current;
+      const fallbackPath = at
+        ? at.scope === 'project'
           ? '.claude/settings.json'
-          : '~/.claude/settings.json'
-        : isCreateMode
-          ? '.claude/settings.json'
-          : '.claude/settings.json';
-      const performMoveToLocal = async (): Promise<void> => {
+          : at.scope === 'local'
+            ? '.claude/settings.local.json'
+            : '~/.claude/settings.json'
+        : '.claude/settings.json';
+      // A shared card is moved: the original leaves the shared file (RU-11.3 v2 #5).
+      const movesShared = at?.scope === 'project';
+      const routeHook = async () => {
+        if (!at) {
+          // A new hook (RU-11.1.2 #12): created in the local file as typed — there is no
+          // original to move.
+          if (!hookConfig) return null;
+          return routeToLocal({
+            domain: 'hook',
+            projectSlug: props.projectSlug,
+            card: { hookEvent: event },
+            payload: { hookRaw: JSON.stringify(matcher ? { matcher, hooks: [hookConfig] } : { hooks: [hookConfig] }) },
+          });
+        }
         // user-scope writes never trigger the share-scope guard, and
-        // missing card/config indicates a server-side bug — close
-        // silently to avoid confusing fallback noise.
-        if (!card || card.scope !== 'project' || !hookConfig) {
+        // missing config indicates a server-side bug — close silently
+        // to avoid confusing fallback noise.
+        // A local card (the shared check refused its own file) is saved where it is.
+        if ((at.scope !== 'project' && at.scope !== 'local') || (!hookConfig && hookRaw === undefined)) {
+          return null;
+        }
+        let original: { groupIndex: number; hookIndex: number; mtime: string; version?: string } = {
+          groupIndex: at.groupIndex,
+          hookIndex: at.hookIndex,
+          mtime: mtimeRef.current,
+          version: versionRef.current,
+        };
+        if (movesShared) {
+          // The move removes the original from the shared file, so it is found the way
+          // "Overwrite" finds its hook — by what it last was, not by a position an outside
+          // edit may have shifted (RU-11.1.2 #11). None or several: nothing is touched.
+          const matches = await findKnownHook(at);
+          if (matches.length !== 1) return 'originalNotFound' as const;
+          const [m] = matches;
+          original = { groupIndex: m.groupIndex, hookIndex: m.hookIndex, mtime: m.mtime, version: m.version };
+        }
+        return routeToLocal({
+          domain: 'hook',
+          projectSlug: props.projectSlug,
+          card: {
+            hookEvent: at.event,
+            hookScope: at.scope,
+            hookGroupIndex: original.groupIndex,
+            hookIndex: original.hookIndex,
+            disabledByBackup: at.disabledByBackup,
+            matcher,
+            expectedMtime: original.mtime,
+            ...(original.version !== undefined ? { expectedVersion: original.version } : {}),
+          },
+          payload: hookRaw !== undefined ? { hookRaw } : { hookConfig },
+        });
+      };
+      const performMoveToLocal = async (): Promise<void> => {
+        let result: Awaited<ReturnType<typeof routeHook>>;
+        try {
+          result = await routeHook();
+        } catch (err) {
+          // The hook list read for finding the original failed — nothing was written.
+          setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+          return;
+        }
+        if (!result) {
           useSecretOnSharedDialogStore.getState().close();
           return;
         }
-        const result = await routeToLocal({
-          domain: 'hook',
-          projectSlug: props.projectSlug,
-          card: { hookEvent: card.event, matcher, expectedMtime: mtime },
-          payload: { hookConfig },
-        });
+        if (result === 'originalNotFound') {
+          setSaveError(t('harness.tools.secretOnShared.routing.originalNotFound'));
+          return;
+        }
         if (result.ok) {
           void reload(props.projectSlug);
+          announceWritten();
+          // The new hook is saved — nothing left for the create form to do. A moved hook
+          // now lives in the local file: the editor's position names a hook that left, so
+          // it closes without sending a change still waiting out the debounce.
+          if (!at || movesShared) {
+            if (debounceRef.current) clearTimeout(debounceRef.current);
+            debounceRef.current = null;
+            pendingConfigRef.current = null;
+            props.onClose();
+          }
+          return;
+        }
+        if (result.reason === 'stale') {
+          // Same as a same-file STALE save: show the disk version, write nothing.
+          await loadFreshFromDisk(hookRaw !== undefined ? (keepGroupMatcher ? 'rawHook' : 'raw') : 'config');
           return;
         }
         if (result.reason === 'gitignorePatternMissing') {
@@ -274,13 +698,22 @@ export function HookEditor(props: Props) {
           });
           return;
         }
+        if (result.reason === 'siblingNotIgnorable') {
+          const { key, params } = describeSiblingNotIgnorable(result.siblingRelativePath, result.cause);
+          setSaveError(t(key, params));
+          return;
+        }
         setSaveError(t('harness.tools.secretOnShared.routing.apiErrorToast'));
       };
       useSecretOnSharedDialogStore.getState().open({
         origin: 'hook',
         targetPath: details.relativePath ?? fallbackPath,
         secretLocations: locations,
-        actionLabelKey: getActionLabelKey('hook'),
+        // The guidance names where the move really goes (RU-11.3 v2 #22).
+        ...(at?.disabledByBackup ? { disabledByBackup: true } : {}),
+        ...(details.localSiblingExists !== undefined ? { localSiblingExists: details.localSiblingExists } : {}),
+        actionLabelKey: getActionLabelKey('hook', { disabledByBackup: at?.disabledByBackup }),
+        ...(movesShared ? { consequenceKey: 'harness.tools.secretOnShared.moveHookConsequence' } : {}),
         onMoveToLocal: () => {
           void performMoveToLocal();
         },
@@ -290,174 +723,207 @@ export function HookEditor(props: Props) {
       });
       return true;
     },
-    [card, isCreateMode, matcher, mtime, props.projectSlug, t],
+    [announceWritten, event, findKnownHook, loadFreshFromDisk, matcher, props, reload, t],
   );
 
-  const buildConfigFromDraft = useCallback((): HarnessHookConfig | null => {
-    if (!bodyDraft) return null;
-    const config: HarnessHookConfig = { type };
-    if (type === 'command') config.command = bodyDraft;
-    else config.prompt = bodyDraft;
-    if (timeoutDraft.trim() !== '') {
-      const n = Number.parseInt(timeoutDraft, 10);
-      if (Number.isFinite(n) && n >= 0) config.timeout = n;
-    }
-    return config;
-  }, [type, bodyDraft, timeoutDraft]);
+  const buildConfigFromDraft = useCallback(
+    (): HarnessHookConfig | null => buildHookConfig(type, bodyDraft, timeoutDraft),
+    [type, bodyDraft, timeoutDraft],
+  );
 
   const saveConfig = useCallback(
-    async (next: HarnessHookConfig) => {
-      if (!card || isReadOnly) return;
-      const loc: HarnessHookSourceLocation = card;
-      try {
-        setIsSaving(true);
-        setSaveError(null);
-        const res = await updateHook(loc, { config: next, expectedMtime: mtime });
-        setMtime(res.mtime);
-        setStaleBanner(false);
-        setFreshFromDisk(null);
-      } catch (err) {
-        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
-          await loadFreshFromDisk();
-        } else if (!handleSecretOnSharedError(err, next)) {
-          setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+    (next: HarnessHookConfig): Promise<void> => {
+      if (!card || isReadOnly) return Promise.resolve();
+      queuedKeyRef.current = configKey(next);
+      return enqueueWrite(async () => {
+        const at = locRef.current!;
+        try {
+          setIsSaving(true);
+          setSaveError(null);
+          const res = await updateHook(at, {
+            config: next,
+            expectedMtime: mtimeRef.current,
+            ...(versionRef.current !== undefined ? { expectedVersion: versionRef.current } : {}),
+          });
+          adoptGeneration(res.mtime, res.version);
+          // The cards show what the file now holds, like every other write here (RU-11.1.2 v2 #47).
+          void reload(props.projectSlug);
+          announceWritten();
+          knownRef.current = knownHook(knownRef.current?.matcher, next);
+          setStaleBanner(false);
+          setFreshFromDisk(null);
+          setStaleKind(null);
+        } catch (err) {
+          // Not on disk — the next change saves again.
+          queuedKeyRef.current = null;
+          if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+            await loadFreshFromDisk('config');
+          } else if (!handleSecretOnSharedError(err, next)) {
+            setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+          }
+        } finally {
+          setIsSaving(false);
         }
-      } finally {
-        setIsSaving(false);
-      }
+      });
     },
-    [card, handleSecretOnSharedError, isReadOnly, mtime],
+    [adoptGeneration, announceWritten, card, enqueueWrite, handleSecretOnSharedError, isReadOnly, loadFreshFromDisk, props.projectSlug, reload],
   );
 
   const saveMatcher = useCallback(
-    async (next: string | null) => {
-      if (!card || isReadOnly) return;
-      const loc: HarnessHookSourceLocation = card;
-      try {
-        setIsSaving(true);
-        setSaveError(null);
-        const body: HarnessHookUpdateRequest = {
-          matcher: next,
-          expectedMtime: mtime,
-          ...(splitFromGroup ? { splitFromGroup: true } : {}),
-        };
-        const res = await updateHook(loc, body);
-        setMtime(res.mtime);
-        setStaleBanner(false);
-        setFreshFromDisk(null);
-        if (typeof res.affectedSiblings === 'number') {
-          setSiblingsBanner(res.affectedSiblings);
-        } else {
-          setSiblingsBanner(null);
+    (next: string | null): Promise<void> => {
+      if (!card || isReadOnly) return Promise.resolve();
+      const split = splitFromGroup;
+      const configForSecret = buildConfigFromDraft();
+      return enqueueWrite(async () => {
+        const at = locRef.current!;
+        try {
+          setIsSaving(true);
+          setSaveError(null);
+          const body: HarnessHookUpdateRequest = {
+            matcher: next,
+            expectedMtime: mtimeRef.current,
+            ...(versionRef.current !== undefined ? { expectedVersion: versionRef.current } : {}),
+            ...(split ? { splitFromGroup: true } : {}),
+          };
+          const res = await updateHook(at, body);
+          adoptGeneration(res.mtime, res.version);
+          followSplit(at, res);
+          void reload(props.projectSlug);
+          announceWritten();
+          knownRef.current = knownHook(next ?? '', knownRef.current?.config ?? null);
+          setStaleBanner(false);
+          setFreshFromDisk(null);
+          setStaleKind(null);
+          if (typeof res.affectedSiblings === 'number') {
+            setSiblingsBanner(res.affectedSiblings);
+          } else {
+            setSiblingsBanner(null);
+          }
+        } catch (err) {
+          if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+            await loadFreshFromDisk('matcher');
+          } else if (!handleSecretOnSharedError(err, configForSecret)) {
+            setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+          }
+        } finally {
+          setIsSaving(false);
         }
-      } catch (err) {
-        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
-          await loadFreshFromDisk();
-        } else if (!handleSecretOnSharedError(err, buildConfigFromDraft())) {
-          setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
-        }
-      } finally {
-        setIsSaving(false);
-      }
+      });
     },
-    [card, handleSecretOnSharedError, isReadOnly, mtime, splitFromGroup, buildConfigFromDraft],
+    [adoptGeneration, announceWritten, buildConfigFromDraft, card, enqueueWrite, followSplit, handleSecretOnSharedError, isReadOnly, loadFreshFromDisk, props.projectSlug, reload, splitFromGroup],
   );
 
   const saveRaw = useCallback(
-    async (next: string) => {
-      if (!card || isReadOnly) return;
-      const loc: HarnessHookSourceLocation = card;
-      try {
-        setIsSaving(true);
-        setSaveError(null);
-        const res = await updateHook(loc, { raw: next, expectedMtime: mtime });
-        setMtime(res.mtime);
-        setStaleBanner(false);
-        setFreshFromDisk(null);
-      } catch (err) {
-        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
-          await loadFreshFromDisk();
-        } else {
-          // Raw mode: parse the JSON to extract the inner hook config so
-          // the router can re-submit it via the {scope:'local'} sibling
-          // save. If parse fails, fall back to the generic error.
-          let rawCfg: HarnessHookConfig | null = null;
-          try {
-            const parsed = JSON.parse(next) as { hooks?: HarnessHookConfig[] };
-            if (Array.isArray(parsed.hooks) && parsed.hooks[0]) {
-              rawCfg = parsed.hooks[0];
-            }
-          } catch {
-            rawCfg = null;
-          }
-          if (!handleSecretOnSharedError(err, rawCfg)) {
+    (next: string, opts?: { keepGroupMatcher?: boolean }): Promise<void> => {
+      if (!card || isReadOnly) return Promise.resolve();
+      // The form takes these values when it opens again — nothing left there to save. Marked
+      // before the write is queued, so a switch to the form while it is on its way queues no
+      // form save of the same values (RU-11.1.2 v2 #48).
+      const drafts = formDraftsFromRaw(next);
+      const writtenKey = drafts ? configKey(buildHookConfig(drafts.type, drafts.body, drafts.timeout)) : null;
+      const keyBefore = queuedKeyRef.current;
+      if (writtenKey !== null) queuedKeyRef.current = writtenKey;
+      return enqueueWrite(async () => {
+        const at = locRef.current!;
+        // The server writes a Raw text's matcher over the whole group's. A save that keeps the
+        // group matcher sends the one on disk — as the writes before it left it — so a matcher
+        // edit stays for "Save matcher", its scope choice and its regex check (RU-11.1.2 v2
+        // verify25 신규-A).
+        const sent = opts?.keepGroupMatcher ? patchRawHook(next, null, knownRef.current?.matcher ?? '') : next;
+        try {
+          setIsSaving(true);
+          setSaveError(null);
+          const res = await updateHook(at, {
+            raw: sent,
+            expectedMtime: mtimeRef.current,
+            ...(versionRef.current !== undefined ? { expectedVersion: versionRef.current } : {}),
+          });
+          adoptGeneration(res.mtime, res.version);
+          void reload(props.projectSlug);
+          announceWritten();
+          rawBaselineRef.current = sent;
+          knownRef.current = knownHookFromRaw(sent) ?? knownRef.current;
+          setStaleBanner(false);
+          setFreshFromDisk(null);
+          setStaleKind(null);
+        } catch (err) {
+          // Not on disk — the form's values stand where they stood before.
+          if (writtenKey !== null && queuedKeyRef.current === writtenKey) queuedKeyRef.current = keyBefore;
+          if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+            await loadFreshFromDisk(opts?.keepGroupMatcher ? 'rawHook' : 'raw');
+          } else if (!handleSecretOnSharedError(err, null, sent, opts?.keepGroupMatcher)) {
+            // Raw mode: the router re-submits the typed JSON as is via the
+            // {scope:'local'} sibling save, every field included (RU-10.1.2 #5).
             setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
           }
+        } finally {
+          setIsSaving(false);
         }
-      } finally {
-        setIsSaving(false);
-      }
+      });
     },
-    [card, handleSecretOnSharedError, isReadOnly, mtime],
+    [adoptGeneration, announceWritten, card, enqueueWrite, handleSecretOnSharedError, isReadOnly, loadFreshFromDisk, props.projectSlug, reload],
   );
 
-  const loadFreshFromDisk = useCallback(async () => {
-    if (!card) return;
-    try {
-      const res = await readHook(card);
-      setFreshFromDisk({ matcher: res.matcher, config: res.config, mtime: res.mtime });
-      setStaleBanner(true);
-    } catch {
-      // ignore — the panel will eventually reload the card list
-    }
-  }, [card]);
+  const saveConfigRef = useRef(saveConfig);
+  saveConfigRef.current = saveConfig;
 
-  // Schedule debounced save when body/timeout/type change.
+  const cancelPendingSave = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = null;
+    pendingConfigRef.current = null;
+  }, []);
+
+  const flushPendingSave = useCallback(() => {
+    const pending = pendingConfigRef.current;
+    cancelPendingSave();
+    if (pending) void saveConfigRef.current(pending);
+  }, [cancelPendingSave]);
+
+  // Schedule a debounced save when the form's fields differ from what is on disk or queued.
   useEffect(() => {
     if (isCreateMode || isReadOnly) return;
-    if (mode !== 'form') return;
-    if (matcherError) return;
+    if (mode !== 'form') {
+      flushPendingSave();
+      return;
+    }
     const cfg = buildConfigFromDraft();
-    if (!cfg) return;
+    if (matcherError || !cfg || configKey(cfg) === queuedKeyRef.current) {
+      cancelPendingSave();
+      return;
+    }
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      void saveConfig(cfg);
-    }, DEBOUNCE_MS);
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
+    pendingConfigRef.current = cfg;
+    debounceRef.current = setTimeout(flushPendingSave, DEBOUNCE_MS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bodyDraft, timeoutDraft, type, mode]);
+
+  // Closing the editor (×, backdrop, Esc) sends the change still waiting out the debounce (#8).
+  useEffect(() => () => flushPendingSave(), [flushPendingSave]);
 
   // --- External change subscription ---------------------------------------
 
   useEffect(() => {
-    if (isCreateMode || !card) return;
+    if (isCreateMode || !loc) return;
     const socket = getSocket();
     const handler = (payload: HarnessExternalChangeEvent) => {
-      if (payload.scope !== card.scope) return;
-      if (basename(payload.path).toLowerCase() !== basename(card.absoluteFile).toLowerCase()) {
+      if (payload.scope !== loc.scope) return;
+      if (basename(payload.path).toLowerCase() !== basename(loc.absoluteFile).toLowerCase()) {
         return;
       }
       if (payload.mtime && payload.mtime !== mtime) {
-        void loadFreshFromDisk();
+        // Keeps the refused save, if any — "Overwrite" still sends that one (#33).
+        void loadFreshFromDisk(undefined);
       }
     };
     socket.on('harness:external-change', handler);
     return () => {
       socket.off('harness:external-change', handler);
     };
-  }, [card, isCreateMode, mtime, loadFreshFromDisk]);
+  }, [loc, isCreateMode, mtime, loadFreshFromDisk]);
 
   // --- ESC close ----------------------------------------------------------
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onClose();
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [props]);
+  useOverlayEscape(true, props.onClose);
 
   // --- Manual create (create mode) ----------------------------------------
 
@@ -478,6 +944,7 @@ export function HookEditor(props: Props) {
       });
       // Refresh the panel list and close.
       void reload(props.projectSlug);
+      announceWritten();
       props.onClose();
       void res; // res unused but documents the contract
     } catch (err) {
@@ -496,42 +963,249 @@ export function HookEditor(props: Props) {
     event,
     matcher,
     reload,
+    announceWritten,
   ]);
+
+  // --- Delete (existing card) ----------------------------------------------
+  // Story 28.3/28.4 AC1(d): a hook is deleted from the file it lives in — a turned-off one
+  // from its backup (RU-11.1.2 #25). A change still waiting out the debounce is dropped, and
+  // the delete waits for the writes in flight so it carries the generation they left.
+
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+
+  const handleDelete = useCallback(async () => {
+    if (isCreateMode || isReadOnly) return;
+    setDeleteConfirmOpen(false);
+    cancelPendingSave();
+    setIsSaving(true);
+    setSaveError(null);
+    await enqueueWrite(async () => {
+      const at = locRef.current;
+      if (!at || at.scope === 'plugin') return;
+      try {
+        await deleteHook({
+          scope: at.scope,
+          projectSlug: at.projectSlug ?? props.projectSlug,
+          event: at.event,
+          groupIndex: at.groupIndex,
+          hookIndex: at.hookIndex,
+          expectedMtime: mtimeRef.current,
+          ...(versionRef.current !== undefined ? { expectedVersion: versionRef.current } : {}),
+          ...(at.disabledByBackup ? { disabledByBackup: true } : {}),
+        });
+        void reload(props.projectSlug);
+        announceWritten();
+        props.onClose();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+          // The file moved since it was read — show the disk version; delete again after a reload.
+          await loadFreshFromDisk(null);
+        } else {
+          setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+        }
+      } finally {
+        setIsSaving(false);
+      }
+    });
+  }, [announceWritten, cancelPendingSave, enqueueWrite, isCreateMode, isReadOnly, loadFreshFromDisk, props, reload]);
+
+  // --- Form / Raw switch ----------------------------------------------------
+  // Both views edit one hook: each opens with what the other changed (RU-11.1.2 #4).
+
+  const switchToRaw = () => {
+    if (mode === 'raw') return;
+    const next = patchRawHook(rawDraft, buildConfigFromDraft(), matcher);
+    rawBaselineRef.current = next;
+    setRawDraft(next);
+    setRawParseError(false);
+    setMode('raw');
+  };
+
+  const switchToForm = () => {
+    if (mode === 'form' || rawParseError) return;
+    const drafts = formDraftsFromRaw(rawDraft);
+    if (drafts) {
+      setMatcher(drafts.matcher);
+      setType(drafts.type);
+      setBodyDraft(drafts.body);
+      setTimeoutDraft(drafts.timeout);
+    }
+    // The switch already saves the form's fields; a Raw edit not yet saved goes out whole
+    // instead, so a field the form does not show is not left behind on screen only
+    // (RU-11.1.2 v2 #48). The matcher belongs to the group: a matcher changed here or in the
+    // form stays in the form's matcher field, unsaved, for "Save matcher" to apply with the
+    // scope chosen there — the switch writes the hook only (verify25 신규-A).
+    if (rawHookKey(rawDraft) !== rawHookKey(rawBaselineRef.current)) {
+      void saveRaw(rawDraft, { keepGroupMatcher: true });
+    }
+    setMode('form');
+  };
 
   // --- Stale banner actions -----------------------------------------------
 
   const handleReloadFromDisk = () => {
     if (!freshFromDisk) return;
+    cancelPendingSave();
+    moveTo(freshFromDisk.at);
     setMatcher(freshFromDisk.matcher ?? '');
     setType(freshFromDisk.config.type);
     setBodyDraft(freshFromDisk.config.command ?? freshFromDisk.config.prompt ?? '');
     setTimeoutDraft(
       freshFromDisk.config.timeout !== undefined ? String(freshFromDisk.config.timeout) : '',
     );
-    setMtime(freshFromDisk.mtime);
+    rawBaselineRef.current = freshFromDisk.raw;
+    setRawDraft(freshFromDisk.raw);
+    setRawParseError(false);
+    queuedKeyRef.current = diskConfigKey(freshFromDisk.config);
+    knownRef.current = knownHook(freshFromDisk.matcher, freshFromDisk.config);
+    if (freshFromDisk.groupSize !== undefined) knownGroupSizeRef.current = freshFromDisk.groupSize;
+    adoptGeneration(freshFromDisk.mtime, freshFromDisk.version);
     setStaleBanner(false);
     setFreshFromDisk(null);
+    setStaleKind(null);
+    setTargetMissing(false);
   };
 
-  const handleOverwriteDisk = async () => {
+  const handleOverwriteDisk = () => {
     if (!card || isReadOnly) return;
-    const cfg = buildConfigFromDraft();
-    if (!cfg) return;
-    try {
-      setIsSaving(true);
-      setSaveError(null);
-      // expectedMtime omitted → force overwrite
-      const res = await updateHook(card, { config: cfg });
-      setMtime(res.mtime);
-      setStaleBanner(false);
-      setFreshFromDisk(null);
-    } catch (err) {
-      if (!handleSecretOnSharedError(err, cfg)) {
-        setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
-      }
-    } finally {
-      setIsSaving(false);
+    // The save the disk refused goes again (#10); a change seen on disk without a save of
+    // ours is answered with the open view's content.
+    const kind: StaleKind = staleKind ?? (mode === 'raw' ? 'raw' : 'config');
+    let body: HarnessHookUpdateRequest = {};
+    let configForSecret: HarnessHookConfig | null = null;
+    let rawForSecret: string | undefined;
+    // A refused Raw save's text, made when its write's turn comes — a switch save's keeps
+    // the group matcher as the writes before it left it, as the switch save did (verify26 신규-A).
+    let rawText: (() => string) | null = null;
+    let writtenKey: string | null = null;
+    let written: (known: KnownHook | null) => KnownHook | null;
+    if (kind === 'raw' || kind === 'rawHook') {
+      if (rawParseError) return;
+      const draft = rawDraft;
+      rawText = kind === 'rawHook' ? () => patchRawHook(draft, null, knownRef.current?.matcher ?? '') : () => draft;
+      const drafts = formDraftsFromRaw(draft);
+      if (drafts) writtenKey = configKey(buildHookConfig(drafts.type, drafts.body, drafts.timeout));
+      written = (known) => (rawForSecret !== undefined ? knownHookFromRaw(rawForSecret) : null) ?? known;
+    } else if (kind === 'matcher') {
+      if (matcherError) return;
+      const next = matcher === '' ? null : matcher;
+      body = { matcher: next, ...(splitFromGroup ? { splitFromGroup: true } : {}) };
+      configForSecret = buildConfigFromDraft();
+      written = (known) => knownHook(next ?? '', known?.config ?? null);
+    } else {
+      const cfg = buildConfigFromDraft();
+      if (!cfg) return;
+      cancelPendingSave();
+      body = { config: cfg };
+      configForSecret = cfg;
+      writtenKey = configKey(cfg);
+      queuedKeyRef.current = writtenKey;
+      written = (known) => knownHook(known?.matcher, cfg);
     }
+    setTargetMissing(false);
+    void enqueueWrite(async () => {
+      const at = locRef.current!;
+      if (rawText) {
+        rawForSecret = rawText();
+        body = { raw: rawForSecret };
+      }
+      try {
+        setIsSaving(true);
+        setSaveError(null);
+        // Find the hook being edited again by what it last was on disk and write there under
+        // that file's current generation — never at a position an outside edit may have
+        // handed to another hook (#11).
+        const matches = await findKnownHook(at);
+        if (matches.length !== 1) {
+          // Gone, changed, or no longer told apart from a twin — nothing is written.
+          if (kind === 'config') queuedKeyRef.current = null;
+          setTargetMissing(true);
+          return;
+        }
+        const found = matches[0];
+        const target = { ...at, groupIndex: found.groupIndex, hookIndex: found.hookIndex };
+        moveTo(target);
+        if (typeof found.groupHookCount === 'number') knownGroupSizeRef.current = found.groupHookCount;
+        const res = await updateHook(target, {
+          ...body,
+          expectedMtime: found.mtime,
+          ...(found.version !== undefined ? { expectedVersion: found.version } : {}),
+        });
+        adoptGeneration(res.mtime, res.version);
+        followSplit(target, res);
+        void reload(props.projectSlug);
+        announceWritten();
+        if (rawForSecret !== undefined) rawBaselineRef.current = rawForSecret;
+        knownRef.current = written(knownRef.current);
+        if (writtenKey !== null) queuedKeyRef.current = writtenKey;
+        setStaleBanner(false);
+        setFreshFromDisk(null);
+        setStaleKind(null);
+      } catch (err) {
+        if (kind === 'config') queuedKeyRef.current = null;
+        if (err instanceof ApiError && err.code === 'HARNESS_STALE_WRITE') {
+          // Changed again since the lookup — show that version, write nothing.
+          await loadFreshFromDisk(kind);
+        } else if (!handleSecretOnSharedError(err, configForSecret, rawForSecret, kind === 'rawHook')) {
+          setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+        }
+      } finally {
+        setIsSaving(false);
+      }
+    });
+  };
+
+  // The hook as the editor shows it now, as a raw `{ matcher?, hooks: [<hook>] }` text —
+  // the open Raw text, or the form's fields written into the hook as last read.
+  const currentHookText = (): string | null => {
+    if (mode === 'raw') return rawParseError ? null : rawDraft;
+    const cfg = buildConfigFromDraft();
+    if (!cfg || matcherError) return null;
+    const patched = patchRawHook(rawDraft, cfg, matcher);
+    if (parseRawHookText(patched)) return patched;
+    return JSON.stringify(matcher ? { matcher, hooks: [cfg] } : { hooks: [cfg] });
+  };
+
+  // "Overwrite" found no hook to write over (#11): the edit is kept as a new hook in the
+  // same file — the backup file for a turned-off hook, so it stays off.
+  const handleAddAsNew = () => {
+    if (!card || isReadOnly) return;
+    const text = currentHookText();
+    if (text === null) return;
+    cancelPendingSave();
+    void enqueueWrite(async () => {
+      const at = locRef.current!;
+      try {
+        setIsSaving(true);
+        setSaveError(null);
+        const res = await createHook({
+          scope: at.scope as 'project' | 'user' | 'local',
+          ...(at.scope !== 'user' ? { projectSlug: at.projectSlug ?? props.projectSlug } : {}),
+          event: at.event,
+          raw: text,
+          ...(at.disabledByBackup ? { disabledByBackup: true } : {}),
+        });
+        moveTo({ ...at, groupIndex: res.newGroupIndex, hookIndex: res.newHookIndex });
+        // A new hook gets a group of its own.
+        knownGroupSizeRef.current = 1;
+        adoptGeneration(res.mtime, res.version);
+        announceWritten();
+        knownRef.current = knownHookFromRaw(text);
+        const drafts = formDraftsFromRaw(text);
+        queuedKeyRef.current = drafts ? configKey(buildHookConfig(drafts.type, drafts.body, drafts.timeout)) : null;
+        setStaleBanner(false);
+        setFreshFromDisk(null);
+        setStaleKind(null);
+        setTargetMissing(false);
+        void reload(props.projectSlug);
+      } catch (err) {
+        if (!handleSecretOnSharedError(err, null, text)) {
+          setSaveError(err instanceof ApiError ? err.message : (err as Error).message);
+        }
+      } finally {
+        setIsSaving(false);
+      }
+    });
   };
 
   // --- Decision builder helpers -------------------------------------------
@@ -554,37 +1228,28 @@ export function HookEditor(props: Props) {
   const generateDecisionSnippet = useCallback(() => {
     const ok = validateUpdatedInput(decisionUpdatedInput);
     if (!ok) return;
-    const payload: Record<string, unknown> = { permissionDecision: decisionMode };
-    if (decisionSystemMessage.trim() !== '') {
-      payload.systemMessage = decisionSystemMessage.trim();
-    }
+    let updatedInput: unknown;
     if (decisionMode === 'allow' && decisionUpdatedInput.trim() !== '') {
       try {
-        payload.updatedInput = JSON.parse(decisionUpdatedInput);
+        updatedInput = JSON.parse(decisionUpdatedInput);
       } catch {
         return;
       }
     }
-    const json = JSON.stringify({ hookSpecificOutput: payload });
-    const snippet = `echo '${json}'`;
-    if (decisionInsertMode === 'replace' || bodyDraft.trim() === '') {
-      setBodyDraft(snippet);
-    } else {
-      setBodyDraft(`${snippet}\n${bodyDraft}`);
-    }
+    const snippet = decisionSnippet(decisionMode, decisionReason.trim(), updatedInput);
+    setBodyDraft(decisionInsertMode === 'replace' ? snippet : prependDecision(snippet, bodyDraft));
     setDecisionPanelOpen(false);
   }, [
     validateUpdatedInput,
     decisionMode,
-    decisionSystemMessage,
+    decisionReason,
     decisionUpdatedInput,
     decisionInsertMode,
     bodyDraft,
   ]);
 
-  const handleQuickTemplate = (key: 'allow' | 'deny' | 'ask') => {
-    const snippet = PRE_TOOL_USE_TEMPLATES[key];
-    setBodyDraft(bodyDraft.trim() === '' ? snippet : `${snippet}\n${bodyDraft}`);
+  const handleQuickTemplate = (key: PreToolUseDecision) => {
+    setBodyDraft(prependDecision(PRE_TOOL_USE_TEMPLATES[key], bodyDraft));
   };
 
   // --- Render --------------------------------------------------------------
@@ -603,10 +1268,10 @@ export function HookEditor(props: Props) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="hook-editor-title"
-        className="bg-white dark:bg-[#263240] rounded-2xl shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col mx-4 ring-1 ring-gray-200 dark:ring-gray-700"
+        className="bg-white dark:bg-surface-raised rounded-2xl shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col mx-4 ring-1 ring-gray-200 dark:ring-gray-700"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-[#3a4d5e]/50">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-surface-line/50">
           <h2
             id="hook-editor-title"
             className="text-base font-semibold text-gray-900 dark:text-gray-100"
@@ -631,7 +1296,7 @@ export function HookEditor(props: Props) {
                       ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200'
                       : 'text-gray-700 dark:text-gray-300'
                   }`}
-                  onClick={() => setMode('form')}
+                  onClick={switchToForm}
                   disabled={mode === 'raw' && rawParseError}
                 >
                   {t('harness.hook.editor.modeForm', { defaultValue: 'Form' })}
@@ -643,7 +1308,7 @@ export function HookEditor(props: Props) {
                       ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200'
                       : 'text-gray-700 dark:text-gray-300'
                   }`}
-                  onClick={() => setMode('raw')}
+                  onClick={switchToRaw}
                 >
                   {t('harness.hook.editor.modeRaw', { defaultValue: 'Raw' })}
                 </button>
@@ -653,7 +1318,7 @@ export function HookEditor(props: Props) {
               type="button"
               aria-label={t('harness.hook.editor.close', { defaultValue: 'Close' })}
               onClick={props.onClose}
-              className="p-1.5 -mr-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040]"
+              className="p-1.5 -mr-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle"
             >
               <X className="w-4 h-4" />
             </button>
@@ -678,23 +1343,55 @@ export function HookEditor(props: Props) {
               role="alert"
               className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-900 dark:text-amber-100"
             >
-              <p className="font-medium">{t('harness.hook.editor.staleBanner')}</p>
-              <div className="mt-1 flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleReloadFromDisk}
-                  className="px-2.5 py-1 text-xs rounded-md bg-amber-600 hover:bg-amber-700 text-white"
-                >
-                  {t('harness.hook.editor.staleReload')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOverwriteDisk}
-                  className="px-2.5 py-1 text-xs rounded-md border border-amber-400 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-800/50"
-                >
-                  {t('harness.hook.editor.staleOverwrite')}
-                </button>
-              </div>
+              {targetMissing ? (
+                <>
+                  <p className="font-medium">{t('harness.hook.editor.staleTargetMissing')}</p>
+                  <div className="mt-1 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAddAsNew}
+                      className="px-2.5 py-1 text-xs rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+                    >
+                      {t('harness.hook.editor.staleAddAsNew')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTargetMissing(false);
+                        // Back to the conflict banner — or, with no disk version of the hook
+                        // to reload, away: the next refused save brings it back.
+                        if (!freshFromDisk) {
+                          setStaleBanner(false);
+                          setStaleKind(null);
+                        }
+                      }}
+                      className="px-2.5 py-1 text-xs rounded-md border border-amber-400 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-800/50"
+                    >
+                      {t('button.cancel', { ns: 'common' })}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="font-medium">{t('harness.hook.editor.staleBanner')}</p>
+                  <div className="mt-1 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleReloadFromDisk}
+                      className="px-2.5 py-1 text-xs rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+                    >
+                      {t('harness.hook.editor.staleReload')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOverwriteDisk}
+                      className="px-2.5 py-1 text-xs rounded-md border border-amber-400 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-800/50"
+                    >
+                      {t('harness.hook.editor.staleOverwrite')}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -736,7 +1433,7 @@ export function HookEditor(props: Props) {
                   }}
                   className="px-2 py-1 text-xs rounded-md text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-800/40"
                 >
-                  {t('common.button.cancel', { ns: 'common', defaultValue: 'Cancel' })}
+                  {t('button.cancel', { ns: 'common' })}
                 </button>
                 <button
                   type="button"
@@ -841,8 +1538,9 @@ export function HookEditor(props: Props) {
                         onChange={() => setSplitFromGroup(false)}
                       />
                       <span>
+                        {/* "All N hooks in this group" — the group counts this hook too (RU-11.1.2 #28). */}
                         {t('harness.hook.editor.matcher.applyOption.sharedWithSiblings', {
-                          count: siblingCount,
+                          count: siblingCount + 1,
                         })}
                       </span>
                     </label>
@@ -868,7 +1566,9 @@ export function HookEditor(props: Props) {
                       if (matcherError) return;
                       void saveMatcher(matcher === '' ? null : matcher);
                     }}
-                    className="mt-2 px-2.5 py-1 text-xs rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+                    // An invalid regex keeps the save off, as "Create hook" does (RU-11.1.2 #27).
+                    disabled={!!matcherError}
+                    className="mt-2 px-2.5 py-1 text-xs rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
                   >
                     {t('harness.hook.editor.matcher.saveButton', { defaultValue: 'Save matcher' })}
                   </button>
@@ -967,16 +1667,13 @@ export function HookEditor(props: Props) {
 
                       <div>
                         <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
-                          {t('harness.hook.editor.decisionForm.systemMessageLabel')}
+                          {t('harness.hook.editor.decisionForm.reasonLabel')}
                         </label>
                         <textarea
                           rows={2}
-                          value={decisionSystemMessage}
-                          onChange={(e) => setDecisionSystemMessage(e.target.value)}
-                          placeholder={t(
-                            'harness.hook.editor.decisionForm.systemMessagePlaceholder',
-                            { defaultValue: 'Reason for deny / ask. Leave empty to omit.' },
-                          )}
+                          value={decisionReason}
+                          onChange={(e) => setDecisionReason(e.target.value)}
+                          placeholder={t('harness.hook.editor.decisionForm.reasonPlaceholder')}
                           className="w-full px-2 py-1.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-xs font-mono"
                         />
                       </div>
@@ -1145,7 +1842,18 @@ export function HookEditor(props: Props) {
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-gray-100 dark:border-[#3a4d5e]/50">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-gray-100 dark:border-surface-line/50">
+          {!isCreateMode && !isReadOnly && (
+            <button
+              type="button"
+              data-testid="hook-editor-delete"
+              onClick={() => setDeleteConfirmOpen(true)}
+              disabled={isSaving}
+              className="mr-auto px-3 py-1.5 text-sm rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 disabled:opacity-50"
+            >
+              {t('harness.hook.editor.delete.label')}
+            </button>
+          )}
           {isSaving && (
             <span className="text-xs text-gray-500 dark:text-gray-400">
               {t('harness.hook.editor.saving', { defaultValue: 'Saving…' })}
@@ -1169,6 +1877,15 @@ export function HookEditor(props: Props) {
             {t('harness.hook.editor.close', { defaultValue: 'Close' })}
           </button>
         </div>
+        {deleteConfirmOpen && (
+          <EditorDeleteConfirm
+            message={t('harness.hook.editor.delete.confirm', { event: loc?.event ?? event })}
+            submitLabel={t('harness.hook.editor.delete.submit')}
+            cancelLabel={t('button.cancel', { ns: 'common' })}
+            onCancel={() => setDeleteConfirmOpen(false)}
+            onConfirm={() => void handleDelete()}
+          />
+        )}
       </div>
     </div>
   );

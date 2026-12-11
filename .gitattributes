@@ -1,0 +1,7 @@
+# Every text file checks out with LF on every machine, whatever its git settings say
+# (Git for Windows defaults to core.autocrlf=true). The same commit must give the same
+# bytes in the npm package, the public snapshot and the test image wherever it is built:
+# bundled methodology files carry content hashes and install fingerprints that a CRLF
+# checkout breaks. Binary detection is git's usual text=auto heuristic.
+# The bundled runtimes keep their own `* text eol=lf` inside their folders; it agrees.
+* text=auto eol=lf

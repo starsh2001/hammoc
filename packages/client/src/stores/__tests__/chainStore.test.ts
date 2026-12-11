@@ -60,4 +60,17 @@ describe('chainStore', () => {
     useChainStore.getState().applyUpdate('session-b', mockItems);
     expect(useChainStore.getState().chainItems).toEqual([]);
   });
+
+  // docs/code-review/RU-01.2.1.verify43.v2.md 신규-A (#53): every chain:update says whether a
+  // failure stopped the chain — an update without it means the chain runs again.
+  it('applyUpdate keeps the stop the update carries, and an update without one lifts it', () => {
+    useChainStore.getState().bindSession('session-a');
+    useChainStore.getState().applyUpdate('session-a', mockItems, { cause: 'item', failedItemId: 'f1' });
+    expect(useChainStore.getState().halt).toEqual({ cause: 'item', failedItemId: 'f1' });
+    useChainStore.getState().applyUpdate('session-a', mockItems);
+    expect(useChainStore.getState().halt).toBeNull();
+    useChainStore.getState().applyUpdate('session-a', mockItems, { cause: 'turn' });
+    useChainStore.getState().bindSession('session-b');
+    expect(useChainStore.getState().halt).toBeNull();
+  });
 });

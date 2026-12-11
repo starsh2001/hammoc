@@ -7,9 +7,10 @@
  * For 200K window: effectiveLimit = 167,000
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ContextUsageDisplay } from '../ContextUsageDisplay';
+import { useChatStore } from '../../stores/chatStore';
 import type { ChatUsage } from '@hammoc/shared';
 
 function createUsage(overrides: Partial<ChatUsage> = {}): ChatUsage {
@@ -175,5 +176,82 @@ describe('ContextUsageDisplay', () => {
       />
     );
     expect(screen.getByText('100')).toBeTruthy();
+  });
+
+  describe('codex sessions (own formula — 12K baseline, output counted)', () => {
+    afterEach(() => {
+      useChatStore.setState({ currentSessionProvider: 'claude' });
+    });
+
+    it('computes the percent on the codex basis and explains the baseline in the tooltip', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      // last-call total = (60000+8000+2000) + 1000 output = 71,000
+      // used = 71,000 − 12,000 = 59,000; limit = 258,400 − 12,000 = 246,400 → 24%
+      render(
+        <ContextUsageDisplay
+          contextUsage={createUsage({ inputTokens: 60000, cacheReadInputTokens: 8000, cacheCreationInputTokens: 2000, outputTokens: 1000, contextWindow: 258400 })}
+        />
+      );
+      expect(screen.getByText('24')).toBeTruthy();
+      const title = screen.getByTestId('context-usage-display').getAttribute('title');
+      expect(title).toContain('246,400'); // codex effective limit
+      expect(title).toContain('Codex 베이스라인: 12,000');
+      expect(title).not.toContain('출력 예약'); // claude reserve line absent
+    });
+  });
+
+  describe('estimatedSplit (mid-turn: split unknown, total real)', () => {
+    it('shows 추정 중 for the split lines instead of misleading 0s', () => {
+      render(
+        <ContextUsageDisplay
+          contextUsage={createUsage({ inputTokens: 120000, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, outputTokens: 0, estimatedSplit: true })}
+        />
+      );
+      const title = screen.getByTestId('context-usage-display').getAttribute('title')!;
+      expect(title).toContain('신규: 추정 중');
+      expect(title).toContain('캐시 읽기: 추정 중');
+      expect(title).toContain('출력 토큰: 추정 중');
+      // the total line stays numeric
+      expect(title).toContain('컨텍스트: 120,000');
+    });
+
+    it('keeps numeric split lines when the split is exact', () => {
+      render(<ContextUsageDisplay contextUsage={createUsage()} />);
+      const title = screen.getByTestId('context-usage-display').getAttribute('title')!;
+      expect(title).not.toContain('추정 중');
+      expect(title).toContain('캐시 읽기: 50,000');
+    });
+
+    // RU-03.2.1 v2 #48 — the estimate note rides only with an actual estimate.
+    it('omits the estimate note when the usage is exact', () => {
+      render(<ContextUsageDisplay contextUsage={createUsage()} />);
+      const title = screen.getByTestId('context-usage-display').getAttribute('title')!;
+      expect(title).not.toContain('추정치');
+      // the cost line closes the tooltip — no trailing separator either
+      expect(title.split('\n').at(-1)).toBe('비용: $0.0300');
+    });
+
+    it('shows the estimate note together with the estimating split lines', () => {
+      render(<ContextUsageDisplay contextUsage={createUsage({ estimatedSplit: true })} />);
+      const title = screen.getByTestId('context-usage-display').getAttribute('title')!;
+      expect(title).toContain('신규: 추정 중');
+      expect(title).toContain('※ tool 실행 중에는 추정치');
+    });
+  });
+
+  // RU-09.1.2 v2 #50 — the re-entry seed does not know the cost: "—", never "$0.0000".
+  describe('costUnknown (cost not in the usage source)', () => {
+    it('shows — for the cost line', () => {
+      render(<ContextUsageDisplay contextUsage={createUsage({ totalCostUSD: 0, costUnknown: true })} />);
+      const title = screen.getByTestId('context-usage-display').getAttribute('title')!;
+      expect(title).toContain('비용: —');
+      expect(title).not.toContain('$');
+    });
+
+    it('shows the dollar value when the cost is known', () => {
+      render(<ContextUsageDisplay contextUsage={createUsage()} />);
+      const title = screen.getByTestId('context-usage-display').getAttribute('title')!;
+      expect(title).toContain('비용: $0.0300');
+    });
   });
 });

@@ -138,6 +138,27 @@ describe('DirectoryPickerTree', () => {
     );
   });
 
+  // RU-12.1.1 v2 #17: "select path" after renaming the selected folder must hand
+  // back the folder's new path, not the old one that no longer exists.
+  it('moves the selection to the new path when the selected folder is renamed', async () => {
+    vi.mocked(systemBrowseApi.rename).mockResolvedValue({
+      success: true,
+      oldPath: '/home/me/projects',
+      newPath: '/home/me/renamed',
+    });
+    const onSelect = vi.fn();
+    const ref = createRef<DirectoryPickerTreeHandle>();
+    render(<DirectoryPickerTree ref={ref} rootPath={ROOT} selectedPath="/home/me/projects" onSelect={onSelect} />);
+
+    await waitFor(() => expect(screen.getByText('projects')).toBeInTheDocument());
+    act(() => ref.current!.beginRename());
+    const input = await screen.findByRole('textbox');
+    fireEvent.change(input, { target: { value: 'renamed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith('/home/me/renamed'));
+  });
+
   // AC6 (latter half): there is NO delete surface anywhere.
   it('exposes no delete action (no delete text, no context menu)', async () => {
     const { container } = render(

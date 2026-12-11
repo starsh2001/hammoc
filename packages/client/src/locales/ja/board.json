@@ -52,7 +52,16 @@
     "fileTooLarge": "ファイルサイズが10MBを超えています",
     "invalidFileType": "サポートされていないファイル形式（PNG、JPG、GIF、WebPのみ）",
     "maxAttachments": "添付ファイル数の上限（10）に達しました",
-    "uploading": "アップロード中..."
+    "uploading": "アップロード中...",
+    "attachmentDeleteFailed": "添付を削除できませんでした。もう一度お試しください。",
+    "grovespecWork": "GroveSpec の作業として進める",
+    "grovespecLinks": {
+      "title": "リンクされた GroveSpec ノード",
+      "more": "+{{count}}",
+      "complete": "リンク先の作業完了",
+      "missing": "ツリーにありません",
+      "recheck": "再確認候補"
+    }
   },
   "card": {
     "menu": "カードメニュー",
@@ -104,9 +113,17 @@
     "updateStatusFailed": "課題ステータスの更新に失敗しました。",
     "promoteFailed": "昇格に失敗しました。",
     "editFailed": "課題の編集に失敗しました。",
+    "attachmentUploadFailed": "課題は保存されましたが、{{count}} 件の添付をアップロードできませんでした: {{names}}",
     "closeFailed": "課題のクローズに失敗しました。",
     "reopenFailed": "課題の再オープンに失敗しました。",
-    "deleteFailed": "課題の削除に失敗しました。"
+    "deleteFailed": "課題の削除に失敗しました。",
+    "migrationFailed": "イシューの移行に失敗しました。"
+  },
+  "storyScanError": "ストーリーを読み込めなかったため（{{code}}）、課題のみを表示しています。原因はプロジェクト概要で確認してください。",
+  "migration": {
+    "legacyIssues": "{{count}} 件のイシューが旧形式です。新しい ISSUE-N 形式に移行しますか？",
+    "migrate": "移行",
+    "migrating": "移行中..."
   },
   "empty": {
     "message": "ボードにアイテムがありません。課題を追加してみてください。",
@@ -117,6 +134,13 @@
     "list": "リスト表示",
     "lessColumns": "表示列を減らす",
     "moreColumns": "表示列を増やす"
+  },
+  "sort": {
+    "label": "並び替え",
+    "custom": "カスタム",
+    "severity": "優先度順",
+    "updated-desc": "新しい順",
+    "updated-asc": "古い順"
   },
   "truncated": "...（省略）",
   "noDescription": "（説明なし）",

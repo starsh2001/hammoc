@@ -437,4 +437,138 @@ describe('FavoritesChipBar', () => {
       expect(screen.getByTestId('star-favorite-chip-validate')).toBeInTheDocument();
     });
   });
+  /**
+   * Story BS-19 — favorites live INSIDE the palette list: only the command string is
+   * stored, and a chip is resolved by finding that exact string in the list at render
+   * time. Anything that removes an entry from the list therefore deletes the user's
+   * chip with no warning. This story opens three such paths (hiding, de-dup, and
+   * moving roster authority to the engine), so the fixture is the OWNER'S ACTUAL
+   * SEVEN stored values — a three-entry fixture never exercises the third path.
+   */
+  describe('RU-03.3 v2 #35: chips whose short names collide', () => {
+    const collidingCommands: SlashCommand[] = [
+      { command: '/bar', name: 'bar', category: 'command', scope: 'project' },
+      { command: '/mytools:sub:bar', name: 'bar', category: 'command', scope: 'project' },
+      { command: '/foo', name: 'foo', category: 'command', scope: 'project' },
+    ];
+
+    it('tells the root and the nested command apart by text, title and accessible name', () => {
+      render(
+        <FavoritesChipBar
+          {...defaultProps}
+          favoriteCommands={[
+            { command: '/bar', scope: 'project' },
+            { command: '/mytools:sub:bar', scope: 'project' },
+          ]}
+          commands={collidingCommands}
+        />
+      );
+
+      const root = screen.getByTestId('favorite-chip-/bar');
+      const nested = screen.getByTestId('favorite-chip-/mytools:sub:bar');
+
+      expect(root).toHaveTextContent('bar');
+      expect(nested).toHaveTextContent('/mytools:sub:bar');
+      expect(root.textContent).not.toBe(nested.textContent);
+
+      expect(root).toHaveAttribute('title', 'bar (project)');
+      expect(nested).toHaveAttribute('title', 'bar (/mytools:sub:bar) (project)');
+
+      expect(root.getAttribute('aria-label')).not.toBe(nested.getAttribute('aria-label'));
+      expect(nested.getAttribute('aria-label')).toContain('/mytools:sub:bar');
+    });
+
+    it('keeps a lone root chip exactly as before', () => {
+      render(
+        <FavoritesChipBar
+          {...defaultProps}
+          favoriteCommands={[{ command: '/foo', scope: 'project' }]}
+          commands={collidingCommands}
+        />
+      );
+
+      const chip = screen.getByTestId('favorite-chip-/foo');
+      expect(chip).toHaveTextContent(/^foo$/);
+      expect(chip).toHaveAttribute('title', 'foo (project)');
+      expect(chip.getAttribute('aria-label')).not.toContain('/');
+    });
+
+    it('keeps the short text for a nested chip with no collision but names it in full for assistive tech', () => {
+      render(
+        <FavoritesChipBar
+          {...defaultProps}
+          favoriteCommands={[{ command: '/mytools:sub:bar', scope: 'project' }]}
+          commands={collidingCommands}
+        />
+      );
+
+      const chip = screen.getByTestId('favorite-chip-/mytools:sub:bar');
+      expect(chip).toHaveTextContent(/^bar$/);
+      expect(chip).toHaveAttribute('title', 'bar (/mytools:sub:bar) (project)');
+      expect(chip.getAttribute('aria-label')).toContain('/mytools:sub:bar');
+    });
+  });
+
+  describe('BS-19: stored favorites survive the roster change', () => {
+    const storedFavorites: CommandFavoriteEntry[] = [
+      { command: '/codex-review', scope: 'project' },
+      { command: '/update-docs', scope: 'project' },
+      { command: '/run-integration-test', scope: 'project' },
+      { command: '/compact', scope: 'global' },
+      { command: '/frontend-design', scope: 'global' },
+      { command: '/release', scope: 'project' },
+      { command: '/create-board-issue', scope: 'project' },
+    ];
+
+    /** The palette list as it comes back AFTER this story's composition. */
+    const composedCommands: SlashCommand[] = [
+      // Hidden is a FLAG, not a removal — the entry has to stay for this chip.
+      { command: '/compact', name: 'compact', description: 'Compact context', category: 'builtin', hiddenFromPalette: true },
+      { command: '/codex-review', name: 'codex-review', category: 'skill', scope: 'project' },
+      { command: '/update-docs', name: 'update-docs', category: 'skill', scope: 'project' },
+      { command: '/run-integration-test', name: 'run-integration-test', category: 'skill', scope: 'project' },
+      // De-dup keeps the DISK spelling; the prefixed roster twin is absorbed.
+      { command: '/frontend-design', name: 'frontend-design', category: 'skill', scope: 'global' },
+      { command: '/release', name: 'release', category: 'skill', scope: 'project' },
+      { command: '/create-board-issue', name: 'create-board-issue', category: 'skill', scope: 'project' },
+    ];
+
+    it('renders all seven chips with unchanged labels', () => {
+      render(
+        <FavoritesChipBar
+          {...defaultProps}
+          favoriteCommands={storedFavorites}
+          commands={composedCommands}
+        />
+      );
+
+      for (const entry of storedFavorites) {
+        expect(screen.getByTestId(`favorite-chip-${entry.command}`)).toBeInTheDocument();
+      }
+      // The printed label is the command's `name`. AC11 asking only that the chip
+      // "does not disappear" would pass while every label quietly changed, so pin
+      // one that this story merges from two sources.
+      expect(screen.getByText('frontend-design')).toBeInTheDocument();
+      expect(screen.getByText('compact')).toBeInTheDocument();
+    });
+
+    it('drops the chip if de-dup were to keep the plugin-prefixed name instead', () => {
+      // The failure this guards is silent: the stored string stops matching, and the
+      // resolver throws unresolvable favorites away rather than showing them broken.
+      const prefixedCanonical = composedCommands.map((c) =>
+        c.command === '/frontend-design'
+          ? { ...c, command: '/frontend-design:frontend-design' }
+          : c,
+      );
+      render(
+        <FavoritesChipBar
+          {...defaultProps}
+          favoriteCommands={storedFavorites}
+          commands={prefixedCanonical}
+        />
+      );
+
+      expect(screen.queryByTestId('favorite-chip-/frontend-design')).not.toBeInTheDocument();
+    });
+  });
 });

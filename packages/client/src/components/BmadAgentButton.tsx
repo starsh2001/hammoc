@@ -155,8 +155,8 @@ export function BmadAgentButton({
           transition-colors
           ${isActive ? 'bg-blue-50 dark:bg-blue-900/20' : ''}
           ${flatIndex === selectedIndex
-            ? 'bg-gray-100 dark:bg-[#253040]'
-            : isActive ? '' : 'hover:bg-gray-100 dark:hover:bg-[#253040]'
+            ? 'bg-gray-100 dark:bg-surface-subtle'
+            : isActive ? '' : 'hover:bg-gray-100 dark:hover:bg-surface-subtle'
           }
         `}
         data-testid={`bmad-agent-item-${flatIndex}`}
@@ -185,7 +185,7 @@ export function BmadAgentButton({
     const groupLabel = group.label.startsWith('agent.') ? t(group.label) : group.label;
     return (
     <div key={group.testId} role="group" aria-label={groupLabel} data-testid={group.testId}>
-      {groupIndex > 0 && <div className="border-t border-gray-300 dark:border-[#3a4d5e]" />}
+      {groupIndex > 0 && <div className="border-t border-gray-300 dark:border-surface-line" />}
       <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
         {groupLabel}
       </div>
@@ -220,15 +220,15 @@ export function BmadAgentButton({
         className={`
           w-[28px] h-[28px] ml-0.4 rounded-md transition-all
           flex items-center justify-center
-          border border-gray-300 dark:border-[#455568]
-          bg-white dark:bg-[#263240]
+          border border-gray-300 dark:border-surface-line-strong
+          bg-white dark:bg-surface-raised
           text-gray-600 dark:text-gray-200
           focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-gray-400
           disabled:opacity-50 disabled:cursor-not-allowed
-          hover:bg-gray-100 dark:hover:bg-[#253040]
+          hover:bg-gray-100 dark:hover:bg-surface-subtle
           active:bg-gray-200 dark:active:bg-gray-600
           select-none
-          ${isOpen ? 'bg-gray-100 dark:bg-[#253040] ring-2 ring-gray-400 ring-offset-1' : ''}
+          ${isOpen ? 'bg-gray-100 dark:bg-surface-subtle ring-2 ring-gray-400 ring-offset-1' : ''}
         `}
       >
         <Users className="w-4 h-4" aria-hidden="true" />
@@ -237,7 +237,7 @@ export function BmadAgentButton({
       {/* Dropdown menu (matches ModelSelector style, same on all screen sizes) */}
       {isOpen && (
         <div
-          className="absolute bottom-full left-0 mb-1 w-64 max-h-96 overflow-y-auto bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg z-50"
+          className="absolute bottom-full left-0 mb-1 w-64 max-h-96 overflow-y-auto bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded-lg shadow-lg z-50"
           data-testid="bmad-agent-popup"
         >
           {agents.length === 0 ? (

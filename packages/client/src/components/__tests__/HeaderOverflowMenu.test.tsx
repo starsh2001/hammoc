@@ -63,4 +63,72 @@ describe('HeaderOverflowMenu', () => {
     const terminalItem = menuItems.find((item) => item.textContent?.includes('터미널'));
     expect(terminalItem).toBeUndefined();
   });
+
+  // BS-21: session-scoped schedule entry (mobile path)
+  it('shows the schedule item when onSchedulePrompt is provided, calls it and closes the menu', () => {
+    const onSchedulePrompt = vi.fn();
+    render(<HeaderOverflowMenu onSchedulePrompt={onSchedulePrompt} />);
+    openMenu();
+
+    fireEvent.click(screen.getByTestId('header-menu-schedule'));
+
+    expect(onSchedulePrompt).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menuitem')).toBeNull();
+  });
+
+  it('does not show the schedule item when onSchedulePrompt is not provided', () => {
+    render(<HeaderOverflowMenu />);
+    openMenu();
+
+    expect(screen.queryByTestId('header-menu-schedule')).toBeNull();
+  });
+
+  // Story 60.1: representative note (mobile path)
+  it('shows the note item when onOpenNote is provided, calls it and closes the menu', () => {
+    const onOpenNote = vi.fn();
+    render(<HeaderOverflowMenu onOpenNote={onOpenNote} assistantName="Hami" />);
+    openMenu();
+
+    const item = screen.getByTestId('header-menu-representative-note');
+    expect(item).toHaveTextContent('Hami 노트');
+    fireEvent.click(item);
+
+    expect(onOpenNote).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menuitem')).toBeNull();
+  });
+
+  it('does not show the note item when onOpenNote is not provided', () => {
+    render(<HeaderOverflowMenu />);
+    openMenu();
+
+    expect(screen.queryByTestId('header-menu-representative-note')).toBeNull();
+  });
+
+  // Hide intermediate steps (mobile path of the header toggle)
+  it('shows the hide-steps item as a checkable item, calls the handler and closes the menu', () => {
+    const onToggleIntermediateSteps = vi.fn();
+    render(<HeaderOverflowMenu onToggleIntermediateSteps={onToggleIntermediateSteps} />);
+    openMenu();
+
+    const item = screen.getByRole('menuitemcheckbox', { name: '중간 과정 숨기기' });
+    expect(item).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(item);
+
+    expect(onToggleIntermediateSteps).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+  });
+
+  it('marks the hide-steps item checked while steps are hidden', () => {
+    render(<HeaderOverflowMenu onToggleIntermediateSteps={vi.fn()} intermediateStepsHidden />);
+    openMenu();
+
+    expect(screen.getByTestId('header-menu-hide-steps')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('does not show the hide-steps item when the handler is not provided', () => {
+    render(<HeaderOverflowMenu />);
+    openMenu();
+
+    expect(screen.queryByTestId('header-menu-hide-steps')).toBeNull();
+  });
 });

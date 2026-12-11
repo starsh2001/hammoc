@@ -40,19 +40,19 @@ const item = (over: Partial<TokenAttributionItem> = {}): TokenAttributionItem =>
 
 describe('McpCallChart', () => {
   it('renders aggregate rows + bars', () => {
-    render(<McpCallChart aggregates={[agg(), agg({ toolName: 'Read', serverName: null })]} filter={{}} onFilterChange={vi.fn()} />);
+    render(<McpCallChart aggregates={[agg(), agg({ toolName: 'Read', serverName: null })]} facets={[]} filter={{}} onFilterChange={vi.fn()} />);
     expect(screen.getAllByTestId('observability-mcp-row')).toHaveLength(2);
     expect(screen.getAllByTestId('observability-mcp-bar').length).toBe(2);
   });
 
   it('shows empty state when no aggregates', () => {
-    render(<McpCallChart aggregates={[]} filter={{}} onFilterChange={vi.fn()} />);
+    render(<McpCallChart aggregates={[]} facets={[]} filter={{}} onFilterChange={vi.fn()} />);
     expect(screen.getByTestId('observability-mcp-empty')).toBeTruthy();
   });
 
   it('fires onFilterChange when the server filter changes', () => {
     const onFilterChange = vi.fn();
-    render(<McpCallChart aggregates={[agg()]} filter={{}} onFilterChange={onFilterChange} />);
+    render(<McpCallChart aggregates={[agg()]} facets={[{ serverName: 'pw', toolName: 'mcp__pw__nav' }]} filter={{}} onFilterChange={onFilterChange} />);
     fireEvent.change(screen.getByTestId('observability-mcp-filter-server'), { target: { value: 'pw' } });
     expect(onFilterChange).toHaveBeenCalledWith({ server: 'pw' });
   });

@@ -14,6 +14,10 @@ export function WizardTransition({ stepKey, children }: WizardTransitionProps) {
   useEffect(() => {
     if (stepKey === displayedKey) {
       setDisplayedChildren(children);
+      // Back on the displayed step before its exit finished (Enter then Escape within 200ms):
+      // the exit animation holds its end state (opacity 0) and the cleanup cancelled the timer
+      // that would have swapped it out, so the step would stay invisible. Bring it back in.
+      setAnimClass('wizard-step-enter');
       return;
     }
 

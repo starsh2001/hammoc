@@ -1,0 +1,1 @@
+Read the issue file {arg1}, review the current changes with git diff, commit only the files related to that issue, then update the issue status to Done.

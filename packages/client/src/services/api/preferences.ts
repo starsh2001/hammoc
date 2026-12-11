@@ -12,6 +12,7 @@ import type {
   WebPushSettingsApiResponse,
   WebPushSubscribeRequest,
   SystemPromptSectionsResponse,
+  CodexInstructionsSectionsResponse,
 } from '@hammoc/shared';
 
 export const preferencesApi = {
@@ -19,9 +20,10 @@ export const preferencesApi = {
   get: () => api.get<PreferencesApiResponse>('/preferences'),
 
   /** Update preferences (merge). Attaches the socket-id header so the server can
-   *  exclude this browser from the multi-device broadcast (no self-echo). */
-  update: (data: Partial<UserPreferences>) =>
-    api.patch<UserPreferences>('/preferences', data, { headers: socketIdHeader() }),
+   *  exclude this browser from the multi-device broadcast (no self-echo).
+   *  `keepalive` lets the request outlive the page (the page-hide flush). */
+  update: (data: Partial<UserPreferences>, options?: { keepalive?: boolean }) =>
+    api.patch<UserPreferences>('/preferences', data, { headers: socketIdHeader(), keepalive: options?.keepalive }),
 
   /** Get Telegram settings (masked token, env override info) */
   getTelegram: () => api.get<TelegramSettingsApiResponse>('/preferences/telegram'),
@@ -58,4 +60,8 @@ export const preferencesApi = {
   /** Get system prompt sections (no project required) */
   getSystemPromptTemplate: () =>
     api.get<SystemPromptSectionsResponse>('/preferences/system-prompt'),
+
+  /** Get Codex instruction sections (Story 44.6 — no project required) */
+  getCodexInstructions: () =>
+    api.get<CodexInstructionsSectionsResponse>('/preferences/codex-instructions'),
 };

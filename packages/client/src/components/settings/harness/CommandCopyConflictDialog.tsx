@@ -3,10 +3,15 @@
  *
  * Mirrors the SkillCopyConflictDialog scaffold (Story 28.2) — overwrite / skip
  * / rename. The rename path collects a new relative path the server can write.
+ * Its `.md` is added when missing, as the new-command dialog does (RU-11.1.1 v2 #27),
+ * and it is checked as it is typed, with "Continue" disabled while it is refused —
+ * each reason with its own message (verify9 new-A).
  */
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { COMMAND_PATH_ERROR_KEY, stripMdExtension, validateCommandPath } from './commandPathValidation';
 
 interface Props {
   slashName: string;
@@ -15,22 +20,6 @@ interface Props {
   defaultRenamePath: string;
   onSubmit(choice: 'overwrite' | 'skip' | 'rename', renamePath?: string): void;
   onClose(): void;
-}
-
-const RESERVED_RE = /[\\<>:"|?*\x00-\x1F]/;
-const TRAILING_DOT_RE = /[. ]$/;
-
-function validateRenamePath(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) return 'required';
-  if (!trimmed.endsWith('.md')) return 'extension';
-  if (trimmed.includes('..')) return 'traversal';
-  for (const seg of trimmed.split('/')) {
-    if (!seg.length) return 'empty';
-    if (RESERVED_RE.test(seg)) return 'reserved';
-    if (TRAILING_DOT_RE.test(seg)) return 'trailing';
-  }
-  return null;
 }
 
 export function CommandCopyConflictDialog({
@@ -42,19 +31,18 @@ export function CommandCopyConflictDialog({
   onClose,
 }: Props) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [choice, setChoice] = useState<'overwrite' | 'skip' | 'rename'>('overwrite');
   const [renamePath, setRenamePath] = useState(defaultRenamePath);
-  const [renameError, setRenameError] = useState<string | null>(null);
+
+  const renameStem = stripMdExtension(renamePath.trim());
+  const renameError = choice === 'rename' ? validateCommandPath(renameStem) : null;
+  const scopeLabel = t(`harness.command.scopeBadge.${targetScope}`);
 
   const handleSubmit = () => {
-    if (choice === 'rename') {
-      const err = validateRenamePath(renamePath);
-      if (err) {
-        setRenameError(err);
-        return;
-      }
-    }
-    onSubmit(choice, choice === 'rename' ? renamePath : undefined);
+    if (renameError) return;
+    onSubmit(choice, choice === 'rename' ? `${renameStem}.md` : undefined);
   };
 
   return (
@@ -75,8 +63,8 @@ export function CommandCopyConflictDialog({
         <p className="text-sm text-gray-700 dark:text-gray-300">
           {t('harness.command.copy.conflict.intro', {
             slashName,
-            scope: targetScope,
-            defaultValue: `${slashName} already exists in ${targetScope}. Choose what to do:`,
+            scope: scopeLabel,
+            defaultValue: `${slashName} already exists in ${scopeLabel}. Choose what to do:`,
           })}
         </p>
         {errorMessage && (
@@ -125,22 +113,20 @@ export function CommandCopyConflictDialog({
               <input
                 type="text"
                 value={renamePath}
-                onChange={(e) => {
-                  setRenamePath(e.target.value);
-                  setRenameError(null);
-                }}
+                onChange={(e) => setRenamePath(e.target.value)}
+                data-testid="cmd-rename-input"
                 className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 text-sm bg-white dark:bg-gray-800"
                 aria-invalid={renameError ? 'true' : 'false'}
               />
-              {renameError && (
-                <span className="text-xs text-red-600 dark:text-red-400">
-                  {t(`harness.command.create.errors.${
-                    renameError === 'required'
-                      ? 'fileNameRequired'
-                      : renameError === 'extension'
-                        ? 'extensionInvalid'
-                        : 'reservedChars'
-                  }`, { defaultValue: 'Invalid path.' })}
+              {renameError ? (
+                <span data-testid="cmd-rename-error" className="text-xs text-red-600 dark:text-red-400">
+                  {t(`harness.command.create.errors.${COMMAND_PATH_ERROR_KEY[renameError]}`, { defaultValue: 'Invalid path.' })}
+                </span>
+              ) : (
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  {t('harness.command.create.errors.extensionInvalid', {
+                    defaultValue: 'The .md extension is added automatically.',
+                  })}
                 </span>
               )}
             </div>
@@ -157,7 +143,8 @@ export function CommandCopyConflictDialog({
           <button
             type="button"
             onClick={handleSubmit}
-            className="px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            disabled={renameError !== null}
+            className="px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {t('harness.command.copy.conflict.submit', { defaultValue: 'Continue' })}
           </button>

@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useDashboard } from '../useDashboard';
 import { useDashboardStore } from '../../stores/dashboardStore';
+import { dashboardApi } from '../../services/api/dashboard';
 import type { DashboardProjectStatus, DashboardStatusChangeEvent } from '@hammoc/shared';
 
 // Mock socket
@@ -37,7 +38,6 @@ const mockStatus1: DashboardProjectStatus = {
   projectSlug: 'project-a',
   activeSessionCount: 2,
   totalSessionCount: 5,
-  queueStatus: 'running',
   terminalCount: 1,
 };
 
@@ -45,7 +45,6 @@ const mockStatus2: DashboardProjectStatus = {
   projectSlug: 'project-b',
   activeSessionCount: 0,
   totalSessionCount: 3,
-  queueStatus: 'idle',
   terminalCount: 2,
 };
 
@@ -183,6 +182,8 @@ describe('useDashboard', () => {
       ]),
       isLoading: false,
     });
+    // The mount fetch answers with the same projects — the response is the project set.
+    vi.mocked(dashboardApi.getStatus).mockResolvedValueOnce({ projects: [mockStatus1, mockStatus2] });
 
     const { result } = renderHook(() => useDashboard());
     // Wait for mount effect to complete (fetchStatus resolves and sets isLoading: false)
@@ -193,10 +194,39 @@ describe('useDashboard', () => {
     expect(result.current.totals).toEqual({
       totalSessions: 8,
       activeSessions: 2,
-      queueRunning: 1,
+      runnersRunning: 0,
       terminals: 3,
     });
     expect(result.current.getProjectStatus('project-a')).toEqual(mockStatus1);
     expect(result.current.getProjectStatus('unknown')).toBeUndefined();
+  });
+});
+
+describe('BS-47: the dashboard room is shared', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSocket.connected = true;
+  });
+
+  it('joins once for several subscribers and leaves only after the last one', () => {
+    const { subscribe, unsubscribe } = useDashboardStore.getState();
+    subscribe();
+    subscribe();
+    expect(mockSocket.emit.mock.calls.filter(([e]) => e === 'dashboard:subscribe')).toHaveLength(1);
+    unsubscribe();
+    expect(mockSocket.emit).not.toHaveBeenCalledWith('dashboard:unsubscribe');
+    unsubscribe();
+    expect(mockSocket.emit).toHaveBeenCalledWith('dashboard:unsubscribe');
+  });
+
+  it('re-joins on reconnect while anyone is subscribed', () => {
+    const { subscribe, unsubscribe } = useDashboardStore.getState();
+    subscribe();
+    const onConnect = mockSocket.on.mock.calls.find(([e]) => e === 'connect')![1] as () => void;
+    mockSocket.emit.mockClear();
+    onConnect();
+    expect(mockSocket.emit).toHaveBeenCalledWith('dashboard:subscribe');
+    unsubscribe();
+    expect(mockSocket.off).toHaveBeenCalledWith('connect', onConnect);
   });
 });

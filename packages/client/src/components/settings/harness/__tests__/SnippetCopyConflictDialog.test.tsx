@@ -135,4 +135,11 @@ describe('SnippetCopyConflictDialog', () => {
     await user.click(screen.getByTestId('snippet-copy-conflict-dialog'));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('RU-11.3 v2 #25: Escape closes it like Close', () => {
+    const { onClose, onSubmit } = renderDialog();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

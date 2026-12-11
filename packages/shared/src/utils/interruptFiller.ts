@@ -7,6 +7,9 @@
  *   - "No response requested."                       — emitted as an empty *assistant* turn
  *   - "[Request interrupted by user]"                — recorded as a *user* turn
  *   - "[Request interrupted by user for tool use]"   — user turn (interrupt during a tool call)
+ *   - "[Request interrupted: the session ended before this agent finished. Nobody asked it to stop.]"
+ *                                                    — user turn the 0.3.310 engine (CLI 2.1.310) records
+ *                                                      when the session ends mid-turn
  *
  * These must never surface as a stray bubble. The check is shared by every
  * render path so the behavior can't drift between them:
@@ -23,6 +26,7 @@ export const INTERRUPT_FILLER_TEXTS: ReadonlySet<string> = new Set<string>([
   'No response requested.',
   '[Request interrupted by user]',
   '[Request interrupted by user for tool use]',
+  '[Request interrupted: the session ended before this agent finished. Nobody asked it to stop.]',
 ]);
 
 /**

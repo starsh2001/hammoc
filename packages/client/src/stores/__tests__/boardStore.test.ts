@@ -16,7 +16,14 @@ vi.mock('../../services/api/board', () => ({
   },
 }));
 
+vi.mock('../../services/api/projects', () => ({
+  projectsApi: {
+    updateSettings: vi.fn(),
+  },
+}));
+
 import { boardApi } from '../../services/api/board';
+import { projectsApi } from '../../services/api/projects';
 
 const mockItems = [
   { id: 'issue-1', type: 'issue' as const, title: 'Bug fix', status: 'Open' as const },
@@ -30,6 +37,10 @@ describe('boardStore', () => {
       items: [],
       isLoading: false,
       error: null,
+      sortMode: 'updated-desc',
+      cardOrder: {},
+      boardSlug: null,
+      loadedSlug: null,
     });
     vi.clearAllMocks();
     vi.useFakeTimers();
@@ -122,6 +133,79 @@ describe('boardStore', () => {
     });
   });
 
+  // RU-09.2.2 v2 #1
+  describe('refresh keeps the board on screen', () => {
+    it('keeps the loaded cards while the same project reloads', async () => {
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({ items: mockItems, config: DEFAULT_BOARD_CONFIG });
+      await useBoardStore.getState().fetchBoard('test-project');
+
+      let resolve!: (v: { items: typeof mockItems; config: typeof DEFAULT_BOARD_CONFIG }) => void;
+      vi.mocked(boardApi.getBoard).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+      const pending = useBoardStore.getState().fetchBoard('test-project');
+
+      expect(useBoardStore.getState().isLoading).toBe(true);
+      expect(useBoardStore.getState().items).toEqual(mockItems);
+      expect(useBoardStore.getState().loadedSlug).toBe('test-project');
+      resolve({ items: mockItems, config: DEFAULT_BOARD_CONFIG });
+      await pending;
+    });
+
+    it('keeps the cards when a refresh fails, so the page shows a banner instead of a blank error', async () => {
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({ items: mockItems, config: DEFAULT_BOARD_CONFIG });
+      await useBoardStore.getState().fetchBoard('test-project');
+      vi.mocked(boardApi.getBoard).mockRejectedValueOnce(new Error('offline'));
+
+      await useBoardStore.getState().refreshBoard('test-project');
+
+      expect(useBoardStore.getState().error).toBeTruthy();
+      expect(useBoardStore.getState().items).toEqual(mockItems);
+    });
+
+    it('clears the cards when a different project loads', async () => {
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({ items: mockItems, config: DEFAULT_BOARD_CONFIG });
+      await useBoardStore.getState().fetchBoard('project-a');
+      vi.mocked(boardApi.getBoard).mockReturnValueOnce(new Promise(() => {}));
+
+      void useBoardStore.getState().fetchBoard('project-b');
+
+      expect(useBoardStore.getState().items).toEqual([]);
+      expect(useBoardStore.getState().loadedSlug).toBeNull();
+    });
+  });
+
+  // RU-09.2.2 v2 #5
+  describe('follow-ups for a project the board has left', () => {
+    it("drops a create's refresh that finishes after another project loaded", async () => {
+      const itemsB = [{ id: 'b-1', type: 'issue' as const, title: 'B issue', status: 'Open' as const }];
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({ items: mockItems, config: DEFAULT_BOARD_CONFIG });
+      await useBoardStore.getState().fetchBoard('project-a');
+
+      let finishCreate!: (v: (typeof mockItems)[number]) => void;
+      vi.mocked(boardApi.createIssue).mockReturnValueOnce(new Promise((r) => { finishCreate = r; }));
+      const creating = useBoardStore.getState().createIssue('project-a', { title: 'late' });
+
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({ items: itemsB, config: DEFAULT_BOARD_CONFIG });
+      await useBoardStore.getState().fetchBoard('project-b');
+
+      vi.mocked(boardApi.getBoard).mockResolvedValue({ items: mockItems, config: DEFAULT_BOARD_CONFIG });
+      finishCreate(mockItems[0]);
+      await creating;
+
+      expect(useBoardStore.getState().items).toEqual(itemsB);
+      expect(vi.mocked(boardApi.getBoard).mock.calls.map((c) => c[0])).toEqual(['project-a', 'project-b']);
+    });
+
+    it("does not put the left project's failure on the current board", async () => {
+      vi.mocked(boardApi.getBoard).mockResolvedValue({ items: [], config: DEFAULT_BOARD_CONFIG });
+      await useBoardStore.getState().fetchBoard('project-b');
+      vi.mocked(boardApi.deleteIssue).mockRejectedValueOnce(new Error('gone'));
+
+      await expect(useBoardStore.getState().deleteIssue('project-a', 'x')).rejects.toThrow('gone');
+
+      expect(useBoardStore.getState().error).toBeNull();
+    });
+  });
+
   describe('createIssue', () => {
     it('should create issue and refresh board', async () => {
       vi.mocked(boardApi.createIssue).mockResolvedValue(mockItems[0]);
@@ -161,6 +245,87 @@ describe('boardStore', () => {
 
       expect(setItemSpy).toHaveBeenCalledWith('bmad-board-viewMode', 'list');
       setItemSpy.mockRestore();
+    });
+  });
+
+  describe('setSortMode', () => {
+    it('should update sort mode and persist it to localStorage', () => {
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+      useBoardStore.getState().setSortMode('severity');
+
+      expect(useBoardStore.getState().sortMode).toBe('severity');
+      expect(setItemSpy).toHaveBeenCalledWith('bmad-board-sortMode', 'severity');
+      setItemSpy.mockRestore();
+    });
+  });
+
+  describe('updateCardOrder', () => {
+    it('should apply the new order optimistically and persist only the dragged column', async () => {
+      useBoardStore.setState({ cardOrder: { Open: ['a', 'b'] } });
+      vi.mocked(projectsApi.updateSettings).mockResolvedValue({} as never);
+
+      await useBoardStore.getState().updateCardOrder('test-project', 'Doing', ['x', 'y']);
+
+      expect(useBoardStore.getState().cardOrder).toEqual({ Open: ['a', 'b'], Doing: ['x', 'y'] });
+      // RU-09.2.2 v2 #6: this screen's (possibly stale) copy of Open must not overwrite the server's.
+      expect(projectsApi.updateSettings).toHaveBeenCalledWith('test-project', {
+        boardCardOrder: { Doing: ['x', 'y'] },
+      });
+    });
+
+    it('RU-09.2.2 v2 #6: saves one after another, in drag order', async () => {
+      const resolvers: Array<() => void> = [];
+      vi.mocked(projectsApi.updateSettings).mockImplementation(
+        () => new Promise((resolve) => resolvers.push(() => resolve({} as never))),
+      );
+
+      const first = useBoardStore.getState().updateCardOrder('test-project', 'Open', ['b', 'a']);
+      const second = useBoardStore.getState().updateCardOrder('test-project', 'Open', ['a', 'b']);
+      await vi.waitFor(() => expect(projectsApi.updateSettings).toHaveBeenCalledTimes(1));
+      await Promise.resolve();
+      expect(projectsApi.updateSettings).toHaveBeenCalledTimes(1);
+
+      resolvers[0]();
+      await first;
+      await vi.waitFor(() => expect(projectsApi.updateSettings).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(projectsApi.updateSettings).mock.calls[1][1]).toEqual({ boardCardOrder: { Open: ['a', 'b'] } });
+      resolvers[1]();
+      await second;
+    });
+
+    it('should surface the error and resync from the server on persist failure', async () => {
+      vi.mocked(projectsApi.updateSettings).mockRejectedValue(new Error('Persist failed'));
+      vi.mocked(boardApi.getBoard).mockResolvedValue({
+        items: mockItems,
+        config: DEFAULT_BOARD_CONFIG,
+        cardOrder: { Open: ['server-truth'] },
+      });
+
+      await useBoardStore.getState().updateCardOrder('test-project', 'Open', ['a', 'b']);
+
+      expect(useBoardStore.getState().error).toBeTruthy();
+      expect(boardApi.getBoard).toHaveBeenCalledWith('test-project');
+      expect(useBoardStore.getState().cardOrder).toEqual({ Open: ['server-truth'] });
+    });
+  });
+
+  describe('fetchBoard cardOrder', () => {
+    it('should hydrate cardOrder from the board response and default to empty', async () => {
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({
+        items: mockItems,
+        config: DEFAULT_BOARD_CONFIG,
+        cardOrder: { Open: ['issue-1'] },
+      });
+      await useBoardStore.getState().fetchBoard('test-project');
+      expect(useBoardStore.getState().cardOrder).toEqual({ Open: ['issue-1'] });
+
+      vi.mocked(boardApi.getBoard).mockResolvedValueOnce({
+        items: mockItems,
+        config: DEFAULT_BOARD_CONFIG,
+      });
+      await useBoardStore.getState().fetchBoard('test-project');
+      expect(useBoardStore.getState().cardOrder).toEqual({});
     });
   });
 

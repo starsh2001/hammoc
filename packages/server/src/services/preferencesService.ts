@@ -14,28 +14,129 @@ import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('preferencesService');
 
+/**
+ * Home override, shared verbatim with `utils/snippetPaths.ts` / `backupSettingsService.ts` —
+ * one env var name is the whole point: test isolation has a single source of truth.
+ */
+const HOME_OVERRIDE_ENV = 'HAMMOC_HOME_OVERRIDE';
+
 class PreferencesService {
   private systemPromptMigrated = false;
+  /**
+   * Serializes every read-modify-write against preferences.json. Two
+   * concurrent PATCHes (two devices, or a toggle racing a debounced save)
+   * used to read the same base and each persist its own merge — last write
+   * silently dropped the other's keys.
+   */
+  private writeLock: Promise<unknown> = Promise.resolve();
+
+  private withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.writeLock.then(fn, fn);
+    this.writeLock = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
 
   private getDataDir(): string {
-    return path.join(os.homedir(), '.hammoc');
+    const override = process.env[HOME_OVERRIDE_ENV];
+    const home = override && override.length > 0 ? override : os.homedir();
+    return path.join(home, '.hammoc');
   }
 
   private getPreferencesPath(): string {
     return path.join(this.getDataDir(), 'preferences.json');
   }
 
-  async readPreferences(): Promise<UserPreferences> {
-    let prefs: UserPreferences;
+  /**
+   * Read the persisted file. `null` means "no file yet" — the only case where regenerating
+   * defaults is correct. A file that exists but does not parse is quarantined to
+   * `preferences.json.corrupt-<ts>` (content preserved for manual recovery) and reported as
+   * `null`. Every other read error — a transient lock, EBUSY/EPERM — is THROWN: treating it
+   * as "no file" and rewriting defaults is exactly what once wiped the real settings.
+   */
+  private async loadFromDisk(): Promise<UserPreferences | null> {
+    const filePath = this.getPreferencesPath();
+    let content: string;
     try {
-      const content = await fs.readFile(this.getPreferencesPath(), 'utf-8');
-      prefs = JSON.parse(content) as UserPreferences;
-    } catch {
-      const dataDir = this.getDataDir();
-      await fs.mkdir(dataDir, { recursive: true });
-      await fs.writeFile(this.getPreferencesPath(), JSON.stringify(DEFAULT_PREFERENCES, null, 2), 'utf-8');
+      content = await fs.readFile(filePath, 'utf-8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+    try {
+      // A UTF-8 BOM (Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes one) is not
+      // JSON — without stripping it a valid file was quarantined and every setting reset.
+      return JSON.parse(content.replace(/^\uFEFF/, '')) as UserPreferences;
+    } catch (parseErr) {
+      const quarantinePath = `${filePath}.corrupt-${Date.now()}`;
+      // If even the quarantine move fails, rethrow: never destroy content that could not
+      // be preserved first.
+      await fs.rename(filePath, quarantinePath);
+      log.warn(
+        `preferences.json was unparseable — moved to ${quarantinePath} before regenerating defaults ` +
+          `(${parseErr instanceof Error ? parseErr.message : String(parseErr)})`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Atomic write: temp file in the same directory, then rename over the target. A concurrent
+   * reader can never observe a truncated file mid-write — the interleave that used to
+   * parse-fail and cascade into a defaults reset.
+   */
+  private async persist(prefs: Record<string, unknown>): Promise<void> {
+    const target = this.getPreferencesPath();
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const tmpPath = `${target}.tmp-${process.pid}-${Date.now().toString(36)}`;
+    await fs.writeFile(tmpPath, JSON.stringify(prefs, null, 2), 'utf-8');
+    try {
+      await fs.rename(tmpPath, target);
+    } catch (err) {
+      await fs.rm(tmpPath, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  private warnReadFailed(err: unknown): void {
+    log.warn(
+      `preferences read failed, serving defaults without touching the file: ` +
+        `${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  async readPreferences(): Promise<UserPreferences> {
+    let loaded: UserPreferences | null;
+    try {
+      loaded = await this.loadFromDisk();
+    } catch (err) {
+      // Serve defaults for THIS call only and leave the file alone — a transient read
+      // failure must never become a permanent reset.
+      this.warnReadFailed(err);
       return { ...DEFAULT_PREFERENCES };
     }
+    if (loaded === null) {
+      // Seed defaults under the write lock, re-checking inside it: an unlocked seed could
+      // land its rename AFTER a concurrent first save (which also saw "no file") and replace
+      // that save with bare defaults.
+      const seeded = await this.withWriteLock(async (): Promise<UserPreferences | 'defaults'> => {
+        let current: UserPreferences | null;
+        try {
+          current = await this.loadFromDisk();
+        } catch (err) {
+          this.warnReadFailed(err);
+          return 'defaults';
+        }
+        if (current !== null) return current;
+        await this.persist({ ...DEFAULT_PREFERENCES });
+        return 'defaults';
+      });
+      if (seeded === 'defaults') return { ...DEFAULT_PREFERENCES };
+      loaded = seeded;
+    }
+    const prefs = loaded;
 
     if (!this.systemPromptMigrated && prefs.customSystemPrompt !== undefined && !prefs._systemPromptMigrationDone) {
       this.systemPromptMigrated = true;
@@ -77,19 +178,69 @@ class PreferencesService {
     return config.terminal.enabled;
   }
 
-  async writePreferences(partial: Partial<UserPreferences>): Promise<UserPreferences> {
-    const dataDir = this.getDataDir();
-    await fs.mkdir(dataDir, { recursive: true });
+  /**
+   * Strict variant of readPreferences: a transient read failure (EBUSY/EPERM
+   * lock) THROWS instead of answering defaults. For callers that cache the
+   * answer (notificationService.reload) — a defaults answer there would
+   * silently disable every channel until the next settings save.
+   */
+  async readPreferencesStrict(): Promise<UserPreferences> {
+    const loaded = await this.loadFromDisk();
+    return loaded ?? { ...DEFAULT_PREFERENCES };
+  }
 
-    const existing = await this.readPreferences();
-    const merged: Record<string, unknown> = { ...existing };
-    for (const [key, value] of Object.entries(partial)) {
-      // null signals "clear this field" (JSON.stringify drops undefined, so clients send null)
-      if (value === null) delete merged[key];
-      else if (value !== undefined) merged[key] = value;
-    }
-    await fs.writeFile(this.getPreferencesPath(), JSON.stringify(merged, null, 2), 'utf-8');
-    return merged as UserPreferences;
+  /**
+   * Run `fn` with the stored preferences while no save can land (under the write lock) — for a
+   * caller whose own write elsewhere is judged against these values and must not interleave
+   * with a change of them (RU-05.3 v2 #5: a project's permission save bound to the inherited
+   * global value). A transient read failure throws.
+   */
+  withStablePreferences<T>(fn: (prefs: UserPreferences) => Promise<T>): Promise<T> {
+    return this.withWriteLock(async () => fn((await this.loadFromDisk()) ?? { ...DEFAULT_PREFERENCES }));
+  }
+
+  /**
+   * `expect`: runs under the write lock on the values the save is about to merge into — a
+   * throw aborts the save (a caller that judged the change against earlier values refuses it
+   * when they moved meanwhile — RU-05.3 v2 #5).
+   */
+  writePreferences(partial: Partial<UserPreferences>, expect?: (existing: UserPreferences) => void): Promise<UserPreferences> {
+    return this.withWriteLock(async () => {
+      // Strict read on purpose: a transient read failure ABORTS the save (the caller sees the
+      // error, the file stays intact) instead of merging the patch into defaults and
+      // persisting the wipe.
+      const existing = (await this.loadFromDisk()) ?? { ...DEFAULT_PREFERENCES };
+      expect?.(existing);
+      const merged: Record<string, unknown> = { ...existing };
+      for (const [key, value] of Object.entries(partial)) {
+        // null signals "clear this field" (JSON.stringify drops undefined, so clients send null)
+        if (value === null) delete merged[key];
+        else if (value !== undefined) merged[key] = value;
+      }
+      await this.persist(merged);
+      return merged as UserPreferences;
+    });
+  }
+
+  /**
+   * Atomic read-modify-write of ONE top-level object field (telegram/webPush
+   * style). The route-level "read prefs, compute object, writePreferences"
+   * idiom left a window between its read and the locked write — this folds
+   * the whole merge under the lock.
+   */
+  updateObjectField<K extends keyof UserPreferences>(
+    key: K,
+    merge: (current: UserPreferences[K] | undefined) => UserPreferences[K] | undefined,
+  ): Promise<UserPreferences> {
+    return this.withWriteLock(async () => {
+      const existing = (await this.loadFromDisk()) ?? { ...DEFAULT_PREFERENCES };
+      const merged: Record<string, unknown> = { ...existing };
+      const next = merge((existing as UserPreferences)[key]);
+      if (next === undefined) delete merged[key as string];
+      else merged[key as string] = next;
+      await this.persist(merged);
+      return merged as UserPreferences;
+    });
   }
 
   /**
@@ -121,10 +272,7 @@ class PreferencesService {
       notifyPermission: telegram.notifyPermission ?? true,
       notifyComplete: telegram.notifyComplete ?? true,
       notifyError: telegram.notifyError ?? true,
-      notifyQueueStart: telegram.notifyQueueStart ?? true,
-      notifyQueueComplete: telegram.notifyQueueComplete ?? true,
-      notifyQueueError: telegram.notifyQueueError ?? true,
-      notifyQueueInputRequired: telegram.notifyQueueInputRequired ?? true,
+      notifyBackup: telegram.notifyBackup ?? true,
       alwaysNotify: telegram.alwaysNotify ?? false,
       envOverrides,
       hasBotToken,
@@ -137,19 +285,19 @@ class PreferencesService {
    * null values remove the field from preferences (reverts to env var).
    */
   async updateTelegramSettings(update: UpdateTelegramSettingsRequest): Promise<TelegramSettingsApiResponse> {
-    const prefs = await this.readPreferences();
-    const existing: TelegramSettings = prefs.telegram ?? {};
-    const merged: Record<string, unknown> = { ...existing };
-
-    for (const [key, value] of Object.entries(update)) {
-      if (value === null) {
-        delete merged[key];
-      } else if (value !== undefined) {
-        merged[key] = value;
+    // Whole merge under the write lock — the old read-then-write pair could
+    // overwrite a concurrent telegram change made between its two steps.
+    await this.updateObjectField('telegram', (current) => {
+      const merged: Record<string, unknown> = { ...(current ?? {}) };
+      for (const [key, value] of Object.entries(update)) {
+        if (value === null) {
+          delete merged[key];
+        } else if (value !== undefined) {
+          merged[key] = value;
+        }
       }
-    }
-
-    await this.writePreferences({ telegram: Object.keys(merged).length > 0 ? merged as TelegramSettings : undefined });
+      return Object.keys(merged).length > 0 ? (merged as TelegramSettings) : undefined;
+    });
 
     return this.getTelegramSettings();
   }

@@ -52,7 +52,16 @@
     "fileTooLarge": "文件大小超过 10MB",
     "invalidFileType": "不支持的文件类型（仅限 PNG、JPG、GIF、WebP）",
     "maxAttachments": "已达到附件数量上限（10）",
-    "uploading": "正在上传..."
+    "uploading": "正在上传...",
+    "attachmentDeleteFailed": "无法删除附件，请重试。",
+    "grovespecWork": "作为 GroveSpec 工作推进",
+    "grovespecLinks": {
+      "title": "关联的 GroveSpec 节点",
+      "more": "+{{count}}",
+      "complete": "关联工作已完成",
+      "missing": "不在树中",
+      "recheck": "待复核候选"
+    }
   },
   "card": {
     "menu": "卡片菜单",
@@ -104,9 +113,17 @@
     "updateStatusFailed": "更新问题状态失败。",
     "promoteFailed": "提升失败。",
     "editFailed": "编辑问题失败。",
+    "attachmentUploadFailed": "问题已保存，但有 {{count}} 个附件未能上传：{{names}}",
     "closeFailed": "关闭问题失败。",
     "reopenFailed": "重新打开问题失败。",
-    "deleteFailed": "删除问题失败。"
+    "deleteFailed": "删除问题失败。",
+    "migrationFailed": "迁移问题失败。"
+  },
+  "storyScanError": "无法读取故事（{{code}}），仅显示问题。请在项目概览中查看原因。",
+  "migration": {
+    "legacyIssues": "有 {{count}} 个问题使用旧格式。要迁移到新的 ISSUE-N 格式吗？",
+    "migrate": "迁移",
+    "migrating": "正在迁移..."
   },
   "empty": {
     "message": "看板上没有项目。试试添加一个问题。",
@@ -117,6 +134,13 @@
     "list": "列表视图",
     "lessColumns": "减少显示列数",
     "moreColumns": "增加显示列数"
+  },
+  "sort": {
+    "label": "排序方式",
+    "custom": "自定义",
+    "severity": "按优先级",
+    "updated-desc": "最新优先",
+    "updated-asc": "最早优先"
   },
   "truncated": "...（已截断）",
   "noDescription": "（无描述）",

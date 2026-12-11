@@ -51,6 +51,8 @@ export interface GitDiffResponse {
   staged?: boolean;
   /** True when the file is binary (git emits "Binary files ... differ" or the file has a binary extension). */
   isBinary?: boolean;
+  /** True when a side exceeds the file viewer's size limit; before/after are then left empty unread. */
+  tooLarge?: boolean;
 }
 
 /** Generic response for Git write operations (Story 16.2, AC: 9) */
@@ -76,9 +78,11 @@ export const GIT_ERRORS = {
     httpStatus: 400,
     message: 'Project is not a Git repository',
   },
+  // The Git remote refused its credentials — not the Hammoc session. Never 401: the web
+  // client treats any 401 as "Hammoc login expired" and logs the user out.
   GIT_AUTH_FAILED: {
     code: 'GIT_AUTH_FAILED',
-    httpStatus: 401,
+    httpStatus: 403,
     message: 'Git authentication failed',
   },
   GIT_ERROR: {

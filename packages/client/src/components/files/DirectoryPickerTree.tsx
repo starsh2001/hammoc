@@ -22,6 +22,7 @@
 import {
   forwardRef,
   useImperativeHandle,
+  useRef,
   useState,
   useEffect,
   useCallback,
@@ -145,6 +146,20 @@ export const DirectoryPickerTree = forwardRef<DirectoryPickerTreeHandle, Directo
       loadRoot();
     }, [rootPath]);
 
+    // The inline name input holds focus; confirming or cancelling unmounts it and
+    // the browser drops focus to the body — out of this aria-modal picker (Tab
+    // then walks the page behind it). Once the input is gone, bring focus back to
+    // the tree unless the user already moved it elsewhere (RU-09.2.1 v2 #32).
+    const treeRootRef = useRef<HTMLDivElement>(null);
+    const hadInlineInput = useRef(false);
+    useEffect(() => {
+      const had = hadInlineInput.current;
+      hadInlineInput.current = inlineInput !== null;
+      if (!had || inlineInput !== null) return;
+      const active = document.activeElement;
+      if (!active || active === document.body) treeRootRef.current?.focus({ preventScroll: true });
+    }, [inlineInput]);
+
     /** Row click → select + toggle expansion (lazy-load on first expand). */
     const toggleSelect = useCallback(
       (entry: BrowseEntry) => {
@@ -186,7 +201,10 @@ export const DirectoryPickerTree = forwardRef<DirectoryPickerTreeHandle, Directo
             await systemBrowseApi.mkdir(input.parentPath, name);
           } else if (input.targetPath) {
             if (name === input.initialValue) return; // unchanged → skip API
-            await systemBrowseApi.rename(input.targetPath, name);
+            const res = await systemBrowseApi.rename(input.targetPath, name);
+            // The selection names the folder by path — follow it to its new name, or
+            // "select path" would hand back a folder that no longer exists.
+            if (selectedPath === input.targetPath) onSelect(res.newPath);
           }
           // Reload the affected parent so the new/renamed folder appears.
           if (input.parentPath === rootPath) await loadRoot();
@@ -195,7 +213,7 @@ export const DirectoryPickerTree = forwardRef<DirectoryPickerTreeHandle, Directo
           setActionError(err instanceof Error ? err.message : String(err));
         }
       },
-      [inlineInput, rootPath, loadRoot, loadChildren],
+      [inlineInput, rootPath, loadRoot, loadChildren, selectedPath, onSelect],
     );
 
     const handleInlineCancel = useCallback(() => setInlineInput(null), []);
@@ -237,7 +255,7 @@ export const DirectoryPickerTree = forwardRef<DirectoryPickerTreeHandle, Directo
     const rootError = dirErrors.get(rootKey);
 
     return (
-      <div role="tree" aria-label={t('directoryBrowser.treeAria')} className="outline-none">
+      <div ref={treeRootRef} tabIndex={-1} role="tree" aria-label={t('directoryBrowser.treeAria')} className="outline-none">
         {rootLoading && !rootEntries && (
           <div className="flex items-center gap-2 p-3 text-sm text-gray-500 dark:text-gray-300">
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -249,7 +267,7 @@ export const DirectoryPickerTree = forwardRef<DirectoryPickerTreeHandle, Directo
           <div className="p-3">
             <div className="flex items-center gap-1.5 text-xs text-red-500 dark:text-red-400">
               <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{rootError}</span>
+              <span className="min-w-0">{rootError}</span>
               <button
                 className="text-xs text-blue-500 dark:text-blue-400 hover:underline cursor-pointer ml-2"
                 onClick={() => retry(rootKey)}
@@ -373,7 +391,7 @@ function PickerTreeNode({
         role="treeitem"
         aria-expanded={expandable ? isExpanded : undefined}
         aria-selected={isSelected}
-        className={`group flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer select-none transition-colors hover:bg-gray-100 dark:hover:bg-[#253040]/50 ${highlightClass}`}
+        className={`group flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer select-none transition-colors hover:bg-gray-100 dark:hover:bg-surface-subtle/50 ${highlightClass}`}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
         onClick={() => onToggleSelect(entry)}
       >
@@ -410,7 +428,7 @@ function PickerTreeNode({
               style={{ paddingLeft: childIndent }}
             >
               <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{error}</span>
+              <span className="min-w-0">{error}</span>
               <button
                 className="text-xs text-blue-500 dark:text-blue-400 hover:underline cursor-pointer ml-2"
                 onClick={(e) => {

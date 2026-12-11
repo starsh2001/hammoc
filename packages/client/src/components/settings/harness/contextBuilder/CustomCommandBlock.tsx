@@ -46,7 +46,7 @@ export function CustomCommandBlock({
 
   return (
     <section data-testid="context-builder-custom-commands">
-      <h4 className="mb-2 text-sm font-semibold text-gray-100">
+      <h4 className="mb-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
         {t('harness.contextBuilder.commands.title')}
       </h4>
 
@@ -57,15 +57,15 @@ export function CustomCommandBlock({
             return (
               <li
                 key={`${cc.command}-${idx}`}
-                className="flex items-center gap-2 rounded border border-gray-700 bg-gray-800/40 px-2 py-1.5"
+                className="flex items-center gap-2 rounded border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 px-2 py-1.5"
                 data-testid={`context-builder-command-item-${idx}`}
               >
-                <code className="min-w-0 flex-1 truncate font-mono text-xs text-gray-200" title={cc.command}>
+                <code className="min-w-0 flex-1 truncate font-mono text-xs text-gray-800 dark:text-gray-200" title={cc.command}>
                   {cc.command}
                 </code>
                 {flagged && (
                   <span
-                    className="flex shrink-0 items-center gap-1 rounded bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-300"
+                    className="flex shrink-0 items-center gap-1 rounded bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300"
                     title={t('harness.contextBuilder.commands.secretWarning')}
                     data-testid={`context-builder-command-secret-${idx}`}
                   >
@@ -75,7 +75,7 @@ export function CustomCommandBlock({
                 {!cc.acknowledged && (
                   <button
                     type="button"
-                    className="shrink-0 rounded border border-amber-600 px-1.5 py-0.5 text-xs text-amber-300 hover:bg-amber-900/30"
+                    className="shrink-0 rounded border border-amber-600 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30"
                     onClick={() => onUpdate(idx, { acknowledged: true })}
                     disabled={disabled}
                     data-testid={`context-builder-command-ack-${idx}`}
@@ -85,7 +85,7 @@ export function CustomCommandBlock({
                 )}
                 <button
                   type="button"
-                  className="shrink-0 rounded p-0.5 text-gray-500 dark:text-gray-400 hover:bg-gray-700 hover:text-gray-200 disabled:opacity-50"
+                  className="shrink-0 rounded p-0.5 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-50"
                   onClick={() => onRemove(idx)}
                   disabled={disabled}
                   aria-label={t('harness.contextBuilder.commands.remove')}
@@ -100,8 +100,8 @@ export function CustomCommandBlock({
       )}
 
       {/* Add form — gated behind the acknowledgement checkbox (AC5.a). */}
-      <div className="rounded border border-amber-800/60 bg-amber-950/20 p-3">
-        <div className="mb-2 flex items-start gap-2 text-xs text-amber-300">
+      <div className="rounded border border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/20 p-3">
+        <div className="mb-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
           <ShieldAlert size={15} className="mt-0.5 shrink-0" />
           <span>{t('harness.contextBuilder.commands.warning')}</span>
         </div>
@@ -111,10 +111,10 @@ export function CustomCommandBlock({
           disabled={disabled}
           rows={2}
           placeholder={t('harness.contextBuilder.commands.placeholder')}
-          className="mb-2 w-full rounded border border-gray-600 bg-gray-900 px-2 py-1 font-mono text-xs text-gray-100 placeholder:text-gray-600"
+          className="mb-2 w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2 py-1 font-mono text-xs text-gray-900 dark:text-gray-100 placeholder:text-gray-600"
           data-testid="context-builder-command-input"
         />
-        <label className="mb-2 flex items-center gap-2 text-xs text-gray-300">
+        <label className="mb-2 flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
           <input
             type="checkbox"
             checked={acknowledged}

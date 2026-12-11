@@ -11,11 +11,18 @@
     "panelToggle": "Toggle panel",
     "branchViewer": "View branch history",
     "exitBranchViewer": "Exit branch viewer",
-    "export": "Export"
+    "hideIntermediateSteps": "Hide intermediate steps",
+    "export": "Export",
+    "schedulePrompt": "Schedule for this session",
+    "sessionIdPending": "ID assigned on first send"
+  },
+  "schedule": {
+    "createSuccess": "Schedule created"
   },
   "sessionTitle": {
     "placeholder": "Enter session name...",
-    "hint": "Click to rename session"
+    "hint": "Click to rename session",
+    "addName": "Set name"
   },
   "agentIndicator": {
     "ariaLabel": "Current agent: {{agent}}"
@@ -23,15 +30,17 @@
   "input": {
     "placeholder": "Type a message...",
     "hint": "Enter to send, Shift+Enter for new line",
-    "attachImage": "Attach image",
+    "attachFile": "Attach file",
     "sessionLocked": "Session locked",
-    "abort": "Abort",
+    "abort": "Stop",
     "addToChain": "Add to chain",
     "send": "Send",
+    "sendWaiting": "Will send once the conversation is ready",
     "lockedOtherBrowser": "In use from another browser — refresh to use",
-    "queueControlled": "Queue runner is in control",
-    "chainFull": "Chain max 10",
+    "chainFull": "Chain max {{max}}",
     "chainAdd": "Add to chain...",
+    "steer": "Steer the running turn",
+    "steerHint": "Send now to steer the turn in progress...",
     "ariaLabel": "Message input",
     "promptChainTitle": "Prompt chain",
     "startVoice": "Start voice input",
@@ -51,13 +60,16 @@
     "on": "Turn on chain mode"
   },
   "validation": {
-    "onlyImages": "Only image or PDF files can be attached (PNG, JPEG, GIF, WebP, PDF)",
+    "onlyImages": "Only image, PDF, or text/code files can be attached",
     "unsupportedFormat": "Unsupported image format",
     "fileTooLarge": "Images over 10MB cannot be attached",
     "pdfTooLarge": "PDF files over 20MB cannot be attached",
     "attachmentsTooLarge": "Total attachment size cannot exceed 20MB",
     "maxImagesExceeded": "Up to 5 files can be attached",
-    "failedToReadImage": "Failed to read file: {{name}}"
+    "failedToReadImage": "Failed to read file: {{name}}",
+    "codexPdfNotSupported": "Codex sessions do not support PDF attachments. Attach images or text/code files instead.",
+    "binaryFileNotSupported": "{{name}} looks like a binary file and cannot be attached as text",
+    "textEncodingNotSupported": "{{name}} could not be decoded as UTF-8 or EUC-KR text"
   },
   "errors": {
     "apiUnhealthy": "Claude API is not responding. Your message may not be delivered.",
@@ -68,7 +80,7 @@
   },
   "interactive": {
     "defaultHeader": "Question",
-    "responded": "Responded",
+    "unanswered": "No response",
     "approved": "Approved",
     "rejected": "Rejected",
     "submitSelection": "Submit selection",
@@ -76,6 +88,7 @@
     "other": "Other",
     "otherOption": "Other (type your own)",
     "otherButton": "Other...",
+    "showPreview": "Preview",
     "otherPlaceholder": "Type your response...",
     "otherInputLabel": "Type other response",
     "submitOther": "Submit other response",
@@ -84,9 +97,15 @@
     "permissionRequest": "Permission request: {{toolName}}",
     "sending": "Sending",
     "approve": "Approve",
-    "reject": "Reject",
     "submitAll": "Submit all responses",
-    "submitProgress": "Submit ({{count}}/{{total}})"
+    "submitProgress": "Submit ({{count}}/{{total}})",
+    "rejectStopsTurn": "Reject (stops this turn)",
+    "rejectStopsTurnHint": "Rejecting stops the whole turn — there is no deny-and-continue. The partial answer is kept.",
+    "runLevelHint": "This conversation's permission would make the script run wait for approvals. Choose the level it runs at without them.",
+    "runAtAuto": "Run at Auto",
+    "runAtBypass": "Run at Bypass",
+    "ranAtAuto": "Started at Auto",
+    "ranAtBypass": "Started at Bypass"
   },
   "sessionListItem": {
     "ariaLabel": "Session: {{prompt}}",
@@ -97,17 +116,100 @@
     "waiting": "Waiting",
     "waitingStatus": "Connected",
     "pendingQuestion": "Awaiting selection",
-    "queueRunning": "Queue running",
-    "queueRunningLabel": "Queue running",
-    "queuePaused": "Queue paused",
-    "queuePausedLabel": "Queue paused",
     "messageCount": "{{count}} messages",
+    "messageCount_one": "{{count}} message",
     "menu": "Session menu",
     "rename": "Rename",
     "removeName": "Remove name",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "pinnedBadge": "Pinned session",
     "delete": "Delete session",
-    "deleteDisabledStreaming": "Cannot delete while streaming",
-    "export": "Export"
+    "deleteDisabledStreaming": "Cannot delete while a response is being generated",
+    "deleteDisabledRunnerHeld": "Cannot delete while a script run is holding this conversation",
+    "deleteAwaitingHint": "Waiting for an answer — deleting stops it first",
+    "export": "Export",
+    "engineBadge": "{{engine}} engine session",
+    "backgroundTasks": "Background tasks still running: {{count}}",
+    "unread": "Unread reply",
+    "kickViewers": "Disconnect other devices",
+    "runnerChipTitle": "Session in use by runner {{name}}"
+  },
+  "sessionGroup": {
+    "sessionCount": "{{count}} sessions",
+    "sessionCount_one": "{{count}} session",
+    "unreadCount": "{{count}} unread",
+    "active": "A session is running",
+    "waiting": "A session is connected",
+    "openDetail": "Open task details for {{name}}",
+    "ariaLabel": "Runner {{name}}, {{count}} sessions",
+    "ariaLabel_one": "Runner {{name}}, {{count}} session"
+  },
+  "runnerLock": {
+    "scriptName": "Runner {{name}}",
+    "driving": "The runner is working in this conversation. What you send goes in right away, and the runner stops once this step ends.",
+    "holding": "This conversation is linked to a runner. You can type any time.",
+    "open": "Task details",
+    "showSummary": "Show work overview",
+    "hideSummary": "Close work overview",
+    "summaryLoading": "Loading…",
+    "summaryUnavailable": "Could not load the work overview.",
+    "startedAt": "Started {{time}}",
+    "summaryStale": "Could not refresh — showing the last loaded state.",
+    "label": "Runner",
+    "pause": "Pause",
+    "cancelPause": "Cancel pause",
+    "resume": "Resume",
+    "pausing": "Pauses when the current reply finishes.",
+    "resuming": "Resuming…",
+    "waiting": "Waiting for your confirmation in this conversation.",
+    "userRespondingConversationOnly": "Replying to your message. The runner's next turn in this conversation comes after this reply; its other conversations go on.",
+    "interjectionUnrecorded": "Your message could not be recorded for the runner in this conversation, so it was not sent. It is back in the input box.",
+    "waitingForDisk": "Less than the stop threshold is left on {{drives}}, so the runner waits before its next task. It continues by itself once space frees up.",
+    "waitingForTurnSlot": "All {{cap}} runner turns the server runs at once are in use, so the runner waits before its next task. It continues by itself once one frees up.",
+    "actionNeeded": "Stopped on an error. Review it and decide whether to resume.",
+    "stoppedInConversation": "Stopped from its conversation. Resuming takes up this step again.",
+    "statusLabel": "Status",
+    "currentConversation": "Conversation",
+    "workPath": "Task",
+    "progressLabel": "Progress",
+    "reasonLabel": "Why it stopped",
+    "noCurrentWork": "No progress note yet.",
+    "finishedConversation": "This conversation's task is done. The run may go on with other tasks.",
+    "movedOn": "The runner is working in another conversation now. You can type here any time.",
+    "loading": "Loading the runner’s task state…",
+    "unavailable": "Could not load the runner’s task state. You can type here any time.",
+    "paused": "Paused. Resuming picks up where it stopped.",
+    "resumeQueued": "Pause cancelled. The run continues right after the current reply.",
+    "autoResume": "Stopped at the usage limit. Resumes automatically at {{time}}.",
+    "autoResumeTransient": "Stopped on a temporary server error. Retries automatically at {{time}}.",
+    "autoResumeUnknown": "The stopped run resumes automatically at {{time}}.",
+    "interjection": {
+      "pendingDirect": "The message you cut in with is being taken in. The runner stops when this step finishes.",
+      "pendingQueued": "Your message is handled after this step finishes, and the runner stops then.",
+      "paused": "The runner stopped — {{cause}}. When you are done, press Resume. Resuming asks the AI for this step's result again and goes on.",
+      "errorPaused": "It is also stopped by {{cause}}. Resuming asks the AI for this step's result again and goes on.",
+      "heldBelow": "Subtasks stopped by a message: {{names}}. Press Resume in each one's conversation."
+    },
+    "bannerStatus": {
+      "driving": "Running",
+      "holding": "Idle",
+      "userResponding": "Replying to you",
+      "waitingForDisk": "Waiting for disk space",
+      "waitingForTurnSlot": "Waiting for a turn slot",
+      "waiting": "Awaiting confirmation",
+      "actionNeeded": "Needs attention",
+      "stoppedInConversation": "Needs attention",
+      "finishedConversation": "Task done here",
+      "movedOn": "Working in another conversation",
+      "loading": "Loading",
+      "unavailable": "Unavailable",
+      "pausing": "Pausing",
+      "paused": "Paused",
+      "resumeQueued": "Resume booked",
+      "resuming": "Resuming",
+      "autoResume": "Auto-resume {{time}}"
+    }
   },
   "messageArea": {
     "ariaLabel": "Message list",
@@ -117,7 +219,12 @@
     "complete": "Context compaction complete — Regenerating response...",
     "inProgress": "Compacting context... ({{percent}}%)",
     "inProgressNoPercent": "Compacting context...",
-    "boundary": "Conversation compacted"
+    "boundary": "Conversation compacted",
+    "line": {
+      "auto": "Context compaction (auto)...",
+      "manual": "Context compaction (manual)...",
+      "manualDone": "Context compacted (manual)"
+    }
   },
   "inputArea": {
     "ariaLabel": "Message input",
@@ -133,8 +240,22 @@
     "newSession": "New Session",
     "hideEmpty": "Hide empty sessions",
     "showEmpty": "Show empty sessions",
+    "pinnedSection": "Pinned sessions",
+    "activeSection": "Active",
+    "unreadSection": "Unread",
+    "waitingSection": "Waiting",
+    "restSection": "Other sessions",
     "deleteEmptyCount": "Delete {{count}} empty sessions",
+    "deleteEmptyCount_one": "Delete {{count}} empty session",
     "deleteEmpty": "Delete empty sessions",
+    "bulkMenu": "Bulk actions",
+    "markAllRead": "Mark all read",
+    "markAllReadError": "Failed to mark sessions as read.",
+    "kickAllViewers": "Disconnect devices from all sessions",
+    "kickSuccess": "Disconnected {{count}} connection(s).",
+    "kickError": "Failed to disconnect devices.",
+    "kickedNotice": "Another device disconnected this session.",
+    "deletedNotice": "This conversation was deleted.",
     "selectionMode": "Selection mode",
     "refresh": "Refresh",
     "settings": "Settings",
@@ -145,22 +266,29 @@
     "loading": "Loading",
     "empty": {
       "title": "No sessions",
-      "description": "Start a new session to chat with Claude.",
+      "description": "Start a new session to begin a conversation.",
       "action": "Start New Session"
     },
     "confirmDelete": {
       "title": "Delete Session",
       "message": "Delete this session? The session file will be permanently deleted.",
       "confirm": "Delete",
+      "awaitingTitle": "Waiting for an answer",
+      "awaitingMessage": "This conversation is waiting for an answer. Stop it and delete it? The session file will be permanently deleted.",
+      "awaitingConfirm": "Stop and delete",
       "cancel": "Cancel"
     },
     "confirmBatchDelete": {
       "title": "Delete Sessions",
-      "message": "Delete {{count}} selected sessions? Session files will be permanently deleted."
+      "message": "Delete {{count}} selected sessions? Session files will be permanently deleted.",
+      "message_one": "Delete {{count}} selected session? The session file will be permanently deleted.",
+      "awaitingNote": "{{count}} of them are waiting for an answer — they will be stopped and deleted too.",
+      "awaitingNote_one": "{{count}} of them is waiting for an answer — it will be stopped and deleted too."
     },
     "confirmEmptyDelete": {
       "title": "Delete Empty Sessions",
-      "message": "Delete {{count}} empty sessions? Session files will be permanently deleted."
+      "message": "Delete {{count}} empty sessions? Session files will be permanently deleted.",
+      "message_one": "Delete {{count}} empty session? The session file will be permanently deleted."
     },
     "loadMore": "Load more",
     "loadingMore": "Loading...",
@@ -170,7 +298,10 @@
     "searchNoResults": "No sessions found",
     "searching": "Searching...",
     "searchError": "Search failed. Please try again.",
-    "searchContentCap": "Content search covers up to 100 sessions",
+    "searchContentCap": "Scans the most recent conversations first",
+    "searchMore": "Search older conversations",
+    "searchingMore": "Searching older conversations...",
+    "searchScanProgress": "Searched {{scanned}} of {{scannable}} conversations",
     "clearSearch": "Clear search",
     "exportSuccess": "Session exported",
     "exportError": "Failed to export session"
@@ -182,10 +313,14 @@
     "assistantName": "Claude",
     "image": "Attached image {{index}}",
     "pdf": "Attached PDF {{index}}",
-    "imageAttached": "File attached"
+    "textFile": "Attached text file {{index}}",
+    "imageAttached": "File attached",
+    "imageLoadFailed": "Image failed to load",
+    "imageUnreadableByCodex": "Codex could not process this image",
+    "taskNotificationTitle": "Reply to an SDK-injected <task-notification> message (e.g. Bash run_in_background result)"
   },
   "streamingMessage": {
-    "ariaLabel": "Claude is responding",
+    "ariaLabel": "{{assistantName}} is responding",
     "assistantName": "Claude",
     "liveBadge": "Provisional",
     "provisionalAriaLabel": "A provisional read from the screen — will be replaced by the finalized copy"
@@ -226,27 +361,13 @@
   "starFavorites": {
     "maxReached": "You can add up to 10 star favorites"
   },
-  "confirmModal": {
-    "agentLaunch": {
-      "title": "Confirm Agent Launch",
-      "message": "There is an active conversation. Start the agent in a new session?"
-    },
-    "newSession": {
-      "title": "Confirm New Session",
-      "message": "There is a response in progress. Start a new session?"
-    },
-    "switchSession": {
-      "title": "Confirm Session Switch",
-      "message": "There is a response in progress. Switch sessions?"
-    }
-  },
   "chatPage": {
     "ariaLabel": "Chat page",
     "loadingPlaceholder": "Loading...",
     "errorPlaceholder": "An error occurred",
     "empty": {
       "title": "New Session",
-      "description": "Start a new conversation with Claude."
+      "description": "Start a new conversation with {{engine}}."
     },
     "streaming": "Responding...",
     "oldBranch": "Viewing a previous branch (read-only)",
@@ -257,6 +378,7 @@
   "tool": {
     "executionTime": "Execution time: {{duration}}",
     "showResult": "Show result",
+    "producedImage": "Produced image {{index}}",
     "plan": "Plan",
     "planEmpty": "No plan content",
     "requestedPermissions": "Requested permissions:",
@@ -264,8 +386,13 @@
     "failedAria": "Tool failed: {{name}}",
     "runningAria": "Tool running: {{name}}",
     "completedAria": "Tool completed: {{name}}",
+    "noResultAria": "Tool result missing: {{name}}",
+    "noResult": "No result",
     "rejected": "Rejected",
     "failed": "Failed",
+    "failureReason": {
+      "stillRunningAtTurnEnd": "Still running when the turn ended, so it was stopped."
+    },
     "collapse": "Collapse",
     "showFullPath": "Show full path",
     "showDiff": "Show diff",
@@ -274,13 +401,13 @@
     "yesBypass": "Yes (Bypass)",
     "approveAuto": "Approve in Auto mode",
     "yesAuto": "Yes (Auto)",
+    "approveEdits": "Approve in Edits mode",
+    "yesEdits": "Yes (Edits)",
     "approveAsk": "Approve in Ask mode",
     "yesAsk": "Yes (Ask)",
     "rejectContinuePlanning": "Reject (continue planning)",
     "allowTool": "Allow tool execution",
     "allow": "Allow",
-    "denyTool": "Deny tool execution",
-    "deny": "Deny",
     "resultFailed": "Tool result: Failed",
     "toolFailed": "Tool failed",
     "showMore": "Show more ({{count}})",
@@ -289,7 +416,10 @@
     "detailExpandAria": "Expand tool details",
     "detail": "Detail",
     "collapseContent": "Collapse",
-    "expandContent": "Show full content"
+    "expandContent": "Show full content",
+    "openImage": "Open image",
+    "openInEditor": "Open in editor",
+    "no": "No"
   },
   "permission": {
     "viewChanges": "View file changes: {{path}}",
@@ -307,11 +437,25 @@
     "cancelAll": "Cancel all pending prompts",
     "cancelAllTitle": "Cancel all",
     "removePrompt": "Remove prompt {{index}}",
-    "removeTitle": "Remove"
+    "removeTitle": "Remove",
+    "failed": "Failed",
+    "failedCount": "{{count}} failed",
+    "retryCount": "{{count}} retries",
+    "retryCount_one": "{{count}} retry",
+    "failedAria": "Prompt chain: {{count}} item(s) not sent",
+    "attachmentsOnly": "{{count}} attachment(s)",
+    "attachmentCount": "{{count}} attachment(s)",
+    "retry": "Send again: {{prompt}}",
+    "retryTitle": "Send again",
+    "haltedItem": "Stopped: the item before failed",
+    "haltedTurn": "Stopped: the turn before failed",
+    "resume": "Continue",
+    "resumeAria": "Continue the stopped chain",
+    "retryFailed": "Send the failed item again"
   },
   "streaming": {
-    "ariaLabel": "Claude is generating a response",
-    "srText": "Claude is thinking...",
+    "ariaLabel": "{{assistantName}} is generating a response",
+    "srText": "{{assistantName}} is thinking...",
     "waiting": "Thinking...",
     "forking": "Forking session...",
     "generating": "Generating...",
@@ -320,6 +464,7 @@
     "screenStalled": "Claude's screen has been still for a while",
     "screenStallStop": "Stop",
     "backgroundWaiting": "Background tasks running ({{count}}) — {{time}}",
+    "backgroundStale": "No sign of life from background tasks ({{count}}) for {{minutes}} min — they may be stuck. Stopping ends this turn.",
     "backgroundStop": "Stop",
     "generationProgress": "{{time}} · ↓ {{tokens}} tokens",
     "thinking": "Thinking",
@@ -359,7 +504,7 @@
     "aliases": "Aliases (Latest)",
     "latestSonnet": "Latest Sonnet",
     "latestOpus": "Latest Opus",
-    "latestHaiku": "Latest Haiku",
+    "latestHaiku": "Latest Haiku · Sonnet in Plan mode",
     "claude4x": "Claude 4.x",
     "claude3x": "Claude 3.x",
     "mostCapable": "Most capable",
@@ -369,7 +514,12 @@
     "oneMIncludedMax": "Included with Max",
     "oneMCreditsWarning": "Requires usage credits",
     "oneMAria": "Toggle 1M context window",
-    "creditBadge": "Credit"
+    "creditBadge": "Credit",
+    "mythosClass": "Mythos-class",
+    "codingAgentic": "Coding + agentic",
+    "speedIntelligence": "Speed + intelligence",
+    "fastestLowestCost": "Fastest · lowest cost",
+    "oneMOptIn": "200K · 1M opt-in"
   },
   "branch": {
     "prev": "Previous branch",
@@ -379,11 +529,15 @@
   "message": {
     "taskStatus": "Agent task {{status}}",
     "taskStatusWithSummary": "Agent task {{status}}: {{summary}}",
+    "taskGoToCard": "Go to agent card",
     "toolSummary": "Tool Summary",
     "toolCount": "{{count}} tools",
+    "toolCount_one": "{{count}} tool",
     "error": "Error: {{label}}",
     "cost": "Cost: ${{amount}}",
-    "turns": "Turns: {{count}}"
+    "turns": "Turns: {{count}}",
+    "errorGeneric": "Error",
+    "usageLimitReached": "Usage limit reached"
   },
   "rewind": {
     "button": "Rewind code",
@@ -392,6 +546,8 @@
     "confirm": "Rewind",
     "cancel": "Cancel",
     "success": "Code restored. {{count}} file(s) changed.",
+    "partialSuccess": "Code rewound: {{count}} file(s), but {{skipped}} of them were not restored — a symbolic or hard link (or a moved parent folder) was found at their path, so they were left as they are.",
+    "nothingRestored": "Nothing was rewound: all {{count}} file(s) have a symbolic or hard link (or a moved parent folder) at their path, so every one was left as it is.",
     "error": "Code rewind failed: {{error}}",
     "noCheckpoint": "No checkpoint available for this message.",
     "noChanges": "Code is already at this point.",
@@ -407,7 +563,8 @@
     "promptPlaceholder": "Enter a message to start the forked session (leave empty for default)",
     "dialogTitle": "Fork session",
     "dialogConfirm": "Fork",
-    "dialogCancel": "Cancel"
+    "dialogCancel": "Cancel",
+    "codexHeadNote": "Codex sessions fork from the latest point — the new session copies the entire conversation up to now."
   },
   "summarize": {
     "button": "Summarize & continue",
@@ -416,5 +573,453 @@
     "noMessages": "No messages to summarize",
     "tooFewMessages": "Conversation is too short to summarize",
     "editHint": "AI-generated summary. Review and edit before accepting."
+  },
+  "engineSelector": {
+    "aria": "Engine selection",
+    "title": "Engine for this session (fixed after the first message)",
+    "claudeDescription": "Anthropic Claude — runs on your Claude account or API key",
+    "codexDescription": "OpenAI Codex — runs on your ChatGPT account or API key",
+    "codexNotInstalled": "Codex is not installed",
+    "codexPreparing": "Preparing Codex…",
+    "codexNotAuthenticated": "Not signed in to Codex",
+    "codexGoToAccount": "Sign in under Settings → Account",
+    "claudeNotAuthenticated": "Claude is not connected",
+    "claudeGoToAccount": "Connect in Settings → Account",
+    "seedNotice": {
+      "codex-not-installed": "Default engine Codex is not installed — starting on Claude.",
+      "codex-not-authenticated": "Default engine Codex is not logged in — starting on Claude.",
+      "claude-not-connected": "Default engine Claude is not connected — starting on Codex."
+    },
+    "recheck": "Re-check availability"
+  },
+  "codexControls": {
+    "sandboxTitle": "Sandbox policy",
+    "approvalTitle": "Approval policy",
+    "sandboxAria": "Sandbox policy: {{label}} — {{description}}",
+    "approvalAria": "Approval policy: {{label}} — {{description}}",
+    "sandbox": {
+      "read-only": {
+        "label": "Read",
+        "description": "File writes are blocked"
+      },
+      "workspace-write": {
+        "label": "Write",
+        "description": "Writes allowed inside the workspace"
+      },
+      "danger-full-access": {
+        "label": "Full",
+        "description": "No sandbox — full system access"
+      }
+    },
+    "approval": {
+      "untrusted": {
+        "label": "Ask",
+        "description": "Ask approval for every non-trusted action"
+      },
+      "on-request": {
+        "label": "OnReq",
+        "description": "The model decides when to ask for approval"
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "Codex auto-review decides approvals — risky actions are refused"
+      },
+      "never": {
+        "label": "Never",
+        "description": "Skip ALL approvals — commands run without asking"
+      }
+    },
+    "dangerConfirmTitle": "Disable the sandbox?",
+    "dangerConfirmMessage": "danger-full-access lifts sandboxing entirely — Codex can modify any file and run any command on this machine. Continue?",
+    "dangerConfirmButton": "Use full access",
+    "dangerCancelButton": "Cancel"
+  },
+  "codexModel": {
+    "selectorAria": "Codex model: {{label}}",
+    "selectAria": "Select Codex model",
+    "groupLabel": "Codex Models",
+    "defaultOption": "Default (Codex config)",
+    "defaultDescription": "Use the model from the Codex CLI config",
+    "defaultWithActive": "Codex config default (active: {{model}})",
+    "configDefaultTag": "config default",
+    "effortLabel": "Reasoning level",
+    "effortGroupAria": "Select reasoning level",
+    "effortLevelAria": "Reasoning level {{level}}",
+    "effortDefaultHint": "Default: {{level}}",
+    "effortDefaultOption": "Model default",
+    "speedLabel": "Speed",
+    "speedGroupAria": "Select Codex speed tier",
+    "speedDefaultOption": "Default",
+    "speedDefaultDescription": "Speed from your Codex config",
+    "speedUsageNotice": "Speed tiers use up your usage faster.",
+    "speedAutoCleared": "The selected model doesn't offer the \"{{tier}}\" speed tier — speed reset to Default.",
+    "speedActiveTitle": "{{label}} · speed: {{tier}}"
+  },
+  "slashConfirm": {
+    "title": "Run /{{command}}?",
+    "message": "This command takes effect the instant it is sent — there is no approval step afterwards. Depending on the command it can grant or revoke account permissions, open a browser window on the machine running the server, or start a paid run.",
+    "codeReviewMessage": "Only the \"ultra\" level runs in the cloud, and it is billed at roughly $5-$25 USD per run. Every other level (no argument, low, medium, high, xhigh) runs locally and is free. Check which level you typed before continuing.",
+    "confirm": "Run it",
+    "notSent": "Not sent — the input can't send right now (a reply may be running). Your message is still in the input."
+  },
+  "backgroundTasks": {
+    "title": "Still running in the background ({{count}})",
+    "titleUnconfirmed": "Background tasks with no completion notice ({{count}})",
+    "titleMixed": "Background tasks: {{running}} of {{count}} still running",
+    "engineGone": "the engine for this session is gone",
+    "kill": "Stop",
+    "killed": "Stopped {{count}} process(es).",
+    "killNoProcess": "No process could be attributed to this task — an in-engine agent owns none.",
+    "killFailed": "Could not stop this task.",
+    "noOutput": "This task has no readable output file.",
+    "loadingOutput": "Loading output…",
+    "silentFor": "silent {{minutes}} min",
+    "liveness": {
+      "running": "running",
+      "silent": "silent",
+      "gone": "ended with the engine",
+      "unknown": "no trace"
+    }
+  },
+  "autoResume": {
+    "scheduled": "Auto-resume scheduled for {{time}}.",
+    "timezoneNote": "(server time — {{timezone}})",
+    "cancelled": "Auto-resume cancelled.",
+    "cancel": "Cancel",
+    "skippedUnresolved": "The reset time could not be determined, so no auto-resume was scheduled.",
+    "skippedRefused": "Auto-resume was not scheduled: {{reason}}",
+    "skippedRefusedNoReason": "Auto-resume was not scheduled.",
+    "refusal": {
+      "cap": "there are already as many active schedules as allowed",
+      "clamp-rejected": "the permissions now in effect do not allow it",
+      "past-fire-time": "the resume time had already passed",
+      "invalid-recurrence": "the resume time was not valid",
+      "relocating": "the project is being moved"
+    },
+    "skippedRetryCap": "The consecutive retry limit was reached, so automatic retries have stopped.",
+    "cancelFailed": "Could not cancel the auto-resume — it is still scheduled. ({{message}})"
+  },
+  "steerDropped": {
+    "card_one": "1 message you added during the turn was not processed.",
+    "card_other": "{{count}} messages you added during the turn were not processed.",
+    "restored": "Returned to the input box.",
+    "label": "Not processed"
+  },
+  "answerUndelivered": {
+    "card_one": "The turn ended first, so this answer was not delivered.",
+    "card_other": "The turn ended first, so {{count}} answers were not delivered."
+  },
+  "backupSetupCard": {
+    "storage": {
+      "title": "Backup setup — storage sign-in",
+      "nasTarget": "Password of {{user}} on {{address}}",
+      "s3Target": "Keys for bucket {{bucket}} at {{endpoint}}",
+      "nasPassword": "NAS password",
+      "accessKeyId": "Access key ID",
+      "secretAccessKey": "Secret access key",
+      "privacy": "What you type here goes straight to Hammoc’s settings — the AI never sees it.",
+      "save": "Save and check connection",
+      "saving": "Checking connection…",
+      "failed": "Connection check failed: {{reason}} Fix the values and save again, or let the AI look into it.",
+      "notifyAi": "Tell the AI"
+    },
+    "password": {
+      "title": "Backup setup — repository password",
+      "why": "This password unlocks your backups. If it is lost, nobody — not even Hammoc — can open them. Store it together with the machine ID and repository path.",
+      "reveal": "Show",
+      "password": "Password",
+      "machineId": "Machine ID",
+      "repositoryPath": "Repository path",
+      "copy": "Copy {{label}}",
+      "stored": "I have stored these somewhere safe.",
+      "confirm": "Confirm"
+    },
+    "skip": "Skip this step",
+    "waitForAi": "You can submit this when the AI’s reply has finished.",
+    "actionFailed": "That did not go through — try again.",
+    "destinationChanged": "The backup destination was changed while this card was open. Check the destination shown and enter its credentials again.",
+    "copied": "Copied",
+    "copyFailed": "Could not copy",
+    "message": {
+      "credentialsSaved": "[Backup setup] I entered the storage sign-in on the card and the connection check succeeded. Please continue.",
+      "credentialsFailed": "[Backup setup] I entered the storage sign-in on the card, but the connection check failed (reason: {{reason}}). Please look into it.",
+      "passwordStored": "[Backup setup] I stored the repository password somewhere safe and confirmed it on the card. Please continue.",
+      "skipped": "[Backup setup] I skipped the input card."
+    }
+  },
+  "engineNotice": {
+    "apiRetry": "API error — retried {{attempt}}/{{max}}",
+    "modelFallback": "Response refused — switched {{from}} → {{to}}",
+    "modelRefusal": "{{model}} refused to respond",
+    "modelSwitch": "Model switched to {{model}}",
+    "handoff": "This message moved to a new {{to}} conversation",
+    "handoffOpen": "Open",
+    "autoReview": "Auto-review {{status}} — {{target}}",
+    "autoReviewRated": "Auto-review {{status}} (risk {{risk}} · user authorization {{auth}}) — {{target}}",
+    "autoReviewStatus": {
+      "approved": "approved",
+      "denied": "denied",
+      "timedOut": "timed out",
+      "aborted": "aborted"
+    },
+    "autoReviewLevel": {
+      "unknown": "unknown",
+      "low": "low",
+      "medium": "medium",
+      "high": "high",
+      "critical": "critical"
+    },
+    "details": "Details"
+  },
+  "confirmation": {
+    "runnerResume": {
+      "title": "Resume '{{run}}'?",
+      "cause": "Stopped by {{cause}}.",
+      "guide": "Resume when it's all fixed. Resuming asks the AI for this step's result again and goes on.",
+      "guideEdited": "It goes on with the edited code the AI sent. Resume when it's all fixed — resuming asks the AI for this step's result again and goes on.",
+      "approve": "Resume",
+      "reasonWide": "It was started at a wider permission level than the conversation that asks.",
+      "reasonNoCeiling": "It is an old run with no record of its permission level — it goes on as it was started.",
+      "levelOne": "It goes on at {{level}}.",
+      "levelBoth": "It goes on at {{own}}; once it ends, its root run goes on at {{root}}."
+    },
+    "requester": {
+      "here": "This conversation's AI asked to resume it.",
+      "titled": "The AI of the '{{title}}' conversation asked to resume it.",
+      "untitled": "Another conversation's AI asked to resume it."
+    },
+    "deny": "Deny",
+    "reasked": "The run changed since this was asked — please check again.",
+    "openRun": "Run details",
+    "openCause": "Conversation it stopped in",
+    "compare": "View code (compare with the current source)",
+    "compareFailed": "Couldn't load the code.",
+    "answerInConversation": "It comes with edited code — answer it in its conversation, where you can compare the code.",
+    "offline": "Not connected, so nothing was sent. Try again once reconnected.",
+    "result": {
+      "settling": "Resuming…",
+      "approved": "Resumed.",
+      "approvedSkipped": "Resumed. Members below stopped by a message stay stopped: {{names}}",
+      "denied": "Denied.",
+      "alreadyHandled": "Already handled.",
+      "gone": "The run was deleted or has ended.",
+      "failed": "Couldn't resume — {{reason}}",
+      "replaced": "Replaced by a newer request.",
+      "settlingCall": "Working on it…",
+      "approvedCall": "Done — {{summary}}",
+      "approvedLaunch": "Started at {{level}} — {{summary}}",
+      "goneCall": "What it acts on is no longer there — {{reason}}",
+      "failedCall": "Couldn't do it — {{reason}}"
+    },
+    "requesterAsk": {
+      "here": "This conversation's AI asked for it.",
+      "titled": "The AI of the '{{title}}' conversation asked for it.",
+      "untitled": "Another conversation's AI asked for it."
+    },
+    "toolCall": {
+      "title": "Allow '{{title}}'?",
+      "what": "{{tool}} ({{grade}})",
+      "whereGlobal": "Where: a setting of no project (applies everywhere)",
+      "whereProjects": "Where: {{projects}}",
+      "whereSessions": "Conversation: {{sessions}}",
+      "whereSession": "Conversation:",
+      "scheduleFires": "Fires: {{when}} (server time zone {{timezone}}) — {{rule}}",
+      "scheduleMode": "Permission it fires with: {{mode}} — capped by this conversation's permission.",
+      "scheduleTargetMode": "That conversation's permission now: {{target}}. If at a firing it is narrower than {{mode}}, that firing is refused — the permission isn't narrowed.",
+      "scheduleRunnerHeld": "A script run holds that conversation now — a firing is recorded as an interjection, and the run stops at the end of its step.",
+      "whyOtherProject": "The AI can reserve prompts right away only on its own project's conversations — one on another project's conversation is confirmed by a person.",
+      "effectPermissionMode": "Changes the permission from {{current}} to {{next}}.",
+      "effectCodexPolicy": "Changes the Codex approval × sandbox from {{current}} to {{next}}.",
+      "effectOpaque": "Changes a value whose widening can't be judged, such as permission rules or switches.",
+      "effectCodeSurface": "Changes what runs without asking from the next conversation on, or a guard that blocks tools.",
+      "effectRewind": "Hard to undo, and the files put back may include permission or code-running settings.",
+      "effectDeleteSurface": "Deletes a guard or something that runs code.",
+      "effectChange": "An ordinary change — no permission or code-running surface is touched.",
+      "effectDelete": "Deletes it — this may not be undoable.",
+      "whyNarrowSandbox": "This Codex conversation (permission {{ceiling}}) has no full-access sandbox, so it can't change something that belongs to no project itself.",
+      "effectWorktree": "Deletes, moves or reverts files in the working folder — hard to undo, and the running work may be using them.",
+      "whyInProgress": "Other work is running in this project, so the AI didn't do it right away.",
+      "busySessions": "Conversations answering now:",
+      "busyRuns": "Script runs going now:",
+      "more": "and {{count}} more",
+      "runsBlock": "It won't be deleted while a run is going — stop it on the runner screen, then allow.",
+      "why": "This conversation (permission {{ceiling}}) can't make this change itself — only a Bypass conversation can.",
+      "screen": "On the screen: {{place}}",
+      "request": "The request as sent",
+      "folded": "{{count}} characters",
+      "folded_one": "{{count}} character",
+      "showValue": "Show",
+      "hideValue": "Hide",
+      "valueFailed": "Couldn't load the value.",
+      "masked": "Values that look like secrets are hidden.",
+      "approve": "Allow"
+    },
+    "toolTitles": {
+      "hammoc_board_issue_create": "Create a Hammoc board issue",
+      "hammoc_board_update": "Edit a Hammoc board issue",
+      "hammoc_board_story_status": "Change a story's status on the Hammoc board",
+      "hammoc_board_card_action": "Run a Hammoc board card action",
+      "hammoc_board_issue_delete": "Delete a Hammoc board issue",
+      "hammoc_board_attachment_delete": "Delete a Hammoc board issue's attachment",
+      "hammoc_board_issues_migrate": "Migrate legacy Hammoc board issue files",
+      "hammoc_project_methodology_install": "Install a methodology into a Hammoc project",
+      "hammoc_project_settings_update": "Change a Hammoc project's general settings",
+      "hammoc_project_permission_settings_update": "Change a Hammoc project's permission settings",
+      "hammoc_project_methodology_transition": "Switch a Hammoc project's methodology",
+      "hammoc_project_delete": "Delete a Hammoc project",
+      "hammoc_project_relocation_backup_delete": "Delete a Hammoc project relocation's undo backup",
+      "hammoc_session_rename": "Rename a Hammoc conversation",
+      "hammoc_session_pin": "Pin or unpin a Hammoc conversation",
+      "hammoc_session_mark_all_read": "Mark a Hammoc project's conversations read",
+      "hammoc_task_kill": "Stop a Hammoc background task",
+      "hammoc_chain_reorder": "Reorder a Hammoc conversation's waiting prompts",
+      "hammoc_session_permission_mode": "Change a Hammoc conversation's permission mode",
+      "hammoc_chain_remove": "Remove an item from a Hammoc conversation's prompt queue",
+      "hammoc_chain_clear": "Clear a Hammoc conversation's prompt queue",
+      "hammoc_session_delete": "Delete Hammoc conversations",
+      "hammoc_session_cleanup_phantom": "Clean up phantom Hammoc sessions",
+      "hammoc_session_send": "Send a message to a Hammoc conversation",
+      "hammoc_session_steer": "Steer a Hammoc conversation's running turn",
+      "hammoc_session_edit_branch": "Edit a message of a Hammoc conversation into a new branch",
+      "hammoc_session_rewind_files": "Rewind the files a Hammoc conversation changed",
+      "hammoc_session_fork": "Fork a Hammoc conversation into a new one",
+      "hammoc_runner_script_create": "Save a new runner script",
+      "hammoc_runner_script_update": "Change a saved runner script",
+      "hammoc_runner_pause": "Pause a script run",
+      "hammoc_runner_resume": "Resume a script run",
+      "hammoc_runner_release_session": "Release a conversation from its script run",
+      "hammoc_runner_restore_failure_release": "Release a restore failure's conversation locks",
+      "hammoc_snippet_update": "Change a Hammoc snippet",
+      "hammoc_snippet_copy": "Copy a Hammoc snippet to another scope",
+      "hammoc_runner_script_delete": "Delete a saved runner script",
+      "hammoc_runner_instance_delete": "Delete an ended script run",
+      "hammoc_snippet_delete": "Delete a Hammoc snippet",
+      "hammoc_schedule_cancel_any": "Cancel another session's prompt reservation",
+      "hammoc_settings_update": "Change Hammoc's ordinary global settings",
+      "hammoc_notification_settings_update": "Switch Hammoc's notifications on or off",
+      "hammoc_notification_test": "Send a Hammoc test notification",
+      "hammoc_accounts_reconcile": "Reconcile Hammoc's stored-account record",
+      "hammoc_codex_install": "Install the Codex CLI version Hammoc pins",
+      "hammoc_backup_targets_update": "Change what the next backup includes",
+      "hammoc_backup_capacity_refresh": "Measure the backup repository size now",
+      "hammoc_backup_capacity_threshold": "Set the backup size guidance threshold",
+      "hammoc_backup_cancel": "Cancel the running backup or restore",
+      "hammoc_backup_loss_alert_ack": "Acknowledge a backup mass-deletion alert",
+      "hammoc_backup_binary_rescan": "Look for the restic executable again",
+      "hammoc_backup_disconnect": "Disconnect the backup destination",
+      "hammoc_settings_permission_update": "Change Hammoc's global permission settings",
+      "hammoc_settings_cli_path": "Set the Claude CLI executable Hammoc runs",
+      "hammoc_backup_binary_path": "Set the restic executable Hammoc runs for backups",
+      "hammoc_codex_reset_credit_use": "Spend one Codex rate-limit reset credit",
+      "hammoc_harness_claude_md_write": "Write a CLAUDE.md (project or global)",
+      "hammoc_harness_body_update": "Change a skill's, command's or agent's body",
+      "hammoc_harness_secret_env_ref": "Replace a command's or agent's secrets with environment references",
+      "hammoc_harness_bundled_skill_toggle": "Turn a Hammoc bundled skill on or off",
+      "hammoc_harness_output_style_apply": "Apply an output style",
+      "hammoc_harness_output_styles_list": "List the output styles and which one is applied",
+      "hammoc_harness_gitignore_local_pattern": "Keep a project's local harness files out of git",
+      "hammoc_harness_bmad_config_update": "Change a BMad project's core-config.yaml",
+      "hammoc_harness_tokenizer_set": "Set the observability approximation tokenizer",
+      "hammoc_harness_lint_rules_update": "Turn harness lint rules on or off",
+      "hammoc_harness_permissions_update": "Change the permission rules of a Claude Code settings file",
+      "hammoc_harness_tool_bundles_update": "Change which Hammoc tool bundles are on",
+      "hammoc_harness_item_write": "Create a command or agent, or change any frontmatter",
+      "hammoc_harness_item_copy": "Copy a skill, command or agent to another scope",
+      "hammoc_harness_skill_file_write": "Write a file in a skill's folder",
+      "hammoc_harness_item_delete": "Delete a command or agent",
+      "hammoc_harness_hook_write": "Make, edit or turn on / off a Claude hook",
+      "hammoc_harness_hook_copy": "Copy a Claude hook to another scope",
+      "hammoc_harness_mcp_server_write": "Make, edit or turn on / off an MCP server",
+      "hammoc_harness_mcp_server_copy": "Copy an MCP server to another scope",
+      "hammoc_harness_plugin_toggle": "Turn an installed plugin on or off",
+      "hammoc_harness_context_builder_write": "Save or turn off a project's context builder",
+      "hammoc_harness_codex_hook_revoke": "Revoke a Codex project hook's approval",
+      "hammoc_harness_hook_delete": "Delete a Claude hook",
+      "hammoc_harness_mcp_server_delete": "Delete an MCP server",
+      "hammoc_harness_transcript_retention_set": "Change how long Claude conversation transcripts are kept",
+      "hammoc_methodology_action_run": "Run a methodology dashboard action",
+      "hammoc_schedule_create": "Create a prompt reservation"
+    },
+    "screens": {
+      "account": "Settings — Account Settings",
+      "codex-account": "Settings — Account Settings — ChatGPT Account (Codex)",
+      "backup": "Settings — Backup",
+      "rewind-button": "Chat screen — a message's Rewind button",
+      "harness": "Settings — Harness Workbench",
+      "harness-code": "Settings — Harness Workbench (hooks · MCP · plugins · context builder)",
+      "tool-bundles": "Settings — Harness Workbench — Hammoc tools card",
+      "snippets": "Settings — Harness Workbench — Snippets",
+      "project-settings": "Project Settings",
+      "methodology-install": "Project list — Install methodology",
+      "relocation-backup": "Project list — the project card's ⋮ Move location… dialog (Delete backup)",
+      "settings-file": "the settings file itself (no Hammoc screen edits permission rules)",
+      "schedules": "Settings — Schedules",
+      "permission-mode-selector": "Chat screen — the conversation's permission mode selector",
+      "global-settings": "Settings — Global Settings",
+      "global-permissions": "Settings — Global Settings (permission and safety)",
+      "cli-path": "Settings — Advanced Settings — Claude CLI path",
+      "notifications": "Settings — Notifications"
+    },
+    "runLevel": {
+      "title": "Pick the level this run works at",
+      "launchScript": "Starts script '{{name}}'.",
+      "launchAdHoc": "Starts an ad-hoc script — {{label}}.",
+      "launchAdHocUnnamed": "Starts an ad-hoc script.",
+      "launchConversation": "Starts a new conversation: \"{{head}}\"",
+      "launchBoard": "Runs '{{action}}' on board card {{item}}.",
+      "launchFork": "Forks the conversation '{{name}}'.",
+      "launchMethodology": "Runs the dashboard action '{{action}}'.",
+      "project": "Project: {{project}}",
+      "why": "With this conversation's permission ({{mode}}) the run would stop at every approval — pick the level it works at.",
+      "auto": "Run with Auto",
+      "bypass": "Run with Bypass"
+    },
+    "answerInConversationValues": "It carries a long value — answer it in its conversation, where you can read it."
+  },
+  "decisions": {
+    "openConversation": "Open conversation",
+    "untitled": "Untitled conversation",
+    "runnerOwned": "Held by a runner",
+    "askedAt": "Asked {{time}}",
+    "omitted": "{{count}} more not shown",
+    "answerInConversation": "Answer this one in its conversation.",
+    "precedingTruncated": "Showing the beginning only — open the conversation for the rest."
+  },
+  "engineFallback": {
+    "moved": {
+      "limit": "{{from}} hit its limit — the same message went to a new {{to}} conversation",
+      "error": "{{from}} failed — the same message went to a new {{to}} conversation"
+    },
+    "skipped": {
+      "tools-ran": "{{from}} couldn't answer, but a tool had already run, so it wasn't handed to {{to}}",
+      "unavailable": "{{from}} couldn't answer, and {{to}} can't be used right now",
+      "start-failed": "Couldn't start a new {{to}} conversation, so the message wasn't handed over"
+    }
+  },
+  "contextOverflow": "Context ({{current}} tokens) exceeds the model limit ({{max}}). Run /compact or switch to a larger model.",
+  "invalidSessionAddress": "That conversation address doesn't exist — showing the session list instead.",
+  "codexWriterLock": {
+    "holder": {
+      "codex-app": "the Codex app",
+      "vscode": "the Codex extension in VS Code",
+      "terminal": "Codex in a terminal",
+      "other": "another Codex program"
+    },
+    "resend": "Quit and resend",
+    "working": "Quitting…",
+    "rawError": "Original error",
+    "confirmTitle": "Quit {{program}}?",
+    "confirmMessage": "Only the process holding this conversation ({{program}}, PID {{pid}}) will be ended — not the whole app or VS Code. Anything it is doing stops. Once the conversation is free, your message is sent again.",
+    "outcome": {
+      "sent": "The conversation is free — your message was sent again.",
+      "expired": "The message is no longer kept, so it cannot be resent. Type it again and send.",
+      "changed": "Another process ({{program}}) holds the conversation now. Nothing was ended — check and try again.",
+      "not-allowed": "A Hammoc task holds the conversation, so nothing was ended. Send again when it has finished.",
+      "kill-failed": "The process could not be ended. Quit that program yourself, then press the button again.",
+      "still-held": "It was ended, but the conversation is still held. Quit that program completely, then press the button again.",
+      "reacquired": "{{program}} took the conversation back right after it was ended (it starts again in the background). Quit that program completely — not just its window — then press the button again.",
+      "busy": "This is already in progress.",
+      "no-answer": "The server did not answer. Try again in a moment."
+    }
   }
 }

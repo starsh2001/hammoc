@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { getToolIcon, getToolDisplayName, getToolDisplayInfo, formatDuration } from '../utils/toolUtils';
 import { useScrollContext } from '../contexts/ScrollContext';
-import type { StreamingSegment } from '../stores/chatStore';
+import { useChatStore, type StreamingSegment } from '../stores/chatStore';
 
 interface PendingTool {
   id: string;
@@ -38,8 +38,11 @@ function ElapsedTime({ startedAt }: { startedAt: number }) {
   );
 }
 
-export function PendingToolsIndicator({ segments }: { segments: StreamingSegment[] }) {
+/** `segments` omitted = read from the chat store (Story 57.4: the page no longer subscribes to chunks). */
+export function PendingToolsIndicator({ segments: segmentsProp }: { segments?: StreamingSegment[] }) {
   const { t } = useTranslation('common');
+  const storeSegments = useChatStore((s) => s.streamingSegments);
+  const segments = segmentsProp ?? storeSegments;
   const pendingTools: PendingTool[] = segments
     .filter((seg): seg is Extract<StreamingSegment, { type: 'tool' }> =>
       seg.type === 'tool' && seg.status === 'pending',
@@ -58,14 +61,14 @@ export function PendingToolsIndicator({ segments }: { segments: StreamingSegment
   const visible = pendingTools.slice(0, MAX_VISIBLE);
   const remaining = pendingTools.length - MAX_VISIBLE;
 
-  const handleClick = (toolId: string) => {
-    // Use ScrollContext for container-scoped scroll with isProgrammaticScrollRef guard.
+  const handleClick = async (toolId: string) => {
+    // Use ScrollContext for a container-scoped scroll command.
     // This prevents: (1) mobile page-level scroll from scrollIntoView, and
     // (2) auto-scroll state corruption (isUserScrolledUp false positive).
-    scrollCtx?.scrollToElement(`tool-${toolId}`, { block: 'center', smooth: true });
+    // Story 57.4: the highlight goes on the element the scroll API resolved.
+    const wrapper = await scrollCtx?.scrollToElement(`tool-${toolId}`, { block: 'center', smooth: true });
 
     // Flash highlight on the actual tool card (not the full-width wrapper div)
-    const wrapper = document.getElementById(`tool-${toolId}`);
     const el = wrapper?.querySelector<HTMLElement>('[data-tool-card]') ?? wrapper;
     if (el) {
       el.classList.remove('scroll-highlight');
@@ -77,7 +80,7 @@ export function PendingToolsIndicator({ segments }: { segments: StreamingSegment
   };
 
   return (
-    <div className="flex-shrink-0 border-t border-gray-300 dark:border-[#3a4d5e] bg-gray-50/80 dark:bg-[#1e2a35]/90 backdrop-blur-sm">
+    <div className="flex-shrink-0 border-t border-gray-300 dark:border-surface-line bg-gray-50/80 dark:bg-surface-inset/90 backdrop-blur-sm">
       <div className="content-container px-4 py-1.5 flex flex-col gap-1">
         {visible.map((tool) => {
           const Icon = getToolIcon(tool.name);
@@ -88,13 +91,13 @@ export function PendingToolsIndicator({ segments }: { segments: StreamingSegment
               key={tool.id}
               onClick={() => handleClick(tool.id)}
               className="flex items-center gap-2 text-left w-full px-2 py-1 rounded
-                         hover:bg-gray-200/60 dark:hover:bg-[#253040]/60 transition-colors
+                         hover:bg-gray-200/60 dark:hover:bg-surface-subtle/60 transition-colors
                          text-sm text-gray-600 dark:text-gray-300 group"
               title={t('pendingTools.clickToScroll')}
             >
               <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 flex-shrink-0" />
               <Icon className="w-3.5 h-3.5 flex-shrink-0 opacity-60" />
-              <span className="font-medium flex-shrink-0">
+              <span className="font-medium min-w-0 truncate">
                 {displayName}
               </span>
               {tool.description && (

@@ -38,6 +38,12 @@ vi.mock('../../../stores/terminalStore', () => ({
     }),
 }));
 
+// Screen-size probe (RU-12.2 v2 verify20 #39) — measured on a real layout only
+const mockMeasureTerminalSize = vi.fn((_area: HTMLElement, _fontSize: number) => ({ cols: 37, rows: 19 }));
+vi.mock('../terminalSize', () => ({
+  measureTerminalSize: (area: HTMLElement, fontSize: number) => mockMeasureTerminalSize(area, fontSize),
+}));
+
 // Mock TerminalEmulator
 vi.mock('../TerminalEmulator', () => ({
   TerminalEmulator: ({ terminalId }: { terminalId: string }) => (
@@ -359,5 +365,59 @@ describe('TerminalTab', () => {
     const { container } = render(<TerminalTab projectSlug="test-project" />);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.textContent).not.toContain('터미널 기능이 비활성화되어 있습니다');
+  });
+
+  // RU-12.2 v2 verify20 #39: the shell is created at the size of the screen that shows it
+  it('creates the terminal with the size measured on its terminal area', () => {
+    const { getByText } = render(<TerminalTab projectSlug="test-project" />);
+    fireEvent.click(getByText('새 터미널'));
+    expect(mockMeasureTerminalSize).toHaveBeenCalledWith(expect.any(HTMLElement), 14);
+    expect(mockCreate).toHaveBeenCalledWith({ cols: 37, rows: 19 });
+  });
+
+  // RU-12.2 v2 #43: tabs keep their width and labels stay on one line, so an
+  // overflowing tab row scrolls sideways instead of folding "bash 1" in two.
+  // jsdom does not lay out, so the no-shrink / no-wrap rules are asserted as classes.
+  it('keeps session tabs at their own width with one-line labels', () => {
+    mockUseTerminalReturn = {
+      ...mockUseTerminalReturn,
+      terminals: makeTerminals(makeSession('term-1'), makeSession('term-2'), makeSession('term-3')),
+    };
+    const { container } = render(<TerminalTab projectSlug="test-project" />);
+    const tablist = container.querySelector('[role="tablist"]')!;
+    expect(tablist.className).toContain('overflow-x-auto');
+    const tabs = container.querySelectorAll('[role="tab"]');
+    expect(tabs).toHaveLength(3);
+    tabs.forEach((tab) => {
+      expect(tab.className.split(/\s+/)).toContain('flex-shrink-0');
+      const label = Array.from(tab.querySelectorAll('span')).find((s) => /^bash \d$/.test(s.textContent ?? ''));
+      expect(label, 'tab label').toBeDefined();
+      expect(label!.className.split(/\s+/)).toContain('whitespace-nowrap');
+    });
+  });
+
+  // RU-12.2 v2 #43: once the row can scroll, the active tab is brought into view
+  it('scrolls the active session tab into view when the active terminal changes', () => {
+    const scrolled: Element[] = [];
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+    try {
+      mockUseTerminalReturn = {
+        ...mockUseTerminalReturn,
+        terminals: makeTerminals(makeSession('term-1'), makeSession('term-2'), makeSession('term-3')),
+      };
+      const { container, rerender } = render(<TerminalTab projectSlug="test-project" />);
+      scrolled.length = 0;
+
+      mockUseTerminalReturn = { ...mockUseTerminalReturn, terminalId: 'term-3' };
+      rerender(<TerminalTab projectSlug="test-project" />);
+
+      const tabs = container.querySelectorAll('[role="tab"]');
+      expect(scrolled).toEqual([tabs[2]]);
+      expect(spy).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -116,6 +116,36 @@ describe('Harness routes (supertest)', () => {
     expect(res.body.error.details.currentMtime.length).toBeGreaterThan(0);
   });
 
+  // RU-15.1 v2 #3: a same-tick external write on a coarse-mtime volume keeps the mtime.
+  it('RU-15.1 v2 #3: write and patch-structured refuse a same-mtime external write by expectedVersion', async () => {
+    const abs = path.join(tmpProject, '.claude', 'conf.json');
+    await fs.writeFile(abs, '{ "a": 1 }');
+    const q = { scope: 'project', projectSlug: 'any', path: 'conf.json' };
+    const read = await request(app).get('/api/harness/read').query(q);
+    expect(read.body.version).toMatch(/^\d+:[0-9a-f]{32}$/);
+    const keptAt = new Date(read.body.mtime);
+    await fs.writeFile(abs, '{ "a": 2 }');
+    await fs.utimes(abs, keptAt, keptAt); // the coarse clock shows the same tick
+    const now = await request(app).get('/api/harness/read').query(q);
+    expect(now.body.mtime).toBe(read.body.mtime);
+
+    const write = await request(app).put('/api/harness/write').query(q)
+      .send({ content: '{ "a": 3 }', expectedMtime: read.body.mtime, expectedVersion: read.body.version });
+    expect(write.status).toBe(409);
+    expect(write.body.error.details).toEqual({ currentMtime: read.body.mtime, currentVersion: now.body.version });
+
+    const patch = await request(app).post('/api/harness/patch-structured').query(q)
+      .send({ format: 'jsonc', ops: [{ path: ['b'], value: 1 }], expectedMtime: read.body.mtime, expectedVersion: read.body.version });
+    expect(patch.status).toBe(409);
+    expect(patch.body.error.details).toEqual({ currentMtime: read.body.mtime, currentVersion: now.body.version });
+    expect(await fs.readFile(abs, 'utf-8')).toBe('{ "a": 2 }');
+
+    const saved = await request(app).put('/api/harness/write').query(q)
+      .send({ content: '{ "a": 3 }', expectedMtime: now.body.mtime, expectedVersion: now.body.version });
+    expect(saved.status).toBe(200);
+    expect(saved.body.version).toBe((await request(app).get('/api/harness/read').query(q)).body.version);
+  });
+
   it('returns 422 HARNESS_PARSE_ERROR from patch-structured on bad YAML', async () => {
     const abs = path.join(tmpProject, '.claude', 'bad.yaml');
     await fs.writeFile(abs, '::\ninvalid:: : : :');

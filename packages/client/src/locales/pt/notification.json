@@ -6,17 +6,25 @@
   "project": {
     "loadError": "Ocorreu um erro ao carregar a lista de projetos.",
     "deleteError": "Ocorreu um erro ao excluir o projeto.",
+    "deleteFilesLeft": "O projeto foi removido da lista, mas sua pasta não pôde ser excluída por completo: {{path}}. Exclua o que restou fora do Hammoc.",
+    "deleteFilesUnresolved": "O projeto foi removido da lista, mas seus arquivos não foram excluídos porque a pasta não foi encontrada.",
     "bmadSetupError": "Ocorreu um erro durante a configuração do BMad.",
+    "methodologySetupError": "Ocorreu um erro durante a instalação da metodologia.",
     "pathValidationError": "Ocorreu um erro durante a validação do caminho.",
     "createError": "Ocorreu um erro ao criar o projeto.",
-    "createCancelled": "Criação do projeto cancelada."
+    "createCancelled": "Criação do projeto cancelada.",
+    "transitionSuccess": "Metodologia alternada com sucesso.",
+    "transitionError": "Ocorreu um erro durante a transição da metodologia."
   },
   "session": {
     "notFound": "Projeto não encontrado.",
     "serverError": "Ocorreu um erro no servidor. Por favor, tente novamente mais tarde.",
     "networkError": "Por favor, verifique sua conexão de rede.",
     "loadError": "Ocorreu um erro ao carregar a lista de sessões.",
-    "deleteError": "Ocorreu um erro ao excluir a sessão."
+    "deleteError": "Ocorreu um erro ao excluir a sessão.",
+    "deleteBatchSkipped": "{{count}} sessão(ões) em execução ou retida(s) por uma execução de script foram ignoradas.",
+    "deleteBatchFailed": "Não foi possível excluir {{count}} sessão(ões).",
+    "startNoProject": "Não foi possível ler o projeto, por isso o trabalho não foi iniciado. Tente novamente."
   },
   "chat": {
     "aborted": "Abortado",
@@ -38,6 +46,8 @@
   "streaming": {
     "alreadyResponded": "Já respondido em outro navegador.",
     "respondedBeforeReconnect": "(Respondido antes da reconexão)",
+    "aborted": "A resposta foi cancelada pelo usuário.",
+    "interrupted": "A resposta foi interrompida.",
     "abortedInOtherBrowser": "A resposta foi abortada em outro navegador.",
     "sessionInUseWarning": "Esta sessão está sendo usada em outro navegador. Atualize e tente novamente.",
     "respondedInOtherBrowser": "(Respondido em outro navegador)",
@@ -48,6 +58,9 @@
   },
   "bmadStatus": {
     "loadError": "Ocorreu um erro ao carregar o status do projeto BMad."
+  },
+  "methodologyStatus": {
+    "loadError": "Ocorreu um erro ao carregar o status da metodologia do projeto."
   },
   "cliStatus": {
     "checkFailed": "Falha na verificação do status do CLI"

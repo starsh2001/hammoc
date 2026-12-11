@@ -17,7 +17,9 @@ import { create } from 'zustand';
 import {
   getContextUsagePercent,
   type McpCallAggregate,
+  type McpCallFacet,
   type McpCallRecord,
+  type McpCallSession,
   type ObservabilityQuery,
   type TokenAttributionItem,
   type ExactTokenCountResponse,
@@ -67,6 +69,10 @@ interface ObservabilityState {
   // ---- MCP call log ----
   aggregates: McpCallAggregate[];
   timeline: McpCallRecord[];
+  /** The period's (server, tool) pairs before the server / tool filters — the filter choices (RU-11.3 v2 #27). */
+  facets: McpCallFacet[];
+  /** The period's sessions before the session / server / tool filters — the session choices (RU-11.3 v2 #30). */
+  sessions: McpCallSession[];
   filter: ObservabilityQuery;
   mcpLoading: boolean;
   mcpError?: string;
@@ -94,9 +100,17 @@ interface ObservabilityState {
   reset: () => void;
 }
 
+// Each read is numbered per list; only the latest one's answer lands. A filter
+// changed mid-read, or a project left behind, answered later and replaced the
+// current result (RU-11.3 v2 #16). `reset()` (the panel leaving) drops both.
+let mcpSeq = 0;
+let attrSeq = 0;
+
 export const useObservabilityStore = create<ObservabilityState>((set, get) => ({
   aggregates: [],
   timeline: [],
+  facets: [],
+  sessions: [],
   filter: {},
   mcpLoading: false,
   attribution: [],
@@ -107,11 +121,14 @@ export const useObservabilityStore = create<ObservabilityState>((set, get) => ({
   tokenizerOptions: [...OBSERVABILITY_TOKENIZER_OPTIONS],
 
   async loadMcpCalls(projectSlug) {
+    const seq = ++mcpSeq;
     set({ mcpLoading: true, mcpError: undefined, projectSlug });
     try {
       const res = await fetchMcpCalls(projectSlug, get().filter);
-      set({ aggregates: res.aggregates, timeline: res.timeline, mcpLoading: false });
+      if (seq !== mcpSeq) return;
+      set({ aggregates: res.aggregates, timeline: res.timeline, facets: res.facets, sessions: res.sessions ?? [], mcpLoading: false });
     } catch (err) {
+      if (seq !== mcpSeq) return;
       set({ mcpLoading: false, mcpError: (err as Error).message });
     }
   },
@@ -128,11 +145,14 @@ export const useObservabilityStore = create<ObservabilityState>((set, get) => ({
   },
 
   async loadTokenAttribution(projectSlug) {
+    const seq = ++attrSeq;
     set({ attrLoading: true, attrError: undefined, projectSlug });
     try {
       const res = await fetchTokenAttribution(projectSlug);
+      if (seq !== attrSeq) return;
       set({ attribution: res.items, attrLoading: false });
     } catch (err) {
+      if (seq !== attrSeq) return;
       set({ attrLoading: false, attrError: (err as Error).message });
     }
   },
@@ -148,16 +168,22 @@ export const useObservabilityStore = create<ObservabilityState>((set, get) => ({
         path: item.path,
         contentHash: item.contentHash,
       });
+      // RU-10.2.2 v2 #14: file the count under the hash of the text the server
+      // actually counted. A different hash means the list is stale — reload it
+      // so the row picks up the new hash (and this count) instead of caching
+      // the new text's number under the old text's hash.
+      const countedHash = res.contentHash ?? item.contentHash;
       set((s) => ({
-        exactByHash: { ...s.exactByHash, [item.contentHash]: res },
+        exactByHash: { ...s.exactByHash, [countedHash]: res },
         exactPending: { ...s.exactPending, [item.contentHash]: false },
       }));
-    } catch (err) {
-      // Treat a thrown request like a non-blocking failure (AC-B3.c).
+      if (countedHash !== item.contentHash) void get().loadTokenAttribution(projectSlug);
+    } catch {
+      // Treat a thrown request like a non-blocking failure (AC-B3.c) — the row
+      // shows it; `attrError` is the list's own read failing (RU-11.3 v2 #17).
       set((s) => ({
         exactByHash: { ...s.exactByHash, [item.contentHash]: { tokens: 0, cached: false, failed: true } },
         exactPending: { ...s.exactPending, [item.contentHash]: false },
-        attrError: (err as Error).message,
       }));
     }
   },
@@ -183,10 +209,14 @@ export const useObservabilityStore = create<ObservabilityState>((set, get) => ({
   },
 
   reset() {
+    mcpSeq += 1;
+    attrSeq += 1;
     set({
       projectSlug: undefined,
       aggregates: [],
       timeline: [],
+      facets: [],
+      sessions: [],
       filter: {},
       mcpLoading: false,
       mcpError: undefined,

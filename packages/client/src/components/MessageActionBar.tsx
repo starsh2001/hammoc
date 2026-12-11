@@ -40,7 +40,8 @@ export function MessageActionBar({
   actionsLocked = false,
 }: MessageActionBarProps) {
   const { t } = useTranslation('chat');
-  const [isCopied, setIsCopied] = useState(false);
+  // RU-03.2.3 v2 #10: a refused copy says so — it is not a copy
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [isSummarizeHovered, setIsSummarizeHovered] = useState(false);
 
   const handleCopy = useCallback(async () => {
@@ -55,16 +56,17 @@ export function MessageActionBar({
         textarea.style.opacity = '0';
         document.body.appendChild(textarea);
         textarea.select();
-        document.execCommand('copy');
+        const copied = document.execCommand('copy');
         document.body.removeChild(textarea);
+        if (!copied) throw new Error('the browser refused the copy');
       }
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2000);
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 2000);
       onCopy?.(content);
     } catch (err) {
       debugLogger.error('Failed to copy', { error: err instanceof Error ? err.message : String(err) });
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 1000);
+      setCopyState('error');
+      setTimeout(() => setCopyState('idle'), 2000);
     }
   }, [content, onCopy]);
 
@@ -77,7 +79,7 @@ export function MessageActionBar({
   const buttonBase = `inline-flex items-center justify-center p-0.5 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
     isUser
       ? 'hover:bg-blue-200/50 dark:hover:bg-blue-500/30 text-gray-400 dark:text-blue-300/50 hover:text-gray-700 dark:hover:text-white'
-      : 'hover:bg-gray-200/50 dark:hover:bg-[#2d3a4a] text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-200'
+      : 'hover:bg-gray-200/50 dark:hover:bg-surface-hover text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-200'
   }`;
 
   return (
@@ -155,11 +157,13 @@ export function MessageActionBar({
       <button
         onClick={handleCopy}
         className={buttonBase}
-        title={isCopied ? t('messageActionBar.copied') : t('messageActionBar.copy')}
-        aria-label={isCopied ? t('messageActionBar.copiedAriaLabel') : t('messageActionBar.copyAriaLabel')}
+        title={copyState === 'copied' ? t('messageActionBar.copied') : copyState === 'error' ? t('common:code.copyFailed') : t('messageActionBar.copy')}
+        aria-label={copyState === 'copied' ? t('messageActionBar.copiedAriaLabel') : copyState === 'error' ? t('common:code.copyFailed') : t('messageActionBar.copyAriaLabel')}
       >
-        {isCopied ? (
+        {copyState === 'copied' ? (
           <Check className="w-3 h-3" aria-hidden="true" />
+        ) : copyState === 'error' ? (
+          <X className="w-3 h-3 text-red-500" aria-hidden="true" />
         ) : (
           <Copy className="w-3 h-3" aria-hidden="true" />
         )}

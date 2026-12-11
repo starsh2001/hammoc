@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { DisplayNameStep } from '../DisplayNameStep';
-import { usePreferencesStore } from '../../../../stores/preferencesStore';
+import { usePreferencesStore, __resetPreferencesWriteStateForTests } from '../../../../stores/preferencesStore';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -18,9 +18,12 @@ describe('DisplayNameStep', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
+    __resetPreferencesWriteStateForTests();
     usePreferencesStore.setState({
       updatePreferences,
       preferences: {},
+      onboardingNameDraft: null,
       loaded: true,
     });
   });
@@ -33,11 +36,12 @@ describe('DisplayNameStep', () => {
     expect(screen.getByRole('button', { name: 'wizard.skip' })).toBeInTheDocument();
   });
 
-  it('saves displayName and advances on next', () => {
+  it('submits the local name draft and advances without an authenticated preference write', () => {
     render(<DisplayNameStep onNext={onNext} onSkip={onSkip} />);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Alice' } });
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }));
-    expect(updatePreferences).toHaveBeenCalledWith({ displayName: 'Alice' });
+    expect(updatePreferences).not.toHaveBeenCalled();
+    expect(usePreferencesStore.getState().onboardingNameDraft).toEqual({ value: 'Alice', submitted: true });
     expect(onNext).toHaveBeenCalled();
   });
 
@@ -50,15 +54,28 @@ describe('DisplayNameStep', () => {
 
   it('calls onSkip when skip button is clicked', () => {
     render(<DisplayNameStep onNext={onNext} onSkip={onSkip} />);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Not submitted' } });
     fireEvent.click(screen.getByRole('button', { name: 'wizard.skip' }));
     expect(onSkip).toHaveBeenCalled();
+    expect(updatePreferences).not.toHaveBeenCalled();
+    expect(usePreferencesStore.getState().onboardingNameDraft).toBeNull();
   });
 
   it('advances on Enter key', () => {
     render(<DisplayNameStep onNext={onNext} onSkip={onSkip} />);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Bob' } });
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
-    expect(updatePreferences).toHaveBeenCalledWith({ displayName: 'Bob' });
+    expect(updatePreferences).not.toHaveBeenCalled();
+    expect(usePreferencesStore.getState().onboardingNameDraft).toEqual({ value: 'Bob', submitted: true });
     expect(onNext).toHaveBeenCalled();
+  });
+
+  it('restores the draft when returning to the name step', () => {
+    const { unmount } = render(<DisplayNameStep onNext={onNext} onSkip={onSkip} />);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Package smoke' } });
+    unmount();
+    render(<DisplayNameStep onNext={onNext} onSkip={onSkip} />);
+    expect(screen.getByRole('textbox')).toHaveValue('Package smoke');
+    expect(updatePreferences).not.toHaveBeenCalled();
   });
 });

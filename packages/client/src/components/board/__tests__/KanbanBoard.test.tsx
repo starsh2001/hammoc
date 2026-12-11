@@ -3,7 +3,7 @@
  * [Source: Story 21.2 - Task 12]
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { KanbanBoard } from '../KanbanBoard';
 import type { BoardItem } from '@hammoc/shared';
@@ -62,5 +62,29 @@ describe('KanbanBoard', () => {
     expect(screen.getByText('Open Bug')).toBeInTheDocument();
     expect(screen.getByText('Done Story')).toBeInTheDocument();
     expect(screen.getByText('Closed Story')).toBeInTheDocument();
+  });
+
+  it('should render cards inside the draggable branch when onReorder is provided (custom sort)', () => {
+    const itemsByColumn = createEmptyItemsByColumn();
+    itemsByColumn.Open = [
+      { id: 'issue-1', type: 'issue', title: 'Drag A', status: 'Open' },
+      { id: 'issue-2', type: 'issue', title: 'Drag B', status: 'Open' },
+    ];
+
+    render(
+      <KanbanBoard
+        itemsByColumn={itemsByColumn}
+        boardConfig={DEFAULT_BOARD_CONFIG}
+        onReorder={vi.fn()}
+      />,
+    );
+
+    // Cards render inside Droppable/Draggable wrappers without crashing, and
+    // the drag wiring marks them with the library's drag-handle attribute.
+    expect(screen.getByText('Drag A')).toBeInTheDocument();
+    expect(screen.getByText('Drag B')).toBeInTheDocument();
+    expect(
+      document.querySelectorAll('[data-rfd-drag-handle-draggable-id]').length,
+    ).toBeGreaterThanOrEqual(2);
   });
 });

@@ -293,5 +293,19 @@ describe('ToolResultRenderer', () => {
 
       expect(screen.getByRole('button', { name: /더 보기/ })).toBeInTheDocument();
     });
+
+    // RU-03.2.3 v2 #9: the collapsed preview applies the char cap too, not only the line cap
+    it.each(['Read', 'Bash', 'Grep', 'SomeOtherTool'])('%s: a long single-line result is cut to the char cap while collapsed', (toolName) => {
+      const longLine = 'x'.repeat(2500);
+      const { container } = render(
+        <ToolResultRenderer toolName={toolName} toolInput={{ file_path: 'a.json', command: 'cat a.json' }} result={longLine} />
+      );
+
+      expect(container.textContent).not.toContain(longLine);
+      expect(container.textContent).toContain('x'.repeat(2000));
+
+      fireEvent.click(screen.getByRole('button', { name: /더 보기/ }));
+      expect(container.textContent).toContain(longLine);
+    });
   });
 });

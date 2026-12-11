@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, waitFor } from '@testing-library/react';
+import { render, screen, act, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {
   HarnessAgentCard,
@@ -106,6 +106,7 @@ import {
 import { routeToLocal as mockedRouteToLocal } from '../../../../services/secretOnSharedRouter';
 import { useSecretOnSharedDialogStore } from '../../../../stores/secretOnSharedDialogStore';
 import { AgentEditor } from '../AgentEditor';
+import { AgentCopyConflictDialog } from '../AgentCopyConflictDialog';
 import { useHarnessAgentStore } from '../../../../stores/harnessAgentStore';
 
 const mockedRead = vi.mocked(readAgent);
@@ -371,5 +372,85 @@ describe('AgentEditor', () => {
         expect.objectContaining({ domain: 'agent', projectSlug: 'slug' }),
       );
     });
+    // RU-11.3 v2 #3: the refused save goes along — the disk holds neither it nor its secret.
+    const refused = mockedUpdate.mock.calls[mockedUpdate.mock.calls.length - 1][1];
+    expect(vi.mocked(mockedRouteToLocal).mock.calls[0][0].payload).toEqual({
+      edit: { frontmatter: refused.frontmatter, toolsState: refused.toolsState },
+    });
+  });
+
+  // RU-15.1 v2 #3: a same-mtime external write (coarse-mtime volume) is only caught by the content version.
+  it('RU-15.1 v2 #3: sends the read content version on save and on the env-ref route, then carries the saved one forward', async () => {
+    // Let a debounced save an earlier test left behind fire first, then drop what it
+    // queued or recorded (vi.clearAllMocks keeps once-values).
+    await new Promise((r) => setTimeout(r, 400));
+    mockedRead.mockReset();
+    mockedUpdate.mockReset();
+    mockedRead.mockResolvedValue(sampleRead({ version: 'v1' }));
+    mockedUpdate.mockResolvedValueOnce({ success: true, mtime: 'm2', version: 'v2', toolsState: 'omitted', hasExampleBlock: false });
+    const { ApiError } = await import('../../../../services/api/client');
+    mockedUpdate.mockRejectedValueOnce(new ApiError(409, 'HARNESS_SECRET_ON_SHARED', 'blocked', { lines: [3] }));
+    vi.mocked(mockedRouteToLocal).mockResolvedValue({ ok: true });
+    useSecretOnSharedDialogStore.getState().close();
+
+    await renderEditor();
+    const user = userEvent.setup();
+    const desc = await screen.findByTestId('agent-frontmatter-description');
+    await user.type(desc, 'X');
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[0][1]).toMatchObject({ expectedVersion: 'v1' });
+    await user.type(desc, 'Y');
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2), { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[1][1]).toMatchObject({ expectedMtime: 'm2', expectedVersion: 'v2' });
+    await waitFor(() => expect(useSecretOnSharedDialogStore.getState().payload).not.toBeNull());
+    useSecretOnSharedDialogStore.getState().payload!.onMoveToLocal();
+    await waitFor(() => {
+      expect(mockedRouteToLocal).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: 'agent', card: expect.objectContaining({ expectedMtime: 'm2', expectedVersion: 'v2' }) }),
+      );
+    });
+  });
+
+  it('RU-11.3 v2 #25: Escape closes the editor like ×', async () => {
+    mockedRead.mockResolvedValue(sampleRead());
+    const onClose = vi.fn();
+    await act(async () => {
+      render(<AgentEditor card={sampleCard()} projectSlug="slug" onClose={onClose} />);
+    });
+    await screen.findByTestId('agent-frontmatter-name');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('RU-11.3 v2 #25: with a copy-conflict dialog open over the editor, Escape closes only the dialog', async () => {
+    mockedRead.mockResolvedValue(sampleRead());
+    const onEditorClose = vi.fn();
+    const onDialogClose = vi.fn();
+    const editor = <AgentEditor card={sampleCard()} projectSlug="slug" onClose={onEditorClose} />;
+    let rerender!: ReturnType<typeof render>['rerender'];
+    await act(async () => {
+      ({ rerender } = render(<>{editor}</>));
+    });
+    await screen.findByTestId('agent-frontmatter-name');
+    rerender(
+      <>
+        {editor}
+        <AgentCopyConflictDialog
+          agentName="code-reviewer"
+          targetScope="user"
+          defaultRenameName="code-reviewer-copy"
+          onSubmit={vi.fn()}
+          onClose={onDialogClose}
+        />
+      </>,
+    );
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onDialogClose).toHaveBeenCalledTimes(1);
+    expect(onEditorClose).not.toHaveBeenCalled();
+
+    rerender(<>{editor}</>);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onEditorClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -5,6 +5,7 @@ import type { BranchPoint, TurnGroup } from '../utils/messageTree';
 import { useMessageStore } from '../stores/messageStore';
 import { useChatStore, scheduleBranchSwitchEmit } from '../stores/chatStore';
 import { getSocket } from '../services/socket';
+import type { ScrollContextValue } from '../contexts/ScrollContext';
 
 interface UseMessageTreeReturn {
   displayMessages: HistoryMessage[];
@@ -15,7 +16,11 @@ interface UseMessageTreeReturn {
   isBranchNavigationDisabled: boolean;
 }
 
-export function useMessageTree(messages: HistoryMessage[]): UseMessageTreeReturn {
+export function useMessageTree(
+  messages: HistoryMessage[],
+  /** Story 57.4: the message list's scroll API — reaches a branch point that is virtualized out. */
+  scrollToElement?: ScrollContextValue['scrollToElement'],
+): UseMessageTreeReturn {
   // Server-driven: messages are already the active branch — use directly
   const displayMessages = messages;
 
@@ -35,14 +40,14 @@ export function useMessageTree(messages: HistoryMessage[]): UseMessageTreeReturn
 
   // Check if branch navigation should be disabled (streaming/compacting)
   const isStreaming = useChatStore((s) => s.isStreaming);
-  const isCompacting = useChatStore((s) => s.isCompacting);
+  const isCompacting = useChatStore((s) => s.compactionPhase !== null);
   const isBranchNavigationDisabled = isStreaming || isCompacting;
 
   const navigateBranch = useCallback(
     (messageId: string, direction: 'prev' | 'next') => {
       // Guard: block during streaming/compacting
       const chatState = useChatStore.getState();
-      if (chatState.isStreaming || chatState.isCompacting) return;
+      if (chatState.isStreaming || chatState.compactionPhase !== null) return;
       if (!chatState.isBranchViewerMode) return; // Only navigate in viewer mode
 
       // Look up branchInfo from the message itself
@@ -80,23 +85,20 @@ export function useMessageTree(messages: HistoryMessage[]): UseMessageTreeReturn
           socket.emit('messages:switch-branch', {
             sessionId: currentSessionId,
             branchSelections: chatState.viewerBranchSelections,
+            // Story 57.3: the reply's window reaches back to the current window
+            // start, so the message just pressed stays loaded (and scrollable-to).
+            windowStart: useMessageStore.getState().windowStart,
           });
         }
       }, 150);
 
-      // Scroll the branch point into view
+      // Scroll the branch point into view — through the message list's scroll API
+      // (container-scoped, guarded, and able to reach an unmounted row).
       requestAnimationFrame(() => {
-        try {
-          const el = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-          if (el) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }
-        } catch {
-          // Ignore selector errors from unexpected messageId formats
-        }
+        void scrollToElement?.(messageId, { block: 'nearest', smooth: true });
       });
     },
-    [],
+    [scrollToElement],
   );
 
   return { displayMessages, turnGroups, branchPoints, navigateBranch, isBranchNavigationDisabled };

@@ -298,4 +298,58 @@ describe('imageStorageService', () => {
       ).resolves.toBeUndefined();
     });
   });
+  // RU-03.3 v2 #8 — chat:send carries a raw session id into the write path.
+  describe('session id guard (RU-03.3 v2 #8)', () => {
+    const images = [{ mimeType: 'image/png', data: 'aGVsbG8=', name: 'a.png' }];
+
+    it.each(['../../../outside', '..', 'a/b', 'a\\b', ''])('refuses to store images under session id %j', async (sessionId) => {
+      await expect(imageStorageService.storeImages('proj1', sessionId, images)).rejects.toThrow(/Invalid session id/);
+      expect(mockFs.mkdir).not.toHaveBeenCalled();
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('refuses to hand the engine paths under an invalid session id', () => {
+      expect(() => imageStorageService.resolveImagePaths('proj1', '../../outside', images)).toThrow(/Invalid session id/);
+    });
+  });
+
+  // RU-03.3 v2 #9 — "the file exists" must mean "the whole image is there".
+  describe('write cut short (RU-03.3 v2 #9)', () => {
+    const images = [{ mimeType: 'image/png', data: 'aGVsbG8=', name: 'a.png' }];
+    const hash = expectedHash('aGVsbG8=');
+    const finalPath = path.join('/mock/projects/proj1', 'images', 'sess1', `${hash}.png`);
+    const thumbPath = path.join('/mock/projects/proj1', 'images', 'sess1', `${hash}_thumb.png`);
+
+    it('writes to a temp name and renames it into place', async () => {
+      mockFs.mkdir.mockResolvedValue(undefined);
+      mockFs.access.mockRejectedValue(new Error('ENOENT'));
+      mockFs.writeFile.mockResolvedValue();
+      mockFs.rename.mockResolvedValue();
+      mockToFile.mockResolvedValue({});
+
+      await imageStorageService.storeImages('proj1', 'sess1', images);
+
+      const written = String(mockFs.writeFile.mock.calls[0][0]);
+      expect(written).not.toBe(finalPath);
+      expect(mockFs.rename).toHaveBeenCalledWith(written, finalPath);
+      const thumbTmp = String(mockToFile.mock.calls[0][0]);
+      expect(thumbTmp).not.toBe(thumbPath);
+      expect(thumbTmp.endsWith('.png')).toBe(true);
+      expect(mockFs.rename).toHaveBeenCalledWith(thumbTmp, thumbPath);
+    });
+
+    it('a failed write never reaches the final name and its temp file is removed', async () => {
+      mockFs.mkdir.mockResolvedValue(undefined);
+      mockFs.access.mockRejectedValue(new Error('ENOENT'));
+      mockFs.writeFile.mockRejectedValue(new Error('ENOSPC'));
+      mockFs.rm.mockResolvedValue();
+
+      const result = await imageStorageService.storeImages('proj1', 'sess1', images);
+
+      expect(result).toEqual([]);
+      expect(mockFs.writeFile).not.toHaveBeenCalledWith(finalPath, expect.anything());
+      expect(mockFs.rename).not.toHaveBeenCalled();
+      expect(mockFs.rm).toHaveBeenCalledWith(String(mockFs.writeFile.mock.calls[0][0]), { force: true });
+    });
+  });
 });

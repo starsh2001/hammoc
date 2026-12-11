@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { LINT_RULE_I18N_KEY, type LintIssue, type LintRuleId } from '@hammoc/shared';
+import { lintIssueMessage } from './lintIssueMessage';
 
 interface Props {
   issues: LintIssue[];
@@ -43,10 +44,7 @@ export function LintIssueList({ issues, onActivate, onFix, onOpenRulePreferences
           const ruleTitle = t(`harness.tools.lint.rule.${ruleI18nKey}.title`, {
             defaultValue: issue.ruleId,
           });
-          const message = t(issue.messageI18nKey, {
-            ...(issue.messageI18nVars ?? {}),
-            defaultValue: ruleTitle,
-          });
+          const message = lintIssueMessage(t, issue, ruleTitle);
           const dot =
             issue.severity === 'error' ? 'bg-red-600' : 'bg-amber-500';
           const isPathRule = issue.ruleId === 'mcp/command-not-on-path';
@@ -59,26 +57,43 @@ export function LintIssueList({ issues, onActivate, onFix, onOpenRulePreferences
           const isPlugin = issue.cardScope === 'plugin';
           const isSkillDomain = issue.cardDomain === 'skill';
           const fixDisabled = isPlugin && !isSkillDomain;
+          // A folder in a settings file's place: there is no file to open and no parse
+          // error to fix, so the row carries no action (RU-11.3 v2 verify21 신규-A).
+          const actionable = !issue.notAFile;
+
+          const rowBody = (
+            <>
+              <span className="flex max-w-full items-center gap-2 font-medium">
+                <span aria-hidden="true" className={'inline-block h-1.5 w-1.5 rounded-full ' + dot} />
+                <span className="text-gray-900 dark:text-gray-100">{ruleTitle}</span>
+                <span className="min-w-0 text-gray-500 dark:text-gray-400 text-xs font-normal">
+                  {issue.cardName}
+                  {issue.pluginKey !== undefined && ` (${issue.pluginKey})`} · {describeLocation(issue)}
+                </span>
+              </span>
+              <span className="max-w-full text-gray-700 dark:text-gray-300 text-xs">{message}</span>
+            </>
+          );
+          const rowClass = 'flex flex-1 min-w-0 flex-col items-start gap-0.5 text-left';
 
           return (
             <li key={`${issue.ruleId}-${idx}`} className="flex flex-col">
               <div className="flex w-full items-start gap-2 px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60">
-                <button
-                  type="button"
-                  onClick={() => onActivate(issue)}
-                  className="flex flex-1 min-w-0 flex-col items-start gap-0.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
-                  data-testid="lint-issue-row"
-                >
-                  <span className="flex items-center gap-2 font-medium">
-                    <span aria-hidden="true" className={'inline-block h-1.5 w-1.5 rounded-full ' + dot} />
-                    <span className="text-gray-900 dark:text-gray-100">{ruleTitle}</span>
-                    <span className="text-gray-500 dark:text-gray-400 text-xs font-normal">
-                      {issue.cardName} · {describeLocation(issue)}
-                    </span>
-                  </span>
-                  <span className="text-gray-700 dark:text-gray-300 text-xs">{message}</span>
-                </button>
-                {onFix && (
+                {actionable ? (
+                  <button
+                    type="button"
+                    onClick={() => onActivate(issue)}
+                    className={rowClass + ' focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]'}
+                    data-testid="lint-issue-row"
+                  >
+                    {rowBody}
+                  </button>
+                ) : (
+                  <div className={rowClass} data-testid="lint-issue-row">
+                    {rowBody}
+                  </div>
+                )}
+                {onFix && actionable && (
                   <div className="flex items-center gap-1 shrink-0 self-center">
                     {fixDisabled ? (
                       <span

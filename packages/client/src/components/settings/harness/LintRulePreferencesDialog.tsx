@@ -16,6 +16,7 @@ import {
   type LintRuleId,
 } from '@hammoc/shared';
 import { useHarnessLintStore } from '../../../stores/harnessLintStore';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
 
 interface Props {
   open: boolean;
@@ -35,6 +36,9 @@ export function LintRulePreferencesDialog({ open, onClose, onError }: Props) {
   useEffect(() => {
     if (open && closeBtnRef.current) closeBtnRef.current.focus();
   }, [open]);
+
+  // Escape closes it like Close (RU-11.3 v2 #25).
+  useOverlayEscape(open, onClose);
 
   if (!open) return null;
 
@@ -71,7 +75,7 @@ export function LintRulePreferencesDialog({ open, onClose, onError }: Props) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg rounded-lg bg-white dark:bg-gray-900 shadow-xl flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-lg rounded-lg bg-white dark:bg-gray-900 shadow-xl flex flex-col max-h-[90vh] mx-4 min-w-0">
         <header className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
           <h2 id="lint-rule-prefs-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {t('harness.tools.lint.preferences.title')}
@@ -98,7 +102,7 @@ export function LintRulePreferencesDialog({ open, onClose, onError }: Props) {
                     checked={enabled}
                     disabled={busyRule === id}
                     onChange={(e) => void handleToggle(id, e.target.checked)}
-                    className="mt-0.5 h-4 w-4"
+                    className="mt-0.5 h-4 w-4 shrink-0"
                     data-testid={`lint-rule-toggle-${id}`}
                   />
                   <label htmlFor={`lint-rule-${id}`} className="flex flex-col gap-0.5 cursor-pointer">

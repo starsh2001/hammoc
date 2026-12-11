@@ -13,14 +13,18 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../../hooks/useOverlayEscape';
 import { ChevronRight, ChevronDown, Folder, File as FileIcon, Loader2 } from 'lucide-react';
 import type { DirectoryEntry } from '@hammoc/shared';
 import { fileSystemApi } from '../../../../services/api/fileSystem';
 
 interface BmadPathPickerDialogProps {
   projectSlug: string;
-  /** Keypath of the field that opened the picker — only for the title hint. */
-  keyId: string;
+  /** Dialog title, already in the user's language. The caller names what is being picked —
+   * the picker is shared, so it cannot word that itself (RU-11.2 v2 #33). */
+  title: string;
+  /** Only files can be picked — a folder click just opens or closes it. */
+  filesOnly?: boolean;
   onSelect: (relativePath: string) => void;
   onClose: () => void;
 }
@@ -34,8 +38,10 @@ function sortEntries(entries: DirectoryEntry[]): DirectoryEntry[] {
   });
 }
 
-export function BmadPathPickerDialog({ projectSlug, keyId, onSelect, onClose }: BmadPathPickerDialogProps) {
+export function BmadPathPickerDialog({ projectSlug, title, filesOnly, onSelect, onClose }: BmadPathPickerDialogProps) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [dirCache, setDirCache] = useState<Map<string, DirectoryEntry[]>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [loadingDirs, setLoadingDirs] = useState<Set<string>>(new Set());
@@ -91,12 +97,12 @@ export function BmadPathPickerDialog({ projectSlug, keyId, onSelect, onClose }: 
         <button
           key={fullPath}
           type="button"
-          className={`flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-sm hover:bg-gray-700 ${
-            selected === fullPath ? 'bg-blue-900/40 text-blue-200' : 'text-gray-200'
+          className={`flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 ${
+            selected === fullPath ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200' : 'text-gray-800 dark:text-gray-200'
           }`}
           style={{ paddingLeft: `${depth * 14 + 6}px` }}
           onClick={() => {
-            setSelected(fullPath);
+            if (!(filesOnly && isDir)) setSelected(fullPath);
             if (isDir) toggleDir(fullPath);
           }}
           data-testid={`bmad-path-picker-entry-${fullPath}`}
@@ -106,7 +112,7 @@ export function BmadPathPickerDialog({ projectSlug, keyId, onSelect, onClose }: 
           ) : (
             <span className="w-[14px] shrink-0" />
           )}
-          {isDir ? <Folder size={14} className="shrink-0 text-amber-400" /> : <FileIcon size={14} className="shrink-0 text-gray-400" />}
+          {isDir ? <Folder size={14} className="shrink-0 text-amber-500 dark:text-amber-400" /> : <FileIcon size={14} className="shrink-0 text-gray-500 dark:text-gray-400" />}
           <span className="truncate">{entry.name}</span>
           {loadingDirs.has(fullPath) && <Loader2 size={12} className="ml-1 shrink-0 animate-spin text-gray-500 dark:text-gray-400" />}
         </button>,
@@ -125,30 +131,30 @@ export function BmadPathPickerDialog({ projectSlug, keyId, onSelect, onClose }: 
       onClick={onClose}
     >
       <div
-        className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-lg border border-gray-700 bg-gray-900 shadow-xl"
+        className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="border-b border-gray-700 px-4 py-3">
-          <h3 className="text-sm font-semibold text-gray-100">
-            {t('harness.bmad.widgets.path.pickerTitle', { key: keyId })}
+        <div className="border-b border-gray-300 dark:border-gray-700 px-4 py-3">
+          <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+            {title}
           </h3>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-2" data-testid="bmad-path-picker-tree">
           {dirCache.has('.') ? renderDir('.', 0) : (
-            <div className="flex items-center gap-2 p-3 text-sm text-gray-400">
+            <div className="flex items-center gap-2 p-3 text-sm text-gray-500 dark:text-gray-400">
               <Loader2 size={14} className="animate-spin" />
               {t('harness.bmad.widgets.path.loading')}
             </div>
           )}
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-gray-700 px-4 py-3">
-          <span className="truncate text-xs text-gray-400" data-testid="bmad-path-picker-selected">
+        <div className="flex items-center justify-between gap-2 border-t border-gray-300 dark:border-gray-700 px-4 py-3">
+          <span className="truncate text-xs text-gray-500 dark:text-gray-400" data-testid="bmad-path-picker-selected">
             {selected || t('harness.bmad.widgets.path.noSelection')}
           </span>
           <div className="flex shrink-0 gap-2">
             <button
               type="button"
-              className="rounded px-3 py-1 text-sm text-gray-300 hover:bg-gray-700"
+              className="rounded px-3 py-1 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
               onClick={onClose}
             >
               {t('harness.bmad.widgets.path.cancel')}

@@ -12,9 +12,11 @@
  *          docs/architecture/18-error-handling-strategy.md#Error Response Format]
  */
 
+import path from 'path';
 import { Request, Response } from 'express';
 import { SYSTEM_BROWSE_ERRORS } from '@hammoc/shared';
 import { systemBrowseService } from '../services/systemBrowseService.js';
+import { projectService } from '../services/projectService.js';
 
 /** Sentinel for the client's virtual "My PC" node (explicit drive-roots request). */
 const MYPC_SENTINEL = '__MYPC__';
@@ -26,6 +28,8 @@ const ERROR_I18N_KEY: Record<string, string> = {
   NOT_A_DIRECTORY: 'systemBrowse.error.notADirectory',
   PERMISSION_DENIED: 'systemBrowse.error.permissionDenied',
   ALREADY_EXISTS: 'systemBrowse.error.alreadyExists',
+  PROJECT_FOLDER: 'systemBrowse.error.projectFolder',
+  RELOCATING: 'systemBrowse.error.relocating',
   INVALID_NAME: 'systemBrowse.error.invalidName',
   BROWSE_ERROR: 'systemBrowse.error.browseError',
 };
@@ -43,6 +47,22 @@ function handleBrowseError(error: unknown, req: Request, res: Response): void {
   const i18nKey = ERROR_I18N_KEY[known.code] ?? ERROR_I18N_KEY.BROWSE_ERROR!;
   res.status(known.httpStatus).json({
     error: { code: known.code, message: req.t!(i18nKey) },
+  });
+}
+
+/** Is `dir` a registered project's folder, or a folder above one? */
+async function holdsRegisteredProject(dir: string): Promise<boolean> {
+  const fold = (p: string) => {
+    const resolved = path.resolve(p);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const root = fold(dir);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  const projects = await projectService.scanProjects();
+  return projects.some((p) => {
+    if (!p.originalPath) return false;
+    const projectPath = fold(p.originalPath);
+    return projectPath === root || projectPath.startsWith(prefix);
   });
 }
 
@@ -100,6 +120,15 @@ export const systemBrowseController = {
       }
       if (typeof newName !== 'string' || newName.length === 0) {
         res.status(400).json({ error: { code: 'INVALID_REQUEST', message: req.t!('systemBrowse.validation.newNameRequired') } });
+        return;
+      }
+      // A registered project's folder, or one above it, is renamed only by the project
+      // relocation — which moves its records too. Renamed here, the project would drop off the
+      // list and its sessions would be orphaned under the old slug (BS-35 Out of Scope's
+      // "warn and point to relocation", RU-09.1.2 v2 #4).
+      // (A path that is not absolute is the service's INVALID_PATH.)
+      if (path.isAbsolute(targetPath) && (await holdsRegisteredProject(targetPath))) {
+        handleBrowseError(Object.assign(new Error('Registered project folder'), { code: 'PROJECT_FOLDER' }), req, res);
         return;
       }
       const result = await systemBrowseService.rename(targetPath, newName);

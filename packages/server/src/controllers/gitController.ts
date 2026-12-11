@@ -9,6 +9,9 @@ import { GIT_ERRORS, FILE_SYSTEM_ERRORS } from '@hammoc/shared';
 import { projectService } from '../services/projectService.js';
 import { gitService } from '../services/gitService.js';
 import { validateProjectPath } from '../middleware/pathGuard.js';
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('gitController');
 
 /** Detect Git conflict/rejection errors by message pattern matching */
 function isConflictError(error: NodeJS.ErrnoException): boolean {
@@ -28,6 +31,14 @@ function isValidBranchName(name: string): boolean {
 }
 
 function handleKnownGitErrors(nodeError: NodeJS.ErrnoException, req: Request, res: Response): boolean {
+  // The project's folder is gone (a relocation still cleaning up, an old slug): git never ran,
+  // so this is a plain "not found" with no git reason to log.
+  if (nodeError.code === FILE_SYSTEM_ERRORS.DIRECTORY_NOT_FOUND.code) {
+    res.status(FILE_SYSTEM_ERRORS.DIRECTORY_NOT_FOUND.httpStatus).json({
+      error: { code: FILE_SYSTEM_ERRORS.DIRECTORY_NOT_FOUND.code, message: req.t!('fs.error.directoryNotFound') },
+    });
+    return true;
+  }
   if (nodeError.code === 'GIT_NOT_INSTALLED') {
     res.status(GIT_ERRORS.GIT_NOT_INSTALLED.httpStatus).json({
       error: { code: GIT_ERRORS.GIT_NOT_INSTALLED.code, message: req.t!('git.error.notInstalled') },
@@ -41,6 +52,33 @@ function handleKnownGitErrors(nodeError: NodeJS.ErrnoException, req: Request, re
     return true;
   }
   return false;
+}
+
+/**
+ * Answers a Git failure no earlier branch classified — a conflict/rejection (409) where the
+ * operation can produce one, otherwise a general failure (500). The message stays the
+ * translated notice; git's own reason (`details`, masked and trimmed by the service) rides
+ * along for the banner and is logged, since nothing else records why git refused.
+ */
+function sendGitFailure(
+  nodeError: NodeJS.ErrnoException,
+  req: Request,
+  res: Response,
+  operation: string,
+  canConflict: boolean,
+): void {
+  const conflict = canConflict && isConflictError(nodeError);
+  const kind = conflict ? GIT_ERRORS.GIT_CONFLICT : GIT_ERRORS.GIT_ERROR;
+  const details = (nodeError as { details?: unknown }).details;
+  const reason = typeof details === 'string' && details ? details : undefined;
+  log.warn(`${operation} failed (project ${req.params.projectSlug}): ${reason ?? nodeError.message}`);
+  res.status(kind.httpStatus).json({
+    error: {
+      code: kind.code,
+      message: req.t!(conflict ? 'git.error.conflict' : 'git.error.operationFailed'),
+      ...(reason ? { details: reason } : {}),
+    },
+  });
 }
 
 export const gitController = {
@@ -65,9 +103,7 @@ export const gitController = {
         return;
       }
       if (handleKnownGitErrors(nodeError, req, res)) return;
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'status', false);
     }
   },
 
@@ -95,9 +131,7 @@ export const gitController = {
         return;
       }
       if (handleKnownGitErrors(nodeError, req, res)) return;
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'log', false);
     }
   },
 
@@ -122,9 +156,7 @@ export const gitController = {
         return;
       }
       if (handleKnownGitErrors(nodeError, req, res)) return;
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'branches', false);
     }
   },
 
@@ -164,9 +196,8 @@ export const gitController = {
         });
         return;
       }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      if (handleKnownGitErrors(nodeError, req, res)) return;
+      sendGitFailure(nodeError, req, res, 'diff', false);
     }
   },
 
@@ -193,9 +224,7 @@ export const gitController = {
         return;
       }
       if (handleKnownGitErrors(nodeError, req, res)) return;
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'init', false);
     }
   },
 
@@ -244,9 +273,7 @@ export const gitController = {
         });
         return;
       }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'stage', false);
     }
   },
 
@@ -295,9 +322,7 @@ export const gitController = {
         });
         return;
       }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'unstage', false);
     }
   },
 
@@ -352,9 +377,7 @@ export const gitController = {
         });
         return;
       }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'commit', false);
     }
   },
 
@@ -385,15 +408,7 @@ export const gitController = {
         });
         return;
       }
-      if (isConflictError(nodeError)) {
-        res.status(GIT_ERRORS.GIT_CONFLICT.httpStatus).json({
-          error: { code: GIT_ERRORS.GIT_CONFLICT.code, message: req.t!('git.error.conflict') },
-        });
-        return;
-      }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'push', true);
     }
   },
 
@@ -424,15 +439,7 @@ export const gitController = {
         });
         return;
       }
-      if (isConflictError(nodeError)) {
-        res.status(GIT_ERRORS.GIT_CONFLICT.httpStatus).json({
-          error: { code: GIT_ERRORS.GIT_CONFLICT.code, message: req.t!('git.error.conflict') },
-        });
-        return;
-      }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'pull', true);
     }
   },
 
@@ -469,15 +476,7 @@ export const gitController = {
         });
         return;
       }
-      if (isConflictError(nodeError)) {
-        res.status(GIT_ERRORS.GIT_CONFLICT.httpStatus).json({
-          error: { code: GIT_ERRORS.GIT_CONFLICT.code, message: req.t!('git.error.conflict') },
-        });
-        return;
-      }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'checkout', true);
     }
   },
 
@@ -542,9 +541,7 @@ export const gitController = {
         });
         return;
       }
-      res.status(GIT_ERRORS.GIT_ERROR.httpStatus).json({
-        error: { code: GIT_ERRORS.GIT_ERROR.code, message: req.t!('git.error.operationFailed') },
-      });
+      sendGitFailure(nodeError, req, res, 'createBranch', false);
     }
   },
 };

@@ -15,6 +15,9 @@ export * from './constants/index.js';
 // Story 3.3: Session List API types (SessionListItem, SessionListResponse, SESSION_ERRORS)
 export * from './types/session.js';
 
+// ISSUE-134: post-turn background task tracking (surviving tasks + liveness)
+export * from './types/backgroundTask.js';
+
 // Story 1.7: CLI status types for CLI Status API
 export * from './types/cli.js';
 
@@ -23,6 +26,7 @@ export {
   AuthConfig,
   PasswordValidationResult,
   MIN_PASSWORD_LENGTH,
+  SETUP_CODE_QUERY_PARAM,
   AuthConfigError,
 } from './types/auth.js';
 
@@ -53,6 +57,7 @@ export type { ChangePasswordRequest, ChangePasswordResponse } from './types/auth
 // Story 3.1: Project types for Project List API
 // Story 3.6: Extended with project creation types
 export {
+  Methodology,
   ProjectInfo,
   ProjectListResponse,
   PROJECT_ERRORS,
@@ -61,17 +66,94 @@ export {
   DeleteProjectResponse,
   ValidatePathRequest,
   ValidatePathResponse,
+  ValidatePathErrorCode,
   BmadVersionsResponse,
   ProjectSettings,
   UpdateProjectSettingsRequest,
   ProjectSettingsApiResponse,
+  HammocToolCatalog,
   SetupBmadRequest,
   SetupBmadResponse,
+  MethodologyBundle,
+  MethodologyBundlesResponse,
+  SetupMethodologyRequest,
+  SetupMethodologyResponse,
+  MethodologyTransitionEntry,
+  MethodologyTransitionPreview,
+  TransitionMethodologyRequest,
+  TransitionMethodologyResponse,
+  DEFAULT_METHODOLOGY_LOOP_MAX,
+  METHODOLOGY_LOOP_MAX_RANGE,
+  METHODOLOGY_LOOP_MAX_KEYS,
+  MethodologyLoopMaxKey,
+  CODEX_MAX_AGENT_THREADS_RANGE,
+  // Story 62.2: hand edits to protected files wait for a person
+  PROTECTED_PROJECT_SETTINGS_KEYS,
+  ProtectedProjectSettingsKey,
+  ExternalSettingChange,
+  ProjectSettingsExternalChanges,
+  ProjectSettingsExternalChangeRequest,
+  SessionPermissionExternalChangeResponse,
+  SessionPermissionExternalChangeRequest,
+  // Story 60.1: representative agent residence
+  RepresentativeOpenResponse,
+  // Story 60.5: representative row summary
+  RepresentativeSummary,
+  // Story 63.2: Hami news
+  RepresentativeNewsOutcome,
+  RepresentativeNewsItem,
+  RepresentativeNewsList,
+  RepresentativeNewsPreview,
+  RepresentativeNewsReadRequest,
+  RepresentativeNewsReadResponse,
+  // Story 63.5: a background Hami conversation from the side tab
+  RepresentativeStartConversationRequest,
+  RepresentativeStartConversationResponse,
+  // BS-47: the representative's permission choice
+  RepresentativePermission,
+  REPRESENTATIVE_PERMISSION_SETTINGS,
+  resolveRepresentativePermission,
+  // Story BS-35: project relocation
+  RelocationProvider,
+  RelocationNoteLevel,
+  RelocationNote,
+  RelocationProviderSummary,
+  RelocationBlockerReason,
+  RelocationBlocker,
+  RelocationPlanView,
+  RelocationPlanRequest,
+  RelocationApplyRequest,
+  RelocationRejection,
+  RelocationRejectionDetails,
+  RelocationPlanResponse,
+  RelocationStartResponse,
+  RelocationJournalStatus,
+  RelocationRecord,
+  RelocationSettleProblem,
+  RelocationNotUndoableReason,
+  RelocationListResponse,
+  RelocationForgetResponse,
+  RelocationKind,
+  RelocationWarning,
+  ProjectRelocationProgressEvent,
+  ProjectRelocatedEvent,
+  ProjectRelocationFailedEvent,
+  // SR-D v2 #15: reconnect catch-up of finished relocations
+  RelocationFinishedEvent,
+  RelocationEventsResponse,
+  // RU-09.1.1 v2 #29: project created / deleted broadcast
+  ProjectListChangeEvent,
 } from './types/project.js';
 
 // Story 5.1: SlashCommand types for command autocomplete
 // Story 9.8: StarCommand, CommandsResponse types
+// Story BS-19: side-effect / billing confirm list + name matcher
 export { SlashCommand, StarCommand, CommandsResponse, SnippetItem } from './types/command.js';
+export {
+  SIDE_EFFECT_CONFIRM_COMMANDS,
+  parseSlashCommandName,
+  matchSideEffectCommand,
+} from './types/command.js';
 
 // User Preferences types (server-side settings)
 export {
@@ -79,6 +161,7 @@ export {
   UserPreferences,
   PromptHistoryData,
   DEFAULT_PREFERENCES,
+  DEFAULT_PERMISSION_MODE,
   PreferencesApiResponse,
   TelegramSettings,
   TelegramSettingsApiResponse,
@@ -89,8 +172,30 @@ export {
   SupportedLanguage,
   SUPPORTED_LANGUAGES,
   PermissionSyncPolicy,
+  resolveSessionPermissionMemory,
+  resolveChainMaxItems,
+  CLAUDE_TURN_LIMITS,
+  ClaudeTurnLimitKey,
+  isValidClaudeTurnLimit,
+  NUMERIC_PREFERENCE_RANGES,
+  NumericPreferenceRange,
+  NumericPreferenceKey,
+  isValidNumericPreference,
+  resolveBackgroundWatchdogMinutes,
+  resolveBackgroundStaleNoticeMinutes,
+  resolveSdkIdleTimeoutMs,
+  resolveSdkMaxResidentEngines,
+  resolveChatTimeoutMs,
+  resolveTransientAutoRetryLimit,
+  DEFAULT_ASSISTANT_NAME,
+  ASSISTANT_NAME_MAX_LENGTH,
+  resolveAssistantName,
+  resolveAssistantEnabled,
+  HamiBubbleKind,
   SystemPromptSectionsResponse,
   ProjectSystemPromptResponse,
+  CodexInstructionsSectionsResponse,
+  CodexInstructionsPreviewResponse,
 } from './types/preferences.js';
 
 // Story 3.5: History types for Session History Loading
@@ -118,14 +223,20 @@ export * from './types/systemBrowse.js';
 // Story 12.1: BMad Status types for BMad Dashboard API
 export * from './types/bmadStatus.js';
 
-// Story 15.1: Queue Runner types
-export * from './types/queue.js';
+// Story 43.2: Methodology status envelope (unified methodology-status endpoint)
+export * from './types/methodologyStatus.js';
 
-// Story 15.1: Queue script parser
-export { parseQueueScript, serializeQueueItems } from './utils/queueParser.js';
+// Story 42.1: GroveSpec status types for the unified methodology-status payload
+export * from './types/grovespecStatus.js';
 
-// Story 15.5: Queue template utilities
-export { extractStoryNumbers, generateQueueFromTemplate } from './utils/queueTemplateUtils.js';
+// Story 45.1: WeaveDoc status types for the unified methodology-status payload
+export * from './types/weavedocStatus.js';
+export * from './types/weavedocRuntime.js';
+
+// Story 55.5: story-catalog extraction (methodology asset, ex-queue namespace)
+export { extractStoryNumbers, StoryCatalogInfo } from './utils/storyCatalog.js';
+// RU-11.2 v2 verify27: one rule for prd.epicFilePattern (dashboard, catalog, settings preview)
+export { epicFilePatternToRegExp } from './utils/bmadEpicFilePattern.js';
 
 // Story 16.1: Git types (Epic 16)
 export * from './types/git.js';
@@ -138,6 +249,39 @@ export * from './types/dashboard.js';
 
 // Story 21.1: Board types (Epic 21)
 export * from './types/board.js';
+// Story 61.3: board badge judgment + card actions (shared by the board screen and the board tools)
+export { statusMatches, statusName } from './utils/statusMatch.js';
+export {
+  BOARD_BADGE_RULES,
+  BOARD_BADGE_IDS,
+  BOARD_FALLBACK_BADGE_ID,
+  BOARD_CARD_ACTION_IDS,
+  resolveBoardBadgeId,
+  boardCardActionsFor,
+  boardCardActionPlan,
+  boardIssueFile,
+} from './utils/boardCardActions.js';
+export type {
+  BoardBadgeRule,
+  BoardCardActionId,
+  BoardCardAction,
+  BoardCardActionContext,
+  BoardCardActionPlan,
+} from './utils/boardCardActions.js';
+
+// Story 61.13: methodology dashboard next steps + actions (shared by the overview screens and
+// the methodology tools)
+export * from './utils/bmadNextSteps.js';
+export * from './utils/grovespecTree.js';
+export * from './utils/grovespecNextSteps.js';
+export * from './utils/weavedocOffers.js';
+export * from './utils/weavedocActions.js';
+export * from './utils/weavedocOpenItems.js';
+export * from './utils/weavedocIds.js';
+export * from './utils/methodologyDashboardActions.js';
+
+// RU-05.1 v2 #14: a project's folder name (project list cards, Hami lists, confirmation notices)
+export * from './utils/projectFolderName.js';
 
 // Logger types (shared between server and client)
 export { LogLevel, parseLogLevel } from './types/logger.js';
@@ -152,7 +296,10 @@ export * from './types/observability.js';
 export {
   splitMarkdownByH2,
   appendMarkdownSections,
+  createFenceState,
+  advanceFenceState,
   MarkdownH2Section,
+  MarkdownFenceState,
 } from './utils/markdownSections.js';
 
 // tool_result content sanitization (shared by server engines & client render)
@@ -160,6 +307,58 @@ export { sanitizeToolResultContent } from './utils/toolResultContent.js';
 
 // Interrupt / empty-turn filler detection (shared by historyParser & MessageArea)
 export { INTERRUPT_FILLER_TEXTS, isInterruptFillerText } from './utils/interruptFiller.js';
+
+// Story 57.2: turn-end messages diff (server computes, client applies)
+export {
+  computeMessagesDiff,
+  applyMessagesDiff,
+  messagesEqual,
+  wireEqual,
+} from './utils/messagesDiff.js';
+export type { MessagesSplice, MessagesDiff } from './utils/messagesDiff.js';
+
+// Story 57.3: session-entry history window (server cuts, client groups/combines)
+export {
+  HISTORY_WINDOW_SIZE,
+  getBaseUuid,
+  computeTurnGroups,
+  alignWindowStart,
+  summarizeHistoryPrefix,
+  cutHistoryWindow,
+  sliceHistoryPrefix,
+  toolBlockIdOf,
+} from './utils/historyWindow.js';
+export type { TurnGroup, HistoryPrefixSummary, HistoryWindowCut, HistoryPrefixPage } from './utils/historyWindow.js';
+// Story 61.6: where an edited message's new branch starts (chat screen + MCP edit tool)
+export { editBranchTarget } from './utils/editBranch.js';
+export type { EditBranchTarget } from './utils/editBranch.js';
+export {
+  TASK_CHECKLIST_TOOLS,
+  TASK_RESULT_PATTERNS,
+  isTaskChecklistTool,
+  isFailedTaskToolResult,
+  normalizeTaskStatus,
+  parseTaskListRows,
+  replayTaskChecklist,
+  buildTaskChecklistSnapshots,
+  historyTaskKey,
+  collectHistoryTaskToolCalls,
+} from './utils/taskChecklist.js';
+export type { TaskChecklistStatus, TaskChecklistRow, TaskToolCall } from './utils/taskChecklist.js';
+
+// Codex async questions: answer format + open-question rule (server engine, history summary, client)
+export {
+  CODEX_ASYNC_QUESTION_TOOL,
+  formatCodexAnswer,
+  parseCodexAnswer,
+  codexQuestionTitles,
+  isCodexQuestion,
+  findCodexAnswer,
+  findCodexCardPicks,
+  findCodexPick,
+  findOpenCodexQuestions,
+} from './utils/codexAsyncQuestion.js';
+export type { CodexCardPick } from './utils/codexAsyncQuestion.js';
 
 // Story 30.3: Harness Export/Import bundle DTOs
 export * from './types/harnessBundle.js';
@@ -175,3 +374,16 @@ export * from './types/marketplace.js';
 
 // Story BS-8: Multi-account management DTOs (credential store + switch)
 export * from './types/accounts.js';
+
+// Story 49.1: Session backup domain contract — restic binary status, destination,
+// secret-free settings summary, verify reasons (Epic 49)
+export * from './types/backup.js';
+
+// Story 50.1: Prompt scheduling — reservation ledger domain contract (Epic 50)
+export * from './types/promptSchedule.js';
+
+// Story 54.3: Script-runner hub surface (Epic 54)
+export * from './types/scriptRunner.js';
+
+// Disk-space monitor — low-space warnings and the runner's disk wait (2026-10-11)
+export * from './types/diskSpace.js';

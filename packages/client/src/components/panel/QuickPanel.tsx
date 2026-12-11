@@ -2,31 +2,58 @@
  * QuickPanel - Unified container for all quick panel overlays
  * Provides common header, backdrop, animation, focus management, and content routing.
  * [Source: Story 19.1 - Task 3, Story 19.2 - Tasks 3, 4, Story 19.3 - Task 4]
+ *
+ * Story 63.5: Hami's tab is the fifth tab while the assistant is on — the tab row and
+ * the content area take their list from one function (panelTypes), named by Hami's name.
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, History, FolderOpen, GitBranch, Terminal, PanelLeft, PanelRight, Maximize2 } from 'lucide-react';
+import { resolveAssistantEnabled } from '@hammoc/shared';
 import type { LucideIcon } from 'lucide-react';
+import { QUICK_PANEL_MIN_WIDTH } from '../../stores/panelStore';
 import type { QuickPanelType, PanelSide } from '../../stores/panelStore';
 import { useOverlayBackHandler } from '../../hooks/useOverlayBackHandler';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { PanelTabSwitcher } from './PanelTabSwitcher';
 import { ResizableHandle } from './ResizablePanel';
 import { SessionQuickAccessPanel } from '../SessionQuickAccessPanel';
 import { QuickFileExplorer } from '../files/QuickFileExplorer';
 import { QuickGitPanel } from '../git/QuickGitPanel';
-import { QuickTerminal } from '../terminal/QuickTerminal';
+import { HamiTabContent } from '../representative/HamiTabContent';
+import { HamiGlyph } from '../representative/HamiAvatar';
+import { lazyChunk } from '../../utils/chunkReload';
+import { usePreferencesStore } from '../../stores/preferencesStore';
+import { useRepresentativeName } from '../../hooks/useRepresentativeName';
+
+// The quick terminal is an xterm — fetched when the terminal tab is first opened, not with chat.
+const QuickTerminal = lazyChunk('overlay:quick-terminal', () =>
+  import('../terminal/QuickTerminal').then((m) => ({ default: m.QuickTerminal })),
+);
 
 export const PANEL_TYPES: QuickPanelType[] = ['sessions', 'files', 'git', 'terminal'];
 
+/** Story 63.5: the tabs the panel shows — Hami's last, only while the assistant is on. */
+export function panelTypes(hamiTab: boolean): QuickPanelType[] {
+  return hamiTab ? [...PANEL_TYPES, 'hami'] : PANEL_TYPES;
+}
+
+/** Story 63.5: the assistant is on (once preferences are known) — Hami's tab shows. */
+export function useHamiTabShown(): boolean {
+  return usePreferencesStore((s) => s.loaded && resolveAssistantEnabled(s.preferences));
+}
+
+/** Titles take `{ name }` — Hami's tab is named by the assistant's name. */
 export const PANEL_CONFIG: Record<QuickPanelType, {
-  icon: LucideIcon;
+  icon: LucideIcon | typeof HamiGlyph;
   titleKey: string;
 }> = {
   sessions: { icon: History, titleKey: 'panel.sessions' },
   files: { icon: FolderOpen, titleKey: 'panel.files' },
   git: { icon: GitBranch, titleKey: 'panel.git' },
   terminal: { icon: Terminal, titleKey: 'panel.terminal' },
+  hami: { icon: HamiGlyph, titleKey: 'hami.tab.title' },
 };
 
 interface QuickPanelProps {
@@ -50,6 +77,21 @@ interface QuickPanelProps {
   onToggleSide: () => void;
   /** Direction of swipe gesture for mobile slide animation */
   swipeFrom: 'left' | 'right' | null;
+  /**
+   * BS-47: a panel of its own in place of the four quick panels — the Hami screen's
+   * side panel: its own header row (tabs), its own body, a cyan tint, and no
+   * "open in tab". The container (slide, resize, sides, mobile sheet) is shared.
+   */
+  custom?: { label: string; header: ReactNode; body: ReactNode };
+  /** Story 63.5: shown above the file editor (Hami opened from a small alert while it is open). */
+  aboveEditor?: boolean;
+  /**
+   * The Hami window on a computer (RU-03.2.2 v2 #17): it covers the page, but the page's
+   * dialogs and drawers (`fixed … z-50`, drawn inside the routes, before the window in the
+   * DOM) are what the person just opened — the window sits one step under them. A phone's
+   * full-screen sheet and the lift above the editor keep their layers.
+   */
+  belowDialogs?: boolean;
 }
 
 export function QuickPanel({
@@ -69,8 +111,14 @@ export function QuickPanel({
   panelSide,
   onToggleSide,
   swipeFrom,
+  custom,
+  aboveEditor = false,
+  belowDialogs = false,
 }: QuickPanelProps) {
   const { t } = useTranslation('common');
+  const name = useRepresentativeName();
+  const hamiTab = useHamiTabShown();
+  const types = panelTypes(hamiTab);
   // Initialize to open state if panel is already active on mount
   // (prevents re-playing slide-in animation on remount during session switch)
   const [isVisible, setIsVisible] = useState(activePanel !== null);
@@ -187,17 +235,20 @@ export function QuickPanel({
     }
   }, [isOpen, isMobile]);
 
-  // Escape key + focus trap (focus trap is mobile-only for full-screen modal)
+  // Escape closes the panel when it is the topmost overlay. On a PC the panel is a column
+  // beside the chat, not a cover: it takes only an Escape pressed inside it — one pressed in
+  // the chat input stays the chat's key (stop the response).
+  useOverlayEscape(
+    isOpen,
+    onClose,
+    isMobile ? undefined : (e) => !!panelRef.current?.contains(e.target as Node),
+  );
+
+  // Focus trap (mobile-only for full-screen modal)
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
-
-      // Focus trap only on mobile (full-screen modal)
       if (isMobile && e.key === 'Tab' && panelRef.current) {
         const focusableElements = panelRef.current.querySelectorAll<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
@@ -217,7 +268,7 @@ export function QuickPanel({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, isMobile]);
+  }, [isOpen, isMobile]);
 
   // Content rendering per panel type
   const renderPanelContent = (type: QuickPanelType) => {
@@ -243,10 +294,15 @@ export function QuickPanel({
         );
       case 'terminal':
         return (
-          <QuickTerminal
-            projectSlug={projectSlug}
-          />
+          <Suspense fallback={null}>
+            <QuickTerminal
+              projectSlug={projectSlug}
+            />
+          </Suspense>
         );
+      case 'hami':
+        // A covering panel closes when a button inside moves elsewhere.
+        return <HamiTabContent overlay={isMobile} onNavigate={isMobile ? onClose : undefined} />;
       default:
         return null;
     }
@@ -264,7 +320,7 @@ export function QuickPanel({
         <div
           data-testid="quick-panel-backdrop"
           aria-hidden="true"
-          className={`fixed inset-0 z-40 bg-black/30
+          className={`fixed inset-0 ${aboveEditor ? 'z-[65]' : 'z-40'} bg-black/30
                       transition-opacity duration-300 ease-in-out
                       ${isAnimating ? 'opacity-100' : 'opacity-0'}`}
           onClick={onClose}
@@ -277,8 +333,9 @@ export function QuickPanel({
         data-testid="quick-panel"
         role={isMobile ? 'dialog' : 'complementary'}
         aria-modal={isMobile ? true : undefined}
-        aria-label={t(config.titleKey)}
-        className={`fixed z-50 flex flex-col ${
+        aria-label={custom ? custom.label : t(config.titleKey, { name })}
+        data-variant={custom ? 'custom' : undefined}
+        className={`fixed ${aboveEditor ? 'z-[70]' : belowDialogs && !isMobile ? 'z-[45]' : 'z-50'} flex flex-col ${
           isMobile
             ? `inset-0 bg-[var(--bg-page)]${
                 swipeFrom
@@ -289,7 +346,9 @@ export function QuickPanel({
                   : ''
               }`
             : `inset-y-0 ${panelSide === 'right' ? 'right-0' : 'left-0'} bg-[var(--bg-page)]
-               ${panelSide === 'right'
+               ${custom
+                 ? (panelSide === 'right' ? 'border-l border-sky-500/30 dark:border-sky-400/15' : 'border-r border-sky-500/30 dark:border-sky-400/15')
+                 : panelSide === 'right'
                  ? 'border-l border-slate-600 dark:border-slate-700/50'
                  : 'border-r border-slate-600 dark:border-slate-700/50'} shadow-xl
                ${suppressTransition ? '' : 'transition-transform duration-300 ease-in-out'}
@@ -305,22 +364,29 @@ export function QuickPanel({
           <ResizableHandle
             width={panelWidth}
             onWidthChange={onWidthChange}
-            minWidth={280}
+            minWidth={QUICK_PANEL_MIN_WIDTH}
             maxWidthRatio={0.6}
             panelSide={panelSide}
           />
         )}
         {/* Common header */}
         <div className="flex items-center justify-between px-4 py-[14.5px] min-h-16
-                        bg-[#243648] dark:bg-[#171e24]
+                        bg-surface-header dark:bg-surface-chrome
                         border-b border-slate-200 dark:border-slate-700/50">
-          <PanelTabSwitcher
-            activePanel={displayPanel}
-            onSwitchPanel={onSwitchPanel}
-            terminalAccessible={terminalAccessible}
-            gitChangedCount={gitChangedCount}
-          />
+          {custom ? (
+            custom.header
+          ) : (
+            <PanelTabSwitcher
+              types={types}
+              activePanel={displayPanel}
+              onSwitchPanel={onSwitchPanel}
+              terminalAccessible={terminalAccessible}
+              gitChangedCount={gitChangedCount}
+            />
+          )}
           <div className="flex items-center gap-1">
+            {/* Hami's tab has no project tab to open into */}
+            {!custom && displayPanel !== 'hami' && (
             <button
               onClick={onNavigateToTab}
               className="p-1 hover:bg-white/10 dark:hover:bg-gray-700 rounded
@@ -332,6 +398,7 @@ export function QuickPanel({
             >
               <Maximize2 className="w-4 h-4" aria-hidden="true" />
             </button>
+            )}
             {!isMobile && (
               <button
                 onClick={onToggleSide}
@@ -362,8 +429,10 @@ export function QuickPanel({
         </div>
 
         {/* Content area */}
-        <div data-testid="quick-panel-content" className="flex-1 min-h-0 relative">
-          {PANEL_TYPES.map(type => (
+        <div data-testid="quick-panel-content" className={`flex-1 min-h-0 relative ${custom ? 'bg-sky-50/40 dark:bg-sky-400/[0.04]' : ''}`}>
+          {custom ? (
+            <div className="absolute inset-0 overflow-y-auto">{custom.body}</div>
+          ) : types.map(type => (
             visitedPanels.has(type) && (
               <div
                 key={type}
@@ -371,7 +440,7 @@ export function QuickPanel({
                   displayPanel === type ? '' : 'invisible'
                 }`}
                 role="tabpanel"
-                aria-label={t(PANEL_CONFIG[type].titleKey)}
+                aria-label={t(PANEL_CONFIG[type].titleKey, { name })}
                 data-testid={`quick-panel-content-${type}`}
                 {...(displayPanel !== type ? { inert: '' as unknown as boolean } : {})}
               >

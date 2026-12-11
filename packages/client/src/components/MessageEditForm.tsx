@@ -12,9 +12,17 @@ interface MessageEditFormProps {
   onSubmit: (newText: string) => void;
   onCancel: () => void;
   isSummaryEdit?: boolean;
+  /** Take focus on mount (default true). Story 57.4: false when a virtualized bubble remounts mid-edit. */
+  autoFocus?: boolean;
+  /** Called once focus was taken on mount. */
+  onFocused?: () => void;
+  /** Story 57.4: every text change — the owner keeps the draft so a remount restores it. */
+  onTextChange?: (text: string) => void;
+  /** A turn is running: the edit cannot be sent now (RU-03.2.1 v2 #7) — the form and its text stay. */
+  submitDisabled?: boolean;
 }
 
-export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit = false }: MessageEditFormProps) {
+export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit = false, autoFocus = true, onFocused, onTextChange, submitDisabled = false }: MessageEditFormProps) {
   const { t } = useTranslation('chat');
   const [text, setText] = useState(initialText);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -36,8 +44,9 @@ export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit
   // Auto-focus on mount + scroll into view when mobile keyboard resizes viewport
   useEffect(() => {
     const textarea = textareaRef.current;
-    if (!textarea) return;
+    if (!textarea || !autoFocus) return;
     textarea.focus();
+    onFocused?.();
 
     const vv = window.visualViewport;
     if (!vv) return;
@@ -50,6 +59,7 @@ export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit
     };
     vv.addEventListener('resize', handleResize);
     return () => vv.removeEventListener('resize', handleResize);
+    // Mount-only: a remount decides focus afresh from autoFocus.
   }, []);
 
   const handleKeyDown = useCallback(
@@ -59,12 +69,12 @@ export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit
         onCancel();
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        if (!isEmpty) {
+        if (!isEmpty && !submitDisabled) {
           onSubmit(text);
         }
       }
     },
-    [onCancel, onSubmit, text, isEmpty],
+    [onCancel, onSubmit, text, isEmpty, submitDisabled],
   );
 
   return (
@@ -77,9 +87,9 @@ export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit
       <textarea
         ref={textareaRef}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => { setText(e.target.value); onTextChange?.(e.target.value); }}
         onKeyDown={handleKeyDown}
-        className="w-full resize-none rounded border border-blue-400 dark:border-blue-500 bg-white dark:bg-[#1a2533] text-gray-900 dark:text-white p-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 dark:focus:ring-blue-500 max-h-[60vh] overflow-y-auto"
+        className="w-full resize-none rounded border border-blue-400 dark:border-blue-500 bg-white dark:bg-surface-field text-gray-900 dark:text-white p-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 dark:focus:ring-blue-500 max-h-[60vh] overflow-y-auto"
         aria-label={t('messageEdit.textareaAriaLabel')}
         data-testid="message-edit-textarea"
       />
@@ -96,7 +106,7 @@ export function MessageEditForm({ initialText, onSubmit, onCancel, isSummaryEdit
           </button>
           <button
             onClick={() => onSubmit(text)}
-            disabled={isEmpty}
+            disabled={isEmpty || submitDisabled}
             className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             aria-label={t('messageEdit.acceptAriaLabel')}
             data-testid="edit-accept-button"

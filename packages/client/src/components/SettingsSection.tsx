@@ -30,7 +30,7 @@ export function SettingsSection({
   const isAccordion = onToggle !== undefined;
 
   return (
-    <div className="border-b border-gray-300 dark:border-[#3a4d5e] last:border-b-0">
+    <div className="border-b border-gray-300 dark:border-surface-line last:border-b-0">
       {isAccordion ? (
         <button
           id={`settings-section-${sectionId}`}
@@ -39,7 +39,7 @@ export function SettingsSection({
           aria-expanded={isExpanded}
           aria-controls={`section-content-${sectionId}`}
           className="w-full flex items-center justify-between px-4 py-3
-                     text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-[#263240]
+                     text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-surface-raised
                      transition-colors scroll-mt-14"
         >
           <div className="flex items-center gap-3">

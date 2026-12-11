@@ -31,6 +31,7 @@ vi.mock('../../middleware/session.js', () => ({
 // Mock dashboardService (websocket.ts import).
 vi.mock('../../services/dashboardService.js', () => ({
   dashboardService: {
+    invalidate: vi.fn(),
     getProjectStatus: vi.fn().mockResolvedValue({
       projectSlug: 'test',
       activeSessionCount: 0,
@@ -112,6 +113,9 @@ describe('broadcastSnippetList — Phase-1 origin-socket-only emit', () => {
 
     expect(originReceived).not.toBeNull();
     expect(originReceived!.snippets).toHaveLength(1);
+    // RU-03.3 v2 #11: the payload names its project, so a client that has moved
+    // on can tell this list is not the current project's.
+    expect((originReceived as { workingDirectory?: string } | null)?.workingDirectory).toBe('/tmp/proj');
     expect(bystanderReceived).toBeNull();
   });
 

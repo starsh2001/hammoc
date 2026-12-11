@@ -143,6 +143,21 @@ describe('Harness hook routes (supertest)', () => {
     expect(res.body.error.code).toBe('INVALID_REQUEST');
   });
 
+  it('RU-11.1.2 #11: POST /hooks adds a raw hook to the local file; one of config / raw is required', async () => {
+    const raw = JSON.stringify({ matcher: 'Write', hooks: [{ type: 'command', command: 'b2', async: true }] });
+    const res = await request(app)
+      .post('/api/harness/hooks')
+      .send({ scope: 'local', projectSlug: 'slug', event: 'PreToolUse', raw });
+    expect(res.status).toBe(200);
+    const local = JSON.parse(await fs.readFile(path.join(projectRoot, '.claude', 'settings.local.json'), 'utf-8'));
+    expect(local.hooks.PreToolUse).toEqual([{ matcher: 'Write', hooks: [{ type: 'command', command: 'b2', async: true }] }]);
+
+    const neither = await request(app).post('/api/harness/hooks').send({ scope: 'user', event: 'PreToolUse' });
+    expect(neither.status).toBe(400);
+    const noSlug = await request(app).post('/api/harness/hooks').send({ scope: 'local', event: 'PreToolUse', raw });
+    expect(noSlug.status).toBe(400);
+  });
+
   it('PUT /hooks/:event/:gi/:hi updates the config', async () => {
     await writeUserSettings(userRoot, {
       hooks: { Stop: [{ hooks: [{ type: 'command', command: 'old' }] }] },
@@ -232,6 +247,27 @@ describe('Harness hook routes (supertest)', () => {
     expect(res.body.success).toBe(true);
   });
 
+  // RU-11.1.2 v2 #25: a turned-off hook is deleted from the backup file, not the live hook at its position.
+  it('DELETE ?disabledByBackup=true deletes from hooks.disabled.json', async () => {
+    await writeUserSettings(userRoot, {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'live' }] }] },
+    });
+    await fs.writeFile(
+      path.join(userRoot, 'hooks.disabled.json'),
+      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'off' }] }] } }),
+      'utf-8',
+    );
+    const res = await request(app)
+      .delete('/api/harness/hooks/Stop/0/0')
+      .query({ scope: 'user', disabledByBackup: 'true' })
+      .send({});
+    expect(res.status).toBe(200);
+    const backup = JSON.parse(await fs.readFile(path.join(userRoot, 'hooks.disabled.json'), 'utf-8'));
+    expect(backup.hooks.Stop ?? []).toEqual([]);
+    const live = JSON.parse(await fs.readFile(path.join(userRoot, 'settings.json'), 'utf-8'));
+    expect(live.hooks.Stop[0].hooks[0].command).toBe('live');
+  });
+
   it('PUT to plugin scope is rejected via FORBIDDEN', async () => {
     // The route schema doesn't allow scope=plugin in the query — Zod 400 first.
     const res = await request(app)
@@ -240,5 +276,120 @@ describe('Harness hook routes (supertest)', () => {
       .send({ config: { type: 'command', command: 'x' } });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_REQUEST');
+  });
+
+  // RU-10.1.2 v2 #5: the "move to local" save after a secret block keeps the fields the form does not edit.
+  // RU-11.3 v2 #5: and it is a move — the original leaves the shared file, or the engine runs both.
+  it('PUT {scope:"local"} moves the hook: saved to the local file with its fields outside the form, removed from the shared one', async () => {
+    const entry = { type: 'command', command: 'b', async: true, onFailure: 'block' };
+    const other = { type: 'command', command: 'a' };
+    await writeProjectSettings(projectRoot, { hooks: { Stop: [{ hooks: [other, entry] }, { matcher: 'm', hooks: [{ ...entry, command: 'r' }] }] } });
+    const localFile = path.join(projectRoot, '.claude', 'settings.local.json');
+    const sharedFile = path.join(projectRoot, '.claude', 'settings.json');
+    const cardAt = async (groupIndex: number, hookIndex: number) => {
+      const list = await request(app).get('/api/harness/hooks?projectSlug=slug');
+      return (list.body.cardsByEvent.Stop as Array<{ scope: string; groupIndex: number; hookIndex: number; mtime: string; version: string }>)
+        .find((c) => c.scope === 'project' && c.groupIndex === groupIndex && c.hookIndex === hookIndex)!;
+    };
+
+    let card = await cardAt(0, 1);
+    const form = await request(app)
+      .put('/api/harness/hooks/Stop/0/1?scope=project&projectSlug=slug')
+      .send({ scope: 'local', config: { type: 'command', command: 'c' }, expectedMtime: card.mtime, expectedVersion: card.version });
+    expect(form.status).toBe(200);
+    // The group keeps its other hook.
+    expect(JSON.parse(await fs.readFile(sharedFile, 'utf-8')).hooks.Stop).toEqual([
+      { hooks: [other] },
+      { matcher: 'm', hooks: [{ ...entry, command: 'r' }] },
+    ]);
+
+    card = await cardAt(1, 0);
+    const raw = JSON.stringify({ matcher: 'm', hooks: [{ ...entry, command: 'd' }] });
+    const rawRes = await request(app)
+      .put('/api/harness/hooks/Stop/1/0?scope=project&projectSlug=slug')
+      .send({ scope: 'local', raw, expectedMtime: card.mtime, expectedVersion: card.version });
+    expect(rawRes.status).toBe(200);
+
+    const local = JSON.parse(await fs.readFile(localFile, 'utf-8'));
+    expect(local.hooks.Stop).toEqual([{ hooks: [{ ...entry, command: 'c' }] }, { matcher: 'm', hooks: [{ ...entry, command: 'd' }] }]);
+    // A group the move empties goes too.
+    expect(JSON.parse(await fs.readFile(sharedFile, 'utf-8')).hooks.Stop).toEqual([{ hooks: [other] }]);
+  });
+
+  // RU-11.3 v2 #5: the move removes the original by position — a save without the card file's generation is refused.
+  it('PUT {scope:"local"} on a shared card without expectedMtime is refused and writes nothing', async () => {
+    await writeProjectSettings(projectRoot, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'a' }] }] } });
+    const res = await request(app)
+      .put('/api/harness/hooks/Stop/0/0?scope=project&projectSlug=slug')
+      .send({ scope: 'local', raw: JSON.stringify({ hooks: [{ type: 'command', command: 'b' }] }) });
+    expect(res.status).toBe(400);
+    await expect(fs.access(path.join(projectRoot, '.claude', 'settings.local.json'))).rejects.toThrow();
+  });
+
+  // RU-10.1.2 verify2 new-A: the local form save checks the card's mtime before merging that slot's entry.
+  it('PUT {scope:"local"} form save returns STALE_WRITE 409 when the card file changed', async () => {
+    await writeProjectSettings(projectRoot, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'a' }] }] } });
+    const res = await request(app)
+      .put('/api/harness/hooks/Stop/0/0?scope=project&projectSlug=slug')
+      .send({ scope: 'local', config: { type: 'command', command: 'c' }, expectedMtime: '2000-01-01T00:00:00.000Z' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('HARNESS_STALE_WRITE');
+    await expect(fs.access(path.join(projectRoot, '.claude', 'settings.local.json'))).rejects.toThrow();
+  });
+
+  // RU-10.1.2 verify3 #9: a local card is listed, and its "move to local" save stays where it is.
+  it('lists .claude/settings.local.json hooks as local cards; PUT ?scope=local {scope:"local"} saves the card in place', async () => {
+    const localFile = path.join(projectRoot, '.claude', 'settings.local.json');
+    const entry = { type: 'command', command: 'a', async: true };
+    await fs.writeFile(localFile, JSON.stringify({ hooks: { Stop: [{ matcher: 'm', hooks: [entry] }] } }), 'utf-8');
+    const list = await request(app).get('/api/harness/hooks?projectSlug=slug');
+    const card = list.body.cardsByEvent.Stop[0];
+    expect(card).toMatchObject({ scope: 'local', groupIndex: 0, hookIndex: 0, matcher: 'm' });
+
+    const res = await request(app)
+      .put('/api/harness/hooks/Stop/0/0?scope=local&projectSlug=slug')
+      .send({ scope: 'local', config: { type: 'command', command: 'b' }, matcher: 'm', expectedMtime: card.mtime, expectedVersion: card.version });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(await fs.readFile(localFile, 'utf-8')).hooks.Stop).toEqual([{ matcher: 'm', hooks: [{ ...entry, command: 'b' }] }]);
+  });
+
+  it('RU-15.1 v2 #3: GET carries the version; PUT / DELETE with a stale version answer 409 with details.currentVersion', async () => {
+    await writeUserSettings(userRoot, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'old' }] }] } });
+    const list = await request(app).get('/api/harness/hooks');
+    const card = list.body.cardsByEvent.Stop[0];
+    expect(typeof card.version).toBe('string');
+    const read = await request(app).get('/api/harness/hooks/Stop/0/0').query({ scope: 'user' });
+    expect(read.body.version).toBe(card.version);
+
+    // An outside write that keeps the mtime (coarse-mtime volume).
+    const file = path.join(userRoot, 'settings.json');
+    const before = await fs.stat(file);
+    await writeUserSettings(userRoot, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'outside' }] }] } });
+    await fs.utimes(file, before.atime, before.mtime);
+
+    const put = await request(app)
+      .put('/api/harness/hooks/Stop/0/0')
+      .query({ scope: 'user' })
+      .send({ config: { type: 'command', command: 'mine' }, expectedMtime: card.mtime, expectedVersion: card.version });
+    expect(put.status).toBe(409);
+    expect(put.body.error.code).toBe('HARNESS_STALE_WRITE');
+    expect(put.body.error.details).toMatchObject({ currentMtime: card.mtime, staleFile: 'main' });
+    expect(typeof put.body.error.details.currentVersion).toBe('string');
+    expect(put.body.error.details.currentVersion).not.toBe(card.version);
+
+    const del = await request(app)
+      .delete('/api/harness/hooks/Stop/0/0')
+      .query({ scope: 'user' })
+      .send({ expectedMtime: card.mtime, expectedVersion: card.version });
+    expect(del.status).toBe(409);
+    expect(await fs.readFile(file, 'utf-8')).toContain('outside');
+
+    // The overwrite resends what the conflict reported.
+    const retry = await request(app)
+      .put('/api/harness/hooks/Stop/0/0')
+      .query({ scope: 'user' })
+      .send({ config: { type: 'command', command: 'mine' }, expectedMtime: put.body.error.details.currentMtime, expectedVersion: put.body.error.details.currentVersion });
+    expect(retry.status).toBe(200);
+    expect(typeof retry.body.version).toBe('string');
   });
 });

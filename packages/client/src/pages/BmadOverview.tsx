@@ -7,19 +7,28 @@
 
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Layers, BookOpen } from 'lucide-react';
+import { Layers, BookOpen } from 'lucide-react';
 import type { BmadStatusResponse, BmadEpicStatus } from '@hammoc/shared';
 
 import { useProjectStore } from '../stores/projectStore.js';
-import { useBmadStatus } from '../hooks/useBmadStatus.js';
+import { useMethodologyStatus } from '../hooks/useMethodologyStatus.js';
+import { useDashboardLaunches } from '../hooks/useDashboardLaunches.js';
 import { BackgroundRefreshIndicator } from '../components/BackgroundRefreshIndicator.js';
+import { MethodologyLoadError } from '../components/overview/MethodologyLoadError.js';
 
 import { statusMatches } from '../utils/statusMatch.js';
+import { OverviewNotice } from '../components/overview/OverviewNotice';
 import { ProjectOverviewPage } from './ProjectOverviewPage.js';
 import { DocumentStatusCard } from '../components/overview/DocumentStatusCard.js';
 import { EpicProgressCard } from '../components/overview/EpicProgressCard.js';
+import {
+  MethodologyEngineSelect,
+  useLoopEngine,
+  useMethodologyEngineChoice,
+  type MethodologyEngineState,
+} from '../components/overview/MethodologyEngineSelect.js';
 import { NextStepRecommender } from '../components/overview/NextStepRecommender.js';
-import { RecentIssuesCard } from '../components/overview/RecentIssuesCard.js';
+import { BmadLoopCard } from '../components/overview/BmadLoopCard.js';
 
 function BmadSkeleton() {
   return (
@@ -30,23 +39,23 @@ function BmadSkeleton() {
           <div className="flex items-center gap-4">
             <div className="h-7 w-14 bg-blue-200 dark:bg-blue-800 rounded-md" />
             <div className="flex items-center gap-1">
-              <div className="h-8 w-12 bg-gray-200 dark:bg-[#253040] rounded" />
-              <div className="h-4 w-16 bg-gray-200 dark:bg-[#253040] rounded ml-1" />
+              <div className="h-8 w-12 bg-gray-200 dark:bg-surface-subtle rounded" />
+              <div className="h-4 w-16 bg-gray-200 dark:bg-surface-subtle rounded ml-1" />
             </div>
           </div>
           <div className="flex items-center gap-6">
-            <div className="h-4 w-24 bg-gray-200 dark:bg-[#253040] rounded" />
-            <div className="h-4 w-24 bg-gray-200 dark:bg-[#253040] rounded" />
+            <div className="h-4 w-24 bg-gray-200 dark:bg-surface-subtle rounded" />
+            <div className="h-4 w-24 bg-gray-200 dark:bg-surface-subtle rounded" />
           </div>
         </div>
         <div className="mt-3 h-2.5 bg-blue-100 dark:bg-blue-900/40 rounded-full" />
       </div>
 
       {/* NextStepRecommender skeleton */}
-      <div className="bg-gray-50 dark:bg-[#263240] rounded-xl border border-gray-300 dark:border-[#3a4d5e] p-5 space-y-3">
-        <div className="h-5 w-36 bg-gray-200 dark:bg-[#253040] rounded" />
-        <div className="h-4 w-full bg-gray-200 dark:bg-[#253040] rounded" />
-        <div className="h-4 w-2/3 bg-gray-200 dark:bg-[#253040] rounded" />
+      <div className="bg-gray-50 dark:bg-surface-raised rounded-xl border border-gray-300 dark:border-surface-line p-5 space-y-3">
+        <div className="h-5 w-36 bg-gray-200 dark:bg-surface-subtle rounded" />
+        <div className="h-4 w-full bg-gray-200 dark:bg-surface-subtle rounded" />
+        <div className="h-4 w-2/3 bg-gray-200 dark:bg-surface-subtle rounded" />
       </div>
 
       {/* 2-column grid: DocumentStatusCard + EpicProgressCard */}
@@ -54,13 +63,13 @@ function BmadSkeleton() {
         {Array.from({ length: 2 }).map((_, i) => (
           <div
             key={i}
-            className="bg-gray-50 dark:bg-[#263240] rounded-xl border border-gray-300 dark:border-[#3a4d5e] p-5 space-y-4"
+            className="bg-gray-50 dark:bg-surface-raised rounded-xl border border-gray-300 dark:border-surface-line p-5 space-y-4"
           >
-            <div className="h-5 w-32 bg-gray-200 dark:bg-[#253040] rounded" />
+            <div className="h-5 w-32 bg-gray-200 dark:bg-surface-subtle rounded" />
             <div className="space-y-2">
-              <div className="h-4 w-full bg-gray-200 dark:bg-[#253040] rounded" />
-              <div className="h-4 w-3/4 bg-gray-200 dark:bg-[#253040] rounded" />
-              <div className="h-4 w-1/2 bg-gray-200 dark:bg-[#253040] rounded" />
+              <div className="h-4 w-full bg-gray-200 dark:bg-surface-subtle rounded" />
+              <div className="h-4 w-3/4 bg-gray-200 dark:bg-surface-subtle rounded" />
+              <div className="h-4 w-1/2 bg-gray-200 dark:bg-surface-subtle rounded" />
             </div>
           </div>
         ))}
@@ -80,8 +89,8 @@ function computeStats(epics: BmadEpicStatus[]) {
   }, 0);
   const doneStories = epics.reduce((s, e) => s + e.stories.filter((st) => statusMatches(st.status, 'Done')).length, 0);
   const doneEpics = epics.filter((e) => {
-    const planned = e.plannedStories ?? e.stories.length;
-    return planned > 0 && e.stories.filter((st) => statusMatches(st.status, 'Done')).length >= planned;
+    const total = Math.max(e.plannedStories ?? 0, e.stories.length);
+    return total > 0 && e.stories.filter((st) => statusMatches(st.status, 'Done')).length >= total;
   }).length;
   const pct = totalStories > 0 ? Math.round((doneStories / totalStories) * 100) : 0;
   return { totalEpics, doneEpics, totalStories, doneStories, pct };
@@ -141,6 +150,8 @@ function BmadSection({
   error,
   retry,
   projectSlug,
+  engineState,
+  engineControl,
 }: {
   data: BmadStatusResponse | null;
   isLoading: boolean;
@@ -148,31 +159,35 @@ function BmadSection({
   error: string | null;
   retry: () => void;
   projectSlug: string;
+  /** The dashboard engine choice — `engine` is the effective explicit pick (undefined = server chain). */
+  engineState: MethodologyEngineState;
+  engineControl: React.ReactNode;
 }) {
   const { t } = useTranslation('common');
+  const engine = engineState.engine;
+  // BS-38: the loop pins an explicit engine (pick, else the project default).
+  const loopEngine = useLoopEngine(projectSlug, engineState);
+  // What the launch buttons below already have going (read once for both cards).
+  const launches = useDashboardLaunches(projectSlug);
   return (
     <div className="px-6 pt-6 space-y-4">
+      {/* Run-engine override for every launch surface below (GroveSpec/WeaveDoc
+          parity). The BMad prompts themselves are engine-agnostic — the slash
+          command is native on Claude and a wrapper-skill description literal on
+          Codex — so this control only PINS the engine, it never rewrites them. */}
+      {engineControl}
+
       {/* Loading: show skeleton matching actual layout */}
       {isLoading && <BmadSkeleton />}
 
-      {/* Error */}
+      {/* Error / stale notice (ISSUE-124): red card only when nothing is cached */}
       {error && (
-        <div
-          role="alert"
-          className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4"
-        >
-          <div className="flex items-center gap-2 mb-2">
-            <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400" />
-            <span className="text-sm font-medium text-red-800 dark:text-red-200">{t('overview.bmadLoadFailed')}</span>
-          </div>
-          <p className="text-xs text-red-700 dark:text-red-300 mb-2">{error}</p>
-          <button
-            onClick={retry}
-            className="text-xs px-3 py-1 bg-red-100 dark:bg-red-800/30 text-red-700 dark:text-red-300 rounded hover:bg-red-200 dark:hover:bg-red-800/50 transition-colors"
-          >
-            {t('button.retry')}
-          </button>
-        </div>
+        <MethodologyLoadError
+          title={t('overview.bmadLoadFailed')}
+          error={error}
+          retry={retry}
+          hasData={data !== null}
+        />
       )}
 
       {/* BMad summary + next steps + detail cards */}
@@ -180,34 +195,51 @@ function BmadSection({
         <>
           <BmadSummaryCard epics={data.epics} isRefreshing={isRefreshing} />
           {data.gateParseErrors && data.gateParseErrors.length > 0 && (
-            <div
-              role="alert"
-              className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4"
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                <span className="text-sm font-medium text-amber-800 dark:text-amber-200">
-                  {t('overview.gateParseErrorTitle')}
-                </span>
-              </div>
-              <p className="text-xs text-amber-700 dark:text-amber-300 mb-2">
+            <OverviewNotice role="alert" title={t('overview.gateParseErrorTitle')} count={data.gateParseErrors.length} testId="bmad-parse-notice">
+              <p className="text-xs text-gray-600 dark:text-gray-300 mb-2">
                 {t('overview.gateParseErrorBody', { count: data.gateParseErrors.length })}
               </p>
-              <ul className="text-xs text-amber-700 dark:text-amber-300 list-disc list-inside space-y-0.5">
+              <ul className="text-xs text-gray-600 dark:text-gray-300 list-disc list-inside space-y-0.5">
                 {data.gateParseErrors.map((e) => (
                   <li key={e.file}>
                     <code className="font-mono">{e.file}</code>
                   </li>
                 ))}
               </ul>
-            </div>
+            </OverviewNotice>
           )}
-          <NextStepRecommender data={data} projectSlug={projectSlug} isRefreshing={isRefreshing} />
+          {/* Everything the provider found but could not read or validate —
+              shown as absent in the cards below, so say it was not read. */}
+          {data.parseErrors && data.parseErrors.length > 0 && (
+            <OverviewNotice role="alert" title={t('overview.bmadParseErrorTitle')} count={data.parseErrors.length} testId="bmad-read-notice">
+              <p className="text-xs text-gray-600 dark:text-gray-300 mb-2">
+                {t('overview.bmadParseErrorBody', { count: data.parseErrors.length })}
+              </p>
+              <ul className="text-xs text-gray-600 dark:text-gray-300 list-disc list-inside space-y-0.5">
+                {data.parseErrors.map((e, i) => (
+                  <li key={`${e.file}-${i}`} className="break-words">
+                    <code className="font-mono break-all">{e.file}</code> — {e.message}
+                  </li>
+                ))}
+              </ul>
+            </OverviewNotice>
+          )}
+          <NextStepRecommender
+            data={data}
+            projectSlug={projectSlug}
+            isRefreshing={isRefreshing}
+            engine={engine}
+            launches={launches}
+            onRefresh={retry}
+          />
+          <BmadLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} launches={launches} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <DocumentStatusCard
               documents={data.documents}
               auxiliaryDocuments={data.auxiliaryDocuments}
               projectSlug={projectSlug}
+              engine={engine}
+              launches={launches}
             />
             <EpicProgressCard
               epics={data.epics}
@@ -227,12 +259,17 @@ export function BmadOverview() {
   const project = projects.find((p) => p.projectSlug === projectSlug);
   const isBmadProject = project?.isBmadProject ?? false;
 
-  const { data, isLoading, isRefreshing, error, retry } = useBmadStatus(
+  const engineState = useMethodologyEngineChoice(projectSlug ?? '');
+  const { status, methodology, isLoading, isRefreshing, error, retry } = useMethodologyStatus(
     isBmadProject ? projectSlug : undefined,
   );
-
-  // For BMad projects, replace the quick-actions slot with recent issues
-  const quickActionsSlot = isBmadProject ? <RecentIssuesCard /> : undefined;
+  // The dispatcher (Story 43.3) routes here for STORE methodology === 'bmad',
+  // but the endpoint re-resolves from disk — after an external transition (other
+  // device / CLI) the envelope can carry a different methodology's payload, and
+  // casting that into BmadStatusResponse would crash the stats reducers. Gate the
+  // cast on the envelope's own discriminator; a mismatch renders the empty state
+  // until the store catches up.
+  const data = methodology === 'bmad' ? (status as BmadStatusResponse | null) : null;
 
   return (
     <>
@@ -245,12 +282,14 @@ export function BmadOverview() {
             error={error}
             retry={retry}
             projectSlug={projectSlug}
+            engineState={engineState}
+            engineControl={<MethodologyEngineSelect state={engineState} />}
           />
           {/* Visual separator between BMad and general sections */}
-          <div className="mx-6 border-t border-gray-300 dark:border-[#3a4d5e]" />
+          <div className="mx-6 border-t border-gray-300 dark:border-surface-line" />
         </>
       )}
-      <ProjectOverviewPage quickActionsSlot={quickActionsSlot} />
+      <ProjectOverviewPage />
     </>
   );
 }

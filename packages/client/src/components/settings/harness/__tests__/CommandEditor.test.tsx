@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, waitFor } from '@testing-library/react';
+import { render, screen, act, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {
   HarnessCommandCard,
@@ -337,5 +337,38 @@ describe('CommandEditor', () => {
         expect.objectContaining({ domain: 'command', projectSlug: 'slug' }),
       );
     });
+    // RU-11.3 v2 #3: the refused save goes along — the disk holds neither it nor its secret.
+    const refused = mockedUpdate.mock.calls[mockedUpdate.mock.calls.length - 1][1];
+    expect(vi.mocked(mockedRouteToLocal).mock.calls[0][0].payload).toEqual({
+      edit: { frontmatter: refused.frontmatter },
+    });
+  });
+
+  // RU-15.1 v2 #3: a same-mtime external write (coarse-mtime volume) is only caught by the content version.
+  it('RU-15.1 v2 #3: sends the read content version as expectedVersion and carries the saved one forward', async () => {
+    mockedRead.mockResolvedValue(sampleRead({ version: 'v1' }));
+    const tokens = { usesPositionalArgs: false, usesArgumentsAll: false, usesFileRefs: false, usesBashExec: false, usesPluginRoot: false };
+    mockedUpdate.mockResolvedValueOnce({ success: true, mtime: 'm2', version: 'v2', slashName: '/foo', tokens });
+    mockedUpdate.mockResolvedValueOnce({ success: true, mtime: 'm3', version: 'v3', slashName: '/foo', tokens });
+    const user = userEvent.setup();
+    await renderEditor();
+    const desc = await screen.findByTestId('cmd-frontmatter-description');
+    await user.type(desc, 'X');
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[0][1]).toMatchObject({ expectedMtime: '2026-04-24T00:00:00Z', expectedVersion: 'v1' });
+    await user.type(desc, 'Y');
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(2), { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[1][1]).toMatchObject({ expectedMtime: 'm2', expectedVersion: 'v2' });
+  });
+
+  it('RU-11.3 v2 #25: Escape closes the editor like ×', async () => {
+    mockedRead.mockResolvedValue(sampleRead());
+    const onClose = vi.fn();
+    await act(async () => {
+      render(<CommandEditor card={sampleCard()} projectSlug="slug" onClose={onClose} />);
+    });
+    await screen.findByTestId('cmd-frontmatter-description');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

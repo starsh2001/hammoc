@@ -3,7 +3,7 @@
  * [Source: Story 3.5 - Task 6, Story 4.3 - Task 1, Story 4.4 - Task 4, Story 25.1 - Task 3]
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { memo, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HistoryMessage } from '@hammoc/shared';
 import { formatRelativeTime } from '../utils/formatters';
@@ -16,6 +16,7 @@ import { getBaseUuid } from '../utils/messageTree';
 import { useChatStore } from '../stores/chatStore';
 import { useImageViewerStore } from '../stores/imageViewerStore';
 import { ProvisionalBadge } from './ProvisionalBadge';
+import { useAssistantName } from '../hooks/useAssistantName';
 
 export interface EditSubmitParams {
   messageUuid: string;
@@ -48,10 +49,6 @@ interface MessageBubbleProps {
   onSummarize?: (messageUuid: string) => void;
   /** Whether a summarize operation is in progress */
   isSummarizing?: boolean;
-  /** Summary result to auto-open edit form */
-  summaryResult?: { messageUuid: string; summary: string } | null;
-  /** Clear summary result after consuming it */
-  onClearSummaryResult?: () => void;
   /** Callback when user clicks fork button (assistant messages only) */
   onFork?: (assistantMessageId: string) => void;
   /** When true, edit/rewind/summarize buttons are disabled (but still visible) */
@@ -61,7 +58,7 @@ interface MessageBubbleProps {
   provisional?: boolean;
 }
 
-export function MessageBubble({
+function MessageBubbleImpl({
   message,
   isStreaming = false,
   onCopy,
@@ -74,34 +71,28 @@ export function MessageBubble({
   isRewinding = false,
   onSummarize,
   isSummarizing = false,
-  summaryResult,
-  onClearSummaryResult,
   onFork,
   actionsLocked = false,
   provisional = false,
 }: MessageBubbleProps) {
   const { t } = useTranslation('chat');
+  const assistantName = useAssistantName();
   const isOptimistic = (message as HistoryMessage & { _optimistic?: boolean })._optimistic === true;
   const [isHovered, setIsHovered] = useState(false);
-  const [isEditing, setIsEditingLocal] = useState(false);
-  const [summaryText, setSummaryText] = useState<string | null>(null);
-  const [isSummaryEdit, setIsSummaryEdit] = useState(false);
+  // Story 57.4: the edit state lives in the chat store — this bubble can unmount
+  // (scrolled out of the virtualized list) and come back with its draft intact,
+  // and a summary result opens the form even when the bubble is not mounted.
+  const isEditing = useChatStore((s) => s.editingMessageUuid === message.id);
+  const editingDraft = useChatStore((s) => (s.editingMessageUuid === message.id ? s.editingDraft : null));
+  const isSummaryEdit = useChatStore((s) => s.editingMessageUuid === message.id && s.editingIsSummary);
+  const editingNeedsFocus = useChatStore((s) => s.editingMessageUuid === message.id && s.editingNeedsFocus);
   const setEditingMessageUuid = useChatStore((s) => s.setEditingMessageUuid);
+  const setEditingDraft = useChatStore((s) => s.setEditingDraft);
+  const consumeEditingFocus = useChatStore((s) => s.consumeEditingFocus);
 
   const setIsEditing = useCallback((editing: boolean) => {
-    setIsEditingLocal(editing);
     setEditingMessageUuid(editing ? message.id : null);
   }, [message.id, setEditingMessageUuid]);
-
-  // Auto-open edit form when summary result arrives for this message
-  useEffect(() => {
-    if (summaryResult && summaryResult.messageUuid === getBaseUuid(message.id)) {
-      setSummaryText(summaryResult.summary);
-      setIsEditing(true);
-      setIsSummaryEdit(true);
-      onClearSummaryResult?.();
-    }
-  }, [summaryResult, message.id, onClearSummaryResult]);
 
   const [failedImages, setFailedImages] = useState<Set<number>>(() => new Set());
   useEffect(() => { setFailedImages(new Set()); }, [message.id]);
@@ -113,7 +104,7 @@ export function MessageBubble({
     <div
       className={`flex ${isEditing ? 'justify-stretch' : isUser ? 'justify-end' : 'justify-start'}`}
       role="listitem"
-      aria-label={t('messageBubble.ariaLabel', { role: t(isUser ? 'messageBubble.userRole' : 'messageBubble.assistantRole'), time: formattedTime })}
+      aria-label={t('messageBubble.ariaLabel', { role: isUser ? t('messageBubble.userRole') : assistantName, time: formattedTime })}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
@@ -122,20 +113,20 @@ export function MessageBubble({
           isUser
             ? 'bg-blue-100 dark:bg-blue-600 text-gray-900 dark:text-white rounded-l-lg rounded-tr-lg'
             : isBackgroundFlow
-              ? 'bg-teal-50/70 dark:bg-[#22333a] text-gray-900 dark:text-white rounded-r-lg rounded-tl-lg border border-teal-300/70 dark:border-teal-900/70'
-              : 'bg-gray-50 dark:bg-[#263240] text-gray-900 dark:text-white rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-[#3a4d5e]'
+              ? 'bg-teal-50/70 dark:bg-surface-teal text-gray-900 dark:text-white rounded-r-lg rounded-tl-lg border border-teal-300/70 dark:border-teal-900/70'
+              : 'bg-gray-50 dark:bg-surface-raised text-gray-900 dark:text-white rounded-r-lg rounded-tl-lg border border-gray-300 dark:border-surface-line'
         } p-3 shadow-sm${isEditing ? ' ring-2 ring-blue-400 dark:ring-blue-500' : ''}`}
       >
         {/* Icon for assistant */}
         {!isUser && (
           <div className="flex items-center gap-2 mb-2 text-sm text-gray-500 dark:text-gray-300">
             <Bot className="w-4 h-4" aria-hidden="true" />
-            <span>{t('messageBubble.assistantName')}</span>
+            <span>{assistantName}</span>
             {provisional && <ProvisionalBadge />}
             {isBackgroundFlow && (
               <span
                 className="ml-1 rounded border border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-900/30 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300"
-                title="Reply to an SDK-injected <task-notification> message (e.g. Bash run_in_background result)"
+                title={t('messageBubble.taskNotificationTitle')}
               >
                 task-notification
               </span>
@@ -148,16 +139,16 @@ export function MessageBubble({
             carry an empty url and must not fall into the image / fallback paths. */}
         {isUser && message.images && message.images.length > 0 && (
           <div className="flex flex-wrap gap-2 mb-2">
-            {message.images.map((img, idx) =>
-              img.mimeType === 'application/pdf' ? (
+            {message.images.map((img, idx) => {
+              const chip = img.mimeType === 'application/pdf' || img.mimeType.startsWith('text/') ? (
                 <div
                   key={`${message.id}-img-${idx}`}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-200 dark:bg-gray-600 rounded text-xs text-gray-700 dark:text-gray-200"
-                  data-testid="pdf-attachment-bubble"
-                  aria-label={t('messageBubble.pdf', { index: idx + 1 })}
+                  data-testid={img.mimeType === 'application/pdf' ? 'pdf-attachment-bubble' : 'text-attachment-bubble'}
+                  aria-label={t(img.mimeType === 'application/pdf' ? 'messageBubble.pdf' : 'messageBubble.textFile', { index: idx + 1 })}
                 >
                   <FileText size={14} aria-hidden="true" />
-                  <span className="break-all">{img.name || t('messageBubble.pdf', { index: idx + 1 })}</span>
+                  <span className="[overflow-wrap:anywhere]">{img.name || t(img.mimeType === 'application/pdf' ? 'messageBubble.pdf' : 'messageBubble.textFile', { index: idx + 1 })}</span>
                 </div>
               ) : img.url && !failedImages.has(idx) ? (
                 <img
@@ -165,7 +156,12 @@ export function MessageBubble({
                   src={img.thumbnailUrl ?? img.url}
                   alt={img.name || t('messageBubble.image', { index: idx + 1 })}
                   className="max-w-[200px] max-h-[150px] rounded object-cover cursor-pointer hover:opacity-90"
-                  onClick={() => useImageViewerStore.getState().openImageViewerUrls(message.images!, idx)}
+                  onClick={() => {
+                    // The viewer steps through the pictures only — a PDF or text attachment
+                    // beside them is a badge, not a page to show (RU-03.2.3 v2 #11).
+                    const pictures = message.images!.filter((a) => a.mimeType !== 'application/pdf' && !a.mimeType.startsWith('text/'));
+                    useImageViewerStore.getState().openImageViewerUrls(pictures, pictures.indexOf(img));
+                  }}
                   onError={() => {
                     setFailedImages((prev) => new Set(prev).add(idx));
                   }}
@@ -178,16 +174,28 @@ export function MessageBubble({
                   <span>{'\u{1F4CE}'}</span>
                   <span>{failedImages.has(idx) ? t('messageBubble.imageLoadFailed', 'image load failed') : t('messageBubble.imageAttached')}</span>
                 </div>
-              )
-            )}
+              );
+              // The engine dropped this attachment unread — the model answered
+              // without it, so the chip says so (RU-08 v2 #28).
+              return img.unreadableByEngine ? (
+                <div key={`${message.id}-img-${idx}`} className="flex flex-col items-start gap-1" data-testid="image-unreadable-by-engine">
+                  {chip}
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300">{t('messageBubble.imageUnreadableByCodex')}</span>
+                </div>
+              ) : chip;
+            })}
           </div>
         )}
 
         {/* Message content - plain text for user, markdown for assistant */}
         {isUser && isEditing ? (
           <MessageEditForm
-            initialText={summaryText ?? message.content}
+            initialText={editingDraft ?? message.content}
             isSummaryEdit={isSummaryEdit}
+            autoFocus={editingNeedsFocus}
+            onFocused={consumeEditingFocus}
+            onTextChange={setEditingDraft}
+            submitDisabled={isStreaming}
             onSubmit={(newText) => {
               onEditSubmit?.({
                 messageUuid: getBaseUuid(message.id),
@@ -195,13 +203,9 @@ export function MessageBubble({
                 newText,
               });
               setIsEditing(false);
-              setSummaryText(null);
-              setIsSummaryEdit(false);
             }}
             onCancel={() => {
               setIsEditing(false);
-              setSummaryText(null);
-              setIsSummaryEdit(false);
             }}
           />
         ) : isUser ? (
@@ -259,3 +263,6 @@ export function MessageBubble({
     </div>
   );
 }
+
+/** Story 57.4: memoized — a history row re-renders only when its own props change. */
+export const MessageBubble = memo(MessageBubbleImpl);

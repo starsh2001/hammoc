@@ -13,6 +13,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useTheme } from '../../../hooks/useTheme';
 import { Loader2, Maximize2, Plus } from 'lucide-react';
 import type { Extension } from '@codemirror/state';
 import type { HarnessScope } from '@hammoc/shared';
@@ -21,7 +23,10 @@ import { useTextExpansionStore } from '../../../stores/textExpansionStore';
 
 const LazyCodeMirror = lazy(() => import('@uiw/react-codemirror'));
 const lazyMarkdownExtensions = (): Promise<Extension[]> =>
-  Promise.all([import('@codemirror/lang-markdown').then((m) => m.markdown())]);
+  Promise.all([
+    import('@codemirror/view').then((m) => m.EditorView.lineWrapping),
+    import('@codemirror/lang-markdown').then((m) => m.markdown()),
+  ]);
 
 const DEBOUNCE_MS = 300;
 
@@ -40,6 +45,7 @@ interface Props {
 
 export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave }: Props) {
   const { t } = useTranslation('settings');
+  const { resolvedTheme } = useTheme();
   const column = useClaudeMdStore((s) => s[scope]);
   const setDraft = useClaudeMdStore((s) => s.setDraft);
   const save = useClaudeMdStore((s) => s.save);
@@ -49,6 +55,8 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
 
   const [extensions, setExtensions] = useState<Extension[] | null>(null);
   const [showCreateConfirm, setShowCreateConfirm] = useState(false);
+  // Escape closes the create confirm like its Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(showCreateConfirm, () => setShowCreateConfirm(false));
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -65,9 +73,22 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
     if (disableAutoSave) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
       void save(scope, projectSlug);
     }, DEBOUNCE_MS);
   }, [disableAutoSave, projectSlug, save, scope]);
+
+  // A waiting save belongs to the file it was typed into: send it now when this editor leaves
+  // that file (project switch, unmount). Left to its timer it would run after the column holds
+  // the next project's file.
+  useEffect(() => {
+    return () => {
+      if (!saveTimer.current) return;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      void save(scope, projectSlug);
+    };
+  }, [projectSlug, save, scope]);
 
   const handleChange = useCallback(
     (next: string) => {
@@ -77,12 +98,20 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
     [scheduleSave, scope, setDraft],
   );
 
+  // Both columns are mounted side by side and the expansion overlay is one shared buffer, so
+  // only the column that opened it may mirror its draft there (or close it).
+  const ownsExpansion = useRef(false);
+
   // Mirror the host draft into the expansion overlay so external mutations
   // (stale reload, scope swap) don't get clobbered by stale text the user
   // typed into the expanded editor.
   const expansionIsOpen = useTextExpansionStore((s) => s.isOpen);
   useEffect(() => {
-    if (!expansionIsOpen) return;
+    if (!expansionIsOpen) {
+      ownsExpansion.current = false;
+      return;
+    }
+    if (!ownsExpansion.current) return;
     useTextExpansionStore.setState({ content: column.content });
   }, [column.content, expansionIsOpen]);
 
@@ -90,13 +119,14 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
   // panel switches scopes or closes).
   useEffect(() => {
     return () => {
-      if (useTextExpansionStore.getState().isOpen) {
+      if (ownsExpansion.current && useTextExpansionStore.getState().isOpen) {
         useTextExpansionStore.getState().close();
       }
     };
   }, []);
 
   const openExpansion = () => {
+    ownsExpansion.current = true;
     useTextExpansionStore.getState().open({
       label: `CLAUDE.md — ${scope === 'project' ? 'project' : 'user'}`,
       content: column.content,
@@ -231,12 +261,13 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
             data-testid={`${dataTestidPrefix}-editor`}
             className="rounded border border-gray-300 dark:border-gray-700 overflow-hidden [&_.cm-scroller]:!overflow-auto"
           >
-            <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">Loading editor…</div>}>
+            <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">{t('common:editor.loadingEditor')}</div>}>
               <LazyCodeMirror
                 value={column.content}
                 onChange={handleChange}
                 extensions={extensions ?? []}
                 height="360px"
+                theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
                 basicSetup={{ lineNumbers: false }}
               />
             </Suspense>
@@ -270,7 +301,7 @@ export function ClaudeMdEditor({ scope, projectSlug, headerSlot, disableAutoSave
             {column.absolutePath && (
               <div
                 data-testid={`${dataTestidPrefix}-create-confirm-path`}
-                className="rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 px-2 py-1.5 text-[11px] font-mono text-gray-700 dark:text-gray-200 break-all"
+                className="rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 px-2 py-1.5 text-[11px] font-mono text-gray-700 dark:text-gray-200"
               >
                 <span className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 mr-1">
                   {t('harness.claudeMd.create.pathLabel', { defaultValue: 'Location' })}

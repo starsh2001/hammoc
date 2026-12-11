@@ -14,9 +14,10 @@ import type { HarnessSkillCard, HarnessSkillListResponse } from '@hammoc/shared'
 vi.mock('../../services/api/harnessSkillsApi', () => ({
   listSkills: vi.fn(),
   copySkill: vi.fn(),
+  toggleBundledSkill: vi.fn(),
 }));
 
-import { listSkills, copySkill } from '../../services/api/harnessSkillsApi';
+import { listSkills, copySkill, toggleBundledSkill } from '../../services/api/harnessSkillsApi';
 import { useHarnessSkillStore } from '../harnessSkillStore';
 import { ApiError } from '../../services/api/client';
 
@@ -116,6 +117,16 @@ describe('harnessSkillStore', () => {
     });
     await flushAsync();
     expect(mockedList).toHaveBeenCalledTimes(0);
+  });
+
+  // RU-15.1 v2 #3: a same-mtime settings.json write is only caught by the content version.
+  it('RU-15.1 v2 #3: toggleBundled sends the listed settingsVersion beside settingsMtime', async () => {
+    mockedList.mockResolvedValue({ cards: [], malformed: [], bundledDisabled: [], settingsMtime: 'ms', settingsVersion: 'vs' } as HarnessSkillListResponse);
+    vi.mocked(toggleBundledSkill).mockResolvedValue({ success: true, mtime: 'ms2', version: 'vs2' });
+    await useHarnessSkillStore.getState().load('slug');
+    expect(useHarnessSkillStore.getState().settingsVersion).toBe('vs');
+    await useHarnessSkillStore.getState().toggleBundled('bskill', true);
+    expect(toggleBundledSkill).toHaveBeenCalledWith({ name: 'bskill', disabled: true, expectedMtime: 'ms', expectedVersion: 'vs' });
   });
 
   it('copy: triggers a reload after success', async () => {

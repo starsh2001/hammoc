@@ -33,9 +33,11 @@ describe('PublicRoute', () => {
     // Reset store state, override checkAuth to prevent it from setting isLoading: true
     useAuthStore.setState({
       isAuthenticated: false,
+      isPasswordConfigured: null,
       isLoading: false,
       error: null,
       rateLimitInfo: null,
+      isServerUnreachable: false,
       checkAuth: vi.fn().mockResolvedValue(undefined),
     });
     vi.clearAllMocks();
@@ -83,6 +85,38 @@ describe('PublicRoute', () => {
     });
   });
 
+  // RU-06.2 v2 #18: a server with no password has nothing to log in with — /login opened
+  // directly (bookmark, an old address) must lead to first-run setup like AuthGuard does.
+  describe('no password configured', () => {
+    it('[HIGH] redirects to onboarding instead of showing the login form', async () => {
+      useAuthStore.setState({ isAuthenticated: false, isPasswordConfigured: false, isLoading: false });
+
+      renderPublicRoute(<div>Login Form</div>);
+
+      expect(screen.queryByText('Login Form')).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(mockNavigate).toHaveBeenCalledWith('/onboarding', { replace: true });
+      });
+    });
+
+    it('keeps the login form when a password is configured', () => {
+      useAuthStore.setState({ isAuthenticated: false, isPasswordConfigured: true, isLoading: false });
+
+      renderPublicRoute(<div>Login Form</div>);
+
+      expect(screen.getByText('Login Form')).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('waits for the status check before deciding', () => {
+      useAuthStore.setState({ isAuthenticated: false, isPasswordConfigured: false, isLoading: true });
+
+      renderPublicRoute();
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+  });
+
   describe('loading state', () => {
     it('[MEDIUM] should show loading spinner when isLoading', () => {
       useAuthStore.setState({ isAuthenticated: false, isLoading: true });
@@ -105,6 +139,19 @@ describe('PublicRoute', () => {
 
       renderPublicRoute();
 
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('server unreachable', () => {
+    it('should show unreachable screen instead of children', () => {
+      useAuthStore.setState({ isServerUnreachable: true, isLoading: false });
+
+      renderPublicRoute(<div>Login Form</div>);
+
+      // Test i18n is forced to ko
+      expect(screen.getByText('서버에 연결할 수 없습니다')).toBeInTheDocument();
+      expect(screen.queryByText('Login Form')).not.toBeInTheDocument();
       expect(mockNavigate).not.toHaveBeenCalled();
     });
   });

@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   parseJSONLFile,
+  parseTaskNotification,
   sortMessagesByParentUuid,
   transformToHistoryMessages,
 } from '../historyParser.js';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import type { RawJSONLMessage } from '@hammoc/shared';
+import { buildHumanLanguageNote } from '../../utils/humanLanguageNote.js';
 
 // Mock fs/promises and fs
 vi.mock('fs/promises');
@@ -42,6 +44,25 @@ const mockFs = vi.mocked(fs);
 const mockExistsSync = vi.mocked(existsSync);
 const mockSharp = vi.mocked(sharp);
 
+/**
+ * Serve `content` as the transcript file through the mocked `fs.open` handle.
+ * `maxRead` caps the bytes one read returns, so a short read can split a line —
+ * or a multibyte character — exactly where a chunk boundary would.
+ */
+function mockTranscript(content: string, maxRead = Infinity): void {
+  const bytes = Buffer.from(content, 'utf-8');
+  const handle = {
+    stat: vi.fn().mockResolvedValue({ size: bytes.length }),
+    read: vi.fn(async (buf: Buffer, offset: number, length: number, position: number) => {
+      const n = Math.max(0, Math.min(length, maxRead, bytes.length - position));
+      bytes.copy(buf, offset, position, position + n);
+      return { bytesRead: n, buffer: buf };
+    }),
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  mockFs.open.mockResolvedValue(handle as unknown as Awaited<ReturnType<typeof fs.open>>);
+}
+
 describe('historyParser', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -54,7 +75,7 @@ describe('historyParser', () => {
       const content = `{"uuid":"1","type":"user","message":{"role":"user","content":"Hello"},"timestamp":"2026-01-15T10:00:00Z"}
 {"uuid":"2","type":"assistant","parentUuid":"1","message":{"role":"assistant","content":"Hi!"},"timestamp":"2026-01-15T10:00:05Z"}`;
 
-      mockFs.readFile.mockResolvedValue(content);
+      mockTranscript(content);
 
       const messages = await parseJSONLFile('/path/to/session.jsonl');
 
@@ -70,7 +91,7 @@ describe('historyParser', () => {
 invalid json line
 {"uuid":"2","type":"assistant","parentUuid":"1","message":{"role":"assistant","content":"Hi!"},"timestamp":"2026-01-15T10:00:05Z"}`;
 
-      mockFs.readFile.mockResolvedValue(content);
+      mockTranscript(content);
       const messages = await parseJSONLFile('/path/to/session.jsonl');
 
       expect(messages).toHaveLength(2);
@@ -85,7 +106,7 @@ invalid json line
     });
 
     it('returns empty array for empty file', async () => {
-      mockFs.readFile.mockResolvedValue('');
+      mockTranscript('');
 
       const messages = await parseJSONLFile('/path/to/empty.jsonl');
 
@@ -93,7 +114,7 @@ invalid json line
     });
 
     it('handles file with only whitespace', async () => {
-      mockFs.readFile.mockResolvedValue('   \n\n   ');
+      mockTranscript('   \n\n   ');
 
       const messages = await parseJSONLFile('/path/to/whitespace.jsonl');
 
@@ -103,7 +124,7 @@ invalid json line
     it('parses tool_use messages correctly', async () => {
       const content = `{"uuid":"1","type":"tool_use","toolName":"Read","toolInput":{"file_path":"/index.ts"},"timestamp":"2026-01-15T10:00:00Z"}`;
 
-      mockFs.readFile.mockResolvedValue(content);
+      mockTranscript(content);
 
       const messages = await parseJSONLFile('/path/to/session.jsonl');
 
@@ -116,7 +137,7 @@ invalid json line
     it('parses tool_result messages correctly', async () => {
       const content = `{"uuid":"1","type":"tool_result","parentUuid":"0","result":"file content here","timestamp":"2026-01-15T10:00:00Z"}`;
 
-      mockFs.readFile.mockResolvedValue(content);
+      mockTranscript(content);
 
       const messages = await parseJSONLFile('/path/to/session.jsonl');
 
@@ -128,7 +149,7 @@ invalid json line
     it('parses tool_result with error correctly', async () => {
       const content = `{"uuid":"1","type":"tool_result","parentUuid":"0","error":"File not found","timestamp":"2026-01-15T10:00:00Z"}`;
 
-      mockFs.readFile.mockResolvedValue(content);
+      mockTranscript(content);
 
       const messages = await parseJSONLFile('/path/to/session.jsonl');
 
@@ -237,6 +258,76 @@ invalid json line
   });
 
   describe('transformToHistoryMessages', () => {
+    it('names the tool block on every tool card, including one that is the first piece of its record', () => {
+      // Claude Code writes one content block per record, so a tool call is usually the
+      // first piece and takes the bare record uuid as its id. A task notification's
+      // <tool-use-id> must still find it — through toolUseId, not the message id.
+      const messages: RawJSONLMessage[] = [
+        { uuid: '1', type: 'user', message: { role: 'user', content: 'run it' }, timestamp: '2026-01-15T10:00:00Z' },
+        {
+          uuid: '2', type: 'assistant', parentUuid: '1', timestamp: '2026-01-15T10:00:01Z',
+          message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_alone', name: 'Bash', input: { command: 'ls' } }] },
+        },
+        {
+          uuid: '3', type: 'assistant', parentUuid: '2', timestamp: '2026-01-15T10:00:02Z',
+          message: { role: 'assistant', content: [{ type: 'text', text: 'and this' }, { type: 'tool_use', id: 'toolu_after', name: 'Bash', input: { command: 'pwd' } }] },
+        },
+      ];
+
+      const tools = transformToHistoryMessages(messages).filter((m) => m.type === 'tool_use');
+
+      expect(tools.map((m) => [m.id, m.toolUseId])).toEqual([['2', 'toolu_alone'], ['3-tool-toolu_after', 'toolu_after']]);
+    });
+
+    it('folds a run of API retries into one notice row in the chain', () => {
+      const messages = [
+        { uuid: '1', type: 'user', message: { role: 'user', content: 'go' }, timestamp: '2026-01-15T10:00:00Z' },
+        { uuid: 'e1', type: 'system', subtype: 'api_error', parentUuid: '1', timestamp: '2026-01-15T10:00:01Z', retryAttempt: 1, maxRetries: 10, error: { formatted: 'Connection dropped (ECONNRESET)' } },
+        { uuid: 'e2', type: 'system', subtype: 'api_error', parentUuid: 'e1', timestamp: '2026-01-15T10:00:02Z', retryAttempt: 2, maxRetries: 10, error: { message: 'Overloaded' } },
+        { uuid: '2', type: 'assistant', parentUuid: 'e2', timestamp: '2026-01-15T10:00:03Z', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } },
+      ] as unknown as RawJSONLMessage[];
+
+      const out = transformToHistoryMessages(messages);
+
+      expect(out.map((m) => [m.id, m.type, m.parentId])).toEqual([['1', 'user', undefined], ['e1', 'system', '1'], ['2', 'assistant', 'e1']]);
+      expect(out[1].notice).toEqual({ kind: 'api_retry', attempt: 2, maxRetries: 10, errors: ['Connection dropped (ECONNRESET)', 'Overloaded'] });
+    });
+
+    it('shows a refusal fallback once, where the fallback answer starts, with the wording of the later record', () => {
+      const messages = [
+        { uuid: '1', type: 'user', message: { role: 'user', content: 'go' }, timestamp: '2026-01-15T10:00:00Z' },
+        { uuid: '2', type: 'assistant', parentUuid: '1', timestamp: '2026-01-15T10:00:01Z', message: { role: 'assistant', content: [{ type: 'fallback', from: { model: 'claude-fable-5' }, to: { model: 'claude-opus-4-8' } }] } },
+        { uuid: '3', type: 'assistant', parentUuid: '2', timestamp: '2026-01-15T10:00:02Z', message: { role: 'assistant', content: [{ type: 'text', text: 'answer' }] } },
+        { uuid: 's', type: 'system', subtype: 'model_refusal_fallback', parentUuid: '3', timestamp: '2026-01-15T10:00:03Z', content: 'Switched to Opus 4.8.', originalModel: 'claude-fable-5', fallbackModel: 'claude-opus-4-8' },
+      ] as unknown as RawJSONLMessage[];
+
+      const out = transformToHistoryMessages(messages);
+
+      expect(out.map((m) => [m.id, m.type])).toEqual([['1', 'user'], ['2', 'system'], ['3', 'assistant']]);
+      expect(out[1].notice).toEqual({ kind: 'model_fallback', fromModel: 'claude-fable-5', toModel: 'claude-opus-4-8', message: 'Switched to Opus 4.8.' });
+    });
+
+    it('carries the recorded AskUserQuestion answers beside the model-facing result text', () => {
+      const q = { question: 'Which?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }] };
+      const messages: RawJSONLMessage[] = [
+        { uuid: '1', type: 'user', message: { role: 'user', content: 'ask me' }, timestamp: '2026-01-15T10:00:00Z' },
+        {
+          uuid: '2', type: 'assistant', parentUuid: '1', timestamp: '2026-01-15T10:00:01Z',
+          message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_q', name: 'AskUserQuestion', input: { questions: [q] } }] },
+        },
+        {
+          uuid: '3', type: 'user', parentUuid: '2', timestamp: '2026-01-15T10:00:02Z',
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_q', content: 'Your questions have been answered: "Which?"="A". You can now continue with these answers in mind.' }] },
+          toolUseResult: { questions: [q], answers: { 'Which?': 'A' } },
+        },
+      ];
+
+      const [tool] = transformToHistoryMessages(messages).filter((m) => m.type === 'tool_use');
+
+      expect(tool.toolResult?.answers).toEqual({ 'Which?': 'A' });
+      expect(tool.toolResult?.output).toContain('Your questions have been answered');
+    });
+
     it('filters out init/system messages', () => {
       const messages: RawJSONLMessage[] = [
         { uuid: '1', type: 'init', timestamp: '2026-01-15T10:00:00Z' },
@@ -261,6 +352,102 @@ invalid json line
       expect(transformed).toHaveLength(2);
       expect(transformed[0].type).toBe('user');
       expect(transformed[1].type).toBe('assistant');
+    });
+
+    it('renders a queued_command attachment (mid-turn steer) as a user message, skips other attachments', () => {
+      const messages: RawJSONLMessage[] = [
+        {
+          uuid: '1',
+          type: 'user',
+          message: { role: 'user', content: 'do the thing' },
+          timestamp: '2026-01-15T10:00:00Z',
+        },
+        // The engine records an absorbed mid-turn steer as an attachment row,
+        // never as a `user` row (queue-operation enqueue/remove bracket it).
+        {
+          uuid: '2',
+          type: 'attachment',
+          parentUuid: '1',
+          attachment: { type: 'queued_command', prompt: 'actually, in English please' },
+          timestamp: '2026-01-15T10:00:05Z',
+        },
+        // A non-steer attachment stays hidden and redirects its children.
+        {
+          uuid: '3',
+          type: 'attachment',
+          parentUuid: '2',
+          attachment: { type: 'file', path: 'D:/x.txt' },
+          timestamp: '2026-01-15T10:00:06Z',
+        },
+        {
+          uuid: '4',
+          type: 'assistant',
+          parentUuid: '3',
+          message: { role: 'assistant', content: 'Sure — switching to English.' },
+          timestamp: '2026-01-15T10:00:07Z',
+        },
+      ];
+
+      const transformed = transformToHistoryMessages(messages);
+
+      expect(transformed.map((m) => m.type)).toEqual(['user', 'user', 'assistant']);
+      expect(transformed[1]).toMatchObject({
+        id: '2',
+        type: 'user',
+        content: 'actually, in English please',
+        parentId: '1',
+      });
+      // The hidden attachment redirected the assistant's parent to the steer bubble.
+      expect(transformed[2].parentId).toBe('2');
+    });
+
+    it('renders a queued_command attachment carrying a task-notification as a card, not a user bubble', () => {
+      // Chain/queue injection records the SDK's background-task completion as
+      // a queued_command attachment — the ONLY record of it in the active
+      // branch (queue-operation rows have no uuid). It must paint the same
+      // card the live stream did, never the raw XML as a typed message.
+      const notification =
+        '<task-notification>\n<task-id>b0gpc3x76</task-id>\n' +
+        '<tool-use-id>toolu_016fwRdd1a3JgF2ey37HEr5M</tool-use-id>\n' +
+        '<output-file>C:\\tmp\\tasks\\b0gpc3x76.output</output-file>\n' +
+        '<status>completed</status>\n' +
+        '<summary>Background command "Run tests" completed (exit code 0)</summary>\n' +
+        '</task-notification>';
+      const messages: RawJSONLMessage[] = [
+        {
+          uuid: '1',
+          type: 'user',
+          message: { role: 'user', content: 'run the tests in the background' },
+          timestamp: '2026-01-15T10:00:00Z',
+        },
+        {
+          uuid: '2',
+          type: 'attachment',
+          parentUuid: '1',
+          attachment: { type: 'queued_command', prompt: notification },
+          timestamp: '2026-01-15T10:00:05Z',
+        },
+        {
+          uuid: '3',
+          type: 'assistant',
+          parentUuid: '2',
+          message: { role: 'assistant', content: 'Tests passed.' },
+          timestamp: '2026-01-15T10:00:07Z',
+        },
+      ];
+
+      const transformed = transformToHistoryMessages(messages);
+
+      expect(transformed.map((m) => m.type)).toEqual(['user', 'task_notification', 'assistant']);
+      expect(transformed[1]).toMatchObject({
+        id: '2',
+        type: 'task_notification',
+        taskStatus: 'completed',
+        taskSummary: 'Background command "Run tests" completed (exit code 0)',
+        taskToolUseId: 'toolu_016fwRdd1a3JgF2ey37HEr5M',
+        parentId: '1',
+      });
+      expect(transformed[2].parentId).toBe('2');
     });
 
     it('merges tool_result into tool_use as single message', () => {
@@ -589,7 +776,7 @@ invalid json line
       expect(transformed[0].content).toBe('Yes, that is correct.');
     });
 
-    it('filters out an interrupt-marker user message ("[Request interrupted by user]")', () => {
+    it('an interrupt-marker user message ("[Request interrupted by user]") is no bubble — it restores the stop card (RU-03.1 v2 #31)', () => {
       const messages: RawJSONLMessage[] = [
         {
           uuid: '1',
@@ -601,10 +788,13 @@ invalid json line
 
       const transformed = transformToHistoryMessages(messages);
 
-      expect(transformed).toHaveLength(0);
+      expect(transformed).toEqual([{
+        id: '1', type: 'system', subtype: 'abort', content: 'Response was interrupted.',
+        timestamp: '2026-01-15T10:00:00Z', abortFromTranscript: true,
+      }]);
     });
 
-    it('filters an interrupt-marker user message given as a plain string (for tool use)', () => {
+    it('an interrupt-marker user message given as a plain string (for tool use) restores the stop card too', () => {
       const messages: RawJSONLMessage[] = [
         {
           uuid: '1',
@@ -616,7 +806,20 @@ invalid json line
 
       const transformed = transformToHistoryMessages(messages);
 
-      expect(transformed).toHaveLength(0);
+      expect(transformed.map((m) => [m.type, m.subtype])).toEqual([['system', 'abort']]);
+    });
+
+    it('filters the 0.3.310 engine\'s session-ended interrupt marker', () => {
+      const messages: RawJSONLMessage[] = [
+        {
+          uuid: '1',
+          type: 'user',
+          message: { role: 'user', content: '[Request interrupted: the session ended before this agent finished. Nobody asked it to stop.]' },
+          timestamp: '2026-10-24T10:00:00Z',
+        },
+      ];
+
+      expect(transformToHistoryMessages(messages)).toHaveLength(0);
     });
 
     it('does NOT filter a user message that merely starts with the filler phrase (no prefix stripping)', () => {
@@ -635,6 +838,65 @@ invalid json line
       // phrase stays intact so genuine quotes/questions are never mangled.
       expect(transformed).toHaveLength(1);
       expect(transformed[0].content).toBe('No response requested. but this is a real follow-up question');
+    });
+
+    describe('stop card restored from the stop marker (RU-03.1 v2 #31)', () => {
+      const userRow = (uuid: string, parentUuid: string | null, content: unknown): RawJSONLMessage => ({
+        uuid, parentUuid, type: 'user', message: { role: 'user', content }, timestamp: '2026-01-15T10:00:00Z',
+      } as RawJSONLMessage);
+      const assistantRow = (uuid: string, parentUuid: string, content: unknown[]): RawJSONLMessage => ({
+        uuid, parentUuid, type: 'assistant', message: { role: 'assistant', content }, timestamp: '2026-01-15T10:00:00Z',
+      } as RawJSONLMessage);
+      const shape = (raw: RawJSONLMessage[]) => transformToHistoryMessages(raw).map((m) => (m.subtype === 'abort' ? 'STOP' : `${m.type}:${m.content}`));
+
+      it('a partial answer then the marker → the partial answer, then one stop card', () => {
+        expect(shape([
+          userRow('u1', null, 'write a long story'),
+          assistantRow('a1', 'u1', [{ type: 'text', text: 'Once upon' }]),
+          userRow('m1', 'a1', [{ type: 'text', text: '[Request interrupted by user]' }]),
+        ])).toEqual(['user:write a long story', 'assistant:Once upon', 'STOP']);
+      });
+
+      it('a denied tool: the marker in its own row, and in the same row as the tool result — one card each way', () => {
+        const toolCall = assistantRow('a1', 'u1', [{ type: 'tool_use', id: 'toolu_1', name: 'Write', input: { file_path: 'x' } }]);
+        const denied = { type: 'tool_result', tool_use_id: 'toolu_1', content: 'The user doesn\'t want to proceed with this tool use.', is_error: true };
+        const separate = shape([
+          userRow('u1', null, 'edit x'), toolCall,
+          userRow('r1', 'a1', [denied]),
+          userRow('m1', 'r1', [{ type: 'text', text: '[Request interrupted by user for tool use]' }]),
+        ]);
+        const together = shape([
+          userRow('u1', null, 'edit x'), toolCall,
+          userRow('r1', 'a1', [denied, { type: 'text', text: '[Request interrupted by user for tool use]' }]),
+        ]);
+        expect(separate.filter((s) => s === 'STOP')).toHaveLength(1);
+        expect(together.filter((s) => s === 'STOP')).toHaveLength(1);
+        expect(together[together.length - 1]).toBe('STOP');
+      });
+
+      it('the empty-turn filler and the session-ended marker are not stops — no card', () => {
+        expect(shape([
+          userRow('u1', null, 'hi'),
+          userRow('m1', 'u1', 'No response requested.'),
+          userRow('m2', 'm1', '[Request interrupted: the session ended before this agent finished. Nobody asked it to stop.]'),
+        ])).toEqual(['user:hi']);
+      });
+
+      it('two markers in one turn are one stop; the next person\'s turn gets its own card', () => {
+        expect(shape([
+          userRow('u1', null, 'one'),
+          userRow('m1', 'u1', '[Request interrupted by user for tool use]'),
+          userRow('m2', 'm1', '[Request interrupted by user]'),
+          userRow('u2', 'm2', 'two'),
+          userRow('m3', 'u2', '[Request interrupted by user]'),
+        ])).toEqual(['user:one', 'STOP', 'user:two', 'STOP']);
+      });
+
+      it('a person quoting the marker inside a longer message stays a bubble', () => {
+        expect(shape([
+          userRow('u1', null, 'why do I see [Request interrupted by user] in the log?'),
+        ])).toEqual(['user:why do I see [Request interrupted by user] in the log?']);
+      });
     });
 
     it('redirects children across a filtered user interrupt-marker (tree stays connected)', () => {
@@ -664,10 +926,11 @@ invalid json line
 
       const transformed = transformToHistoryMessages(messages);
 
-      // The interrupt marker is hidden, but the assistant reply stays chained:
-      // a1's parent resolves to u1 (the marker's parent), not an orphan root.
-      expect(transformed.map((m) => m.id)).toEqual(['u1', 'a1']);
-      expect(transformed[1].parentId).toBe('u1');
+      // The interrupt marker is no bubble but the stop card in its place (RU-03.1
+      // v2 #31), and the chain stays connected through it.
+      expect(transformed.map((m) => m.id)).toEqual(['u1', 'int1', 'a1']);
+      expect(transformed[1]).toMatchObject({ type: 'system', subtype: 'abort', parentId: 'u1' });
+      expect(transformed[2].parentId).toBe('int1');
     });
 
     it('does not set thinking field for assistant messages without thinking block', () => {
@@ -1138,6 +1401,137 @@ invalid json line
       expect(result[0].type).toBe('task_notification');
       expect(result[0].taskStatus).toBe('stopped');
     });
+
+    // ── Story 47.4 (AC5): one rule, five real shapes ────────────────────────
+    //
+    // The five shapes below follow real session-JSONL records (structure only —
+    // no prompt or output bodies are quoted). "The same conclusion on every
+    // path" is asserted on three axes, because the parser decides only the
+    // first one and each of the others is enforced somewhere else:
+    //
+    //   ① syntax   — is this a notification at all?            (parser, here)
+    //   ②a history — does it render as a card, carrying what status?    (here)
+    //   ②b live    — is a live segment emitted? Locked per PATH, because the
+    //                paths differ on purpose: streamHandler and the poller keep
+    //                a tool-use-id requirement (forgery surface, NOT arbitrary
+    //                removal — that reason is gone), while the CLI drain never
+    //                had one, so an id-less notification becomes a card on that
+    //                path alone. See streamHandler.test.ts,
+    //                backgroundTaskPoller.test.ts, cliChatEngine.test.ts.
+    //   ②c export  — does it reach the Markdown export?  (sessionExportService.test.ts)
+    //   ③ resolve  — does a pending task go away, and for shape (5) does the
+    //                mere SIGHTING stay inert (re-broadcast anchor, follow-up
+    //                grace clock, CLI turn-end branch)? (tracker / poller /
+    //                streamHandler / cliChatEngine suites)
+    //
+    //   | shape                    | ① | ②a           | ③ |
+    //   | (1) completed + id       | O | O completed  | O |
+    //   | (2) killed + id          | O | O killed     | O |  ← every column was X before this story
+    //   | (3) multi task-id, no id | O | O stopped    | X |
+    //   | (4) no id + status       | O | O failed     | X |
+    //   | (5) no id + no status    | O | X            | X |
+    //
+    // Shape (5) is the whole point of splitting syntax from semantics: it IS a
+    // notification, and still nothing displays and nothing resolves. A Monitor
+    // progress event is a progress report, not a completion — the parser should
+    // not have to deny the first fact in order to get the second one right.
+    // That asymmetry is the rule, not a defect.
+    const AC5_SHAPES = [
+      {
+        name: '(1) completed + tool-use-id',
+        text: '<task-notification>\n<task-id>task_a1</task-id>\n<tool-use-id>toolu_01A</tool-use-id>\n<output-file>/tmp/tasks/task_a1.output</output-file>\n<status>completed</status>\n<summary>Background command completed (exit code 0)</summary>\n</task-notification>\nRead the output file to retrieve the result: /tmp/tasks/task_a1.output',
+        status: 'completed',
+        toolUseId: 'toolu_01A',
+        taskIds: ['task_a1'],
+      },
+      {
+        name: '(2) killed + tool-use-id',
+        text: '<task-notification>\n<task-id>task_k1</task-id>\n<tool-use-id>toolu_01K</tool-use-id>\n<output-file>/tmp/tasks/task_k1.output</output-file>\n<status>killed</status>\n<summary>Background command was killed</summary>\n</task-notification>',
+        status: 'killed',
+        toolUseId: 'toolu_01K',
+        taskIds: ['task_k1'],
+      },
+      {
+        name: '(3) multiple task-ids, no tool-use-id (boot-orphan summary)',
+        text: '<task-notification>\n<task-id>task_o1</task-id>\n<task-id>task_o2</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>\n<summary>No completion record was found for 2 background agents from the previous session</summary>\n</task-notification>',
+        status: 'stopped',
+        toolUseId: undefined,
+        taskIds: ['task_o1', 'task_o2', '__orphan_summary__:shell'],
+      },
+      {
+        name: '(4) no tool-use-id, with status (boot orphan)',
+        text: '<task-notification>\n<task-id>task_p1</task-id>\n<status>failed</status>\n<summary>Background agent was running when the previous Claude Code process exited</summary>\n</task-notification>',
+        status: 'failed',
+        toolUseId: undefined,
+        taskIds: ['task_p1'],
+      },
+      {
+        name: '(5) no tool-use-id, no status (Monitor progress event)',
+        text: '<task-notification>\n<task-id>task_m1</task-id>\n<event>STEP: waiting for the daemon to come up</event>\n</task-notification>',
+        status: undefined,
+        toolUseId: undefined,
+        taskIds: ['task_m1'],
+      },
+    ];
+
+    it.each(AC5_SHAPES)('AC5 ① syntax — $name is recognized as a notification', ({ text, status, toolUseId, taskIds }) => {
+      const notif = parseTaskNotification(text);
+
+      expect(notif).not.toBeNull();
+      expect(notif!.status).toBe(status);
+      expect(notif!.toolUseId).toBe(toolUseId);
+      // AC3: every task-id is exposed — reading only the first was a SILENT
+      // truncation, and silence is what makes a future consumer inherit it.
+      expect(notif!.taskIds).toEqual(taskIds);
+      // …while the wire field keeps its "the first one" meaning, because it
+      // rides `TaskNotificationData.taskId` as a required string.
+      expect(notif!.taskId).toBe(taskIds[0]);
+    });
+
+    it.each(AC5_SHAPES)('AC5 ②a history — $name renders as a card, never as user speech (both record types)', ({ text, status }) => {
+      for (const raw of [
+        {
+          uuid: 'ac5-user',
+          type: 'user',
+          timestamp: '2026-08-16T10:00:00Z',
+          message: { role: 'user', content: text },
+        } as unknown as RawJSONLMessage,
+        {
+          uuid: 'ac5-queueop',
+          type: 'queue-operation',
+          operation: 'enqueue',
+          timestamp: '2026-08-16T10:00:00Z',
+          content: text,
+        } as unknown as RawJSONLMessage,
+      ]) {
+        const result = transformToHistoryMessages([raw]);
+
+        expect(result).toHaveLength(1);
+        expect(result[0].type).toBe('task_notification');
+        // Shape (5) lands here with taskStatus === undefined ON PURPOSE: that is
+        // the value the client's render branch reads to keep it off the screen,
+        // and the same absence keeps it out of the export. "Not null" would not
+        // have pinned that — the exact value is the contract.
+        //
+        // But note what this file CANNOT see (QA 47.4-DISPLAY-001): both
+        // assertions here were also true while the message was rendering as an
+        // assistant bubble, because the render branch fell through instead of
+        // terminating. "Does not display" is a claim about the screen and is
+        // asserted on the screen, in
+        // `packages/client/src/pages/__tests__/ChatPage.taskNotification.test.tsx`.
+        expect(result[0].taskStatus).toBe(status);
+        // The defect this replaces: a rejected notification fell through to the
+        // else branch and its raw XML was rendered as something the USER said.
+        expect(result.some((m) => m.type === 'user')).toBe(false);
+      }
+    });
+
+    it('AC5 ① — text without <task-id> is still not a notification (the one syntax signal)', () => {
+      expect(parseTaskNotification('<task-notification>\n<status>completed</status>\n<summary>no task id</summary>\n</task-notification>')).toBeNull();
+      // …and a user message that merely mentions the tag mid-sentence stays a
+      // user message (the case above at "mid-content" covers the render side).
+      expect(parseTaskNotification('Please fix the <task-notification> rendering issue')).toBeNull();
+    });
   });
 
   describe('extractImages via transformToHistoryMessages (Story 27.2)', () => {
@@ -1321,6 +1715,116 @@ invalid json line
       expect(result[0].images![0].name).toBe('image-1');
       expect(result[0].images![0].url).not.toBe('');
       expect(result[0].images![1]).toEqual({ url: '', mimeType: 'application/pdf', name: 'doc.pdf' });
+    });
+  });
+
+  /**
+   * Story BS-16 v2 / UX-001 — reloaded messages must match what was on screen.
+   *
+   * On send, the saved-path note goes only to the engine; the bubble shows the
+   * user's literal text plus a chip. But the SDK records the prompt it was given,
+   * so the transcript has the inverse — note present, chip absent. These tests pin
+   * the undo: strip the note, rebuild the chips from the paths it lists.
+   */
+  describe('text attachment saved-path note on replay (Story BS-16 / UX-001)', () => {
+    const NOTE_ONE =
+      '\n\n[Attached text file saved into the project — read it with the Read tool when needed:\n- /proj/.hammoc/uploads/notes.md]';
+
+    const userMessage = (content: unknown): RawJSONLMessage[] => [
+      {
+        uuid: 'u1',
+        type: 'user',
+        timestamp: '2026-07-30T10:00:00Z',
+        message: { role: 'user', content },
+      } as RawJSONLMessage,
+    ];
+
+    it('strips the note from a plain-string prompt and rebuilds the chip', () => {
+      // The common v2 shape: text-only attachment, so the attachment array is
+      // emptied before the engine call and the SDK stores a bare string.
+      const result = transformToHistoryMessages(userMessage(`분석해줘${NOTE_ONE}`), 'proj1', 'sess1');
+
+      expect(result).toHaveLength(1);
+      expect(result[0].content).toBe('분석해줘');
+      expect(result[0].content).not.toContain('Read tool');
+      expect(result[0].images).toEqual([{ url: '', mimeType: 'text/plain', name: 'notes.md' }]);
+    });
+
+    it('keeps an attachment-only message alive with empty text instead of dropping it', () => {
+      // Nothing typed: after the strip there is no text left, and the old
+      // "skip empty messages" guard would delete the message entirely — the
+      // attachment would vanish from history. The chip has to hold it up.
+      const result = transformToHistoryMessages(userMessage(NOTE_ONE.trim()), 'proj1', 'sess1');
+
+      expect(result).toHaveLength(1);
+      expect(result[0].content).toBe('');
+      expect(result[0].images).toHaveLength(1);
+    });
+
+    it('names each chip after the file that actually landed on disk', () => {
+      // Collision suffixes and sanitized characters make the stored name differ
+      // from what the user picked — the chip must show the real one.
+      const note =
+        '\n\n[Attached text files saved into the project — read them with the Read tool when needed:\n- D:\\proj\\.hammoc\\uploads\\snippet-1.py\n- /proj/.hammoc/uploads/a_b.txt]';
+
+      const result = transformToHistoryMessages(userMessage(`둘 다 봐줘${note}`), 'proj1', 'sess1');
+
+      expect(result[0].content).toBe('둘 다 봐줘');
+      expect(result[0].images!.map((i) => i.name)).toEqual(['snippet-1.py', 'a_b.txt']);
+    });
+
+    it('merges rebuilt chips with real attachment blocks in the same message', () => {
+      mockExistsSync.mockReturnValue(true); // image already on disk — no backfill
+
+      const content = [
+        { type: 'text', text: `같이 봐줘${NOTE_ONE}` },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+      ];
+
+      const result = transformToHistoryMessages(userMessage(content), 'proj1', 'sess1');
+
+      expect(result[0].content).toBe('같이 봐줘');
+      expect(result[0].images).toHaveLength(2);
+      expect(result[0].images![0].mimeType).toBe('image/png');
+      expect(result[0].images![1]).toEqual({ url: '', mimeType: 'text/plain', name: 'notes.md' });
+    });
+
+    it('keeps a message of attachment blocks with no text block (RU-03.3 v2 #27)', () => {
+      mockExistsSync.mockReturnValue(true); // image already on disk — no backfill
+
+      const content = [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+        { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' }, title: 'report.pdf' },
+      ];
+
+      const result = transformToHistoryMessages(userMessage(content), 'proj1', 'sess1');
+
+      expect(result).toHaveLength(1);
+      expect(result[0].type).toBe('user');
+      expect(result[0].content).toBe('');
+      expect(result[0].images!.map((i) => i.mimeType)).toEqual(['image/png', 'application/pdf']);
+    });
+
+    it('leaves ordinary messages completely untouched', () => {
+      const plain = 'no attachment here, just a message';
+
+      const result = transformToHistoryMessages(userMessage(plain), 'proj1', 'sess1');
+
+      expect(result[0].content).toBe(plain);
+      expect(result[0].images).toBeUndefined();
+    });
+
+    // RU-10.2.2 v2 verify16 #31: a snippet send's engine copy also carries the person's
+    // screen language; the transcript records it, so replay peels it off the same way.
+    it('peels the screen-language line off a snippet send, string or block, with a note after it', () => {
+      const LANG = buildHumanLanguageNote('ko');
+      const asString = transformToHistoryMessages(userMessage(`Set up my backup.${LANG}`), 'proj1', 'sess1');
+      expect(asString[0].content).toBe('Set up my backup.');
+
+      const asBlock = transformToHistoryMessages(
+        userMessage([{ type: 'text', text: `Set up my backup.${LANG}${NOTE_ONE}` }]), 'proj1', 'sess1');
+      expect(asBlock[0].content).toBe('Set up my backup.');
+      expect(asBlock[0].images).toEqual([{ url: '', mimeType: 'text/plain', name: 'notes.md' }]);
     });
   });
 });

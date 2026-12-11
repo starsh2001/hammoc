@@ -31,8 +31,10 @@ export function useGitStatus(projectSlug: string | undefined): UseGitStatusRetur
   useEffect(() => {
     if (!projectSlug) return;
 
-    // Clear previous project's data to prevent stale UI
-    useGitStore.getState().resetData();
+    // Clears the previous project's data (and drops its in-flight responses) only when the
+    // project actually changed — the store is shared by the Git tab, the quick Git panel and
+    // the chat badge, so one of them mounting must not wipe another's state or a running write.
+    useGitStore.getState().setProject(projectSlug);
 
     fetchStatus(projectSlug);
     const intervalId = setInterval(() => {

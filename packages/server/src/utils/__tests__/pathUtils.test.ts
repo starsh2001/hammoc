@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import path from 'path';
 import fs from 'fs/promises';
 import os from 'os';
-import { isBinaryFile, getMimeType, MAX_FILE_SIZE, isProtectedPath } from '../pathUtils.js';
+import { detectTextEncoding, isBinaryFile, getMimeType, MAX_FILE_SIZE, isProtectedPath } from '../pathUtils.js';
 
 describe('isBinaryFile', () => {
   let tmpDir: string;
@@ -49,6 +49,58 @@ describe('isBinaryFile', () => {
     const filePath = path.join(tmpDir, 'doc.pdf');
     await fs.writeFile(filePath, '%PDF-1.4 no null bytes here');
     expect(await isBinaryFile(filePath)).toBe(true);
+  });
+});
+
+// RU-12.1.1 v2 #28 — a UTF-16 text file with a byte-order mark is text in that encoding.
+describe('detectTextEncoding', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pathutils-enc-test-'));
+  });
+
+  async function file(name: string, bytes: Buffer | string): Promise<string> {
+    const filePath = path.join(tmpDir, name);
+    await fs.writeFile(filePath, bytes);
+    return filePath;
+  }
+  const le = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+  const be = (text: string) => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, 'utf16le').swap16()]);
+
+  it('#28 names UTF-16 LE and BE by their byte-order mark', async () => {
+    expect(await detectTextEncoding(await file('le.txt', le('hi 한글\r\n')))).toBe('utf-16le');
+    expect(await detectTextEncoding(await file('be.txt', be('hi 한글\r\n')))).toBe('utf-16be');
+  });
+
+  it('#28 names UTF-8 apart by whether it opens with its mark (verify10 UTF-8 BOM branch)', async () => {
+    expect(await detectTextEncoding(await file('plain.txt', 'plain'))).toBe('utf-8');
+    expect(await detectTextEncoding(await file('bom.txt', '﻿with mark'))).toBe('utf-8-bom');
+    expect(await detectTextEncoding(await file('bom-only.txt', Buffer.from([0xef, 0xbb, 0xbf])))).toBe('utf-8-bom');
+    expect(await detectTextEncoding(await file('late.txt', 'a﻿b'))).toBe('utf-8');
+    expect(await detectTextEncoding(await file('bom-nul.txt', Buffer.from([0xef, 0xbb, 0xbf, 0x41, 0x00])))).toBeNull();
+  });
+
+  it('#28 isBinaryFile keeps calling UTF-8 with its mark text', async () => {
+    expect(await isBinaryFile(await file('bom.txt', '﻿with mark'))).toBe(false);
+  });
+
+  it('#28 a mark followed by what is not UTF-16 text, and NULs without a mark, stay binary', async () => {
+    expect(await detectTextEncoding(await file('odd.txt', Buffer.from([0xff, 0xfe, 0x41, 0x00, 0x42])))).toBeNull();
+    expect(await detectTextEncoding(await file('lone.txt', Buffer.from([0xff, 0xfe, 0x00, 0xdc, 0x41, 0x00])))).toBeNull();
+    expect(await detectTextEncoding(await file('nul.txt', Buffer.from([0xff, 0xfe, 0x00, 0x00, 0x41, 0x00])))).toBeNull();
+    expect(await detectTextEncoding(await file('nomark.txt', Buffer.from('hi', 'utf16le')))).toBeNull();
+    expect(await detectTextEncoding(await file('le.zip', le('hi')))).toBeNull();
+  });
+
+  it('#28 a surrogate pair split by the sniffed head still reads as UTF-16', async () => {
+    // BOM + 4094 units fill 8190 bytes; the emoji's high half ends the 8192-byte head.
+    expect(await detectTextEncoding(await file('pair.txt', le('a'.repeat(4094) + '😀')))).toBe('utf-16le');
+  });
+
+  it('#28 isBinaryFile still calls UTF-16 binary for readers that decode utf-8 (harness, Git)', async () => {
+    expect(await isBinaryFile(await file('le.txt', le('hi')))).toBe(true);
+    expect(await isBinaryFile(await file('be.txt', be('hi')))).toBe(true);
   });
 });
 

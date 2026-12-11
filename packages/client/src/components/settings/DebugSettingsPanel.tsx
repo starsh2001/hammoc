@@ -10,7 +10,10 @@
  *    so each shows a "next session" badge.
  *  - Runtime (server/client log level, test endpoints): take effect immediately.
  *
- * Reads/writes preferences directly (same pattern as CliModeSettingsPanel — no props).
+ * Reads/writes preferences directly (same pattern as CliModeSettingsPanel). One display rule for
+ * every option, the same one the server resolves with: the stored preference, else the server's
+ * env-derived default (`defaults`, from GET /api/server/info under HAMMOC_DEBUG) — so an option an
+ * env var turned on shows as on (RU-13.1 v2 #43).
  */
 
 import { useTranslation } from 'react-i18next';
@@ -21,6 +24,21 @@ import { getDebugLogLevel } from '../../utils/debugLogger';
 
 type LogLevelName = 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' | 'VERBOSE';
 const LOG_LEVEL_OPTIONS: LogLevelName[] = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'VERBOSE'];
+
+/** Each option's value when its preference is unset, as the server resolves it (env-derived). */
+export interface DebugDefaults {
+  cliTrace: boolean;
+  ptyDump: boolean;
+  /** Its own env var only — the shown PTY dump also turns it on (server rule). */
+  toolTrace: boolean;
+  testEndpoints: boolean;
+  serverLogLevel: LogLevelName;
+}
+
+/** Before the server info arrives (or from an older server): the env-free defaults. */
+const FALLBACK_DEFAULTS: DebugDefaults = {
+  cliTrace: false, ptyDump: false, toolTrace: false, testEndpoints: false, serverLogLevel: 'INFO',
+};
 
 // Session-start toggles — each carries a "next session" badge because the CLI engine only
 // reads these at spawn time.
@@ -43,35 +61,40 @@ function NextSessionBadge() {
   );
 }
 
-export function DebugSettingsPanel() {
+export function DebugSettingsPanel({ defaults = FALLBACK_DEFAULTS }: { defaults?: DebugDefaults }) {
   const { t } = useTranslation('settings');
   const { preferences, updatePreference } = usePreferencesStore();
 
-  // Server log level: show the stored preference, defaulting to INFO when unset (the env-derived
-  // level is not round-tripped to the client; the preference becomes authoritative once set).
-  const serverLevel: LogLevelName = preferences.debugServerLogLevel ?? 'INFO';
+  const ptyDump = preferences.debugPtyDump ?? defaults.ptyDump;
+  const toggleValue = {
+    debugCliTrace: preferences.debugCliTrace ?? defaults.cliTrace,
+    debugPtyDump: ptyDump,
+    debugToolTrace: preferences.debugToolTrace ?? (defaults.toolTrace || ptyDump),
+  };
+  // Server log level: the stored preference, else the server's level without one (LOG_LEVEL / mode default).
+  const serverLevel: LogLevelName = preferences.debugServerLogLevel ?? defaults.serverLogLevel;
   // Client log level: stored preference, or the live logger's active level (env/dev-derived).
   const clientLevel: LogLevelName =
     preferences.debugClientLogLevel ?? (LogLevel[getDebugLogLevel()] as LogLevelName);
 
   const selectClass =
-    'w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568] ' +
-    'bg-white dark:bg-[#263240] text-gray-900 dark:text-white text-sm ' +
+    'w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong ' +
+    'bg-white dark:bg-surface-raised text-gray-900 dark:text-white text-sm ' +
     'focus:outline-none focus:ring-2 focus:ring-blue-500';
 
   return (
     <div className="space-y-3">
       {/* Session-start toggles */}
       {SESSION_TOGGLES.map(({ key, labelKey, descKey }) => (
-        <label key={key} className="flex items-center gap-3 cursor-pointer">
+        <label key={key} className="flex items-start gap-3 cursor-pointer">
           <input
             type="checkbox"
-            checked={preferences[key] ?? false}
+            checked={toggleValue[key]}
             onChange={(e) => {
               updatePreference(key, e.target.checked);
               toast.success(t('toast.settingChanged', { label: t(labelKey) }));
             }}
-            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+            className="mt-1 w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong text-blue-600 focus:ring-blue-500"
           />
           <div>
             <span className="text-sm text-gray-900 dark:text-white">
@@ -129,15 +152,15 @@ export function DebugSettingsPanel() {
       </div>
 
       {/* Test endpoints — immediate effect */}
-      <label className="flex items-center gap-3 cursor-pointer">
+      <label className="flex items-start gap-3 cursor-pointer">
         <input
           type="checkbox"
-          checked={preferences.debugTestEndpoints ?? false}
+          checked={preferences.debugTestEndpoints ?? defaults.testEndpoints}
           onChange={(e) => {
             updatePreference('debugTestEndpoints', e.target.checked);
             toast.success(t('toast.settingChanged', { label: t('advanced.debugTestEndpoints') }));
           }}
-          className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+          className="mt-1 w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong text-blue-600 focus:ring-blue-500"
         />
         <div>
           <span className="text-sm text-gray-900 dark:text-white">{t('advanced.debugTestEndpoints')}</span>

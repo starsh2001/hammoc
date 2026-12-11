@@ -21,6 +21,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useTerminalStore } from '../../stores/terminalStore';
 import { useTheme } from '../../hooks/useTheme';
 import { getXtermTheme } from './xtermTheme';
+import { TERMINAL_FONT_FAMILY, TERMINAL_SCROLLBACK } from './terminalSize';
 
 /**
  * Copy text to clipboard. Falls back to execCommand for non-secure
@@ -66,12 +67,14 @@ const QUICK_KEYS: Array<{ label: string; seq: string; shiftSeq?: string; title?:
   { label: '^Z', seq: '\x1a', title: 'Ctrl+Z' },
 ];
 
+// shrink-0 + whitespace-nowrap: the key row scrolls sideways when it overflows
+// (narrow phones) instead of squeezing the keys until "Tab"/"Esc" wrap.
 const KEY_BTN =
-  'min-w-[2rem] h-7 px-1.5 text-xs font-mono rounded border ' +
-  'bg-gray-200 dark:bg-[#2a3040] border-gray-300 dark:border-gray-600 ' +
+  'shrink-0 whitespace-nowrap min-w-[2rem] h-7 px-1.5 text-xs font-mono rounded border ' +
+  'bg-gray-200 dark:bg-surface-term-key border-gray-300 dark:border-gray-600 ' +
   'text-gray-700 dark:text-gray-300 ' +
-  'hover:bg-gray-300 dark:hover:bg-[#354050] ' +
-  'active:bg-gray-400 dark:active:bg-[#405060] ' +
+  'hover:bg-gray-300 dark:hover:bg-surface-line-card ' +
+  'active:bg-gray-400 dark:active:bg-surface-line-card-hover ' +
   'transition-colors select-none';
 
 const HANDLE_SIZE = 24;
@@ -104,10 +107,13 @@ export function TerminalEmulator({
   const fitAddonRef = useRef<FitAddon | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isComposingRef = useRef(false);
-  const justEndedRef = useRef(false);
   const sentUpToRef = useRef(0);
+  // Sizes the PTY was last told, shared by every path that refits the screen
+  // (container resize, font change, replay) so none skips a change another made.
+  const lastSizeRef = useRef<{ cols: number; rows: number }>({ cols: 0, rows: 0 });
+  const fitAndResizeRef = useRef<((force?: boolean) => void) | null>(null);
 
-  const { resolvedTheme } = useTheme();
+  const { resolvedTheme, activePresetId } = useTheme();
   const sendInput = useTerminalStore((s) => s.sendInput);
   const resize = useTerminalStore((s) => s.resize);
   const registerDataCallback = useTerminalStore((s) => s.registerDataCallback);
@@ -130,7 +136,6 @@ export function TerminalEmulator({
   useEffect(() => {
     if (inputRef.current) inputRef.current.value = '';
     isComposingRef.current = false;
-    justEndedRef.current = false;
     sentUpToRef.current = 0;
     hasSelectionRef.current = false;
     setSelUI(null);
@@ -234,13 +239,24 @@ export function TerminalEmulator({
           sendInput(terminalId, e.shiftKey ? '\x1b[1;2C' : '\x1b[C');
           break;
         case 'Home':
+          e.preventDefault();
+          sendInput(terminalId, '\x1b[H');
+          break;
         case 'End':
           e.preventDefault();
+          sendInput(terminalId, '\x1b[F');
           break;
         default:
+          // Alt+key is Meta in a shell (readline Alt+B/F): ESC prefix. AltGr arrives as
+          // Ctrl+Alt and types a character — that falls through to the input's change path.
+          if (e.altKey && !e.ctrlKey && !e.metaKey && /^[\x20-\x7e]$/.test(e.key)) {
+            e.preventDefault();
+            sendInput(terminalId, '\x1b' + e.key);
+            return;
+          }
           if (e.ctrlKey || e.metaKey) {
             const k = e.key.toLowerCase();
-            const isCtrl = e.ctrlKey && !e.metaKey;
+            const isCtrl = e.ctrlKey && !e.metaKey && !e.altKey;
 
             if (k === 'c') {
               e.preventDefault();
@@ -252,12 +268,12 @@ export function TerminalEmulator({
               } else if (isCtrl) {
                 sendInput(terminalId, '\x03');
               }
-            } else if (k === 'd' && isCtrl) {
+            } else if (isCtrl && !e.shiftKey && k !== 'v' && /^[a-z[\\\]]$/.test(k)) {
+              // Every other Ctrl+letter is a control character for the shell (Ctrl+R
+              // history search, Ctrl+L clear, Ctrl+A/E/U/K, nano's Ctrl+X/O) — the
+              // browser must not act on it. Ctrl+V stays the browser's paste.
               e.preventDefault();
-              sendInput(terminalId, '\x04');
-            } else if (k === 'z' && isCtrl) {
-              e.preventDefault();
-              sendInput(terminalId, '\x1a');
+              sendInput(terminalId, String.fromCharCode(k.charCodeAt(0) & 0x1f));
             } else if (k === '=' || k === '+') {
               e.preventDefault();
               useTerminalStore.getState().increaseFontSize();
@@ -274,15 +290,31 @@ export function TerminalEmulator({
     [sendInput, terminalId]
   );
 
+  // Paste goes to the shell as typed — each line break an Enter, wrapped in
+  // bracketed-paste markers when the shell asked for them so it can hold the
+  // lines instead of running each one. The single-line input would strip them.
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent<HTMLInputElement>) => {
+      const text = e.clipboardData.getData('text');
+      e.preventDefault();
+      if (!text) return;
+      const s = useTerminalStore.getState().terminals.get(terminalId);
+      if (s?.status !== 'connected') return;
+      const data = text.replace(/\r?\n/g, '\r');
+      sendInput(
+        terminalId,
+        terminalRef.current?.modes.bracketedPasteMode ? `\x1b[200~${data}\x1b[201~` : data,
+      );
+    },
+    [sendInput, terminalId]
+  );
+
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const input = e.target as HTMLInputElement;
-      if (justEndedRef.current) {
-        justEndedRef.current = false;
-        return;
-      }
       if (isComposingRef.current) return;
-      // Non-composition text (paste, post-composition spillover)
+      // Non-composition text (post-composition spillover such as the space that
+      // ended it). What the composition already sent is skipped via sentUpTo.
       const added = input.value.slice(sentUpToRef.current);
       if (added) {
         const s = useTerminalStore.getState().terminals.get(terminalId);
@@ -308,7 +340,6 @@ export function TerminalEmulator({
         if (s?.status === 'connected') sendInput(terminalId, added);
       }
       sentUpToRef.current = input.value.length;
-      justEndedRef.current = true;
       // Deferred clear: wait for next composition to start (if any).
       // If a new composition started (e.g. next jamo), don't clear.
       requestAnimationFrame(() => {
@@ -329,8 +360,8 @@ export function TerminalEmulator({
     const terminal = new Terminal({
       cursorBlink: true,
       fontSize: useTerminalStore.getState().fontSize,
-      fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
-      scrollback: 1000,
+      fontFamily: TERMINAL_FONT_FAMILY,
+      scrollback: TERMINAL_SCROLLBACK,
       allowProposedApi: false,
       theme: getXtermTheme(resolvedTheme),
       disableStdin: true,
@@ -349,25 +380,49 @@ export function TerminalEmulator({
       terminal.textarea.style.pointerEvents = 'none';
     }
 
-    const unregisterData = registerDataCallback(terminalId, (data) => {
-      terminal.write(data);
-    });
-
     let rafId: number | null = null;
-    let lastCols = 0;
-    let lastRows = 0;
-    const fitAndResize = () => {
+    const fitAndResize = (force = false) => {
       fitAddon.fit();
       const { cols, rows } = terminal;
-      if (cols !== lastCols || rows !== lastRows) {
-        lastCols = cols;
-        lastRows = rows;
+      const last = lastSizeRef.current;
+      if (force || cols !== last.cols || rows !== last.rows) {
+        lastSizeRef.current = { cols, rows };
         resize(terminalId, cols, rows);
       }
     };
+    fitAndResizeRef.current = fitAndResize;
+
+    // Writes queued in xterm whose "drawn" report (flow control) is still owed.
+    const pendingWrites = new Set<() => void>();
+    const trackWrite = (written: () => void) => {
+      const done = () => {
+        if (pendingWrites.delete(done)) written();
+      };
+      pendingWrites.add(done);
+      return done;
+    };
+
+    const unregisterData = registerDataCallback(terminalId, (data, replay, written) => {
+      if (replay) {
+        // Server-side snapshot of the session's recent output. Clear first so the
+        // redraw replaces the screen instead of appending a second copy of it.
+        // xterm parses writes later, from a queue, while reset() acts at once: output
+        // that arrived just before the snapshot (and is already in it) would still be
+        // queued, drawn after the reset and then again by the snapshot. Reset in queue
+        // order instead — after everything written so far (RU-12.2 v2 verify16 #36).
+        terminal.write('', () => terminal.reset());
+        terminal.write(data, trackWrite(written));
+        // The viewport may have changed while the socket was dead (rotation,
+        // mobile keyboard): those resizes were emitted into a dead connection, so
+        // the PTY still holds the old size. Push the current one unconditionally.
+        fitAndResize(true);
+        return;
+      }
+      terminal.write(data, trackWrite(written));
+    });
     const resizeObserver = new ResizeObserver(() => {
       if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(fitAndResize);
+      rafId = requestAnimationFrame(() => fitAndResize());
     });
     resizeObserver.observe(containerRef.current);
 
@@ -543,12 +598,23 @@ export function TerminalEmulator({
       selDisp.dispose();
       scrollDisp.dispose();
       unregisterData();
+      // A disposed terminal never runs its queued write callbacks — report them
+      // as done, or the server would keep the shell paused for output nobody draws.
+      for (const done of [...pendingWrites]) done();
       resizeObserver.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
       if (initRafId) cancelAnimationFrame(initRafId);
-      terminal.dispose();
+      // xterm leaves work for later that a disposed terminal cannot run: a reset books a
+      // scroll-area sync for the next animation frame, and that sync reads the renderer
+      // disposal removes. Dispose after it — past everything still in the write queue (a
+      // replay's reset may be there), then one frame, booked after any frame those writes
+      // booked (RU-12.2 v2 verify22 #41). Nothing writes to it meanwhile: the data
+      // callback is already gone, and a remount builds a new instance.
+      terminal.write('', () => requestAnimationFrame(() => terminal.dispose()));
       terminalRef.current = null;
       fitAddonRef.current = null;
+      fitAndResizeRef.current = null;
+      lastSizeRef.current = { cols: 0, rows: 0 };
     };
   }, [terminalId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -556,24 +622,21 @@ export function TerminalEmulator({
     if (terminalRef.current) {
       terminalRef.current.options.theme = getXtermTheme(resolvedTheme);
     }
-  }, [resolvedTheme]);
+  }, [resolvedTheme, activePresetId]);
 
-  const lastSizeRef = useRef<{ cols: number; rows: number }>({ cols: 0, rows: 0 });
   useEffect(() => {
     const terminal = terminalRef.current;
-    const fitAddon = fitAddonRef.current;
-    if (terminal && fitAddon) {
+    if (terminal) {
       terminal.options.fontSize = fontSize;
-      fitAddon.fit();
-      const { cols, rows } = terminal;
-      if (cols !== lastSizeRef.current.cols || rows !== lastSizeRef.current.rows) {
-        lastSizeRef.current = { cols, rows };
-        resize(terminalId, cols, rows);
-      }
+      fitAndResizeRef.current?.();
     }
-  }, [fontSize, terminalId, resize]);
+  }, [fontSize, terminalId]);
 
-  const isConnected = status === 'connected';
+  // A brief disconnect keeps the input bar mounted: removing it would drop its focus to
+  // the page, so keys typed after the reconnect would miss the shell (RU-12.2 v2
+  // verify22 #42). While disconnected every input handler already refuses to send, and the
+  // overlay covers the bar. Not before the first connection.
+  const showInputBar = status === 'connected' || status === 'disconnected';
 
   return (
     <div className="relative flex flex-col" style={{ height }}>
@@ -654,8 +717,8 @@ export function TerminalEmulator({
         </div>
       )}
 
-      {isConnected && (
-        <div className="flex flex-col gap-1 px-2 py-1.5 bg-gray-50 dark:bg-[#1e2030] border-t border-gray-300 dark:border-gray-600">
+      {showInputBar && (
+        <div className="flex flex-col gap-1 px-2 py-1.5 bg-gray-50 dark:bg-surface-term-bar border-t border-gray-300 dark:border-gray-600">
           <div className="flex items-center gap-1 overflow-x-auto">
             {QUICK_KEYS.map((k, i) =>
               k === 'sep' ? (
@@ -703,9 +766,10 @@ export function TerminalEmulator({
               type="text"
               aria-label={t('terminal.inputPlaceholder')}
               placeholder={t('terminal.inputPlaceholder')}
-              className="flex-1 h-7 bg-white dark:bg-[#282a3a] text-sm font-mono text-gray-900 dark:text-gray-100 outline-none rounded px-2 border border-gray-300 dark:border-gray-600 placeholder:text-gray-400 dark:placeholder:text-gray-500 placeholder:text-xs focus:border-blue-500 dark:focus:border-blue-400"
+              className="flex-1 h-7 bg-white dark:bg-surface-term-input text-sm font-mono text-gray-900 dark:text-gray-100 outline-none rounded px-2 border border-gray-300 dark:border-gray-600 placeholder:text-gray-400 dark:placeholder:text-gray-500 placeholder:text-xs focus:border-blue-500 dark:focus:border-blue-400"
               onKeyDown={handleKeyDown}
               onChange={handleChange}
+              onPaste={handlePaste}
               onCompositionStart={handleCompositionStart}
               onCompositionEnd={handleCompositionEnd}
               autoComplete="off"
@@ -730,7 +794,7 @@ export function TerminalEmulator({
         <div
           role="status"
           aria-live="polite"
-          className="absolute inset-0 z-10 flex items-center justify-center bg-gray-100 dark:bg-[#1c2129] text-gray-500 dark:text-gray-300"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-gray-100 dark:bg-surface-page text-gray-500 dark:text-gray-300"
         >
           <div className="flex items-center gap-2">
             <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />

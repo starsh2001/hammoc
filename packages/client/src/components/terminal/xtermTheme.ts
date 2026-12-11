@@ -54,6 +54,20 @@ export const xtermLightTheme = {
   brightWhite: '#343b58',
 };
 
+function readCssVar(name: string): string {
+  if (typeof document === 'undefined') return '';
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/**
+ * Theme for the resolved mode. Background/foreground come from the `--xterm-bg` /
+ * `--xterm-fg` CSS variables (index.css — theme presets may override them), read
+ * at call time; when they are empty (CSS not loaded, e.g. jsdom) the mode's
+ * palette value is kept. The ANSI 16 colors and selection color are fixed.
+ */
 export function getXtermTheme(resolved: 'dark' | 'light') {
-  return resolved === 'dark' ? xtermDarkTheme : xtermLightTheme;
+  const base = resolved === 'dark' ? xtermDarkTheme : xtermLightTheme;
+  const background = readCssVar('--xterm-bg') || base.background;
+  const foreground = readCssVar('--xterm-fg') || base.foreground;
+  return { ...base, background, cursorAccent: background, foreground, cursor: foreground };
 }

@@ -14,8 +14,7 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { HARNESS_ERRORS } from '@hammoc/shared';
-import { harnessLintService, resolveRulePreferences } from '../services/harnessLintService.js';
-import { preferencesService } from '../services/preferencesService.js';
+import { evaluateHarnessLint } from '../services/harnessLintService.js';
 
 const querySchema = z
   .object({
@@ -66,12 +65,9 @@ export const harnessLintController = {
     }
 
     try {
-      const prefs = await preferencesService.readPreferences();
-      const rulePreferences = resolveRulePreferences(prefs.harnessLintRules);
-      const result = await harnessLintService.evaluate({
+      const result = await evaluateHarnessLint({
         scope: parsed.data.scope,
         projectSlug: parsed.data.projectSlug,
-        rulePreferences,
       });
       res.json(result);
     } catch (error) {

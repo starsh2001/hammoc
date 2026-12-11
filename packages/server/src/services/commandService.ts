@@ -6,10 +6,14 @@
 
 import path from 'path';
 import fs from 'fs/promises';
-import os from 'os';
 import yaml from 'js-yaml';
 import type { SlashCommand, StarCommand, CommandsResponse } from '@hammoc/shared';
+import type { SlashCommand as EngineSlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { projectService } from './projectService.js';
+import { lookupEngineCommands } from './chatService.js';
+import { splitFrontmatterAndBody } from './utils/applyYamlFrontmatterPatch.js';
+import { commandSlashName } from '../utils/commandSlashName.js';
+import { claudeConfigDir } from '../utils/claudeConfigDir.js';
 
 interface CoreConfig {
   slashPrefix?: string;
@@ -33,13 +37,205 @@ interface InstalledPluginsFile {
   plugins?: Record<string, InstalledPluginEntry[] | InstalledPluginEntry>;
 }
 
-/** Built-in Claude Code system commands that work via SDK programmatic API.
- * Most built-in commands (e.g. /cost, /help, /model) are CLI-only interactive
- * commands and do NOT work through the SDK conversation API.
- * Only /compact is confirmed to work programmatically. */
+/**
+ * Fallback seed for the built-in category.
+ *
+ * The old comment here claimed built-ins "do NOT work through the SDK conversation
+ * API". Story BS-19 measured otherwise (sdk-upstream-issues §25(b)): built-in SKILLS
+ * (/security-review, /simplify, …) run fine over the conversation path, and the
+ * direct-dispatch ones answer too — the old claim only ever held for the CLI's
+ * screen-only commands. The engine roster (see `composeWithRoster`) is what supplies
+ * built-ins now.
+ *
+ * This constant SURVIVES anyway, because it is the only source of built-ins on the
+ * roster-lookup-FAILURE path, and its single element backs a real favorites chip.
+ * Removing it is invisible while the lookup works (the roster puts /compact back)
+ * and silently deletes that chip the moment the lookup fails.
+ */
 const BUILTIN_COMMANDS: SlashCommand[] = [
   { command: '/compact', name: 'compact', description: 'Compact conversation context', category: 'builtin' },
 ];
+
+/**
+ * Story BS-19 (AC3) — commands kept in the list but NOT offered in the palette.
+ * TWO BRANCHES; the branch is part of the rule, because half the list does not fit
+ * the other half's justification and a reader who only sees one will re-litigate it.
+ *
+ *   ① Hammoc's own UI already manages this — offering it again in the palette
+ *      creates a second control path for the same state.
+ *   ② Nothing comes back on the conversation path — CLI-screen-only or harness
+ *      internals, so pressing it gives the user nothing.
+ *
+ * NOT here on purpose: `debug`. Its roster description is "Enable debug logging for
+ * this session and help diagnose issues" — that is the ENGINE session's logging,
+ * while Hammoc's debug settings drive Hammoc's own logging layer. The control paths
+ * do not overlap, so branch ① does not apply and it stays visible.
+ */
+const HIDDEN_FROM_PALETTE = new Set<string>([
+  // ① Hammoc UI owns these
+  'model',
+  'effort',
+  'config', // aliases: settings
+  'clear', // aliases: reset, new
+  'rename', // aliases: name
+  'mcp',
+  'agents',
+  'usage', // aliases: cost, stats
+  'context',
+  'compact',
+  // Deferred and repeated runs belong to Hammoc's prompt schedule and script runner.
+  // The engine scheduler `loop` drives is not handed to Hammoc sessions at all
+  // (chatService ENGINE_SCHEDULER_TOOLS), yet the roster still lists `loop` with
+  // those tools removed (sdk-upstream-issues §36), so it has to be hidden here.
+  'loop',
+  // ② nothing comes back on the conversation path
+  'color',
+  'heapdump',
+  '__remote-workflow',
+  'workflow-launch-exec',
+  // `import` is a setup wizard for importing another AI coding agent's config —
+  // in a chat turn it either returns nothing or silently rewrites settings.
+  // Judged from its contract, NOT probed: it is direct-dispatch, so probing it
+  // would BE the config change.
+  'import',
+  // `/fast [on|off]` — measured 2026-08-12 in an isolated CLAUDE_CONFIG_DIR: no
+  // UserPromptExpansion, turns=0, and the body that comes back is
+  // "Fast mode unavailable: Fast mode is not available in the Agent SDK".
+  // Direct dispatch, and the feature does not exist on this path at all.
+  'fast',
+]);
+
+/** Command name with the leading slash stripped — the form the hidden list uses. */
+function bareCommandName(command: string): string {
+  return command.startsWith('/') ? command.slice(1) : command;
+}
+
+/**
+ * The fallback matching key for de-dup (AC4) and display-metadata inheritance (AC1)
+ * when no exact spelling matches (see composeWithRoster).
+ * Strips the leading slash and ONE leading `<prefix>:` segment, which is the whole
+ * rule — aliases are deliberately NOT part of it: neither measured duplicate
+ * (`frontend-design` ↔ `frontend-design:frontend-design`,
+ * `create-board-issue` ↔ `hammoc:create-board-issue`) is joined by an alias, and
+ * adding that axis would only widen what can be wrongly merged.
+ */
+function normalizePaletteName(command: string): string {
+  const bare = bareCommandName(command);
+  const colon = bare.indexOf(':');
+  return colon === -1 ? bare : bare.slice(colon + 1);
+}
+
+/**
+ * Merge the engine roster with the disk scan (AC1).
+ *
+ * The ROSTER decides what exists — it knows what is actually runnable right now
+ * (built-ins included, skills the user switched off excluded). The DISK decides how
+ * it looks — the roster carries no category / icon / scope, so without it the
+ * palette loses its AGENTS/TASKS grouping, the BMad agent emoji, and the favorites
+ * chips' global-vs-project colouring.
+ */
+function composeWithRoster(roster: EngineSlashCommand[], disk: SlashCommand[]): SlashCommand[] {
+  const byCommand = new Map<string, SlashCommand>();
+  const byName = new Map<string, SlashCommand[]>();
+  for (const entry of disk) {
+    if (!byCommand.has(entry.command)) byCommand.set(entry.command, entry);
+    const key = normalizePaletteName(entry.command);
+    byName.set(key, [...(byName.get(key) ?? []), entry]);
+  }
+  const bareRosterNames = new Set(roster.map((item) => item.name).filter((name) => !name.includes(':')));
+
+  // Which disk entry a roster name is, and the identity it de-dups under. The
+  // prefix-stripped key alone folds DIFFERENT commands together — a project
+  // `/deploy` and a plugin `ops:deploy`, or two plugins' `review-pr` — so it is
+  // only the fallback (RU-03.3 v2 #16):
+  // 1. an exact disk spelling is that entry;
+  // 2. otherwise the one disk entry under the stripped key (the measured
+  //    duplicates: `frontend-design:frontend-design` → `/frontend-design`);
+  // 3. otherwise a prefixed name folds onto its bare twin only when the roster
+  //    lists that bare name too (`hammoc:create-board-issue` ↔ `create-board-issue`).
+  const resolve = (name: string): { disked?: SlashCommand; identity: string } => {
+    const exact = byCommand.get(`/${name}`);
+    if (exact) return { disked: exact, identity: exact.command };
+    const key = normalizePaletteName(name);
+    const candidates = byName.get(key) ?? [];
+    if (candidates.length === 1) return { disked: candidates[0], identity: candidates[0].command };
+    if (candidates.length === 0 && name.includes(':') && bareRosterNames.has(key)) return { identity: `/${key}` };
+    return { identity: `/${name}` };
+  };
+
+  const out: SlashCommand[] = [];
+  const seen = new Set<string>();
+  for (const item of roster) {
+    const { disked, identity } = resolve(item.name);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+
+    // Fields the roster contributes either way. `argumentHint` is a REQUIRED string
+    // on the engine side so most commands arrive with ""; `aliases` is the mirror
+    // image and is absent entirely when there are none.
+    const fromRoster = {
+      ...(item.argumentHint ? { argumentHint: item.argumentHint } : {}),
+      ...(item.aliases?.length ? { aliases: item.aliases } : {}),
+    };
+
+    if (disked) {
+      // Merged: the disk entry is taken WHOLE. Its command spelling wins (favorites
+      // are stored under it), its display name wins (that string is what a favorites
+      // chip prints), and its description wins — roster descriptions of plugin
+      // commands carry an "(plugin) " prefix baked into the text, which reads wrong
+      // under the unprefixed name.
+      //
+      // The roster-only defaults below must NOT leak in here. A BMad agent command
+      // is `/BMad:agents:dev` — colon-shaped but not a plugin — so defaulting its
+      // absent `scope` to 'plugin' would move every BMad favorite from the project
+      // colour group to the global one.
+      out.push({ ...disked, ...fromRoster, description: disked.description ?? item.description });
+    } else {
+      out.push({
+        // The roster hands us names WITHOUT a leading slash; the disk side always
+        // builds them WITH one. This is the value the composer types when the user
+        // picks the entry, so an unslashed one is sent as PLAIN TEXT, not a command.
+        command: `/${item.name}`,
+        name: item.name,
+        description: item.description,
+        // Both are required fields, and nothing on disk can supply them here.
+        category: 'builtin',
+        ...(item.name.includes(':') ? { scope: 'plugin' as const } : {}),
+        ...fromRoster,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * What the engine roster is built from (SR-C v2 #11): the commands and skills on disk and the
+ * settings files that switch skills and plugins on and off. The roster cache is reused only
+ * while these are unchanged — whoever made the change (a workbench panel, another
+ * conversation's MCP tool, a hand edit).
+ */
+async function rosterInputs(projectPath: string, disk: SlashCommand[]): Promise<string> {
+  const settingsFiles = [
+    path.join(claudeConfigDir(), 'settings.json'),
+    path.join(projectPath, '.claude', 'settings.json'),
+    path.join(projectPath, '.claude', 'settings.local.json'),
+  ];
+  const mtimes = await Promise.all(settingsFiles.map(async (file) => {
+    try {
+      return (await fs.stat(file)).mtimeMs;
+    } catch {
+      return 0; // absent
+    }
+  }));
+  return JSON.stringify([disk.map((c) => c.command).sort(), mtimes]);
+}
+
+/** Stamp the display-exclusion flag (AC3). A flag, never a removal — see the type. */
+function markHidden(commands: SlashCommand[]): SlashCommand[] {
+  return commands.map((c) =>
+    HIDDEN_FROM_PALETTE.has(bareCommandName(c.command)) ? { ...c, hiddenFromPalette: true } : c,
+  );
+}
 
 class CommandService {
   /**
@@ -71,13 +267,36 @@ class CommandService {
   }
 
   /**
-   * Get slash commands for a project
-   * @param projectSlug Project slug from URL
-   * @returns Array of SlashCommand
+   * Story BS-19 — the ONE place the palette list is assembled. Both public methods
+   * below delegate here, because only one of them has a production caller and a
+   * second copy of this logic would drift without any test noticing.
+   *
+   * Order matters: the disk scan runs UNCONDITIONALLY and the roster lookup only
+   * ever narrows/decorates it. That is what makes "the palette never gets worse
+   * than today" structural rather than a promise — if the engine cannot answer,
+   * what comes back is exactly the pre-BS-19 list.
+   *
+   * Returns the command ARRAY plus the disk facts the star-command / warning
+   * assembly needs — it deliberately does NOT build the response object, since
+   * those two fields have nothing to do with the roster.
    */
-  async getCommands(projectSlug: string): Promise<SlashCommand[]> {
+  private async buildPalette(projectSlug: string): Promise<{
+    projectPath: string | null;
+    bmadCorePath: string | null;
+    slashPrefix: string;
+    agents: SlashCommand[];
+    commands: SlashCommand[];
+  }> {
     const projectPath = await this.resolveProjectPath(projectSlug);
-    if (!projectPath) return [...BUILTIN_COMMANDS];
+    if (!projectPath) {
+      return {
+        projectPath: null,
+        bmadCorePath: null,
+        slashPrefix: 'BMad',
+        agents: [],
+        commands: markHidden([...BUILTIN_COMMANDS]),
+      };
+    }
 
     const bmadCorePath = await this.resolveBmadCorePath(projectSlug);
     // Skills and `.claude/commands/**` (user-global + project + plugin) are not
@@ -88,54 +307,16 @@ class CommandService {
       this.scanClaudeCommands(projectPath),
     ]);
 
-    if (!bmadCorePath) {
-      return [...BUILTIN_COMMANDS, ...skills, ...claudeCommands];
+    let slashPrefix = 'BMad';
+    let agents: SlashCommand[] = [];
+    let tasks: SlashCommand[] = [];
+    if (bmadCorePath) {
+      slashPrefix = await this.getSlashPrefix(bmadCorePath);
+      [agents, tasks] = await Promise.all([
+        this.scanAgents(bmadCorePath, slashPrefix),
+        this.scanTasks(bmadCorePath, slashPrefix),
+      ]);
     }
-
-    const slashPrefix = await this.getSlashPrefix(bmadCorePath);
-    const [agents, tasks] = await Promise.all([
-      this.scanAgents(bmadCorePath, slashPrefix),
-      this.scanTasks(bmadCorePath, slashPrefix),
-    ]);
-
-    const existingNames = new Set([...agents, ...tasks].map((c) => c.command));
-    const filteredClaudeCommands = claudeCommands.filter((c) => !existingNames.has(c.command));
-
-    return [...BUILTIN_COMMANDS, ...agents, ...tasks, ...skills, ...filteredClaudeCommands];
-  }
-
-  /**
-   * Get commands with star commands for a project
-   * [Source: Story 9.8 - Task 2]
-   */
-  async getCommandsWithStarCommands(projectSlug: string): Promise<CommandsResponse> {
-    const projectPath = await this.resolveProjectPath(projectSlug);
-    if (!projectPath) {
-      return { commands: [...BUILTIN_COMMANDS], starCommands: {} };
-    }
-
-    const bmadCorePath = await this.resolveBmadCorePath(projectSlug);
-    // Skills and `.claude/commands/**` are project-agnostic — scan for every
-    // project, not only BMad ones (see getCommands for rationale).
-    const [skills, claudeCommands] = await Promise.all([
-      this.scanClaudeSkills(projectPath),
-      this.scanClaudeCommands(projectPath),
-    ]);
-
-    if (!bmadCorePath) {
-      return { commands: [...BUILTIN_COMMANDS, ...skills, ...claudeCommands], starCommands: {} };
-    }
-
-    const slashPrefix = await this.getSlashPrefix(bmadCorePath);
-
-    const [agents, tasks, starCommands] = await Promise.all([
-      this.scanAgents(bmadCorePath, slashPrefix),
-      this.scanTasks(bmadCorePath, slashPrefix),
-      this.scanStarCommands(bmadCorePath),
-    ]);
-
-    // Warn if BMad agents exist but .claude/commands/ is missing
-    const warnings = await this.checkClaudeCommandsDir(projectPath, agents, slashPrefix);
 
     // De-dup the slash-command results against BMad agents/tasks. BMad
     // already exposes /<prefix>:agents:<id> and /<prefix>:tasks:<name>
@@ -144,9 +325,60 @@ class CommandService {
     // in the chat palette.
     const existingNames = new Set([...agents, ...tasks].map((c) => c.command));
     const filteredClaudeCommands = claudeCommands.filter((c) => !existingNames.has(c.command));
+    // One entry per command string. Project and global skill / command scans each
+    // list a same-named entry of their own, and with no roster this list IS the
+    // palette — a second `/foo` row is a duplicate React key and a star toggle that
+    // lights both rows (RU-03.3 v2 #17). First wins: project before global before
+    // plugin, the same precedence the roster merge gives the disk side.
+    const seenCommands = new Set<string>();
+    const disk = [...BUILTIN_COMMANDS, ...agents, ...tasks, ...skills, ...filteredClaudeCommands].filter((c) => {
+      if (seenCommands.has(c.command)) return false;
+      seenCommands.add(c.command);
+      return true;
+    });
+
+    const roster = await lookupEngineCommands(projectPath, await rosterInputs(projectPath, disk));
+    // An EMPTY roster counts as no roster. The lookup already folds that case into
+    // `null`, but the palette is what actually empties, so the condition belongs
+    // here too rather than resting on a contract between two modules.
+    const commands = markHidden(roster && roster.length > 0 ? composeWithRoster(roster, disk) : disk);
+
+    return { projectPath, bmadCorePath, slashPrefix, agents, commands };
+  }
+
+  /**
+   * Get slash commands for a project
+   * @param projectSlug Project slug from URL
+   * @returns Array of SlashCommand
+   */
+  async getCommands(projectSlug: string): Promise<SlashCommand[]> {
+    const { commands } = await this.buildPalette(projectSlug);
+    return commands;
+  }
+
+  /**
+   * Get commands with star commands for a project
+   * [Source: Story 9.8 - Task 2]
+   */
+  async getCommandsWithStarCommands(projectSlug: string): Promise<CommandsResponse> {
+    const { projectPath, bmadCorePath, slashPrefix, agents, commands } =
+      await this.buildPalette(projectSlug);
+
+    // These two ride alongside the command array and have nothing to do with the
+    // roster: the BMad `*` menu that opens after picking an agent, and the toast
+    // that warns `.claude/commands/` is missing. Every guard in this story looks at
+    // the command ARRAY, so dropping them here would be invisible to all of them.
+    if (!projectPath || !bmadCorePath) {
+      return { commands, starCommands: {} };
+    }
+
+    const [starCommands, warnings] = await Promise.all([
+      this.scanStarCommands(bmadCorePath),
+      this.checkClaudeCommandsDir(projectPath, agents, slashPrefix),
+    ]);
 
     return {
-      commands: [...BUILTIN_COMMANDS, ...agents, ...tasks, ...skills, ...filteredClaudeCommands],
+      commands,
       starCommands,
       ...(warnings.length > 0 && { warnings }),
     };
@@ -305,7 +537,7 @@ class CommandService {
   async scanClaudeSkills(projectPath: string): Promise<SlashCommand[]> {
     const [projectSkills, globalSkills] = await Promise.all([
       this.scanSkillsDir(path.join(projectPath, '.claude', 'skills'), 'project'),
-      this.scanSkillsDir(path.join(os.homedir(), '.claude', 'skills'), 'global'),
+      this.scanSkillsDir(path.join(claudeConfigDir(), 'skills'), 'global'),
     ]);
     return [...projectSkills, ...globalSkills];
   }
@@ -360,10 +592,12 @@ class CommandService {
    * plugin sources and return a unified SlashCommand[] list. Nested directory
    * paths are converted to the colon-separated slash form Claude Code's SDK
    * already recognizes (e.g. `commands/A/B/foo.md` → `/A:B:foo`).
+   * A plugin's commands carry the plugin name in front, as the engine invokes
+   * them (`<plugin>/commands/foo.md` → `/<plugin>:foo`).
    */
   async scanClaudeCommands(projectPath: string): Promise<SlashCommand[]> {
     const projectRoot = path.join(projectPath, '.claude', 'commands');
-    const userRoot = path.join(os.homedir(), '.claude', 'commands');
+    const userRoot = path.join(claudeConfigDir(), 'commands');
 
     const [projectCommands, userCommands, pluginCommands] = await Promise.all([
       this.scanCommandsDir(projectRoot, 'project'),
@@ -377,7 +611,7 @@ class CommandService {
   private async scanCommandsDir(
     dir: string,
     scope: 'project' | 'global' | 'plugin',
-    pluginInstallRoot?: string,
+    plugin?: { installRoot: string; key: string },
   ): Promise<SlashCommand[]> {
     let stat;
     try {
@@ -391,9 +625,9 @@ class CommandService {
     const out: SlashCommand[] = [];
     for (const abs of files) {
       // Plugin containment guard.
-      if (pluginInstallRoot) {
+      if (plugin) {
         const resolvedAbs = path.resolve(abs);
-        const resolvedRoot = path.resolve(pluginInstallRoot);
+        const resolvedRoot = path.resolve(plugin.installRoot);
         if (
           resolvedAbs !== resolvedRoot &&
           !resolvedAbs.startsWith(resolvedRoot + path.sep)
@@ -403,7 +637,12 @@ class CommandService {
       }
       const relPosix = path.relative(dir, abs).replace(/\\/g, '/');
       const noExt = relPosix.replace(/\.md$/i, '');
-      const slashName = `/${noExt.split('/').join(':')}`;
+      // A plugin's commands are invoked as `<plugin>:<command>` — the spelling the
+      // engine roster lists them under. Without the prefix a plugin `deploy.md` is
+      // indistinguishable from a project `/deploy` (or another plugin's), and the
+      // roster merge cannot tell which disk entry a roster name is (RU-03.3 v2 #16).
+      // The harness workbench names its cards by the same rule (RU-10.1.1 v2 verify20 신규-A).
+      const slashName = commandSlashName(relPosix, plugin?.key);
       let description: string | undefined;
       try {
         const content = await fs.readFile(abs, 'utf-8');
@@ -451,7 +690,7 @@ class CommandService {
     let installedFile;
     try {
       installedFile = await fs.readFile(
-        path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json'),
+        path.join(claudeConfigDir(), 'plugins', 'installed_plugins.json'),
         'utf-8',
       );
     } catch {
@@ -465,12 +704,14 @@ class CommandService {
     }
     const plugins = parsed.plugins ?? {};
     const tasks: Promise<SlashCommand[]>[] = [];
-    for (const value of Object.values(plugins)) {
+    for (const [key, value] of Object.entries(plugins)) {
+      // The catalog key is `<plugin>@<marketplace>`; the plugin part is the
+      // namespace its commands are invoked under (commandSlashName).
       const entries = Array.isArray(value) ? value : [value];
       for (const entry of entries) {
         if (!entry?.installPath) continue;
         const dir = path.join(entry.installPath, 'commands');
-        tasks.push(this.scanCommandsDir(dir, 'plugin', entry.installPath));
+        tasks.push(this.scanCommandsDir(dir, 'plugin', { installRoot: entry.installPath, key }));
       }
     }
     const settled = await Promise.all(tasks);
@@ -478,15 +719,21 @@ class CommandService {
   }
 
   /**
-   * Parse YAML frontmatter from SKILL.md content.
-   * Frontmatter is delimited by --- markers at the start of the file.
+   * Parse YAML frontmatter from SKILL.md / command file content.
+   * The block is found by the same BOM- and CRLF-aware splitter the harness
+   * lists read these files with, so a file saved with a UTF-8 BOM still yields
+   * its fields here (RU-03.3 v2 #32). An empty block, broken YAML, or YAML that
+   * is not a mapping counts as no frontmatter.
    */
   parseSkillFrontmatter(content: string): Record<string, unknown> | null {
-    const match = content.match(/^---\s*\n([\s\S]*?)\n---/);
-    if (!match) return null;
+    const { frontmatterRaw } = splitFrontmatterAndBody(content);
+    if (frontmatterRaw === null) return null;
 
     try {
-      return yaml.load(match[1]) as Record<string, unknown>;
+      const parsed = yaml.load(frontmatterRaw);
+      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
     } catch {
       return null;
     }

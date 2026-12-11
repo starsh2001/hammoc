@@ -5,6 +5,7 @@
  */
 
 import { api } from './client.js';
+import { socketIdHeader } from './socketHeader.js';
 import type {
   FileReadResponse,
   FileWriteResponse,
@@ -15,16 +16,33 @@ import type {
   FileSearchResponse,
   FileCopyResponse,
   FileUploadResponse,
+  FileWriteRequest,
 } from '@hammoc/shared';
+
+/** A file generation as last read or written — either half may be unknown. */
+export interface FileGeneration {
+  mtime?: string | null;
+  version?: string | null;
+}
 
 export const fileSystemApi = {
   readFile: (projectSlug: string, path: string) =>
     api.get<FileReadResponse>(`/projects/${projectSlug}/fs/read?path=${encodeURIComponent(path)}`),
 
-  writeFile: (projectSlug: string, path: string, content: string, expectedMtime?: string) =>
+  // The socket id lets the server tell every other browser with this file open
+  // about the save, while sparing this one its own echo.
+  // `expected` is the file generation last read: STALE_WRITE (409) carries
+  // details.currentMtime and details.currentVersion. The version (RU-15.1 v2 #3)
+  // also refuses a write that kept the mtime. Neither half → unguarded write.
+  writeFile: (projectSlug: string, path: string, content: string, expected?: FileGeneration) =>
     api.put<FileWriteResponse>(
       `/projects/${projectSlug}/fs/write?path=${encodeURIComponent(path)}`,
-      expectedMtime ? { content, expectedMtime } : { content },
+      {
+        content,
+        ...(expected?.mtime ? { expectedMtime: expected.mtime } : {}),
+        ...(expected?.version ? { expectedVersion: expected.version } : {}),
+      } satisfies FileWriteRequest,
+      { headers: socketIdHeader() },
     ),
 
   listDirectory: (projectSlug: string, path: string = '.') =>
@@ -46,8 +64,11 @@ export const fileSystemApi = {
       `/projects/${projectSlug}/fs/rename?path=${encodeURIComponent(path)}&newPath=${encodeURIComponent(newPath)}`,
     ),
 
-  searchFiles: (projectSlug: string, query: string, includeHidden: boolean = false) =>
-    api.get<FileSearchResponse>(`/projects/${projectSlug}/fs/search?query=${encodeURIComponent(query)}${includeHidden ? '&includeHidden=true' : ''}`),
+  searchFiles: (projectSlug: string, query: string, includeHidden: boolean = false, signal?: AbortSignal) =>
+    api.get<FileSearchResponse>(
+      `/projects/${projectSlug}/fs/search?query=${encodeURIComponent(query)}${includeHidden ? '&includeHidden=true' : ''}`,
+      { signal },
+    ),
 
   copyEntry: (projectSlug: string, sourcePath: string, destinationPath: string) =>
     api.post<FileCopyResponse>(

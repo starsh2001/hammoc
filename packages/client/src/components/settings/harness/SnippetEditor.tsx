@@ -16,6 +16,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useTheme } from '../../../hooks/useTheme';
 import { Loader2, Maximize2, X } from 'lucide-react';
 import type { Extension } from '@codemirror/state';
 import type { SnippetCard } from '@hammoc/shared';
@@ -27,6 +29,7 @@ import { ScopePill } from './snippetShared';
 const LazyCodeMirror = lazy(() => import('@uiw/react-codemirror'));
 const lazyBodyExtensions = (): Promise<Extension[]> =>
   Promise.all([
+    import('@codemirror/view').then((m) => m.EditorView.lineWrapping),
     import('@codemirror/lang-markdown').then((m) => m.markdown()),
     import('./snippetTokenHighlight').then((m) => m.snippetTokenHighlightExtension),
   ]);
@@ -44,6 +47,9 @@ const SELF_REF_RE = /%([a-zA-Z0-9._-]+)%/g;
 
 export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: Props) {
   const { t } = useTranslation('settings');
+  const { resolvedTheme } = useTheme();
+  // Escape closes it like × (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const open = useSnippetStore((s) => s.open);
   const closeActive = useSnippetStore((s) => s.closeActive);
   const setActiveDraft = useSnippetStore((s) => s.setActiveDraft);
@@ -57,7 +63,8 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
   const error = useSnippetStore((s) => s.error);
 
   const [bodyExtensions, setBodyExtensions] = useState<Extension[] | null>(null);
-  const [staleBanner, setStaleBanner] = useState<{ currentMtime: string } | null>(null);
+  // The file the conflict reported — "overwrite" saves against it (mtime + content version, RU-15.1 v2 #3).
+  const [staleBanner, setStaleBanner] = useState<{ currentMtime: string; currentVersion?: string } | null>(null);
 
   const isReadOnly = card.scope === 'bundled';
 
@@ -71,6 +78,10 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
     };
   }, []);
 
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const workingDirectoryRef = useRef(workingDirectory);
+  workingDirectoryRef.current = workingDirectory;
+
   // Open the snippet whenever the card identity changes.
   useEffect(() => {
     void open({
@@ -78,31 +89,35 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
       name: card.name,
       projectSlug: card.scope === 'project' ? projectSlug : undefined,
     });
-    return () => closeActive();
-  }, [card.scope, card.name, projectSlug, open, closeActive]);
-
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    return () => {
+      // Closing (X, backdrop, leaving the tab) sends the last keystrokes still waiting for
+      // their timer — while the snippet is still the active one the save reads.
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+        void save(workingDirectoryRef.current);
+      }
+      closeActive();
+    };
+  }, [card.scope, card.name, projectSlug, open, closeActive, save]);
 
   const scheduleSave = useCallback(() => {
     if (isReadOnly) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
+      saveTimer.current = null;
       const result = await save(workingDirectory);
       if (!result.ok) {
         if (result.error.code === 'HARNESS_STALE_WRITE') {
-          const currentMtime =
-            (result.error.details as { currentMtime?: string } | undefined)?.currentMtime ?? '';
-          setStaleBanner({ currentMtime });
+          const details = result.error.details as { currentMtime?: string; currentVersion?: string } | undefined;
+          setStaleBanner({
+            currentMtime: details?.currentMtime ?? '',
+            ...(details?.currentVersion !== undefined ? { currentVersion: details.currentVersion } : {}),
+          });
         }
       }
     }, DEBOUNCE_MS);
   }, [isReadOnly, save, workingDirectory]);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-    };
-  }, []);
 
   const handleBodyChange = (next: string) => {
     setActiveDraft(next);
@@ -141,7 +156,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
 
   const handleOverwrite = async () => {
     if (!staleBanner) return;
-    forceOverwriteNext(staleBanner.currentMtime);
+    forceOverwriteNext(staleBanner.currentMtime, staleBanner.currentVersion);
     setStaleBanner(null);
     await save(workingDirectory);
   };
@@ -173,6 +188,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
         projectSlug: card.scope === 'project' ? projectSlug : undefined,
         name: card.name,
         expectedMtime: active?.mtime,
+        expectedVersion: active?.version,
         workingDirectory,
       });
       onClose();
@@ -189,7 +205,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
     if (refs.has(card.name)) {
       return t('harness.snippets.editor.warnings.selfRef', {
         name: card.name,
-        defaultValue: `This snippet references itself (%${card.name}%) — runtime expansion will loop.`,
+        defaultValue: `This snippet references itself (%${card.name}%) — sending it will stop with a reference-cycle error.`,
       });
     }
     // 1-depth cycle: any referenced snippet's body contains %card.name%.
@@ -201,7 +217,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
         return t('harness.snippets.editor.warnings.cycleRef', {
           name: card.name,
           ref: refName,
-          defaultValue: `Cycle: %${card.name}% references %${refName}% which references back.`,
+          defaultValue: `Cycle: %${card.name}% references %${refName}%, which references it back — sending it will stop with a reference-cycle error.`,
         });
       }
     }
@@ -232,7 +248,7 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('common.close', { defaultValue: 'Close' })}
+            aria-label={t('button.close', { ns: 'common' })}
             className="p-1 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
           >
             <X className="w-4 h-4" />
@@ -332,13 +348,14 @@ export function SnippetEditor({ card, projectSlug, workingDirectory, onClose }: 
               data-testid="snippet-body-editor"
               className="rounded border border-gray-300 dark:border-gray-700 overflow-hidden"
             >
-              <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">Loading editor…</div>}>
+              <Suspense fallback={<div className="p-3 text-xs text-gray-500 dark:text-gray-400">{t('common:editor.loadingEditor')}</div>}>
                 <LazyCodeMirror
                   value={active.draft}
                   onChange={handleBodyChange}
                   extensions={bodyExtensions ?? []}
                   editable={!isReadOnly}
                   height="320px"
+                  theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
                   basicSetup={{ lineNumbers: false }}
                 />
               </Suspense>

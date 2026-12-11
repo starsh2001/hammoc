@@ -6,7 +6,8 @@ import { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { LogOut } from 'lucide-react';
+import { AlertTriangle, LogOut } from 'lucide-react';
+import { MIN_PASSWORD_LENGTH } from '@hammoc/shared';
 import { useAuthStore } from '../../stores/authStore';
 import { authApi } from '../../services/api/auth';
 import { ApiError } from '../../services/api/client';
@@ -14,7 +15,7 @@ import { ApiError } from '../../services/api/client';
 export function UserSettingsSection() {
   const { t } = useTranslation('settings');
   const navigate = useNavigate();
-  const { logout } = useAuthStore();
+  const { logout, passwordBelowPolicy } = useAuthStore();
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -35,7 +36,10 @@ export function UserSettingsSection() {
     try {
       await authApi.changePassword({ currentPassword, newPassword, confirmNewPassword });
       toast.success(t('account.changeSuccess'));
-      // Server invalidates session, redirect to login
+      // The server ended every session, this one included. Clear the client's
+      // signed-in state too — otherwise /login still sees "authenticated",
+      // bounces to the home page, and its requests fail with 401.
+      await logout();
       navigate('/login', { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
@@ -46,7 +50,7 @@ export function UserSettingsSection() {
     } finally {
       setIsChanging(false);
     }
-  }, [currentPassword, newPassword, confirmNewPassword, navigate, t]);
+  }, [currentPassword, newPassword, confirmNewPassword, logout, navigate, t]);
 
   const handleLogout = useCallback(async () => {
     await logout();
@@ -60,6 +64,16 @@ export function UserSettingsSection() {
         <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
           {t('account.changePassword')}
         </h3>
+
+        {passwordBelowPolicy && (
+          <p
+            data-testid="password-below-policy-notice"
+            className="flex items-start gap-2 text-sm text-yellow-800 dark:text-yellow-200"
+          >
+            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" aria-hidden="true" />
+            {t('account.passwordBelowPolicyNotice', { min: MIN_PASSWORD_LENGTH })}
+          </p>
+        )}
 
         {error && (
           <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
@@ -77,8 +91,8 @@ export function UserSettingsSection() {
             type="password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
-            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                       bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                        focus:outline-none focus:ring-2 focus:ring-blue-500"
             required
             autoComplete="current-password"
@@ -97,13 +111,17 @@ export function UserSettingsSection() {
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                       bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                        focus:outline-none focus:ring-2 focus:ring-blue-500"
             required
-            minLength={4}
+            minLength={MIN_PASSWORD_LENGTH}
             autoComplete="new-password"
+            aria-describedby="new-password-hint"
           />
+          <p id="new-password-hint" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {t('account.passwordPolicyHint', { min: MIN_PASSWORD_LENGTH })}
+          </p>
         </div>
 
         <div>
@@ -118,11 +136,11 @@ export function UserSettingsSection() {
             type="password"
             value={confirmNewPassword}
             onChange={(e) => setConfirmNewPassword(e.target.value)}
-            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                       bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+            className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                        focus:outline-none focus:ring-2 focus:ring-blue-500"
             required
-            minLength={4}
+            minLength={MIN_PASSWORD_LENGTH}
             autoComplete="new-password"
           />
         </div>
@@ -138,7 +156,7 @@ export function UserSettingsSection() {
         </button>
       </form>
 
-      <hr className="border-gray-300 dark:border-[#455568]" />
+      <hr className="border-gray-300 dark:border-surface-line-strong" />
 
       {/* Logout */}
       <button

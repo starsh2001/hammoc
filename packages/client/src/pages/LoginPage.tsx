@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../stores/authStore';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { SplashLogo } from '../components/SplashLogo';
 
 export function LoginPage() {
   const { t } = useTranslation('auth');
@@ -17,7 +18,7 @@ export function LoginPage() {
   const [countdown, setCountdown] = useState(0);
 
   const {
-    isAuthenticated, isLoading, isPasswordConfigured, error, rateLimitInfo,
+    isAuthenticated, isLoading, isSubmitting, isPasswordConfigured, error, rateLimitInfo,
     login, checkAuth, clearError,
   } = useAuthStore();
 
@@ -50,7 +51,7 @@ export function LoginPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (isLoading || countdown > 0) return;
+    if (isSubmitting || countdown > 0) return;
 
     const success = await login(password, rememberMe);
     if (success) {
@@ -58,25 +59,21 @@ export function LoginPage() {
     }
   };
 
-  const isDisabled = isLoading || countdown > 0;
+  const isDisabled = isSubmitting || countdown > 0;
 
   if (isPasswordConfigured === null && isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-[#1c2129]">
+      <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-surface-page">
         <LoadingSpinner size="lg" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-[#1c2129] px-4">
+    <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-surface-page px-4">
       <div className="max-w-md w-full space-y-8">
         <div className="text-center">
-          <img
-            src="/logo-splash.png"
-            alt="Hammoc"
-            className="mx-auto w-40 h-auto mb-2"
-          />
+          <SplashLogo />
           <p className="mt-2 text-gray-600 dark:text-gray-300">
             {t('login.loginSubtitle')}
           </p>
@@ -84,7 +81,7 @@ export function LoginPage() {
 
         <form
           onSubmit={handleSubmit}
-          className="bg-white dark:bg-[#1c2632] shadow-md rounded-lg p-8 space-y-6"
+          className="bg-white dark:bg-surface-sunken shadow-md rounded-lg p-8 space-y-6"
         >
           <div>
             <label
@@ -100,8 +97,8 @@ export function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
               disabled={isDisabled}
               autoFocus
-              className="w-full px-4 py-2 border border-gray-300 dark:border-[#455568] rounded-md
-                         bg-white dark:bg-[#253040] text-gray-900 dark:text-white
+              className="w-full px-4 py-2 border border-gray-300 dark:border-surface-line-strong rounded-md
+                         bg-white dark:bg-surface-subtle text-gray-900 dark:text-white
                          focus:ring-2 focus:ring-blue-500 focus:border-transparent
                          disabled:opacity-50 disabled:cursor-not-allowed"
               placeholder={t('login.loginPlaceholder')}
@@ -123,8 +120,8 @@ export function LoginPage() {
                 aria-describedby="rememberMe-description"
                 className="w-4 h-4 text-blue-500 border-gray-300 rounded
                            focus:ring-blue-500 focus:ring-2 focus:ring-offset-2
-                           dark:border-[#455568] dark:bg-[#253040]
-                           dark:focus:ring-blue-600 dark:focus:ring-offset-[#263240]
+                           dark:border-surface-line-strong dark:bg-surface-subtle
+                           dark:focus:ring-blue-600 dark:focus:ring-offset-surface-raised
                            disabled:opacity-50 disabled:cursor-not-allowed"
               />
               {t('login.rememberMe')}
@@ -142,7 +139,10 @@ export function LoginPage() {
 
           {countdown > 0 && (
             <div className="text-orange-600 dark:text-orange-400 text-sm" role="alert">
-              {t('login.rateLimitExceeded', { seconds: countdown })}
+              {/* Repeated lockouts grow to minutes — a 900-second countdown reads badly. */}
+              {countdown >= 60
+                ? t('login.rateLimitExceededMinutes', { minutes: Math.ceil(countdown / 60) })
+                : t('login.rateLimitExceeded', { seconds: countdown })}
             </div>
           )}
 
@@ -156,14 +156,8 @@ export function LoginPage() {
                        disabled:opacity-50 disabled:cursor-not-allowed
                        transition-colors duration-200"
           >
-            {isLoading ? (
-              <>
-                <LoadingSpinner size="sm" className="mr-2" />
-                {t('login.loggingIn')}
-              </>
-            ) : (
-              t('login.loginButton')
-            )}
+            {isSubmitting && <LoadingSpinner size="sm" className="mr-2" />}
+            <span>{isSubmitting ? t('login.loggingIn') : t('login.loginButton')}</span>
           </button>
         </form>
       </div>

@@ -5,7 +5,7 @@
  *  - load success path populates cards/format/currentProjectPath
  *  - toggle optimistic update + rollback on failure
  *  - handleExternalChange refetches on tracked user-scope paths,
- *    ignores project-scope payloads
+ *    ignores project-scope payloads outside the current project's settings files
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -100,6 +100,12 @@ describe('harnessPluginStore', () => {
     });
 
     await useHarnessPluginStore.getState().load('slug');
+    // The list read after the write — the server's word on each card.
+    mockedList.mockResolvedValueOnce({
+      cards: [{ ...card, enabled: true }],
+      enabledPluginsFormat: 'object',
+      settingsMtime: '2026-04-24T00:00:00Z',
+    });
     await useHarnessPluginStore.getState().toggle(card.key, true, 'slug');
 
     const s = useHarnessPluginStore.getState();
@@ -107,6 +113,54 @@ describe('harnessPluginStore', () => {
     expect(s.settingsMtime).toBe('2026-04-24T00:00:00Z');
     expect(s.bannerVisible).toBe(true);
     expect(s.error).toBeUndefined();
+  });
+
+  it('toggle (RU-10.1.2 #12): the user card of a user + project install sends its own settings file and mtime', async () => {
+    const userCard = sampleCard({ settingsScope: 'user', settingsMtime: 'user-mtime' });
+    const projectCard = sampleCard({ scope: 'project', projectPath: 'C:/proj', settingsScope: 'project', settingsMtime: 'project-mtime' });
+    mockedList.mockResolvedValueOnce({
+      cards: [projectCard, userCard],
+      enabledPluginsFormat: 'object',
+      settingsMtime: 'user-mtime',
+    });
+    mockedToggle.mockResolvedValueOnce({ success: true, mtime: 'user-mtime-2', appliedFormat: 'object' });
+
+    await useHarnessPluginStore.getState().load('slug');
+    mockedList.mockResolvedValueOnce({
+      cards: [{ ...projectCard, enabled: true }, { ...userCard, enabled: true, settingsMtime: 'user-mtime-2' }],
+      enabledPluginsFormat: 'object',
+      settingsMtime: 'user-mtime-2',
+    });
+    await useHarnessPluginStore.getState().toggle(userCard.key, true, 'slug', 'user');
+
+    expect(mockedToggle).toHaveBeenCalledWith(
+      { key: userCard.key, enabled: true, expectedMtime: 'user-mtime', settingsScope: 'user' },
+      'slug',
+    );
+    const s = useHarnessPluginStore.getState();
+    expect(s.cards.find((c) => c.settingsScope === 'user')).toMatchObject({ enabled: true, settingsMtime: 'user-mtime-2' });
+    // RU-10.1.2 verify3 #13: the engine merges the settings files per key — both cards share the state.
+    expect(s.cards.find((c) => c.settingsScope === 'project')).toMatchObject({ enabled: true, settingsMtime: 'project-mtime' });
+  });
+
+  // RU-10.1.2 verify3 #13: which file decides a card can move with a write, so the list is read again.
+  it('toggle (verify3 #13): flips every card of the key at once and takes the cards the server lists afterwards', async () => {
+    const userCard = sampleCard({ settingsScope: 'user', settingsMtime: 'u1' });
+    const projectCard = sampleCard({ scope: 'project', projectPath: 'C:/proj', settingsScope: 'project', settingsMtime: 'p1' });
+    mockedList.mockResolvedValueOnce({ cards: [projectCard, userCard], enabledPluginsFormat: 'object', settingsMtime: 'u1' });
+    await useHarnessPluginStore.getState().load('slug');
+
+    let resolveToggle!: (v: { success: true; mtime: string; appliedFormat: 'object' }) => void;
+    mockedToggle.mockReturnValueOnce(new Promise((r) => { resolveToggle = r; }) as never);
+    const decided = { ...projectCard, enabled: true, settingsScope: 'local' as const, settingsMtime: 'l1' };
+    mockedList.mockResolvedValueOnce({ cards: [decided, { ...userCard, enabled: true, settingsScope: 'local', settingsMtime: 'l1' }], enabledPluginsFormat: 'object', settingsMtime: 'u1' });
+    const pending = useHarnessPluginStore.getState().toggle(userCard.key, true, 'slug', 'user');
+    expect(useHarnessPluginStore.getState().cards.map((c) => c.enabled)).toEqual([true, true]);
+    resolveToggle({ success: true, mtime: 'u2', appliedFormat: 'object' });
+    await pending;
+
+    expect(mockedList).toHaveBeenCalledTimes(2);
+    expect(useHarnessPluginStore.getState().cards.map((c) => c.settingsScope)).toEqual(['local', 'local']);
   });
 
   it('toggle: reverts optimistic flip on API failure (non-stale)', async () => {
@@ -126,7 +180,7 @@ describe('harnessPluginStore', () => {
     const s = useHarnessPluginStore.getState();
     expect(s.cards[0].enabled).toBe(false); // reverted
     expect(s.bannerVisible).toBe(false);
-    expect(s.error?.code).toBe('HARNESS_PLUGIN_SCOPE_DENIED');
+    expect(s.actionError?.code).toBe('HARNESS_PLUGIN_SCOPE_DENIED');
   });
 
   it('toggle: on STALE_WRITE reloads and surfaces notice', async () => {
@@ -152,7 +206,7 @@ describe('harnessPluginStore', () => {
     expect(mockedList).toHaveBeenCalledTimes(2);
     const s = useHarnessPluginStore.getState();
     expect(s.cards[0].enabled).toBe(true);
-    expect(s.error?.code).toBe('HARNESS_STALE_WRITE');
+    expect(s.actionError?.code).toBe('HARNESS_STALE_WRITE');
     // STORE-001: recovery load must have refreshed the mtime so the *next*
     // toggle does not retrigger STALE_WRITE with the old value.
     expect(s.settingsMtime).toBe('fresh-mtime');
@@ -241,6 +295,31 @@ describe('harnessPluginStore', () => {
     });
     await flushAsync();
     expect(mockedList).toHaveBeenCalledTimes(0);
+  });
+
+  it("RU-15.1 v2 #3: toggle sends the card's settingsVersion and keeps the version the write answered", async () => {
+    mockedList.mockResolvedValueOnce({
+      cards: [sampleCard({ settingsScope: 'user', settingsMtime: 'm1', settingsVersion: 'v1' })],
+      enabledPluginsFormat: 'object',
+      settingsMtime: 'm1',
+      settingsVersion: 'v1',
+    });
+    await useHarnessPluginStore.getState().load('slug');
+    mockedToggle.mockResolvedValueOnce({ success: true, mtime: 'm2', version: 'v2', appliedFormat: 'object' });
+    mockedList.mockResolvedValueOnce({
+      cards: [sampleCard({ enabled: true, settingsScope: 'user', settingsMtime: 'm2', settingsVersion: 'v2' })],
+      enabledPluginsFormat: 'object',
+      settingsMtime: 'm2',
+      settingsVersion: 'v2',
+    });
+    await useHarnessPluginStore.getState().toggle('context7@claude-plugins-official', true, 'slug');
+    expect(mockedToggle).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedMtime: 'm1', expectedVersion: 'v1' }),
+      'slug',
+    );
+    const s = useHarnessPluginStore.getState();
+    expect(s.cards[0]).toMatchObject({ settingsMtime: 'm2', settingsVersion: 'v2' });
+    expect(s.settingsVersion).toBe('v2');
   });
 });
 

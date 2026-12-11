@@ -34,10 +34,23 @@ describe('computeScrollSignature', () => {
     expect(after).not.toBe(before);
   });
 
-  it('CHANGES when a new message is committed (messages length grows)', () => {
+  it('CHANGES when a new message is committed at the end (the tail changes)', () => {
     const before = computeScrollSignature([[{ id: 'a' }]], [text('done')]);
     const after = computeScrollSignature([[{ id: 'a' }, { id: 'b' }]], [text('done')]);
     expect(after).not.toBe(before);
+  });
+
+  // Story 57.3: earlier history pages are PREPENDED; that is not new content at the bottom.
+  it('is UNCHANGED when earlier messages are prepended (the tail is the same)', () => {
+    const before = computeScrollSignature([[{ id: 'c' }, { id: 'd' }]], []);
+    const after = computeScrollSignature([[{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }]], []);
+    expect(after).toBe(before);
+  });
+
+  it('CHANGES when the tail is replaced or the list empties', () => {
+    const base = computeScrollSignature([[{ id: 'a' }, { id: 'b' }]], []);
+    expect(computeScrollSignature([[{ id: 'a' }, { id: 'c' }]], [])).not.toBe(base);
+    expect(computeScrollSignature([[]], [])).not.toBe(base);
   });
 
   it('CHANGES when a tool transitions pending → completed (result content appended)', () => {

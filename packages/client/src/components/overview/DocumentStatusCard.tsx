@@ -2,17 +2,37 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { FileText, CheckCircle, XCircle, Circle, FolderOpen, ArrowUpRight, ChevronDown } from 'lucide-react';
-import type { BmadDocuments, BmadAuxDocument, BmadSupplementaryDoc, DirEntry } from '@hammoc/shared';
+import {
+  bmadDocumentEntries,
+  type BmadDocuments,
+  type BmadAuxDocument,
+  type BmadDocumentEntry,
+  type DirEntry,
+  type EngineProvider,
+} from '@hammoc/shared';
 import type { TFunction } from 'i18next';
 
 import { useFileStore } from '../../stores/fileStore.js';
-import { generateUUID } from '../../utils/uuid.js';
+import { startSessionWithPrompt } from '../../utils/startSessionWithPrompt';
+import { launchedSessionsFor } from '../../utils/dashboardLaunches';
+import type { DashboardLaunches } from '../../hooks/useDashboardLaunches';
+import { launchedSessions, LaunchedWorkNotes, useLaunchGuard, type LaunchedWork } from './LaunchedWork';
 
 interface DocumentStatusCardProps {
   documents: BmadDocuments;
   auxiliaryDocuments: BmadAuxDocument[];
   projectSlug: string;
+  /** Dashboard engine override (MethodologyEngineSelect) — omitted = server chain. */
+  engine?: EngineProvider;
+  /** What the overview's launch buttons already have going (useDashboardLaunches). */
+  launches?: DashboardLaunches;
 }
+
+/**
+ * A "create" button's action id — the one the Hammoc methodology tools give the same work
+ * (methodologyDashboardActions `bmad-doc:<key>`), recorded with the conversation it starts.
+ */
+const createDocActionId = (key: string) => `bmad-doc:${key}`;
 
 const AUX_DOC_LABEL_KEYS: Record<string, string> = {
   stories: 'document.stories',
@@ -24,82 +44,12 @@ function getAuxDocLabel(type: string, t: TFunction): string {
   return key ? t(key) : type;
 }
 
-/** Agent command mapping for creating documents */
-const CREATE_AGENT: Record<string, string> = {
-  brainstorming: '/BMad:agents:analyst',
-  'market-research': '/BMad:agents:analyst',
-  'competitor-analysis': '/BMad:agents:analyst',
-  brief: '/BMad:agents:analyst',
-  prd: '/BMad:agents:pm',
-  'front-end-spec': '/BMad:agents:ux-expert',
-  architecture: '/BMad:agents:architect',
-  'ui-architecture': '/BMad:agents:architect',
-};
-
-/** Documents that show "작성 권장" instead of "작성 필요" */
-const RECOMMENDED_DOCS = new Set(['brainstorming', 'brief']);
+// Story 61.13: the row order and the "create" agent table live in @hammoc/shared
+// (bmadDocumentEntries) — the Hammoc methodology tools offer the same create actions.
+type DocEntry = BmadDocumentEntry;
 
 /** Group labels for visual separation */
 const GROUP_CORE = new Set(['prd', 'architecture']);
-
-type DocEntry = {
-  key: string;
-  label: string;
-  exists: boolean;
-  path: string;
-  agentCommand?: string;
-  sharded?: boolean;
-  shardedPath?: string;
-  shardedFiles?: DirEntry[];
-  optional?: boolean;
-  recommended?: boolean;
-};
-
-function buildOrderedDocs(documents: BmadDocuments): DocEntry[] {
-  const suppMap = new Map<string, BmadSupplementaryDoc>();
-  for (const doc of documents.supplementary ?? []) {
-    suppMap.set(doc.key, doc);
-  }
-
-  const suppOrder = ['brainstorming', 'market-research', 'competitor-analysis', 'brief'];
-  const suppOrderAfterPrd = ['front-end-spec', 'ui-architecture'];
-
-  const entries: DocEntry[] = [];
-
-  for (const key of suppOrder) {
-    const doc = suppMap.get(key);
-    if (doc) entries.push({ key: doc.key, label: doc.label, exists: doc.exists, path: doc.path, optional: true, agentCommand: CREATE_AGENT[doc.key], recommended: !documents.prd.exists && RECOMMENDED_DOCS.has(doc.key) });
-  }
-
-  entries.push({
-    key: 'prd',
-    label: 'PRD',
-    exists: documents.prd.exists,
-    path: documents.prd.path,
-    agentCommand: CREATE_AGENT.prd,
-    sharded: documents.prd.sharded,
-    shardedPath: documents.prd.shardedPath,
-    shardedFiles: documents.prd.shardedFiles,
-  });
-
-  for (const key of suppOrderAfterPrd) {
-    const doc = suppMap.get(key);
-    if (doc) entries.push({ key: doc.key, label: doc.label, exists: doc.exists, path: doc.path, optional: true, agentCommand: CREATE_AGENT[doc.key] });
-  }
-
-  entries.push({
-    key: 'architecture',
-    label: 'Architecture',
-    exists: documents.architecture.exists,
-    path: documents.architecture.path,
-    agentCommand: CREATE_AGENT.architecture,
-    sharded: documents.architecture.sharded,
-    shardedPath: documents.architecture.shardedPath,
-    shardedFiles: documents.architecture.shardedFiles,
-  });
-
-  return entries;
-}
 
 /** Recursive tree renderer for DirEntry[] */
 function EntryTree({
@@ -172,14 +122,21 @@ function DocRow({
   handleCreateDoc,
   expandedDocs,
   t,
+  projectSlug,
+  createWork,
+  onForget,
 }: {
   doc: DocEntry;
   isDocExpanded: boolean;
   toggleDoc: (key: string) => void;
   handleOpenDoc: (path: string) => void;
-  handleCreateDoc: (cmd: string) => void;
+  handleCreateDoc: (doc: DocEntry) => void;
   expandedDocs: Set<string>;
   t: TFunction;
+  projectSlug: string;
+  /** Conversations the "create" button already has going (null = not known yet). */
+  createWork: LaunchedWork[] | null;
+  onForget?: (sessionId: string) => void;
 }) {
   const hasShardedFiles = doc.sharded && doc.shardedFiles && doc.shardedFiles.length > 0;
   const isCore = GROUP_CORE.has(doc.key);
@@ -188,7 +145,7 @@ function DocRow({
     <div>
       {/* Document row */}
       <div className={`flex items-center gap-2 py-1 px-2 -mx-2 rounded-md transition-colors ${
-        isCore ? 'bg-gray-100/50 dark:bg-[#253040]/30' : ''
+        isCore ? 'bg-gray-100/50 dark:bg-surface-subtle/30' : ''
       }`}>
         {doc.exists ? (
           <CheckCircle className={`w-4 h-4 flex-shrink-0 ${doc.optional ? 'text-green-400 dark:text-green-600' : 'text-green-600 dark:text-green-400'}`} />
@@ -248,14 +205,17 @@ function DocRow({
         )}
         {!doc.exists && doc.agentCommand && (
           <button
-            onClick={() => handleCreateDoc(doc.agentCommand!)}
-            className={`p-0.5 rounded transition-colors cursor-pointer ${!doc.optional || doc.recommended ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-200 dark:hover:bg-blue-900/50' : 'bg-gray-100 dark:bg-[#253040]/50 text-gray-400 dark:text-gray-500 hover:bg-gray-200 dark:hover:bg-[#253040] hover:text-gray-500 dark:hover:text-gray-400'}`}
+            onClick={() => handleCreateDoc(doc)}
+            className={`p-0.5 rounded transition-colors cursor-pointer ${!doc.optional || doc.recommended ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-200 dark:hover:bg-blue-900/50' : 'bg-gray-100 dark:bg-surface-subtle/50 text-gray-400 dark:text-gray-500 hover:bg-gray-200 dark:hover:bg-surface-subtle hover:text-gray-500 dark:hover:text-gray-400'}`}
             title={t('document.writeGo')}
           >
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         )}
       </div>
+      {!doc.exists && doc.agentCommand && (
+        <LaunchedWorkNotes projectSlug={projectSlug} work={createWork} opens onForget={onForget} />
+      )}
 
       {/* Level 1: consolidated file + sharded directory tree */}
       {isDocExpanded && hasShardedFiles && (
@@ -280,11 +240,20 @@ function DocRow({
   );
 }
 
-export function DocumentStatusCard({ documents, auxiliaryDocuments, projectSlug }: DocumentStatusCardProps) {
+export function DocumentStatusCard({
+  documents,
+  auxiliaryDocuments,
+  projectSlug,
+  engine,
+  launches,
+}: DocumentStatusCardProps) {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
   const openFile = useFileStore((s) => s.requestFileNavigation);
   const [expandedDocs, setExpandedDocs] = useState<Set<string>>(new Set());
+  const { launch, dialog: launchedDialog } = useLaunchGuard(projectSlug);
+  const createWorkFor = (key: string) =>
+    launchedSessions(launches ? launchedSessionsFor(launches.sessions, createDocActionId(key)) : []);
 
   const toggleDoc = (key: string) => {
     setExpandedDocs((prev) => {
@@ -298,15 +267,26 @@ export function DocumentStatusCard({ documents, auxiliaryDocuments, projectSlug 
     });
   };
 
-  const handleCreateDoc = (agentCommand: string) => {
-    navigate(`/project/${projectSlug}/session/${encodeURIComponent(generateUUID())}?agent=${encodeURIComponent(agentCommand)}`);
+  const handleCreateDoc = (doc: DocEntry) => {
+    // A document work already going opens instead of starting a second one.
+    launch(createWorkFor(doc.key), [], () => {
+      // The slash command is the engine-agnostic form (native on Claude, a
+      // wrapper-skill description literal on Codex) — the engine pick only pins.
+      const sessionId = startSessionWithPrompt({
+        projectSlug,
+        prompt: doc.agentCommand!,
+        engine,
+        origin: createDocActionId(doc.key),
+      });
+      navigate(`/project/${projectSlug}/session/${encodeURIComponent(sessionId)}`);
+    });
   };
 
   const handleOpenDoc = (docPath: string) => {
     openFile(projectSlug, docPath);
   };
 
-  const orderedDocs = buildOrderedDocs(documents);
+  const orderedDocs = bmadDocumentEntries(documents);
 
   // Count completed required docs
   const totalRequired = orderedDocs.filter((d) => !d.optional).length;
@@ -316,7 +296,7 @@ export function DocumentStatusCard({ documents, auxiliaryDocuments, projectSlug 
     <div
       role="region"
       aria-label={t('document.statusTitle')}
-      className="bg-gray-50 dark:bg-[#263240] rounded-xl border border-gray-300 dark:border-[#3a4d5e] p-5"
+      className="bg-gray-50 dark:bg-surface-raised rounded-xl border border-gray-300 dark:border-surface-line p-5"
     >
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
@@ -324,7 +304,7 @@ export function DocumentStatusCard({ documents, auxiliaryDocuments, projectSlug 
           <h2 className="font-semibold text-gray-900 dark:text-white">{t('document.statusTitle')}</h2>
         </div>
         {totalRequired > 0 && (
-          <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-[#253040] text-gray-500 dark:text-gray-300">
+          <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-surface-subtle text-gray-500 dark:text-gray-300">
             {t('document.requiredCount', { done: doneRequired, total: totalRequired })}
           </span>
         )}
@@ -342,12 +322,15 @@ export function DocumentStatusCard({ documents, auxiliaryDocuments, projectSlug 
             handleCreateDoc={handleCreateDoc}
             expandedDocs={expandedDocs}
             t={t}
+            projectSlug={projectSlug}
+            createWork={createWorkFor(doc.key)}
+            onForget={launches?.forgetSession}
           />
         ))}
 
         {/* Auxiliary Documents (stories, QA, etc.) */}
         {auxiliaryDocuments.length > 0 && (
-          <div className="border-t border-gray-300 dark:border-[#3a4d5e] mt-2 pt-2 space-y-1">
+          <div className="border-t border-gray-300 dark:border-surface-line mt-2 pt-2 space-y-1">
             <p className="text-[11px] uppercase tracking-wider font-medium text-gray-500 dark:text-gray-400 mb-1">{t('document.deliverables')}</p>
             {auxiliaryDocuments.map((doc) => {
               const hasFiles = doc.files && doc.files.length > 0;
@@ -392,6 +375,7 @@ export function DocumentStatusCard({ documents, auxiliaryDocuments, projectSlug 
           </div>
         )}
       </div>
+      {launchedDialog}
     </div>
   );
 }

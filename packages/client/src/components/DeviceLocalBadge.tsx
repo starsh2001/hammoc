@@ -13,8 +13,8 @@ export function DeviceLocalBadge({ className = '' }: { className?: string }) {
     <span
       title={t('deviceLocal.tooltip')}
       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium align-middle
-                  bg-gray-100 dark:bg-[#253040] text-gray-500 dark:text-gray-400
-                  border border-gray-200 dark:border-[#3a4d5e] ${className}`}
+                  bg-gray-100 dark:bg-surface-subtle text-gray-500 dark:text-gray-400
+                  border border-gray-200 dark:border-surface-line ${className}`}
     >
       <MonitorSmartphone className="w-3 h-3 shrink-0" aria-hidden="true" />
       <span className="whitespace-nowrap">{t('deviceLocal.label')}</span>

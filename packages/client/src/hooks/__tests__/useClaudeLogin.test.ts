@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { settleLoginStores } from '../../test-utils/loginStores';
 import { renderHook, act } from '@testing-library/react';
-import { useClaudeLogin } from '../useClaudeLogin';
+import enAuth from '../../locales/en/auth.json';
+import koAuth from '../../locales/ko/auth.json';
+import jaAuth from '../../locales/ja/auth.json';
+import zhAuth from '../../locales/zh-CN/auth.json';
+import esAuth from '../../locales/es/auth.json';
+import ptAuth from '../../locales/pt/auth.json';
+import { useClaudeLogin, claudeLoginFailureKey } from '../useClaudeLogin';
+import { useClaudeLoginStore } from '../../stores/loginFlowStore';
 
 const listeners: Record<string, (...args: unknown[]) => void> = {};
 const mockSocket = {
@@ -18,8 +26,14 @@ function fireEvent(event: string, data?: unknown) {
   listeners[event]?.(data);
 }
 
+/** Let the login store's deferred "left" check run. */
+async function flushLeave() {
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+}
+
 describe('useClaudeLogin', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await settleLoginStores();
     vi.clearAllMocks();
     Object.keys(listeners).forEach((k) => delete listeners[k]);
   });
@@ -89,19 +103,102 @@ describe('useClaudeLogin', () => {
     const onError = vi.fn();
     const { result } = renderHook(() => useClaudeLogin({ onError }));
 
+    act(() => { result.current.start(); });
     act(() => { fireEvent('auth:error', { message: 'Auth failed' }); });
     expect(result.current.phase).toBe('error');
     expect(result.current.errorMsg).toBe('Auth failed');
     expect(onError).toHaveBeenCalledWith('Auth failed');
   });
 
-  it('cleans up socket listeners on unmount', () => {
+  it('keeps the failure kind the server sent, and clears it on a new start (RU-06.2 v2 #20)', () => {
+    const { result } = renderHook(() => useClaudeLogin());
+
+    act(() => { result.current.start(); });
+    act(() => { fireEvent('auth:error', { message: 'Login timed out', reason: 'timeout' }); });
+    expect(result.current.errorReason).toBe('timeout');
+
+    act(() => { result.current.start(); });
+    expect(result.current.errorReason).toBeNull();
+    expect(result.current.errorMsg).toBeNull();
+  });
+
+  // RU-08 v2 #49: the login store listens, not the screen — it stops once the screen is left
+  // (the next tick, when no Claude login screen came back).
+  it('stops listening once the last login screen is left', async () => {
     const { unmount } = renderHook(() => useClaudeLogin());
     unmount();
+    expect(mockSocket.off).not.toHaveBeenCalled();
+    await flushLeave();
     expect(mockSocket.off).toHaveBeenCalledWith('auth:method-prompt', expect.any(Function));
     expect(mockSocket.off).toHaveBeenCalledWith('auth:url', expect.any(Function));
     expect(mockSocket.off).toHaveBeenCalledWith('auth:code-prompt', expect.any(Function));
     expect(mockSocket.off).toHaveBeenCalledWith('auth:complete', expect.any(Function));
     expect(mockSocket.off).toHaveBeenCalledWith('auth:error', expect.any(Function));
+  });
+
+  // RU-06.2 v2 #5: the server disposes a connection's login session — silently — when that
+  // connection drops, so nothing would ever answer the login again.
+  it('settles an in-flight login as failed when the connection drops', () => {
+    const onError = vi.fn();
+    const { result } = renderHook(() => useClaudeLogin({ onError }));
+    act(() => { result.current.start(); });
+    act(() => { fireEvent('auth:url', { url: 'https://example.com/oauth' }); });
+
+    act(() => { fireEvent('disconnect', 'transport close'); });
+
+    expect(result.current.phase).toBe('error');
+    // Worded by the client, not a server diagnostic (RU-06.2 v2 #20).
+    expect(result.current.errorReason).toBe('connection-lost');
+    expect(result.current.errorMsg).toBeNull();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a dropped connection when no login is running', () => {
+    const onError = vi.fn();
+    const { result } = renderHook(() => useClaudeLogin({ onError }));
+    act(() => { fireEvent('disconnect', 'transport close'); });
+    expect(result.current.phase).toBe('idle');
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  // RU-06.2 v2 #16: leaving the login screen must end the server's login PTY. RU-08 v2 #49:
+  // "left" is decided on the next tick — no Claude login screen mounted again by then.
+  it('cancels the server-side login on the next tick when unmounted mid-login', async () => {
+    const { result, unmount } = renderHook(() => useClaudeLogin());
+    act(() => { result.current.start(); });
+    act(() => { fireEvent('auth:code-prompt'); });
+
+    unmount();
+    expect(mockSocket.emit).not.toHaveBeenCalledWith('auth:cancel');
+    await flushLeave();
+
+    expect(mockSocket.emit.mock.calls.filter(([e]) => e === 'auth:cancel')).toHaveLength(1);
+    expect(useClaudeLoginStore.getState().phase).toBe('idle');
+  });
+
+  it('sends no cancel for a login that never started or already finished', async () => {
+    const idle = renderHook(() => useClaudeLogin());
+    idle.unmount();
+
+    const done = renderHook(() => useClaudeLogin());
+    act(() => { done.result.current.start(); });
+    act(() => { fireEvent('auth:complete', { account: null }); });
+    done.unmount();
+    await flushLeave();
+
+    expect(mockSocket.emit).not.toHaveBeenCalledWith('auth:cancel');
+  });
+});
+
+// RU-06.1 v2 verify17 new-A: a login stopped on a screen the engine never moved past (its
+// first-run theme picker) is worded as that, in every UI language — not as the generic failure.
+describe('claudeLoginFailureKey — unexpected-screen', () => {
+  it('maps to its own message, present in all six locales', () => {
+    const key = claudeLoginFailureKey('unexpected-screen');
+    expect(key).toBe('loginFlow.errors.unexpectedScreen');
+    const locales = { en: enAuth, ko: koAuth, ja: jaAuth, 'zh-CN': zhAuth, es: esAuth, pt: ptAuth };
+    for (const [locale, auth] of Object.entries(locales)) {
+      expect(typeof auth.loginFlow.errors.unexpectedScreen, locale).toBe('string');
+    }
   });
 });

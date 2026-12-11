@@ -30,11 +30,10 @@ import { ChevronDown, ChevronRight, Trash2, Copy, SquareTerminal, Minus, Plus, M
 import { toast } from 'sonner';
 import { getSocket } from '../../services/socket';
 import { useTheme } from '../../hooks/useTheme';
-import { usePreferencesStore } from '../../stores/preferencesStore';
-import { useChatStore } from '../../stores/chatStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { loadSnapshot, saveFrameSnapshot } from '../../utils/sessionSnapshotCache';
 import { getXtermTheme } from './xtermTheme';
+import { useCliPtyMirrorActive } from './cliPtyMirrorGate';
 
 /**
  * Copy text to the clipboard with a non-secure-context fallback.
@@ -88,12 +87,19 @@ function loadAutoFit(): boolean {
   try { return localStorage.getItem(MIRROR_AUTO_FIT_KEY) === 'true'; } catch { return false; }
 }
 
-/** The actual xterm panel — mounted only when the mirror is enabled (gated by the parent). */
-function MirrorPanel() {
+/**
+ * The actual xterm panel — mounted only when the mirror is enabled (gated by the parent).
+ *
+ * Exported for tests: ISSUE-132 closed the gate below (CLI mode is blocked), so the
+ * panel is unreachable through `CliPtyMirror` until the mode is revived. Its own
+ * behaviour stays covered by rendering it directly — the code is preserved, so its
+ * guard should be too.
+ */
+export function MirrorPanel() {
   const { t } = useTranslation('common');
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const { resolvedTheme } = useTheme();
+  const { resolvedTheme, activePresetId } = useTheme();
   const [collapsed, setCollapsed] = useState(true); // default collapsed — show only the title bar
   const [panelHeight, setPanelHeight] = useState(192); // px — drag the bar atop the panel to resize
   const [fontSize, setFontSize] = useState(loadFontSize);
@@ -236,7 +242,7 @@ function MirrorPanel() {
       terminal.dispose();
       terminalRef.current = null;
     };
-  }, [collapsed, resolvedTheme]);
+  }, [collapsed, resolvedTheme, activePresetId]);
 
   // Apply font size changes in-place (no terminal recreation).
   useEffect(() => {
@@ -338,7 +344,7 @@ function MirrorPanel() {
     // height, the scroll area below shrinks and scrolls INTERNALLY, so the footer always stays
     // visible — including while the keyboard is up. With room to spare it sits at its set height
     // and the conversation (flex-1) takes the slack.
-    <div className="border-t border-gray-300 dark:border-[#3a4d5e] bg-gray-50 dark:bg-[#1a1b26] flex flex-col min-h-0">
+    <div className="border-t border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-term flex flex-col min-h-0">
       {/* content-container tracks the chat's wide/standard layout mode: full-width in wide view,
           capped + centered (80rem) in standard view — matching MessageArea / InputArea so the
           mirror lines up with the conversation column instead of always spanning the viewport.
@@ -433,10 +439,6 @@ function MirrorPanel() {
 
 /** Self-gating entry point — render the mirror only in CLI mode with the preference ON. */
 export function CliPtyMirror() {
-  const engineModeOverride = useChatStore((s) => s.projectSettings?.engineModeOverride);
-  const globalEngineMode = usePreferencesStore((s) => s.preferences.engineMode);
-  const cliPtyMirror = usePreferencesStore((s) => s.preferences.cliPtyMirror ?? true);
-  const isCliMode = (engineModeOverride ?? globalEngineMode ?? 'sdk') === 'cli';
-  if (!isCliMode || !cliPtyMirror) return null;
+  if (!useCliPtyMirrorActive()) return null;
   return <MirrorPanel />;
 }

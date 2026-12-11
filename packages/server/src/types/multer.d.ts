@@ -13,6 +13,10 @@ declare module 'multer' {
 
   interface Options {
     storage?: StorageEngine;
+    /** Busboy charset for non-extended params (filename). Multer's default is
+     * 'latin1', which mangles the UTF-8 bytes browsers actually send — every
+     * instance here must pass 'utf8'. */
+    defParamCharset?: string;
     limits?: {
       fieldNameSize?: number;
       fieldSize?: number;

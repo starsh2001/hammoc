@@ -24,11 +24,12 @@ vi.mock('../../../utils/formatters', () => ({
 }));
 
 // Store mocks
-const mockStageFiles = vi.fn().mockResolvedValue(undefined);
-const mockCommit = vi.fn().mockResolvedValue(undefined);
+const mockStageFiles = vi.fn().mockResolvedValue(true);
+const mockCommit = vi.fn().mockResolvedValue(true);
 const mockInitRepo = vi.fn().mockResolvedValue(undefined);
 const mockFetchLog = vi.fn().mockResolvedValue(undefined);
 const mockRefresh = vi.fn().mockResolvedValue(undefined);
+const mockClearError = vi.fn();
 
 const mockStatus: GitStatusResponse = {
   initialized: true,
@@ -87,6 +88,7 @@ vi.mock('../../../stores/gitStore', () => ({
         commit: mockCommit,
         initRepo: mockInitRepo,
         fetchLog: mockFetchLog,
+        clearError: mockClearError,
       }),
     { getState: () => mockGetState() },
   ),
@@ -110,6 +112,8 @@ describe('QuickGitPanel', () => {
       error: null,
     };
     mockGetState.mockReturnValue({ error: null });
+    mockStageFiles.mockResolvedValue(true);
+    mockCommit.mockResolvedValue(true);
   });
 
   it('renders panel with status summary', () => {
@@ -189,6 +193,16 @@ describe('QuickGitPanel', () => {
     expect(screen.getByTestId('git-error-banner')).toHaveTextContent('Git 작업 중 오류가 발생했습니다.');
   });
 
+  // RU-12.1.2 v2 verify4 #19
+  it("#19 shows git's reason in the banner and can be dismissed", () => {
+    Object.assign(storeState, { error: 'Git 작업이 실패했습니다.', errorDetails: 'Author identity unknown' });
+    renderPanel();
+    expect(screen.getByTestId('git-error-details')).toHaveTextContent('Author identity unknown');
+
+    fireEvent.click(screen.getByRole('button', { name: /닫기|Close/ }));
+    expect(mockClearError).toHaveBeenCalled();
+  });
+
   it('clears commit message and shows success on successful commit', async () => {
     renderPanel();
     const textarea = screen.getByTestId('commit-message-input');
@@ -202,6 +216,41 @@ describe('QuickGitPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('commit-success')).toHaveTextContent('커밋 완료');
     });
+  });
+
+  // RU-12.1.2 v2 #2: a failed stage must not go on to commit only what was already staged.
+  it('does not commit when staging fails', async () => {
+    mockStageFiles.mockResolvedValue(false);
+    renderPanel();
+    fireEvent.change(screen.getByTestId('commit-message-input'), { target: { value: 'msg' } });
+    fireEvent.click(screen.getByTestId('stage-commit-button'));
+
+    await waitFor(() => expect(mockStageFiles).toHaveBeenCalled());
+    expect(mockCommit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('commit-message-input')).toHaveValue('msg');
+  });
+
+  // RU-12.1.2 v2 #15: an error left over from an earlier action says nothing about this commit.
+  it('treats a successful commit as success even with a leftover error in the store', async () => {
+    mockGetState.mockReturnValue({ error: 'earlier push failed' });
+    renderPanel();
+    fireEvent.change(screen.getByTestId('commit-message-input'), { target: { value: 'msg' } });
+    fireEvent.click(screen.getByTestId('stage-commit-button'));
+
+    await waitFor(() => expect(screen.getByTestId('commit-success')).toBeInTheDocument());
+    expect(screen.getByTestId('commit-message-input')).toHaveValue('');
+  });
+
+  it('keeps the message and shows no success when the commit fails', async () => {
+    mockCommit.mockResolvedValue(false);
+    mockGetState.mockReturnValue({ error: null });
+    renderPanel();
+    fireEvent.change(screen.getByTestId('commit-message-input'), { target: { value: 'msg' } });
+    fireEvent.click(screen.getByTestId('stage-commit-button'));
+
+    await waitFor(() => expect(mockCommit).toHaveBeenCalled());
+    expect(screen.queryByTestId('commit-success')).not.toBeInTheDocument();
+    expect(screen.getByTestId('commit-message-input')).toHaveValue('msg');
   });
 
   it('fetches log with limit 3 on mount', () => {

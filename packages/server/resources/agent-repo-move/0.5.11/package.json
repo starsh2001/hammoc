@@ -1,0 +1,45 @@
+{
+  "name": "agent-repo-move",
+  "version": "0.5.11",
+  "description": "Move a repository that AI coding agents (Claude Code, Codex, Hammoc) have worked in, without losing their session history.",
+  "type": "module",
+  "bin": {
+    "agent-repo-move": "bin/agent-repo-move.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "hammoc",
+    "ai-agent",
+    "session",
+    "history",
+    "move",
+    "relocate",
+    "repository"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/starsh2001/agent-repo-move.git"
+  },
+  "types": "./src/index.d.mts"
+}

@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { GripVertical, X } from 'lucide-react';
 import type { SlashCommand, StarCommand, CommandFavoriteEntry } from '@hammoc/shared';
 import { isGlobalCommandSource } from '../utils/commandScope';
+import { commandFullNameHint } from '../utils/commandLabel';
 
 interface FavoritesPopupProps {
   /** Favorite command entries with scope */
@@ -168,8 +169,8 @@ export function FavoritesPopup({
     return (
       <div
         className="absolute bottom-full left-0 mb-1 min-w-[280px] w-full sm:w-auto
-                   bg-white dark:bg-[#263240]
-                   border border-gray-300 dark:border-[#3a4d5e]
+                   bg-white dark:bg-surface-raised
+                   border border-gray-300 dark:border-surface-line
                    shadow-lg rounded-lg z-50 p-4"
         role="listbox"
         aria-label={t('favorites.listAria')}
@@ -185,8 +186,8 @@ export function FavoritesPopup({
   return (
     <div
       className="absolute bottom-full left-0 mb-1 min-w-[280px] w-full sm:w-auto
-                 bg-white dark:bg-[#263240]
-                 border border-gray-300 dark:border-[#3a4d5e]
+                 bg-white dark:bg-surface-raised
+                 border border-gray-300 dark:border-surface-line
                  shadow-lg rounded-lg z-50
                  max-h-[300px] overflow-y-auto"
       role="listbox"
@@ -199,7 +200,7 @@ export function FavoritesPopup({
           {/* Section header */}
           <div className="px-3 py-2 text-xs font-semibold text-gray-500 dark:text-gray-300"
                data-testid="star-section-header">
-            {activeAgent!.icon} Agent Command
+            <span>{activeAgent!.icon}</span> {t('favorites.agentCommandHeader')}
           </div>
 
           {starFavorites!.map((commandStr, index) => {
@@ -269,7 +270,7 @@ export function FavoritesPopup({
                     }
                   }}
                   aria-label={t('favorites.removeStarPrefix', { command: commandStr })}
-                  className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-[#2d3a4a]
+                  className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-hover
                              text-gray-400 hover:text-red-500 dark:hover:text-red-400
                              transition-colors"
                   data-testid={`star-favorite-remove-${index}`}
@@ -284,7 +285,7 @@ export function FavoritesPopup({
 
       {/* Divider between star and slash sections */}
       {hasStarFavorites && hasSlashFavorites && (
-        <div className="border-t border-gray-300 dark:border-[#3a4d5e] my-1"
+        <div className="border-t border-gray-300 dark:border-surface-line my-1"
              data-testid="popup-star-divider" aria-hidden="true" />
       )}
 
@@ -292,7 +293,7 @@ export function FavoritesPopup({
       {hasSlashFavorites && (
         <div className="px-3 py-2 text-xs font-semibold text-gray-500 dark:text-gray-300"
              data-testid="slash-section-header">
-          Slash Command
+          {t('favorites.slashCommandHeader')}
         </div>
       )}
       {favoriteCommands.map((entry, index) => {
@@ -324,7 +325,7 @@ export function FavoritesPopup({
               }
             }}
             className={`flex items-center gap-2 px-3 py-2 cursor-pointer
-                       hover:bg-gray-100 dark:hover:bg-[#253040]
+                       hover:bg-gray-100 dark:hover:bg-surface-subtle
                        transition-colors
                        ${isGlobal ? 'border-l-2 border-purple-400' : ''}
                        ${!isAvailable ? 'opacity-60' : ''}
@@ -350,6 +351,15 @@ export function FavoritesPopup({
               <span className="text-sm text-gray-900 dark:text-gray-100">
                 {cmd?.name || entry.command}
               </span>
+              {/* The short name can collide (/foo vs /mytools:sub:foo) — show the full invocation too (RU-11.2 v2 #39). */}
+              {cmd && commandFullNameHint(cmd) && (
+                <span
+                  className="ml-2 font-mono text-xs text-gray-500 dark:text-gray-400"
+                  data-testid={`favorite-fullname-${index}`}
+                >
+                  {commandFullNameHint(cmd)}
+                </span>
+              )}
               {cmd?.description && (
                 <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
                   {cmd.description}
@@ -377,7 +387,7 @@ export function FavoritesPopup({
                   'flex-shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium ' +
                   (isGlobal
                     ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-200'
-                    : 'bg-gray-100 dark:bg-[#253040] text-gray-600 dark:text-gray-300')
+                    : 'bg-gray-100 dark:bg-surface-subtle text-gray-600 dark:text-gray-300')
                 }
                 data-testid={`favorite-scope-badge-${index}`}
               >
@@ -399,7 +409,7 @@ export function FavoritesPopup({
                 }
               }}
               aria-label={t('favorites.removePrefix', { command: entry.command })}
-              className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-[#2d3a4a]
+              className="flex-shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-hover
                          text-gray-400 hover:text-red-500 dark:hover:text-red-400
                          transition-colors"
               data-testid={`favorite-remove-${index}`}

@@ -7,7 +7,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs/promises';
 import os from 'os';
-import { parseSnippetRef, isSnippetRef, resolveSnippet, SnippetError } from '../snippetResolver.js';
+import { parseSnippetRef, isSnippetRef, resolveSnippet, listSnippets, SnippetError, MAX_NESTING_DEPTH } from '../snippetResolver.js';
+import { symlinkSync } from 'fs';
 
 // --- parseSnippetRef ---
 
@@ -348,5 +349,262 @@ describe('resolveSnippet', () => {
       const result = await resolveSnippet('%readme', tmpDir, bundledDir);
       expect(result).toEqual(['Bundled MD']);
     });
+  });
+});
+
+// --- RU-03.3 v2 verdict fixes ---
+
+describe('RU-03.3 v2 — snippet resolution', () => {
+  let tmpDir: string;
+  let snippetsDir: string;
+  let emptyBundled: string;
+  let fakeHome: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-ru033-'));
+    snippetsDir = path.join(tmpDir, '.hammoc', 'snippets');
+    await fs.mkdir(snippetsDir, { recursive: true });
+    emptyBundled = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-ru033-bundled-'));
+    fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-ru033-home-'));
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(emptyBundled, { recursive: true, force: true });
+    await fs.rm(fakeHome, { recursive: true, force: true });
+  });
+
+  // #1 — a string replacement reads `$$`, `$&`, `` $` `` and `$'` as patterns.
+  it('inserts context text holding $ patterns verbatim', async () => {
+    await fs.writeFile(path.join(snippetsDir, 'ctx'), 'pre {context} post');
+    const context = "echo $$ && echo $'x' $& $`";
+    const result = await resolveSnippet(`%ctx\n---context\n${context}`, tmpDir, emptyBundled);
+    expect(result).toEqual([`pre ${context} post`]);
+  });
+
+  it('inserts an argument holding $ patterns verbatim', async () => {
+    await fs.writeFile(path.join(snippetsDir, 'arg'), 'cost: {arg1}');
+    const result = await resolveSnippet('%arg "$& $$5"', tmpDir, emptyBundled);
+    expect(result).toEqual(['cost: $& $$5']);
+  });
+
+  // #7 — filling one placeholder after another re-read the inserted values.
+  it('does not re-substitute placeholder text inside an argument value', async () => {
+    await fs.writeFile(path.join(snippetsDir, 'fix'), 'x {arg1} y {arg2} z {context}');
+    const result = await resolveSnippet('%fix "use {arg2} and {context}" foo\n---context\nCTX', tmpDir, emptyBundled);
+    expect(result).toEqual(['x use {arg2} and {context} y foo z CTX']);
+  });
+
+  it('a --- line inside an argument does not split the prompt', async () => {
+    await fs.writeFile(path.join(snippetsDir, 'one'), 'note: {arg1}');
+    const result = await resolveSnippet('%one "a\n---\nb"', tmpDir, emptyBundled);
+    expect(result).toEqual(['note: a\n---\nb']);
+  });
+
+  // #19 — the string containment check cannot see a symbolic link.
+  it('refuses a snippet file whose real path is outside the snippets directory', async () => {
+    const outside = path.join(tmpDir, 'outside-secret.txt');
+    await fs.writeFile(outside, 'secret');
+    const link = path.join(snippetsDir, 'leak');
+    try {
+      symlinkSync(outside, link, 'file');
+    } catch {
+      // Windows without the symlink privilege: a regular file plus a real path
+      // that answers "outside" is the same situation for the resolver.
+      await fs.writeFile(link, 'secret');
+      const realpath = fs.realpath.bind(fs);
+      vi.spyOn(fs, 'realpath').mockImplementation((async (p: string) =>
+        path.resolve(p) === path.resolve(link) ? outside : realpath(p)) as typeof fs.realpath);
+    }
+    await expect(resolveSnippet('%leak', tmpDir, emptyBundled)).rejects.toMatchObject({ code: 'PARSE_ERROR' });
+  });
+});
+
+describe('parseSnippetRef — backslashes in quotes (RU-03.3 v2 #6)', () => {
+  it('keeps a quoted Windows path intact', () => {
+    expect(parseSnippetRef('%demo "C:\\repo\\my project\\file.ts"')).toEqual({
+      name: 'demo',
+      args: ['C:\\repo\\my project\\file.ts'],
+    });
+  });
+});
+
+describe('listSnippets — preview read (RU-03.3 v2 #18)', () => {
+  let tmpDir: string;
+  let emptyBundled: string;
+  let fakeHome: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-ru033-list-'));
+    emptyBundled = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-ru033-list-bundled-'));
+    fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-ru033-list-home-'));
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(emptyBundled, { recursive: true, force: true });
+    await fs.rm(fakeHome, { recursive: true, force: true });
+  });
+
+  it('builds the preview from the head of a large file without reading all of it', async () => {
+    const dir = path.join(tmpDir, '.hammoc', 'snippets');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'huge.md'), '\n\nFirst line of a huge snippet\n' + 'x'.repeat(2 * 1024 * 1024));
+    const readFile = vi.spyOn(fs, 'readFile');
+
+    const items = await listSnippets(tmpDir, emptyBundled);
+
+    expect(items).toEqual([{ name: 'huge', preview: 'First line of a huge snippet', source: 'project' }]);
+    expect(readFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('nested %name% references (RU-11.2 v2 #22)', () => {
+  let tmpDir: string;
+  let snippetsDir: string;
+  let bundledDir: string;
+  let fakeHome: string;
+  let globalDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-nested-'));
+    snippetsDir = path.join(tmpDir, '.hammoc', 'snippets');
+    await fs.mkdir(snippetsDir, { recursive: true });
+    bundledDir = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-nested-bundled-'));
+    fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'snippet-nested-home-'));
+    globalDir = path.join(fakeHome, '.hammoc', 'snippets');
+    await fs.mkdir(globalDir, { recursive: true });
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(bundledDir, { recursive: true, force: true });
+    await fs.rm(fakeHome, { recursive: true, force: true });
+  });
+
+  const write = (dir: string, name: string, body: string) => fs.writeFile(path.join(dir, name), body);
+
+  it('expands a %name% reference in the body into that snippet\'s body', async () => {
+    await write(snippetsDir, 'outer.md', 'Before %inner% after');
+    await write(snippetsDir, 'inner.md', 'INNER TEXT');
+    expect(await resolveSnippet('%outer', tmpDir, bundledDir)).toEqual(['Before INNER TEXT after']);
+  });
+
+  it('expands references several levels deep', async () => {
+    await write(snippetsDir, 'a', 'A[%b%]');
+    await write(snippetsDir, 'b', 'B[%c%]');
+    await write(snippetsDir, 'c', 'C');
+    expect(await resolveSnippet('%a', tmpDir, bundledDir)).toEqual(['A[B[C]]']);
+  });
+
+  it('looks nested names up with the invocation precedence (project > global > bundled)', async () => {
+    await write(snippetsDir, 'outer', '%x% %y% %z%');
+    await write(snippetsDir, 'x', 'project-x');
+    await write(globalDir, 'x', 'global-x');
+    await write(globalDir, 'y', 'global-y');
+    await write(bundledDir, 'y', 'bundled-y');
+    await write(bundledDir, 'z', 'bundled-z');
+    expect(await resolveSnippet('%outer', tmpDir, bundledDir)).toEqual(['project-x global-y bundled-z']);
+  });
+
+  it('fills an included body\'s placeholders with the invocation\'s args and context', async () => {
+    await write(snippetsDir, 'outer', 'Story {arg1}: %inner%');
+    await write(snippetsDir, 'inner', 'status {arg2} / {context}');
+    expect(await resolveSnippet('%outer S-1 DONE\n---context\nnotes', tmpDir, bundledDir)).toEqual([
+      'Story S-1: status DONE / notes',
+    ]);
+  });
+
+  it('splits prompts on --- lines that come from an included body', async () => {
+    await write(snippetsDir, 'outer', 'first\n%inner%\nlast');
+    await write(snippetsDir, 'inner', 'mid-1\n---\nmid-2');
+    expect(await resolveSnippet('%outer', tmpDir, bundledDir)).toEqual(['first\nmid-1', 'mid-2\nlast']);
+  });
+
+  it('does not expand a %name% typed in an argument or the context', async () => {
+    await write(snippetsDir, 'outer', '{arg1} | {context}');
+    await write(snippetsDir, 'inner', 'SHOULD NOT APPEAR');
+    expect(await resolveSnippet('%outer %inner%\n---context\n%inner%', tmpDir, bundledDir)).toEqual([
+      '%inner% | %inner%',
+    ]);
+  });
+
+  it('keeps a %name% that names no snippet as typed', async () => {
+    await write(snippetsDir, 'outer', 'range 10%-20% and %missing% and %..%');
+    expect(await resolveSnippet('%outer', tmpDir, bundledDir)).toEqual(['range 10%-20% and %missing% and %..%']);
+  });
+
+  it('refuses a snippet that references itself instead of looping', async () => {
+    await write(snippetsDir, 'self', 'echo %self%');
+    await expect(resolveSnippet('%self', tmpDir, bundledDir)).rejects.toMatchObject({
+      code: 'PARSE_ERROR',
+      snippetName: 'self',
+      message: expect.stringContaining('%self% → %self%'),
+    });
+  });
+
+  it('refuses a reference cycle and names the path', async () => {
+    await write(snippetsDir, 'a', '%b%');
+    await write(snippetsDir, 'b', '%c%');
+    await write(snippetsDir, 'c', '%a%');
+    const err = await resolveSnippet('%a', tmpDir, bundledDir).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SnippetError);
+    expect((err as SnippetError).message).toContain('%a% → %b% → %c% → %a%');
+  });
+
+  it('allows the same snippet twice when it is not a cycle', async () => {
+    await write(snippetsDir, 'outer', '%x% + %x%');
+    await write(snippetsDir, 'x', '%y%');
+    await write(snippetsDir, 'y', 'Y');
+    expect(await resolveSnippet('%outer', tmpDir, bundledDir)).toEqual(['Y + Y']);
+  });
+
+  it('accepts nesting at the depth limit and refuses one level more', async () => {
+    // s0 → s1 → … → sN, where sN is plain text: N levels below the invoked snippet.
+    const seed = async (levels: number) => {
+      for (let i = 0; i < levels; i++) await write(snippetsDir, `s${i}`, `${i}<%s${i + 1}%>`);
+      await write(snippetsDir, `s${levels}`, 'end');
+    };
+    await seed(MAX_NESTING_DEPTH);
+    expect((await resolveSnippet('%s0', tmpDir, bundledDir))[0]).toContain('end');
+
+    await seed(MAX_NESTING_DEPTH + 1);
+    await expect(resolveSnippet('%s0', tmpDir, bundledDir)).rejects.toMatchObject({
+      code: 'PARSE_ERROR',
+      message: expect.stringContaining(`deeper than ${MAX_NESTING_DEPTH} levels`),
+    });
+  });
+
+  it('applies the depth limit to an expansion reused from a shallower spot', async () => {
+    // `deep` (one level of its own) is first reached right below `top`, where it fits,
+    // then again at level MAX from the bottom of an l1 → … → l(MAX-1) chain, where its
+    // own reference would land one level too deep.
+    await write(snippetsDir, 'top', '%deep% %l1%');
+    for (let i = 1; i < MAX_NESTING_DEPTH - 1; i++) await write(snippetsDir, `l${i}`, `%l${i + 1}%`);
+    await write(snippetsDir, `l${MAX_NESTING_DEPTH - 1}`, '%deep%');
+    await write(snippetsDir, 'deep', '%leaf%');
+    await write(snippetsDir, 'leaf', 'leaf');
+    await expect(resolveSnippet('%top', tmpDir, bundledDir)).rejects.toMatchObject({
+      code: 'PARSE_ERROR',
+      message: expect.stringContaining(`deeper than ${MAX_NESTING_DEPTH} levels`),
+    });
+  });
+
+  it('refuses an expansion that grows past the size ceiling, reading a repeated snippet once', async () => {
+    await write(snippetsDir, 'big', 'x'.repeat(60_000));
+    // 20 × 60KB ≈ 1.2MB once expanded, though each file is small.
+    await write(snippetsDir, 'outer', '%big%'.repeat(20));
+    const readFile = vi.spyOn(fs, 'readFile');
+    await expect(resolveSnippet('%outer', tmpDir, bundledDir)).rejects.toMatchObject({
+      code: 'PARSE_ERROR',
+      message: expect.stringContaining('once nested references are expanded'),
+    });
+    expect(readFile.mock.calls.filter(([p]) => String(p).endsWith(`${path.sep}big`))).toHaveLength(1);
   });
 });

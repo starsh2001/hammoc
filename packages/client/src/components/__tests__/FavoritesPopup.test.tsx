@@ -301,7 +301,7 @@ describe('FavoritesPopup', () => {
 
       const header = screen.getByTestId('star-section-header');
       expect(header.textContent).toContain('🏃');
-      expect(header.textContent).toContain('Agent Command');
+      expect(header.textContent).toContain('에이전트 커맨드');
     });
 
     // TC-P2: Star items show * prefix, command name, and description
@@ -377,6 +377,29 @@ describe('FavoritesPopup', () => {
       );
 
       expect(screen.getByTestId('favorites-empty-message')).toBeInTheDocument();
+    });
+  });
+  // RU-11.2 v2 #39: the chat-side favorites list is a management list too.
+  describe('RU-11.2 v2 #39 — commands that share a short name', () => {
+    it('shows the full invocation beside a short name that collides with another command', () => {
+      const colliding: SlashCommand[] = [
+        { command: '/foo', name: 'foo', description: 'root foo', category: 'command', scope: 'project' },
+        { command: '/mytools:sub:foo', name: 'foo', description: 'nested foo', category: 'command', scope: 'project' },
+        { command: '/ops:deploy', name: 'deploy', description: 'plugin deploy', category: 'command', scope: 'plugin' },
+      ];
+      render(
+        <FavoritesPopup
+          {...defaultProps}
+          commands={colliding}
+          favoriteCommands={colliding.map((c) => ({ command: c.command, scope: 'project' as const }))}
+        />,
+      );
+      expect(screen.queryByTestId('favorite-fullname-0')).toBeNull();
+      expect(screen.getByTestId('favorite-fullname-1').textContent).toBe('/mytools:sub:foo');
+      expect(screen.getByTestId('favorite-fullname-2').textContent).toBe('/ops:deploy');
+      // The option's accessible name comes from its content, so it carries the full invocation too.
+      expect(screen.getByTestId('favorite-item-1').textContent).toContain('/mytools:sub:foo');
+      expect(screen.getByTestId('favorite-item-0').textContent).not.toContain(':');
     });
   });
 });

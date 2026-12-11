@@ -21,9 +21,11 @@ vi.mock('../../terminal/QuickTerminal', () => ({
 }));
 
 import { PanelTabSwitcher } from '../PanelTabSwitcher';
+import { PANEL_TYPES, panelTypes } from '../QuickPanel';
 
 describe('PanelTabSwitcher', () => {
   const defaultProps = {
+    types: PANEL_TYPES,
     activePanel: 'sessions' as const,
     onSwitchPanel: vi.fn(),
   };
@@ -207,5 +209,36 @@ describe('PanelTabSwitcher', () => {
     expect(screen.getByTestId('panel-tab-sessions')).toHaveAttribute('tabindex', '-1');
     expect(screen.getByTestId('panel-tab-git')).toHaveAttribute('tabindex', '-1');
     expect(screen.getByTestId('panel-tab-terminal')).toHaveAttribute('tabindex', '-1');
+  });
+
+  // Story 63.5: Hami's tab — last, named by the assistant's name, in the arrow cycle.
+  describe("Hami's tab (Story 63.5)", () => {
+    it('panelTypes adds it only while the assistant is on', () => {
+      expect(panelTypes(false)).toEqual(['sessions', 'files', 'git', 'terminal']);
+      expect(panelTypes(true)).toEqual(['sessions', 'files', 'git', 'terminal', 'hami']);
+    });
+
+    it('shows five tabs, Hami last under its name', () => {
+      render(<PanelTabSwitcher {...defaultProps} types={panelTypes(true)} />);
+      expect(screen.getAllByRole('tab')).toHaveLength(5);
+      expect(screen.getByTestId('panel-tab-hami')).toHaveAttribute('aria-label', 'Hami');
+    });
+
+    it('is in the arrow / Home / End cycle', () => {
+      const onSwitchPanel = vi.fn();
+      render(<PanelTabSwitcher {...defaultProps} types={panelTypes(true)} activePanel="terminal" onSwitchPanel={onSwitchPanel} />);
+      const tablist = screen.getByRole('tablist');
+      fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+      expect(onSwitchPanel).toHaveBeenLastCalledWith('hami');
+      fireEvent.keyDown(tablist, { key: 'End' });
+      expect(onSwitchPanel).toHaveBeenLastCalledWith('hami');
+    });
+
+    it('wraps from Hami to sessions', () => {
+      const onSwitchPanel = vi.fn();
+      render(<PanelTabSwitcher {...defaultProps} types={panelTypes(true)} activePanel="hami" onSwitchPanel={onSwitchPanel} />);
+      fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
+      expect(onSwitchPanel).toHaveBeenLastCalledWith('sessions');
+    });
   });
 });

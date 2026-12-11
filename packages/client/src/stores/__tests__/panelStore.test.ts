@@ -3,7 +3,7 @@
  * [Source: Story 19.1 - Task 9.1, Story 19.3 - Task 6]
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { usePanelStore, DEFAULT_PANEL_WIDTH } from '../panelStore';
 
 describe('panelStore', () => {
@@ -101,26 +101,30 @@ describe('panelStore', () => {
       expect(localStorage.getItem('bmad-panel-width')).toBe('400');
     });
 
-    it('should restore panel width from localStorage', () => {
+    // The store reads the saved width once, at module load — re-import it to take that path
+    const loadFreshStore = async () => {
+      vi.resetModules();
+      return import('../panelStore');
+    };
+
+    it('should restore panel width from localStorage', async () => {
       localStorage.setItem('bmad-panel-width', '450');
-
-      // Simulate re-read from localStorage
-      const raw = localStorage.getItem('bmad-panel-width');
-      const width = raw ? Number(raw) : DEFAULT_PANEL_WIDTH;
-      usePanelStore.setState({ panelWidth: Number.isFinite(width) && width >= 280 ? width : DEFAULT_PANEL_WIDTH });
-
-      expect(usePanelStore.getState().panelWidth).toBe(450);
+      const fresh = await loadFreshStore();
+      expect(fresh.usePanelStore.getState().panelWidth).toBe(450);
     });
 
-    it('should fallback to default when localStorage has invalid value', () => {
+    it('should fallback to default when localStorage has invalid value', async () => {
       localStorage.setItem('bmad-panel-width', 'invalid');
+      const fresh = await loadFreshStore();
+      expect(fresh.usePanelStore.getState().panelWidth).toBe(DEFAULT_PANEL_WIDTH);
+    });
 
-      const raw = localStorage.getItem('bmad-panel-width');
-      const parsed = raw ? Number(raw) : DEFAULT_PANEL_WIDTH;
-      const width = Number.isFinite(parsed) && parsed >= 280 ? parsed : DEFAULT_PANEL_WIDTH;
-      usePanelStore.setState({ panelWidth: width });
-
-      expect(usePanelStore.getState().panelWidth).toBe(DEFAULT_PANEL_WIDTH);
+    // RU-12.2 v2 #30: a width saved under the old four-tab floor (280) clips the header's close button
+    it('raises a width saved under the old 280 floor to the header-fitting minimum', async () => {
+      localStorage.setItem('bmad-panel-width', '280');
+      const fresh = await loadFreshStore();
+      expect(fresh.QUICK_PANEL_MIN_WIDTH).toBe(320);
+      expect(fresh.usePanelStore.getState().panelWidth).toBe(320);
     });
   });
 
@@ -137,5 +141,37 @@ describe('panelStore', () => {
       usePanelStore.getState().setIsDragging(false);
       expect(usePanelStore.getState().isDragging).toBe(false);
     });
+  });
+});
+
+// Story 63.5 — Hami's tab and the project screens' Hami window
+describe('Hami tab and window (Story 63.5)', () => {
+  beforeEach(() => {
+    usePanelStore.setState({ activePanel: null, lastActivePanel: 'sessions', hamiWindowOpen: false, _defaultApplied: false });
+  });
+
+  it("opens, toggles and swipe-opens Hami's tab like any tab, and remembers it as the last one", () => {
+    usePanelStore.getState().openPanel('hami');
+    expect(usePanelStore.getState()).toMatchObject({ activePanel: 'hami', lastActivePanel: 'hami' });
+    usePanelStore.getState().togglePanel('hami');
+    expect(usePanelStore.getState().activePanel).toBeNull();
+    usePanelStore.getState().openPanelWithSwipe('hami', 'right');
+    expect(usePanelStore.getState()).toMatchObject({ activePanel: 'hami', swipeFrom: 'right' });
+  });
+
+  it('a computer opens the last tab — Hami included — by default', () => {
+    usePanelStore.setState({ lastActivePanel: 'hami' });
+    usePanelStore.getState().applyDefaults({ panelDefaultOpen: true });
+    expect(usePanelStore.getState().activePanel).toBe('hami');
+  });
+
+  it("the window's open flag moves apart from the panel's tab", () => {
+    usePanelStore.getState().openPanel('files');
+    usePanelStore.getState().openHamiWindow();
+    expect(usePanelStore.getState()).toMatchObject({ activePanel: 'files', hamiWindowOpen: true });
+    usePanelStore.getState().closePanel();
+    expect(usePanelStore.getState().hamiWindowOpen).toBe(true);
+    usePanelStore.getState().closeHamiWindow();
+    expect(usePanelStore.getState().hamiWindowOpen).toBe(false);
   });
 });

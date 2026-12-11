@@ -77,6 +77,12 @@ export interface BmadCoreConfigReadResponse {
   content: string;
   /** ISO 8601 mtime — STALE_WRITE ETag echoed back on the next patch/raw write. */
   mtime: string;
+  /**
+   * Content version (size + SHA-256 prefix of `content`) — the second half of
+   * the STALE_WRITE ETag (RU-15.1 v2 #3): send it back as `expectedVersion` so
+   * a write that kept the mtime (coarse-mtime volume) is still caught.
+   */
+  version: string;
   /** Known top-level keys, typed. Drives the 18-key form widgets. */
   knownKeys: BmadCoreConfigKnownKeys;
   /**
@@ -84,10 +90,28 @@ export interface BmadCoreConfigReadResponse {
    * read-only in the "unknown keys" section with a JS-type hint each (AC4.a).
    */
   unknownKeys: Record<string, unknown>;
+  /**
+   * Set when `content` cannot be read as a config — malformed YAML, or a top level that is not a
+   * `key: value` mapping (a list, a bare scalar). Both partitions are then empty because the file
+   * has no readable keys, not because it has none; the editor opens Raw to repair it, and a key
+   * patch is refused with HARNESS_PARSE_ERROR until it is fixed (RU-10.2.2 v2 #26). An empty or
+   * comment-only file is a valid config with no keys and carries no `parseError`.
+   */
+  parseError?: BmadCoreConfigParseError;
+}
+
+/** Why `core-config.yaml` cannot be read as a config (see `BmadCoreConfigReadResponse.parseError`). */
+export interface BmadCoreConfigParseError {
+  /** Parser message (English, developer-facing). */
+  message: string;
+  /** 1-based line of the first error, when the parser names one. */
+  line?: number;
 }
 
 /** PATCH / PUT(raw) write response. */
 export interface BmadCoreConfigWriteResponse {
   /** ISO 8601 mtime after the write — the client persists this as the next ETag. */
   mtime: string;
+  /** Content version of what was written — the next write's `expectedVersion`. */
+  version: string;
 }

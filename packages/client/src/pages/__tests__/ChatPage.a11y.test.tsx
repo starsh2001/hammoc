@@ -23,9 +23,6 @@ vi.stubGlobal('ResizeObserver', class {
 // Mock Element.scrollTo (not available in jsdom)
 Element.prototype.scrollTo = vi.fn();
 
-// Mock HTMLCanvasElement.getContext (used by ContextUsageDisplay chart)
-HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as never;
-
 // Mock useNavigate
 const mockNavigate = vi.fn();
 vi.mock('react-router-dom', async () => {
@@ -90,6 +87,8 @@ const { mockA11ySessionStoreHook } = vi.hoisted(() => {
     searchSessions: vi.fn(),
     resetSearchState: vi.fn(),
     renameSession: vi.fn(),
+    viewedRunnerOwner: null as unknown,
+    setViewedRunnerOwner: vi.fn(),
   };
   return { mockA11ySessionStoreHook: Object.assign(vi.fn(() => state), { getState: () => state }) };
 });
@@ -99,6 +98,7 @@ vi.mock('../../stores/sessionStore', () => ({
 
 // Mock socket service
 vi.mock('../../services/socket', () => ({
+  setSocketSessionRefusedHandler: vi.fn(),
   getSocket: () => ({
     emit: vi.fn(),
     on: vi.fn(),
@@ -111,12 +111,6 @@ vi.mock('../../services/socket', () => ({
   disconnectSocket: vi.fn(),
 }));
 
-// Mock queue API (Story 15.4 - useQueueSession calls queueApi.getStatus)
-vi.mock('../../services/api/queue', () => ({
-  queueApi: {
-    getStatus: vi.fn().mockRejectedValue(new Error('no active queue')),
-  },
-}));
 
 describe('ChatPage Accessibility', () => {
   const mockMessages: HistoryMessage[] = [
@@ -147,7 +141,7 @@ describe('ChatPage Accessibility', () => {
   const setStoreWithSession = (
     overrides: Record<string, unknown> = {},
     projectSlug = 'test-project',
-    sessionId = 'session-123',
+    sessionId = 'fdabaf39-2eca-4d78-8e5e-86ae056d9dac',
   ) => {
     useMessageStore.setState({
       messages: [],
@@ -174,7 +168,7 @@ describe('ChatPage Accessibility', () => {
     });
   });
 
-  const renderChatPage = (projectSlug = 'test-project', sessionId = 'session-123') => {
+  const renderChatPage = (projectSlug = 'test-project', sessionId = 'fdabaf39-2eca-4d78-8e5e-86ae056d9dac') => {
     return render(
       <MemoryRouter initialEntries={[`/project/${projectSlug}/session/${sessionId}`]}>
         <Routes>
@@ -219,7 +213,7 @@ describe('ChatPage Accessibility', () => {
     });
 
     it('should have no accessibility violations in error state', async () => {
-      useMessageStore.setState({ error: '오류 발생' });
+      useMessageStore.setState({ error: 'network' });
 
       const { container } = renderChatPage();
       const results = await axe(container, axeConfig);
@@ -238,7 +232,7 @@ describe('ChatPage Accessibility', () => {
 
     it('should have no accessibility violations in new session state', async () => {
       const { container } = render(
-        <MemoryRouter initialEntries={['/project/test-project/session/new']}>
+        <MemoryRouter initialEntries={['/project/test-project/session/e601a565-33a5-4d32-8af1-bf2e10c106db']}>
           <Routes>
             <Route path="/project/:projectSlug/session/:sessionId" element={<ChatPage />} />
           </Routes>
@@ -299,7 +293,7 @@ describe('ChatPage Accessibility', () => {
 
     it('should have role="alert" on error state', () => {
       renderChatPage();
-      act(() => { setStoreWithSession({ error: '오류 발생' }); });
+      act(() => { setStoreWithSession({ error: 'network' }); });
 
       expect(screen.getByRole('alert')).toBeInTheDocument();
     });
@@ -325,11 +319,11 @@ describe('ChatPage Accessibility', () => {
 
       // Check page container has dark mode background
       const pageContainer = screen.getByTestId('chat-page');
-      expect(pageContainer.className).toContain('dark:bg-[#1c2129]');
+      expect(pageContainer.className).toContain('dark:bg-surface-page');
 
       // Check header has dark mode background
       const header = screen.getByTestId('chat-header');
-      expect(header.className).toContain('dark:bg-[#171e24]');
+      expect(header.className).toContain('dark:bg-surface-chrome');
     });
   });
 });

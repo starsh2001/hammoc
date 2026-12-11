@@ -190,7 +190,7 @@ export function WebPushSettingsSection() {
   // Not supported
   if (!isPushSupported) {
     return (
-      <div className="bg-gray-50 dark:bg-[#263240] rounded-lg p-4">
+      <div className="bg-gray-50 dark:bg-surface-raised rounded-lg p-4">
         <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
           <BellOff className="w-4 h-4" />
           <p className="text-sm">{t('webPush.notSupported')}</p>
@@ -218,8 +218,8 @@ export function WebPushSettingsSection() {
         <button
           onClick={() => setFetchKey((k) => k + 1)}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium
-                     bg-gray-100 dark:bg-[#253040] text-gray-700 dark:text-gray-200
-                     hover:bg-gray-200 dark:hover:bg-[#2d3a4a] transition-colors"
+                     bg-gray-100 dark:bg-surface-subtle text-gray-700 dark:text-gray-200
+                     hover:bg-gray-200 dark:hover:bg-surface-hover transition-colors"
         >
           <RefreshCw className="w-4 h-4" />
           {t('webPush.retry')}
@@ -233,7 +233,7 @@ export function WebPushSettingsSection() {
   return (
     <div className="space-y-6">
       {/* Description */}
-      <div className="bg-gray-50 dark:bg-[#263240] rounded-lg p-4">
+      <div className="bg-gray-50 dark:bg-surface-raised rounded-lg p-4">
         <p className="text-sm text-gray-600 dark:text-gray-300">
           {t('webPush.description')}
         </p>
@@ -268,19 +268,19 @@ export function WebPushSettingsSection() {
                        disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {updating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
-            {t('webPush.subscribe')}
+            <span>{t('webPush.subscribe')}</span>
           </button>
         ) : (
           <button
             onClick={handleUnsubscribe}
             disabled={updating}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium
-                       text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-[#455568]
-                       hover:bg-gray-100 dark:hover:bg-[#253040]
+                       text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-surface-line-strong
+                       hover:bg-gray-100 dark:hover:bg-surface-subtle
                        disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {updating ? <Loader2 className="w-4 h-4 animate-spin" /> : <BellOff className="w-4 h-4" />}
-            {t('webPush.unsubscribe')}
+            <span>{t('webPush.unsubscribe')}</span>
           </button>
         )}
       </div>
@@ -301,7 +301,7 @@ export function WebPushSettingsSection() {
             checked={settings.enabled}
             onChange={handleToggleEnabled}
             disabled={updating}
-            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568]
+            className="w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong
                        text-blue-600 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <label
@@ -330,7 +330,7 @@ export function WebPushSettingsSection() {
           ) : (
             <Send className="w-4 h-4" />
           )}
-          {testing ? t('webPush.testSending') : t('webPush.testSend')}
+          <span>{testing ? t('webPush.testSending') : t('webPush.testSend')}</span>
         </button>
       </div>
     </div>

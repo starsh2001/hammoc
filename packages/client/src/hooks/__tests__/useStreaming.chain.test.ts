@@ -46,7 +46,7 @@ describe('useStreaming — chain:update', () => {
       streamingMessageId: null,
       streamingSegments: [],
       streamingStartedAt: null,
-      isCompacting: false,
+      compactionPhase: null,
       isSessionLocked: false,
     });
     useMessageStore.setState({

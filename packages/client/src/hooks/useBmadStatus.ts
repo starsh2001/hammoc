@@ -3,6 +3,10 @@
  * [Source: Story 12.2 - Task 2]
  *
  * Uses a module-level cache so HMR remounts don't flash a loading skeleton.
+ *
+ * @deprecated Since Story 43.3 the overview consumes `useMethodologyStatus`
+ * (unified methodology-status boundary). This hook is retained as an unconsumed
+ * co-resident; full removal is a follow-up cleanup.
  */
 
 import { useState, useEffect, useCallback } from 'react';

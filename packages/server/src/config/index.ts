@@ -51,8 +51,11 @@ export const config = {
     /**
      * Chat response timeout in milliseconds
      * Default: 300000 (5 minutes)
-     * Activity-based: resets on every SDK message AND every 30s heartbeat while
-     * generator.next() is pending (SDK alive but not yielding messages).
+     * Activity-based: resets on every message the SDK engine actually sends
+     * (streamed deltas, tool_progress heartbeats, retry/status notices) — a
+     * merely pending stream is not activity, so a frozen engine times out.
+     * Compaction, which the engine runs silently, is kept alive by its
+     * `status: compacting` declaration (chatService wrapGenerator).
      * Configurable via CHAT_TIMEOUT_MS environment variable
      */
     timeoutMs: parseInt(process.env.CHAT_TIMEOUT_MS || '300000', 10),
@@ -80,7 +83,14 @@ export const config = {
    * Default: true (reflects request origin — suitable for local/VPN use only)
    */
   cors: {
-    origin: (process.env.CORS_ORIGIN as string) || true,
+    // Production default is CORS OFF (same-origin app — the server serves the
+    // client). The old default reflected EVERY origin with credentials, so any
+    // same-site page on another port (e.g. a project's dev server an agent
+    // starts) could call the authenticated API and read the responses.
+    // Dev keeps reflection: the Vite client (5173) talks to the socket on the
+    // server port cross-origin. CORS_ORIGIN still overrides both.
+    origin: (process.env.CORS_ORIGIN as string) ||
+      (process.env.NODE_ENV !== 'production' ? (true as const) : (false as const)),
     methods: ['GET', 'POST'] as string[],
     credentials: true as const,
   },

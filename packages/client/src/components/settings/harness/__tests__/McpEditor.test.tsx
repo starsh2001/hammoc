@@ -4,7 +4,7 @@
  * Covers:
  *  - command required (stdio) inline error
  *  - url required (sse/http/ws) inline error after type switch
- *  - http headers section appears only for http
+ *  - headers section appears for http (and sse — RU-11.1.2 #7)
  *  - debounced save fires updateMcp
  *  - Raw mode parse error locks the form toggle (banner shown)
  *
@@ -248,6 +248,44 @@ describe('McpEditor', () => {
     ).toBeInTheDocument();
   });
 
+  it('SR-C v2 verify 신규-A: the engine rewriting other keys of ~/.claude.json is not a change of this server', async () => {
+    const engineSource = {
+      scope: 'user' as const,
+      absoluteFile: '/home/u/.claude.json',
+      sourceFileKind: 'claude.json' as const,
+    };
+    const card = sampleCard();
+    card.sources[0] = { ...card.sources[0], ...engineSource, version: 'sec-1' };
+    mockedRead.mockResolvedValue(readResponse({ source: engineSource, version: 'sec-1' }));
+    await renderEditor(card);
+    const fireChange = async () => {
+      await act(async () => {
+        socketHandlers.get('harness:external-change')!({ scope: 'user', path: '../.claude.json', type: 'modified' });
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      });
+    };
+
+    // A conversation started: the whole-file mtime moved, the mcpServers section did not.
+    mockedRead.mockResolvedValueOnce(
+      readResponse({ source: engineSource, mtime: '2026-04-26T00:00:00Z', version: 'sec-1' }),
+    );
+    await fireChange();
+    await waitFor(() => expect(mockedRead).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('harness.mcp.editor.staleBanner')).not.toBeInTheDocument();
+
+    // The section itself changed — that is a change to surface.
+    mockedRead.mockResolvedValueOnce(
+      readResponse({
+        source: engineSource,
+        config: { command: 'theirs' },
+        mtime: '2026-04-27T00:00:00Z',
+        version: 'sec-2',
+      }),
+    );
+    await fireChange();
+    await screen.findByText('harness.mcp.editor.staleBanner');
+  });
+
   it('AC5: Reload button replaces drafts with disk content and clears the staleBanner', async () => {
     const user = userEvent.setup();
     await renderEditor();
@@ -400,5 +438,39 @@ describe('McpEditor', () => {
         expect.objectContaining({ domain: 'mcp', projectSlug: 'slug' }),
       );
     });
+  });
+
+  it('RU-15.1 v2 #3: the debounced save sends the version it read', async () => {
+    mockedRead.mockResolvedValue(readResponse({ version: 'v1' }));
+    const user = userEvent.setup();
+    await renderEditor();
+    const input = screen.getByLabelText('harness.mcp.editor.command') as HTMLInputElement;
+    await user.type(input, 'X');
+    await waitFor(() => {
+      expect(mockedUpdate).toHaveBeenCalled();
+    }, { timeout: 1500 });
+    expect(mockedUpdate.mock.calls[0][2]).toMatchObject({ expectedMtime: '2026-04-24T00:00:00Z', expectedVersion: 'v1' });
+  });
+
+  it('RU-11.3 v2 #25: Escape cancels the type-change confirm first, then closes the editor like ×', async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      render(<McpEditor card={sampleCard()} projectSlug="slug" onClose={onClose} />);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('harness.mcp.editor.type')).toBeInTheDocument();
+    });
+    // stdio → http would drop the command, so the editor asks first.
+    fireEvent.change(screen.getByDisplayValue('stdio'), { target: { value: 'http' } });
+    expect(screen.getByText('harness.mcp.editor.typeChange.title')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('harness.mcp.editor.typeChange.title')).toBeNull();
+    expect(screen.getByDisplayValue('stdio')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

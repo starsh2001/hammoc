@@ -99,12 +99,11 @@ vi.mock('@codemirror/view', () => ({
 vi.mock('@codemirror/theme-one-dark', () => ({
   oneDark: {},
 }));
-vi.mock('../../utils/languageDetect', async () => {
-  return {
-    getLanguageExtension: vi.fn(() => null),
-    isMarkdownPath: (path: string) => path.toLowerCase().endsWith('.md'),
-  };
-});
+// Grammar loading is async (Story BS-28) — tests drive what has "arrived"
+let mockLanguage: unknown = null;
+vi.mock('../../../utils/languageExtension', () => ({
+  useLanguageExtension: vi.fn(() => mockLanguage),
+}));
 
 // Mock fileStore
 const mockSaveFile = vi.fn();
@@ -179,6 +178,34 @@ describe('TextEditor', () => {
     vi.clearAllMocks();
     mockSaveFile.mockResolvedValue(true);
     mockOnCreateEditor = null;
+    mockLanguage = null;
+  });
+
+  it('TC-TE-BS28: opens as plain text and applies the grammar on arrival without remounting the editor', async () => {
+    const CodeMirror = vi.mocked((await import('@uiw/react-codemirror')).default);
+    mockStoreState.openFile = { projectSlug: 'test', path: 'src/index.ts' };
+    mockStoreState.content = 'const edited = 1;';
+    mockStoreState.isDirty = true;
+
+    const { rerender } = await renderAndWaitForEditor(<TextEditor />);
+    const textarea = await screen.findByTestId('codemirror-textarea');
+    const lastProps = () => CodeMirror.mock.calls[CodeMirror.mock.calls.length - 1][0] as { extensions: unknown[]; value: string };
+    // Plain text first: no grammar — only what the lazy wrapper always adds
+    // (line wrapping, and the search state — RU-12.2 v2 #26)
+    expect(lastProps().extensions).toHaveLength(2);
+    expect(lastProps().extensions[0]).toEqual({});
+
+    const grammar = { grammar: 'typescript' };
+    mockLanguage = grammar;
+    await act(async () => {
+      rerender(<TextEditor />);
+    });
+
+    // Same editor instance (selection/scroll live in it), unsaved content untouched, grammar in
+    expect(screen.getByTestId('codemirror-textarea')).toBe(textarea);
+    expect(lastProps().value).toBe('const edited = 1;');
+    expect(lastProps().extensions).toContain(grammar);
+    expect(mockSetContent).not.toHaveBeenCalled();
   });
 
   afterEach(() => {

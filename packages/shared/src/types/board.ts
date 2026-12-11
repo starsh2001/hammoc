@@ -82,6 +82,10 @@ export function validateBoardConfig(config: unknown): string[] {
     return ['Board config must have a badgeToColumn object'];
   }
 
+  // Shape guard for the elements too — the checks below read `c.id` (RU-09.1.2 v2 #23).
+  if ((cfg.columns as unknown[]).some((c) => typeof c !== 'object' || c === null)) {
+    return ['Each board column must be an object'];
+  }
   const columns = cfg.columns as BoardColumnConfig[];
   const badgeToColumn = cfg.badgeToColumn as Record<string, string>;
 
@@ -145,6 +149,12 @@ export interface BoardItem {
   };
   linkedStory?: string;
   linkedEpic?: string;
+  /**
+   * GroveSpec node ids from the issue file's `## Linked GroveSpec Nodes`
+   * section, in file order (Story BS-42). Written by the agent, never through
+   * the board API — hence absent from UpdateIssueRequest.
+   */
+  linkedGrovespecNodes?: string[];
   externalRef?: string;
   /** Latest QA gate decision: 'PASS' | 'CONCERNS' | 'FAIL' | 'WAIVED' */
   gateResult?: string;
@@ -164,6 +174,37 @@ export interface BoardItem {
 export interface BoardResponse {
   items: BoardItem[];
   config: BoardConfig;
+  /** Saved manual card arrangement (columnId → ordered item ids). Absent when never arranged. */
+  cardOrder?: Record<string, string[]>;
+  /**
+   * Set when the BMad story scan failed for a reason other than "not a BMad project"
+   * (unreadable `.bmad-core`, `core-config.yaml` parse error). The issues are still
+   * returned; the epics/stories are missing. `code` is the scan error's code.
+   */
+  storyScanError?: { code: string };
+}
+
+// Column sort modes. 'custom' renders the saved manual arrangement (boardCardOrder);
+// the rest are computed orderings. 'updated-desc' is the historical default.
+export const BOARD_SORT_MODES = ['custom', 'severity', 'updated-desc', 'updated-asc'] as const;
+export type BoardSortMode = (typeof BOARD_SORT_MODES)[number];
+
+/**
+ * Validate a boardCardOrder payload shape: Record<string, string[]>.
+ * Returns error strings (empty = valid). Unknown column/item ids are allowed —
+ * they are ignored at render time, so stale entries are harmless.
+ */
+export function validateBoardCardOrder(value: unknown): string[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return ['boardCardOrder must be an object mapping column ids to arrays of item ids'];
+  }
+  const errors: string[] = [];
+  for (const [columnId, ids] of Object.entries(value)) {
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+      errors.push(`Column "${columnId}" must map to an array of item id strings`);
+    }
+  }
+  return errors;
 }
 
 export interface CreateIssueRequest {
@@ -173,12 +214,30 @@ export interface CreateIssueRequest {
   issueType?: 'bug' | 'improvement';
 }
 
+// Story 61.3: the board's input vocabularies — the REST controller's validation and the
+// Hammoc board tools' input schemas read the same lists.
+export const BOARD_ISSUE_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+export const BOARD_ISSUE_TYPES = ['bug', 'improvement'] as const;
+/** Statuses an issue update or a story status change may set. */
+export const BOARD_SETTABLE_STATUSES = [
+  'Open',
+  'In Progress',
+  'InProgress',
+  'Ready for Review',
+  'Ready for Done',
+  'Done',
+  'Closed',
+  'Promoted',
+] as const;
+
 export interface UpdateIssueRequest {
   title?: string;
   description?: string;
   status?: string;
-  severity?: 'low' | 'medium' | 'high' | 'critical';
-  issueType?: 'bug' | 'improvement';
+  /** '' clears the field; omitted keeps the stored value. */
+  severity?: '' | 'low' | 'medium' | 'high' | 'critical';
+  /** '' clears the field; omitted keeps the stored value. */
+  issueType?: '' | 'bug' | 'improvement';
   linkedStory?: string;
   linkedEpic?: string;
 }

@@ -40,7 +40,7 @@ describe('useMessageTree', () => {
     });
     useChatStore.setState({
       isStreaming: false,
-      isCompacting: false,
+      compactionPhase: null,
       isBranchViewerMode: false,
       viewerBranchSelections: {},
     });
@@ -139,7 +139,7 @@ describe('useMessageTree', () => {
   });
 
   it('isBranchNavigationDisabled is true when compacting', () => {
-    useChatStore.setState({ isCompacting: true });
+    useChatStore.setState({ compactionPhase: 'running' });
     const { result } = renderHook(() => useMessageTree([]));
     expect(result.current.isBranchNavigationDisabled).toBe(true);
   });
@@ -181,7 +181,7 @@ describe('useMessageTree', () => {
     });
 
     it('does nothing during compacting', () => {
-      useChatStore.setState({ isBranchViewerMode: true, isCompacting: true });
+      useChatStore.setState({ isBranchViewerMode: true, compactionPhase: 'running' });
       const { result } = renderHook(() => useMessageTree([branchMsg]));
 
       act(() => { result.current.navigateBranch(UUID_A, 'next'); });
@@ -206,7 +206,22 @@ describe('useMessageTree', () => {
       expect(mockEmit).toHaveBeenCalledWith('messages:switch-branch', {
         sessionId: 'test-session',
         branchSelections: { 'sel-key': 2 },
+        windowStart: 0,
       });
+    });
+
+    it('Story 57.3: the switch request carries the current history window start', () => {
+      useMessageStore.setState({ messages: [branchMsg], windowStart: 37 });
+      useChatStore.setState({ isBranchViewerMode: true });
+      const { result } = renderHook(() => useMessageTree([branchMsg]));
+      act(() => { result.current.navigateBranch(UUID_A, 'next'); });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(mockEmit).toHaveBeenCalledWith('messages:switch-branch', {
+        sessionId: 'test-session',
+        branchSelections: { 'sel-key': 2 },
+        windowStart: 37,
+      });
+      useMessageStore.setState({ windowStart: 0 });
     });
 
     it('accumulates selections across multiple navigations (multi-level)', () => {
@@ -232,6 +247,7 @@ describe('useMessageTree', () => {
       expect(mockEmit).toHaveBeenCalledWith('messages:switch-branch', {
         sessionId: 'test-session',
         branchSelections: { 'sel-key': 2, 'sel-key-2': 1 },
+        windowStart: 0,
       });
     });
 
@@ -314,14 +330,30 @@ describe('useMessageTree', () => {
       expect(mockEmit).toHaveBeenCalledWith('messages:switch-branch', {
         sessionId: 'test-session',
         branchSelections: {},
+        windowStart: 0,
       });
     });
 
-    it('exitBranchViewer(true) skips socket emit', () => {
+    it('a click event passed as the argument still emits (RU-03.2.1 v2 #35)', () => {
       useChatStore.setState({ isBranchViewerMode: true });
       useMessageStore.setState({ currentSessionId: 'test-session' });
 
-      useChatStore.getState().exitBranchViewer(true);
+      // Wired as an onClick handler, the store action receives the event object.
+      const clickEvent = { type: 'click', target: {}, preventDefault: () => {} };
+      (useChatStore.getState().exitBranchViewer as (arg: unknown) => void)(clickEvent);
+
+      expect(mockEmit).toHaveBeenCalledWith('messages:switch-branch', {
+        sessionId: 'test-session',
+        branchSelections: {},
+        windowStart: 0,
+      });
+    });
+
+    it('exitBranchViewer({ skipEmit: true }) skips socket emit', () => {
+      useChatStore.setState({ isBranchViewerMode: true });
+      useMessageStore.setState({ currentSessionId: 'test-session' });
+
+      useChatStore.getState().exitBranchViewer({ skipEmit: true });
 
       expect(useChatStore.getState().isBranchViewerMode).toBe(false);
       expect(mockEmit).not.toHaveBeenCalled();
@@ -332,19 +364,19 @@ describe('useMessageTree', () => {
       scheduleBranchSwitchEmit(fn, 200);
 
       useChatStore.setState({ isBranchViewerMode: true });
-      useChatStore.getState().exitBranchViewer(true);
+      useChatStore.getState().exitBranchViewer({ skipEmit: true });
 
       vi.advanceTimersByTime(300);
       expect(fn).not.toHaveBeenCalled();
     });
 
-    it('session switch resets isBranchViewerMode via exitBranchViewer(true)', () => {
+    it('session switch resets isBranchViewerMode via exitBranchViewer({ skipEmit: true })', () => {
       useChatStore.setState({ isBranchViewerMode: true });
 
       // Simulate what ChatPage does on session switch
       const chat = useChatStore.getState();
       if (chat.isBranchViewerMode) {
-        chat.exitBranchViewer(true);
+        chat.exitBranchViewer({ skipEmit: true });
       }
 
       expect(useChatStore.getState().isBranchViewerMode).toBe(false);
@@ -364,4 +396,22 @@ describe('useMessageTree', () => {
     });
   });
 
+
+  // Story 57.4: the branch point may be virtualized out — the jump goes through the
+  // message list's scroll API instead of a document lookup + native scrollIntoView.
+  describe('branch navigation scroll (Story 57.4)', () => {
+    it('scrolls the branch point into view through the scroll API', () => {
+      const branchMsg = makeMsg({ id: UUID_A, branchInfo: { total: 3, current: 1, selectionKey: 'sel-key' } });
+      useMessageStore.setState({ messages: [branchMsg] });
+      useChatStore.setState({ isBranchViewerMode: true });
+      const scrollToElement = vi.fn(async () => null);
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0; });
+      const { result } = renderHook(() => useMessageTree([branchMsg], scrollToElement));
+
+      act(() => { result.current.navigateBranch(UUID_A, 'next'); });
+
+      expect(scrollToElement).toHaveBeenCalledWith(UUID_A, { block: 'nearest', smooth: true });
+      raf.mockRestore();
+    });
+  });
 });

@@ -7,6 +7,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { api } from '../../services/api/client';
+import { formatDateTime } from '../../utils/formatters';
 
 interface PackageAuthor {
   name?: string;
@@ -88,7 +89,7 @@ export function AboutSection() {
                     {health.author.name}
                   </a>
                 ) : (
-                  health.author.name
+                  <span>{health.author.name}</span>
                 )}
               </p>
             )}
@@ -101,7 +102,7 @@ export function AboutSection() {
 
       {/* Contact link */}
       {issuesUrl && (
-        <div className="bg-gray-50 dark:bg-[#263240] rounded-lg p-4">
+        <div className="bg-gray-50 dark:bg-surface-raised rounded-lg p-4">
           <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-3">{t('about.issuesAndSuggestions')}</h3>
           <a
             href={issuesUrl}
@@ -117,7 +118,7 @@ export function AboutSection() {
       )}
 
       {/* Server status */}
-      <div className="bg-gray-50 dark:bg-[#263240] rounded-lg p-4">
+      <div className="bg-gray-50 dark:bg-surface-raised rounded-lg p-4">
         <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-3">{t('about.serverStatus')}</h3>
 
         {loading && (
@@ -131,9 +132,9 @@ export function AboutSection() {
               onClick={fetchHealth}
               aria-label={t('about.retryCheckAriaLabel')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium
-                         text-gray-700 dark:text-gray-200 bg-white dark:bg-[#253040]
-                         border border-gray-300 dark:border-[#455568] rounded-lg
-                         hover:bg-gray-50 dark:hover:bg-[#2d3a4a] transition-colors"
+                         text-gray-700 dark:text-gray-200 bg-white dark:bg-surface-subtle
+                         border border-gray-300 dark:border-surface-line-strong rounded-lg
+                         hover:bg-gray-50 dark:hover:bg-surface-hover transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               {t('about.retry')}
@@ -155,14 +156,14 @@ export function AboutSection() {
                 {health.status}
               </span>
             </div>
-            <div className="flex justify-between items-center py-2 border-t border-gray-300 dark:border-[#3a4d5e]">
+            <div className="flex justify-between items-center py-2 border-t border-gray-300 dark:border-surface-line">
               <span className="text-sm text-gray-600 dark:text-gray-300">{t('about.version')}</span>
               <span className="text-sm text-gray-900 dark:text-white">{health.version}</span>
             </div>
-            <div className="flex justify-between items-center py-2 border-t border-gray-300 dark:border-[#3a4d5e]">
+            <div className="flex justify-between items-center py-2 border-t border-gray-300 dark:border-surface-line">
               <span className="text-sm text-gray-600 dark:text-gray-300">{t('about.serverTime')}</span>
               <span className="text-sm text-gray-900 dark:text-white">
-                {new Date(health.timestamp).toLocaleString()}
+                {formatDateTime(health.timestamp)}
               </span>
             </div>
           </div>

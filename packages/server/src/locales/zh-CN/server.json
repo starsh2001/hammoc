@@ -9,7 +9,9 @@
     "networkError": "网络连接异常。请检查您的网络连接。",
     "invalidPath": "无效路径: {{path}}",
     "serviceUnavailable": "Claude服务暂不可用。请稍后再试。",
-    "aborted": "操作已取消。"
+    "aborted": "操作已取消。",
+    "payloadTooLarge": "请求过大（{{size}}）。此操作最多接受 {{limit}}。",
+    "payloadTooLargeNoSize": "请求过大。此操作最多接受 {{limit}}。"
   },
   "auth": {
     "validation": {
@@ -22,7 +24,8 @@
       "success": "登录成功",
       "serverError": "登录时服务器错误",
       "invalidPassword": "密码错误。",
-      "rateLimitExceeded": "登录尝试次数过多。请稍后再试。"
+      "rateLimitExceeded": "登录尝试次数过多。请稍后再试。",
+      "passwordNotConfigured": "尚未设置密码。请完成首次设置来设定密码。"
     },
     "password": {
       "alreadySet": "密码已设置。",
@@ -35,17 +38,44 @@
     "logout": {
       "success": "已成功登出",
       "error": "登出时出错"
+    },
+    "setup": {
+      "codeRequired": "请输入运行 Hammoc 服务器的地方显示的设置码。",
+      "codeInvalid": "设置码不正确。请使用运行 Hammoc 服务器的终端（或日志）中显示的设置码。"
+    },
+    "origin": {
+      "notAllowed": "此请求来自与 Hammoc 不同的站点或端口，已被阻止。如果通过反向代理访问 Hammoc，请用 --cors-origin 指定该地址后启动服务器。"
     }
   },
   "project": {
     "validation": {
       "pathRequired": "请输入项目路径。",
       "slugRequired": "请输入项目标识。",
+      "invalidSessionId": "会话 ID 无效。",
       "invalidPermissionMode": "无效的权限模式: {{value}}",
+      "invalidProvider": "无效的引擎提供方: {{value}}",
+      "invalidEffort": "无效的 Claude effort: {{value}}",
+      "invalidEngineFallback": "引擎切换的值必须是 true、false 或 null。",
+      "invalidCodexApprovalPolicy": "无效的 Codex 审批策略: {{value}}",
+      "invalidCodexSandboxPolicy": "无效的 Codex 沙盒策略: {{value}}",
+      "invalidCodexModelOrEffort": "Codex 模型/推理强度覆盖必须是非空字符串（清除请使用 null）。",
+      "invalidCodexServiceTier": "Codex 速度档位覆盖必须是非空字符串（清除请使用 null）。",
+      "invalidCodexMaxAgentThreads": "Codex 并发子代理数必须是 {{min}} 到 {{max}} 之间的整数（清除请使用 null）。",
       "invalidModelId": "无效的模型ID。",
       "invalidPathFormat": "无效的路径格式。",
       "pathIsFile": "路径为文件而非目录。",
-      "pathParameterRequired": "路径为必填项。"
+      "pathSlugCollision": "此路径与现有项目“{{path}}”编码为同一内部文件夹（{{slug}}），发生冲突。请选择其他路径。",
+      "pathNotCreatable": "无法在此路径创建项目文件夹（{{code}}）。",
+      "pathParameterRequired": "路径为必填项。",
+      "invalidMethodology": "方法论无效或缺失。",
+      "invalidLoopMax": "循环的迭代上限必须是 {{min}} 到 {{max}} 之间的整数。",
+      "invalidArchivePaths": "归档路径列表无效。",
+      "invalidOnboardingDismissed": "引导横幅的隐藏标记必须为 true、false 或 null。",
+      "invalidSettingsBody": "设置变更必须是 JSON 对象。",
+      "unknownSettingsKey": "未知的项目设置：{{key}}",
+      "invalidProjectFlag": "{{key}} 必须为 true、false 或 null。",
+      "invalidCodexHookNoticeDismissed": "codexHookNoticeDismissed 必须是不超过 128 个字符的字符串或 null",
+      "invalidHammocTools": "hammocToolsOverride 必须是 Hammoc 工具选择（{preset: all | standard | off} 或 {preset: custom, bundles, allowIrreversible}）或 null"
     },
     "error": {
       "createFailed": "创建项目时出错。",
@@ -56,6 +86,7 @@
       "validatePathFailed": "路径验证时出错。",
       "settingsLoadFailed": "加载设置时出错。",
       "settingsSaveFailed": "保存设置时出错。",
+      "externalChangeStale": "显示后该值又被更改了。请查看新值后重新选择。",
       "systemPromptFailed": "获取系统提示词时出错。",
       "openExplorerLocalOnly": "打开文件资源管理器仅在 localhost 上可用。",
       "openExplorerFailed": "打开文件资源管理器失败。",
@@ -66,7 +97,29 @@
       "pathNotFound": "未找到路径。",
       "pathNotDirectory": "路径不是目录。",
       "alreadyBmad": "已经是BMad项目。",
-      "alreadyExists": "项目已存在。"
+      "alreadyExists": "项目已存在。",
+      "methodologyBundlesFailed": "获取方法论捆绑包时出错。",
+      "alreadyInstalled": "该项目已安装方法论。",
+      "noMethodologyVersion": "没有可用的方法论版本。",
+      "methodologySetupFailed": "方法论安装时出错。",
+      "methodologyHomeRefused": "项目文件夹是你的主文件夹，因此不安装方法论：安装后其命令和技能会作用于所有项目。",
+      "methodologyTransitionFailed": "方法论切换时出错。",
+      "archiveMoveFailed": "归档方法论文件时出错。",
+      "relocationUnfinished": "有一个未完成的项目移动，现在无法更改——请在项目列表的横幅中完成撤销。",
+      "invalidTransitionTarget": "切换目标方法论无效。",
+      "noActiveMethodology": "没有可切换的活动方法论。",
+      "relocating": "此项目正在移动到新文件夹，请在移动完成后重试。",
+      "runnerActive": "此项目中仍有脚本运行器正在运行。请先停止它或等待其结束，然后再删除项目。",
+      "selfProtectedDelete": "此项目文件夹包含 Hammoc 本身或其数据（{{path}}），因此无法在 Hammoc 中连同文件一起删除。未删除任何内容——请仅从列表中移除，或在 Hammoc 之外删除该文件夹。"
+    },
+    "relocation": {
+      "invalidRequest": "移动请求无效。",
+      "failed": "无法处理项目移动请求。",
+      "forget": {
+        "not-found": "没有该移动记录。",
+        "not-undoable": "只能删除已完成移动的备份。",
+        "blocked": "该移动正在进行中。"
+      }
     }
   },
   "board": {
@@ -75,6 +128,7 @@
       "internal": "内部服务器错误",
       "issueNotFound": "未找到问题: {{value}}",
       "storyNotFound": "未找到 Story：{{value}}",
+      "storyStatusConflict": "Story {{value}} 的状态在画面显示后已改变，未做任何更改",
       "statusNotFound": "未找到 Story 的状态：{{value}}"
     },
     "validation": {
@@ -99,13 +153,23 @@
     },
     "error": {
       "saveNameFailed": "保存会话名称时出错。",
+      "savePinFailed": "保存会话置顶状态时出错。",
+      "invalidOrigin": "仪表盘操作名称无效。",
+      "saveOriginFailed": "保存启动会话的仪表盘操作时出错。",
+      "markAllReadFailed": "将会话标记为已读时出错。",
       "projectNotFound": "未找到项目。",
       "listError": "获取会话列表时出错。",
       "invalidPath": "检测到无效路径。",
       "parseError": "解析会话数据时出错。",
       "deleteError": "删除会话时出错。",
-      "streamingDelete": "无法删除正在流式传输的会话。",
-      "nameError": "更新会话名称时出错。"
+      "streamingDelete": "无法删除正在生成回复的对话。",
+      "runnerHeldDelete": "无法删除脚本运行正在占用的会话，请先停止该运行。",
+      "awaitingAnswerDelete": "该对话正在等待回答，请先中断再删除。",
+      "stopTimeoutDelete": "对话已中断，但未能及时结束，因此未删除。请重试。",
+      "nameError": "更新会话名称时出错。",
+      "cleanupError": "无法清理幽灵会话",
+      "exportError": "无法导出会话",
+      "notFound": "找不到会话"
     }
   },
   "systemBrowse": {
@@ -122,6 +186,8 @@
       "permissionDenied": "权限被拒绝。",
       "alreadyExists": "同名文件夹已存在。",
       "invalidName": "文件夹名称无效。",
+      "projectFolder": "这是已注册项目的文件夹（或其上级文件夹）。在此重命名会使项目的会话记录无法跟随。请使用项目卡片上的“移动位置…”。",
+      "relocating": "此位置的项目正在迁移，请在迁移完成后重试。",
       "browseError": "文件系统浏览出错。"
     }
   },
@@ -133,7 +199,8 @@
       "expectedMtimeType": "expectedMtime 必须为字符串。",
       "typeRequired": "type必须为\"file\"或\"directory\"",
       "newPathRequired": "newPath查询参数为必填项",
-      "queryRequired": "query参数为必填项"
+      "queryRequired": "query参数为必填项",
+      "filesRequired": "上传需要文件"
     },
     "error": {
       "pathTraversal": "检测到路径遍历攻击。",
@@ -146,7 +213,14 @@
       "protectedPath": "受保护的路径。",
       "renameTargetExists": "重命名目标已存在。",
       "parentNotFound": "未找到父目录。",
-      "staleWrite": "打开文件后磁盘上的内容已被修改。请重新加载或覆盖保存。"
+      "copyTargetExists": "复制目标已存在。",
+      "copyTooLarge": "目录过大，无法复制（最多 1000 项）。",
+      "uploadError": "文件上传错误。",
+      "uploadLimitFileSize": "文件大小超过 10MB 上限。",
+      "uploadLimitFileCount": "文件过多（最多 10 个）。",
+      "uploadLimitUnexpectedFile": "意外的文件字段。",
+      "staleWrite": "打开文件后磁盘上的内容已被修改。请重新加载或覆盖保存。",
+      "invalidFileName": "该名称无法在服务器的文件系统中用作文件名（包含 : * ? \" < > | 等字符、名称末尾的句点或空格，或 CON、NUL 等设备名）。"
     }
   },
   "git": {
@@ -181,42 +255,6 @@
       "branchExists": "分支已存在。"
     }
   },
-  "queue": {
-    "validation": {
-      "slugRequired": "projectSlug为必填项",
-      "itemsRequired": "items数组不能为空",
-      "invalidInput": "无效的队列输入：{{value}}"
-    },
-    "error": {
-      "alreadyRunning": "该项目的队列已在运行中",
-      "noRunningQueue": "该项目没有正在运行的队列",
-      "sdkError": "SDK错误: {{value}}",
-      "pausewordDetected": "响应中检测到停止关键字 \"{{value}}\"",
-      "sessionNotFound": "未找到会话名称 \"{{value}}\"",
-      "sessionBusy": "会话正在流式传输中——队列已暂停以避免冲突"
-    },
-    "pause": {
-      "userPaused": "用户已暂停",
-      "waitingForPermission": "等待{{value}}: {{toolName}}",
-      "userAnswer": "用户回答",
-      "permissionApproval": "权限"
-    }
-  },
-  "queueTemplate": {
-    "error": {
-      "listFailed": "获取模板列表失败",
-      "createFailed": "创建模板失败",
-      "updateFailed": "更新模板失败",
-      "deleteFailed": "删除模板失败",
-      "notFound": "未找到模板",
-      "projectPathFailed": "解析项目路径失败",
-      "bmadConfigNotFound": "该项目未找到BMad配置",
-      "prdNotFound": "未找到PRD文件"
-    },
-    "validation": {
-      "nameTemplateRequired": "name和template为必填的非空字符串"
-    }
-  },
   "notification": {
     "permission": {
       "title": "需要权限"
@@ -226,36 +264,230 @@
     },
     "complete": {
       "title": "完成",
-      "lastMessage": "最后回复:",
-      "queueProgress": "队列: {{current}}/{{total}} ({{pct}}%)"
+      "lastUserMessage": "最后请求:",
+      "lastMessage": "最后回复:"
     },
     "error": {
       "title": "错误",
       "configRequired": "Bot Token和Chat ID必须同时配置。"
     },
-    "queueStart": {
-      "title": "队列已启动",
-      "body": "共{{value}}个项目待执行"
+    "confirmation": {
+      "title": "需要确认恢复",
+      "runnerResume": "AI 请求恢复运行器“{{run}}”。请打开对话批准或拒绝。",
+      "toolCallTitle": "需要确认设置更改",
+      "toolCall": "AI 请求进行只有 Bypass 对话才能做的更改（{{tool}}）。请打开对话批准或拒绝。",
+      "narrowSandbox": "沙盒受限的 Codex 对话中的 AI 请求更改不属于任何项目的值（{{tool}}）。请打开对话批准或拒绝。",
+      "worktreeTitle": "需要确认工作文件夹更改",
+      "worktree": "AI 请求在其他工作仍在进行的项目中更改工作文件夹（{{tool}}）。请打开对话查看受影响的内容，然后批准或拒绝。",
+      "runLevelTitle": "请选择运行级别",
+      "runLevel": "AI 请求启动“{{launch}}”。请打开对话选择 Auto 或 Bypass，或拒绝。",
+      "scheduleTitle": "需要确认预约",
+      "schedule": "AI 请求在另一个项目（“{{project}}”）的对话中预约提示词。请打开对话查看发送时间和权限，然后批准或拒绝。"
     },
-    "queueComplete": {
-      "title": "队列完成",
-      "body": "所有项目已处理完毕"
+    "runnerInterjection": {
+      "title": "运行器已停止",
+      "body": "运行器“{{run}}”已停止 — {{cause}}。处理完后，请在该对话中点击恢复。恢复后会重新向 AI 获取这一步的结果并接着运行。",
+      "conversation": "对话：{{title}}"
     },
-    "queuePaused": {
-      "title": "队列已暂停"
+    "interjectionCause": {
+      "person": "发送到“{{title}}”对话的消息",
+      "personUntitled": "发送到对话的消息",
+      "agent": "“{{title}}”对话的 AI 发送的消息",
+      "agentUntitled": "其他对话的 AI 发送的消息",
+      "schedule": "定时发送“{{head}}”",
+      "scheduleUntitled": "定时发送",
+      "unknown": "进入对话的消息"
     },
-    "inputRequired": {
-      "title": "需要输入",
-      "body": "等待用户响应"
+    "limitAutoResume": {
+      "scheduled": {
+        "title": "已预约自动恢复",
+        "body": "工作因使用额度限制而停止，将在 {{time}} 自动恢复。",
+        "transientBody": "工作因临时服务器错误（如 529 Overloaded）而停止，将在 {{time}} 自动重试。"
+      },
+      "skipped": {
+        "title": "未能预约自动恢复",
+        "body": "工作因使用额度限制而停止，但无法预约自动恢复：{{reason}}",
+        "reason": {
+          "retry-cap": "已达到连续自动重试上限（{{count}} 次）。",
+          "unresolved": "无法确定限额的重置时间。",
+          "refused": {
+            "cap": "有效预约已达到最大数量。",
+            "clamp-rejected": "当前生效的权限不允许。",
+            "past-fire-time": "恢复时间已过。",
+            "invalid-recurrence": "恢复时间无效。",
+            "relocating": "项目正在移动。"
+          }
+        }
+      },
+      "held": {
+        "title": "已跳过自动恢复",
+        "body": "“{{run}}”因插话而停止，未自动恢复 — {{cause}}。请确认后手动恢复。"
+      },
+      "heldMembers": {
+        "title": "自动恢复跳过了部分任务",
+        "body": "“{{run}}”已自动恢复，但以下任务因插话而停止，未一起恢复。请在各自的对话中点击恢复：{{members}}",
+        "member": "{{name}}（{{cause}}）"
+      }
+    },
+    "diskSpace": {
+      "low": {
+        "title": "磁盘空间不足",
+        "body": "{{drive}} 仅剩 {{free}}（警告阈值 {{threshold}}）。磁盘写满后，对话记录将无法保存，工作可能失败。"
+      },
+      "critical": {
+        "title": "磁盘空间几乎耗尽",
+        "body": "{{drive}} 仅剩 {{free}}，对话记录可能无法保存。在剩余空间恢复到 {{threshold}} 以上之前，脚本运行器不会开始新的工作。"
+      }
     },
     "test": {
       "message": "这是一条测试通知。Telegram通知功能正常运行！"
+    },
+    "backup": {
+      "succeeded": {
+        "title": "备份完成",
+        "body": "会话记录已成功备份。"
+      },
+      "partial": {
+        "title": "备份部分完成",
+        "body": "已创建快照，但部分源文件无法读取。"
+      },
+      "failed": {
+        "title": "备份失败",
+        "body": "备份未能完成。"
+      },
+      "detail": {
+        "snapshot": "快照：{{value}}",
+        "files": "文件：新增 {{added}} 个，变更 {{changed}} 个",
+        "data": "新增数据：{{value}}",
+        "unreadable": "无法读取的文件：{{count}} 个",
+        "unclassified": "需要确认的未分类条目：{{count}} 个",
+        "retryable": "重试可能会成功。",
+        "notRetryable": "重试无法解决 — 需要手动处理。"
+      },
+      "reason": {
+        "binary-missing": "原因：未安装 restic。",
+        "version-unsupported": "原因：已安装的 restic 版本过低。",
+        "connector-missing": "原因：网络存储连接工具尚未安装。",
+        "host-key-mismatch": "原因：SFTP 服务器与保存目的地时确认的服务器不同。如果更换或重装了 NAS，请重新保存目的地以确认新服务器；否则请先检查网络。",
+        "repository-missing": "原因：目的地中原有的备份仓库现在找不到了。请确认磁盘或网络共享已连接，然后重试。",
+        "credentials-rejected": "原因：仓库密码或访问密钥被拒绝。",
+        "bucket-missing": "原因：目标存储桶不存在。",
+        "network": "原因：无法连接到备份目标。",
+        "permission-denied": "原因：没有目标的写入权限。",
+        "repo-locked": "原因：仓库已被锁定。Hammoc 从不自行解锁 — 请在目标端手动解除。",
+        "redaction-leak": "原因：脱敏后仍检测到密钥，备份未启动。",
+        "unknown": "原因：未知。"
+      },
+      "failureStreak": {
+        "title": "备份持续失败",
+        "body": "备份已连续失败 {{count}} 次。",
+        "action": "请在设置页面查看原因。"
+      },
+      "recovered": {
+        "title": "备份已恢复",
+        "body": "连续失败的备份已再次成功。"
+      },
+      "massLoss": {
+        "title": "检测到大量会话丢失",
+        "body": "在一个备份周期内有 {{count}} 个记录文件消失。",
+        "range": "区间：{{from}} → {{to}}",
+        "action": "如果不是有意删除，请在 设置 → 备份 → 恢复 中进行恢复。"
+      },
+      "lossDetectionFailed": {
+        "title": "未能执行大量丢失检测",
+        "body": "备份后未能执行大量会话丢失检测，因此 {{since}} 之后是否有丢失尚未检查。",
+        "action": "请在 设置 → 备份 中比较快照自行确认。"
+      }
+    },
+    "restore": {
+      "succeeded": {
+        "title": "恢复完成",
+        "body": "快照已成功恢复。请在设置页面查看恢复后检查清单。"
+      },
+      "partial": {
+        "title": "恢复部分完成",
+        "body": "恢复已结束，但部分项目未能写回。"
+      },
+      "failed": {
+        "title": "恢复失败",
+        "body": "恢复未能完成。"
+      },
+      "detail": {
+        "files": "已恢复文件：{{count}}",
+        "unwritable": "无法写入的项目：{{count}}"
+      }
+    },
+    "scheduledTurn": "定时提示“{{head}}”· {{time}}",
+    "serverTime": "{{time}}（服务器时间 — {{timezone}}）",
+    "engineFallback": {
+      "engine": {
+        "claude": "Claude",
+        "codex": "Codex"
+      },
+      "moved": "消息已转到 {{engine}} 对话 — 链接可打开该对话。",
+      "skipped": {
+        "tools-ran": "未转给 {{engine}}:本轮已运行过工具。",
+        "unavailable": "未转给 {{engine}}:当前不可用。",
+        "start-failed": "未转给 {{engine}}:新对话未能启动。"
+      }
+    },
+    "runner": {
+      "finished": {
+        "title": "运行器已结束",
+        "body": "“{{run}}”已结束。"
+      },
+      "errorPaused": {
+        "title": "运行器因错误停止",
+        "body": "“{{run}}”已停止:{{reason}}。请查看后继续运行。",
+        "noReason": "未记录原因"
+      },
+      "restoreFailed": {
+        "title": "运行器未能恢复",
+        "body": "服务器重启后有 {{count}} 个运行器未能恢复。在脚本运行器中释放它们之前,它们会一直停止。"
+      }
+    },
+    "schedule": {
+      "failed": {
+        "title": "定时提示未运行",
+        "body": "“{{head}}”未运行:{{reason}}",
+        "bodyNoPrompt": "一个预约未运行:{{reason}}",
+        "reason": {
+          "project-unregistered": "该项目已不再注册。",
+          "project-retargeted": "预约时的项目已被删除，现在另一个文件夹在使用同一名称。",
+          "clamp-refused": "预约后权限已被收窄，因此没有以预约时更宽的权限运行。",
+          "session-gone": "要运行的对话已不存在。",
+          "chain-cap": "该对话已有 {{count}} 条等待中的消息，无法再添加。",
+          "chain-content-limit": "提示词超过了等待消息可容纳的长度。",
+          "relocating": "项目正在移动。",
+          "held-interjection-unrecorded": "脚本运行“{{run}}”正在使用该对话，未能将消息传入其步骤。",
+          "session-spawn-failed": "无法启动新对话（{{detail}}）。",
+          "runner-not-restored": "Hammoc 重启后脚本运行未被恢复，因此无法继续。",
+          "runner-resume-refused": "脚本运行拒绝继续（{{detail}}）。",
+          "unexpected": "发生了意外错误（{{detail}}）。",
+          "missed-grace": "预约时间 Hammoc 未在运行，且已超过 {{count}} 小时，因此已跳过。"
+        }
+      }
+    },
+    "backupSetupInput": {
+      "title": "备份设置正在等待你",
+      "body": "备份设置助手正在等待你在卡片中输入密钥。请打开对话填写。"
+    },
+    "claudeSession": {
+      "soon": {
+        "title": "Claude 登录即将结束",
+        "body": "你的 Claude 登录将于 {{time}} 结束。请在此之前重新登录,否则自动工作(运行、定时、自动恢复)会停止。"
+      },
+      "expired": {
+        "title": "Claude 登录已结束",
+        "body": "你的 Claude 登录已于 {{time}} 结束。重新登录之前,自动工作(运行、定时、自动恢复)无法运行。"
+      }
     }
   },
   "ws": {
     "error": {
-      "queueSessionLocked": "无法向正在运行队列的会话发送消息。",
-      "queueAlreadyRunning": "该项目的队列已在运行中",
+      "runnerSessionEditBranch": "该对话正由脚本实例\"{{owner}}\"使用，无法通过编辑消息创建新分支（实例会失去它自己之前的轮次）。请发送新消息，或在实例结束后再编辑。",
+      "interjectionUnrecorded": "未能为正在此对话中工作的运行器记录你的消息，因此没有发送。消息已放回输入框，请重新发送。",
+      "turnInProgress": "该会话的回合仍在运行中（可能正在等待后台任务），因此您的消息未发送。界面已恢复为运行中状态 — 如需结束回合，请使用停止按钮。",
       "maxImages": "最多可附加{{value}}个文件。",
       "unsupportedImageFormat": "不支持的附件格式: {{value}}（支持: PNG、JPEG、GIF、WebP、PDF）",
       "imageSizeExceeded": "图片大小超过10MB: {{value}}",
@@ -272,20 +504,69 @@
       "terminalNotFound": "未找到终端",
       "ptySpawnError": "终端进程启动失败",
       "chainContentTooLong": "链提示内容超过最大长度。",
-      "chainMaxExceeded": "最多允许10个链项目。",
+      "chainMaxExceeded": "最多允许{{max}}个链项目。",
       "rewindMissingParams": "sessionId and messageUuid are required for rewind",
       "rewindFailed": "Failed to rewind files: {{error}}",
       "snippetNotFound": "代码片段文件未找到: {{name}}",
       "snippetParseError": "代码片段解析错误: {{message}}",
       "snippetSizeExceeded": "代码片段文件超过100KB限制: {{name}}",
       "engineTerminated": "引擎进程在完成响应前意外终止。会话已保留，再次发送消息即可继续。",
-      "rewindWhileStreaming": "响应流式传输期间无法回退文件。请先停止当前响应。"
+      "steerUnanswered": "引擎已接收插入的消息，但未作答就结束了本轮。该消息已在对话中，如仍需回答，请再问一次。",
+      "rewindWhileStreaming": "响应流式传输期间无法回退文件。请先停止当前响应。",
+      "rewindInProgress": "正在回退此会话的文件，请在回退完成后重试。",
+      "codexPdfNotSupported": "Codex 会话不支持 PDF 附件。可以附加图片或文本、代码文件。",
+      "textAttachmentSaveFailed": "未能将附加的文本文件保存到项目中。",
+      "codexBranchNotSupported": "Codex 会话仅支持从最新位置分叉；不支持从过去的消息创建分支或回退。",
+      "codexNotInstalled": "未安装 Codex。请在 设置 > 账户 > Codex 中安装。",
+      "codexPreparing": "正在准备 Codex(正在下载 Hammoc 管理的版本)。请稍后重试。",
+      "codexNotAuthenticated": "Codex 未登录。请在 设置 > 账户 > Codex 中登录。",
+      "claudeNotAuthenticated": "Claude 未连接。请在设置 → 账户中登录或设置 API 密钥。",
+      "codexProviderMismatch": "此会话由其他引擎（{{provider}}）创建，会话引擎无法更改。",
+      "codexInvalidPolicy": "请求中的 Codex 策略值无效。",
+      "codexSummaryNotSupported": "Codex 会话尚不支持生成摘要。",
+      "codexModelRejectedHint": "请在模型选择器中选择此账号支持的模型后重试。默认值（Codex config）是固定在 config.toml 中的模型，可能会被此账号拒绝。",
+      "restoreInProgress": "正在进行恢复 — 在完成之前无法开始新的会话轮次。",
+      "projectRelocating": "此项目正在移动到新文件夹，请在移动完成后重试。",
+      "turnSettingsNotApplied": "此消息将以之前的模型和权限模式运行：正在运行的引擎仍在后台完成之前的工作，拒绝了此更改（{{reason}}）。该工作完成后发送的消息将应用您的选择。",
+      "turnModelNotApplied": "此消息将以之前的模型运行：正在运行的引擎仍在后台完成之前的工作，拒绝了此更改（{{reason}}）。该工作完成后发送的消息将应用您的选择。",
+      "turnPermissionModeNotApplied": "此消息将以之前的权限模式运行：正在运行的引擎仍在后台完成之前的工作，拒绝了此更改（{{reason}}）。该工作完成后发送的消息将应用您的选择。",
+      "permissionModeNextMessage": "本次回复将以 {{mode}} 模式继续完成：正在运行的引擎拒绝了此更改（{{reason}}）。您选择的模式将从下一条消息开始生效。",
+      "resumeSessionAtRequiresResume": "resumeSessionAt、rewindToMessageUuid 和 forkSession 需要 resume=true 和有效的 sessionId"
+    },
+    "summary": {
+      "continuationHeader": "[此处之后对话的摘要] 本对话中此处之后的消息已被下面的摘要取代，不会显示在此分支中。请将摘要中描述的内容视为已经发生的事情，并从那里继续。"
+    },
+    "codexWriterLock": {
+      "holder": {
+        "codex-app": "Codex 应用",
+        "vscode": "VS Code 中的 Codex 扩展",
+        "terminal": "终端中的 Codex",
+        "other": "另一个 Codex 程序"
+      },
+      "held": "{{program}}正以写入方式打开此对话，因此无法发送。关闭窗口可能不够——它可能仍在后台运行。请完全退出该程序后重新发送。",
+      "reacquired": "{{program}}在被结束后立即重新占用了此对话（在后台重新启动）。请完全退出该程序（而不只是关闭窗口）后重新发送。",
+      "hammoc": "Hammoc 的另一个任务仍在写入此对话。请在其完成后重新发送。",
+      "unknown": "此电脑上的另一个 Codex 程序正以写入方式占用此对话，因此无法发送。请完全退出 Codex 应用、VS Code 中的 Codex 扩展和终端中的 Codex（关闭窗口可能不够）后重新发送。"
+    },
+    "commandResult": {
+      "empty": "命令报告执行成功，但没有产生任何输出。很可能是它所依赖的前置条件未被满足。"
     }
   },
   "pathGuard": {
     "nullByte": "无效路径: 检测到空字节",
     "absolutePath": "无效路径: 不允许使用绝对路径",
     "traversal": "无效路径: 检测到路径遍历"
+  },
+  "representative": {
+    "error": {
+      "openFailed": "无法打开代表。请重试。",
+      "summaryFailed": "无法加载代表摘要。",
+      "newsFailed": "无法加载消息。",
+      "newsNotFound": "此消息已不存在。",
+      "newsReadFailed": "无法将消息标记为已读。",
+      "disabled": "助理已关闭。请在 设置 › 全局设置 中开启。",
+      "startFailed": "无法将消息交给 Hami。请重试。"
+    }
   },
   "dashboard": {
     "error": {
@@ -326,12 +607,157 @@
   "preferences": {
     "readError": "读取偏好设置时出错。",
     "writeError": "保存偏好设置失败。",
+    "invalidAssistantEnabled": "助理开关只能是开启或关闭。",
+    "invalidHamiBubbles": "气泡设置必须为每种 Hami 消息类型指定开或关。",
+    "invalidServerLogLevel": "服务器日志级别必须是 ERROR、WARN、INFO、DEBUG 或 VERBOSE 之一。",
+    "invalidClaudeTurnLimit": "{{key}} 必须是 {{min}} ~ {{max}} 之间的数字或 null。",
+    "invalidClaudeTurnLimitInteger": "{{key}} 必须是 {{min}} ~ {{max}} 之间的整数或 null。",
+    "invalidNumericPreference": "{{key}} 必须是 {{min}} ~ {{max}} 之间的数字或 null。",
+    "invalidNumericPreferenceInteger": "{{key}} 必须是 {{min}} ~ {{max}} 之间的整数或 null。",
+    "invalidNumericPreferenceAtLeast": "{{key}} 必须是不小于 {{min}} 的整数或 null。",
+    "invalidNumericPreferenceOffOrAtLeast": "{{key}} 必须是 {{off}}（关闭）、不小于 {{min}} 的整数或 null。",
+    "invalidHammocTools": "hammocToolsDefault 必须是 Hammoc 工具选择（{preset: all | standard | off} 或 {preset: custom, bundles, allowIrreversible}）或 null。",
     "telegram": {
       "readError": "加载Telegram设置时出错。",
       "invalidBotToken": "无效的Bot Token。",
       "invalidChatId": "无效的Chat ID。",
       "writeError": "保存Telegram设置失败。",
       "testError": "发送测试通知时服务器出错。"
+    }
+  },
+  "promptSchedule": {
+    "error": "处理预约请求时出错。",
+    "invalidRequest": "无效的预约请求。",
+    "projectNotFound": "找不到目标项目。",
+    "createRefused": "预约被台账拒绝。",
+    "notFound": "找不到该预约。",
+    "notActive": "该预约已不处于活动状态。",
+    "projectRelocating": "目标项目正在移动到新文件夹，请在移动完成后重试。"
+  },
+  "runner": {
+    "error": {
+      "projectNotFound": "未找到项目：{{value}}",
+      "instanceNotFound": "未找到脚本实例：{{value}}",
+      "invalidRequest": "请求无效。",
+      "invalidArgs": "脚本参数无效。",
+      "invalidState": "实例当前的状态不允许此操作。请刷新列表后重试。",
+      "isolationUnavailable": "此服务器不支持运行脚本：{{detail}}",
+      "rejected": "脚本运行器拒绝了请求：{{detail}}",
+      "scriptNotFound": "未找到脚本。",
+      "scriptExists": "已存在同名脚本。",
+      "invalidScriptName": "脚本名称无效。只能使用字母、数字、'-' 和 '_'，且须以字母或数字开头。",
+      "staleWrite": "脚本在加载后已在磁盘上被修改。",
+      "internal": "脚本运行器发生内部错误。",
+      "projectRelocating": "项目正在移动到新文件夹，移动完成前无法启动或恢复运行。",
+      "runLevelRequired": "按此项目的权限设置，运行会等待批准。请选择 Auto 或 Bypass 后启动。",
+      "stopChanged": "确认之后运行状态已发生变化。请重新查看当前状态。",
+      "childProjectMismatch": "此对话由另一个项目的运行占用，因此无法在此项目中从这里启动运行。",
+      "refusal": {
+        "notRestoreFailure": "此恢复失败已被清理。正在刷新列表。",
+        "notPausable": "只有进行中的运行可以暂停。当前状态：{{state}}",
+        "notResumable": "只有已暂停或需要检查的运行可以恢复。当前状态：{{state}}",
+        "editedResumeNotStopped": "要用修改后的源代码恢复，运行必须处于已暂停或需要检查的状态。当前状态：{{state}}",
+        "sessionNotHeld": "此运行已不再占用该对话。",
+        "childNotDeletable": "不能单独删除子任务。请删除最上层的运行。",
+        "treeNotEnded": "只有运行及其所有子任务都已结束且不再占用对话时才能删除。"
+      },
+      "args": {
+        "notObject": "脚本参数必须是 JSON 对象。",
+        "unknownParameter": "脚本中没有此参数：{{name}}",
+        "missingParameter": "缺少必需参数 {{name}}。",
+        "parameterType": "参数 {{name}} 必须是 {{type}} 类型的值。"
+      },
+      "label": {
+        "empty": "运行名称为空。",
+        "tooLong": "运行名称最多 {{max}} 个字符。",
+        "multiline": "运行名称必须为一行。"
+      }
+    },
+    "state": {
+      "created": "准备中",
+      "running": "进行中",
+      "paused": "已暂停",
+      "error-paused": "需要检查",
+      "awaiting-children": "子任务进行中",
+      "completed": "已完成",
+      "aborted": "已结束"
+    }
+  },
+  "storyCatalog": {
+    "error": {
+      "projectPathFailed": "无法解析项目路径",
+      "bmadConfigNotFound": "未找到 BMad 配置（.bmad-core/core-config.yaml）",
+      "configUnreadable": "无法读取 BMad 配置（.bmad-core/core-config.yaml）：{{reason}}",
+      "prdNotFound": "未找到可提取故事的 PRD 内容"
+    }
+  },
+  "harness": {
+    "error": {
+      "pathDenied": "检测到 harness 路径穿越。",
+      "forbidden": "不允许执行此操作。",
+      "fileNotFound": "找不到 harness 文件。",
+      "notAFile": "harness 路径不是文件。",
+      "rootMissing": "找不到 harness 根目录。",
+      "parentNotFound": "找不到 harness 父目录。",
+      "pluginNotFound": "插件未安装。",
+      "pluginScopeDenied": "此插件属于另一个项目的范围。",
+      "skillNotFound": "找不到技能。",
+      "skillNameConflict": "已存在同名技能。",
+      "mcpNotFound": "找不到 MCP 服务器。",
+      "mcpNameConflict": "已存在同名 MCP 服务器。",
+      "hookNotFound": "找不到钩子。",
+      "hookInvalidEvent": "未知的钩子事件。",
+      "commandNotFound": "找不到斜杠命令。",
+      "commandNameConflict": "已存在相同路径的斜杠命令。",
+      "agentNotFound": "找不到子代理。",
+      "agentNameConflict": "已存在同名子代理。",
+      "staleWrite": "打开后 harness 文件已在磁盘上被修改。请重新加载查看更改，或覆盖以保留你的内容。",
+      "parseError": "无法解析 YAML/JSONC 源。",
+      "engineUnreadable": "此文件包含 JSON 不允许的注释或尾随逗号，引擎会整个跳过它——未做任何更改。请先在 Harness 工作台中将其整理为引擎可读取的格式。",
+      "recordHeld": "一个未完成的项目移动占用着此项目位置上已关闭的本地项——未做任何更改。请先在项目列表中撤销该移动。",
+      "recordNotOwned": "无法确认此项目位置上已关闭的本地项属于此项目——其所有者记录(~/.claude/local-disabled/<slug>/owner.json)无法读取或指向另一个文件夹。未做任何更改。请先修复或恢复该文件。",
+      "writeError": "无法处理 harness 文件。",
+      "secretOnShared": "在未被 git 忽略、可能被提交的文件中检测到明文令牌。请将该值移到 *.local.* 同级文件中，以免被提交。",
+      "codexHookNotFound": "Codex 未在此项目中报告该钩子。请刷新后重试。",
+      "codexHookChanged": "你审阅后 Codex 钩子已更改。请先审阅新内容再批准。",
+      "codexConfigStale": "Codex 配置已被其他操作更改。请刷新后重试。",
+      "codexUnavailable": "无法连接 Codex。请检查 Codex CLI 安装后重试。",
+      "codexWriteError": "Codex 未应用此更改。不会显示为已批准。"
+    },
+    "bundle": {
+      "error": {
+        "notMultipart": "请以 ZIP 文件上传包（multipart/form-data，\"file\" 字段）。",
+        "uploadTooLarge": "包超过了 {{limit}} 的上传上限。",
+        "uploadUnexpectedField": "请通过 \"file\" 字段上传 ZIP 文件。",
+        "uploadFailed": "未能接收上传的包。",
+        "missingFile": "请选择要导入的 ZIP 文件。",
+        "secretAckMissing": "导出明文密钥前，请先确认包含它们。",
+        "projectNotFound": "未找到项目。",
+        "exportFailed": "无法导出包。",
+        "previewFailed": "无法读取包。",
+        "applyFailed": "无法应用包。",
+        "pluginDepsFailed": "无法加载插件依赖。",
+        "tokenNotFound": "导入预览已过期。重新选择同一个 ZIP 文件即可获得新的预览。",
+        "tokenMismatch": "此导入预览属于其他项目。请在此项目中重新选择 ZIP 文件。",
+        "incompatibleFuture": "此包由更新版本的 Hammoc 创建，无法应用。请更新 Hammoc 后重试。",
+        "incompatibleInvalid": "包已损坏或清单无效，无法应用。",
+        "unsafePath": "包中含有不安全的路径，已拒绝：{{path}}",
+        "tooLarge": "包解压后超过 {{limit}}，无法导入。",
+        "stale": "预览之后 {{path}} 已更改。重新选择同一个 ZIP 文件即可查看新的预览。",
+        "settingsParse": "{{file}} 不是有效的 JSON/JSONC。请修正后重新导入。"
+      }
+    },
+    "claudeMd": {
+      "error": {
+        "fileExists": "此位置已存在 CLAUDE.md。"
+      }
+    },
+    "snippets": {
+      "error": {
+        "fileExists": "目标位置已存在同名片段。",
+        "bundledReadOnly": "内置片段为只读。请克隆到项目或全局范围后再自定义。",
+        "tooLarge": "片段最大为 100KB。请缩短正文，或拆分为多个片段。"
+      }
     }
   }
 }

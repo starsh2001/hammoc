@@ -17,9 +17,12 @@ let testProjectsDir: string;
 
 // Mock AuthConfigService before importing app
 vi.mock('../../services/authConfigService.js', () => ({
+  getCurrentSecretVersion: () => 1,
   AuthConfigService: vi.fn().mockImplementation(() => ({
     getSessionSecret: vi.fn().mockResolvedValue('test-secret-key-for-integration-tests'),
     verifyPassword: vi.fn().mockResolvedValue(true),
+    // The login handler asks this before verifying (4473ad52d); without it every login is a 500.
+    isPasswordConfigured: vi.fn().mockReturnValue(true),
   })),
 }));
 
@@ -27,6 +30,7 @@ vi.mock('../../services/authConfigService.js', () => ({
 vi.mock('../../services/rateLimiter.js', () => ({
   rateLimiter: {
     canAttempt: vi.fn().mockReturnValue({ allowed: true }),
+    recordAttempt: vi.fn(),
     recordFailure: vi.fn(),
     reset: vi.fn(),
   },
@@ -132,6 +136,10 @@ vi.mock('../../services/projectService.js', () => ({
   projectService: {
     scanProjects: vi.fn().mockResolvedValue([]),
     readSessionNamesBySlug: vi.fn().mockResolvedValue({}),
+    readPinnedSessionsBySlug: vi.fn().mockResolvedValue([]),
+    readUnreadSessionsBySlug: vi.fn().mockResolvedValue([]),
+    setSessionUnread: vi.fn().mockResolvedValue(false),
+    clearAllUnreadSessions: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -143,6 +151,10 @@ vi.mock('../../handlers/websocket.js', () => ({
   // list() consults the pending-question badge per row — a missing export TypeErrors the
   // happy path into the 500 handler.
   sessionHasPendingQuestion: vi.fn(() => false),
+  isSessionAwaitingAnswer: vi.fn(() => false),
+  broadcastSessionsRead: vi.fn(),
+  kickSessionViewers: vi.fn(() => 0),
+  kickAllSessionViewers: vi.fn(() => 0),
 }));
 
 import { createApp } from '../../app.js';

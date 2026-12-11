@@ -32,6 +32,10 @@ vi.mock('../../services/sessionService', () => ({
 vi.mock('../../services/projectService', () => ({
   projectService: {
     readSessionNamesBySlug: mockReadSessionNamesBySlug,
+    readPinnedSessionsBySlug: vi.fn().mockResolvedValue([]),
+    readUnreadSessionsBySlug: vi.fn().mockResolvedValue([]),
+    setSessionUnread: vi.fn().mockResolvedValue(false),
+    clearAllUnreadSessions: vi.fn().mockResolvedValue([]),
     readPromptHistoryBySlug: vi.fn().mockResolvedValue({ entries: [] }),
     writePromptHistoryBySlug: vi.fn().mockResolvedValue(undefined),
   },
@@ -45,9 +49,15 @@ vi.mock('../../handlers/websocket', () => ({
   // list() consults the pending-question badge per row — a missing export TypeErrors the
   // happy path into the 500 handler.
   sessionHasPendingQuestion: vi.fn(() => false),
+  // RU-09.1.2 v2 #46: the awaiting-answer row mark (and the delete judgment).
+  isSessionAwaitingAnswer: vi.fn(() => false),
+  broadcastSessionsRead: vi.fn(),
+  kickSessionViewers: vi.fn(() => 0),
+  kickAllSessionViewers: vi.fn(() => 0),
 }));
 
 import sessionsRoutes from '../sessions';
+import { projectService } from '../../services/projectService';
 
 describe('Sessions Routes', () => {
   let app: express.Express;
@@ -70,6 +80,43 @@ describe('Sessions Routes', () => {
 
   afterEach(() => {
     vi.resetAllMocks();
+  });
+
+  describe('prompt history endpoints', () => {
+    const url = '/api/projects/test-project/sessions/_new/prompt-history';
+
+    it('reads and saves the reserved draft without consulting session existence', async () => {
+      vi.mocked(projectService.readPromptHistoryBySlug).mockResolvedValue({ history: [], draft: 'draft' });
+      vi.mocked(projectService.writePromptHistoryBySlug).mockResolvedValue(undefined);
+      const response = await request(app).get(url).expect(200);
+      expect(response.body).toEqual({ history: [], draft: 'draft' });
+      await request(app).put(url).send({ history: [], draft: 'draft' }).expect(200, { ok: true });
+      expect(projectService.readPromptHistoryBySlug).toHaveBeenCalledWith('test-project', '_new');
+      expect(projectService.writePromptHistoryBySlug).toHaveBeenCalledWith('test-project', '_new', { history: [], draft: 'draft' });
+      expect(mockSessionFileExists).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['INVALID_SESSION_ID', 400],
+      ['PROJECT_NOT_FOUND', 404],
+    ] as const)('maps %s to %s for both reads and writes', async (code, status) => {
+      const error = Object.assign(new Error(code), { code });
+      vi.mocked(projectService.readPromptHistoryBySlug).mockRejectedValue(error);
+      vi.mocked(projectService.writePromptHistoryBySlug).mockRejectedValue(error);
+      const read = await request(app).get(url).expect(status);
+      const write = await request(app).put(url).send({ history: [] }).expect(status);
+      expect(read.body.error.code).toBe(code);
+      expect(write.body.error.code).toBe(code);
+    });
+
+    it('keeps corrupt records and filesystem failures visible as 500 errors', async () => {
+      vi.mocked(projectService.readPromptHistoryBySlug).mockRejectedValue(new SyntaxError('invalid JSON'));
+      vi.mocked(projectService.writePromptHistoryBySlug).mockRejectedValue(Object.assign(new Error('access denied'), { code: 'EACCES' }));
+      const read = await request(app).get(url).expect(500);
+      const write = await request(app).put(url).send({ history: [] }).expect(500);
+      expect(read.body.error.code).toBe('PROMPT_HISTORY_READ_ERROR');
+      expect(write.body.error.code).toBe('PROMPT_HISTORY_WRITE_ERROR');
+    });
   });
 
   describe('GET /api/projects/:projectSlug/sessions', () => {

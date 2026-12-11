@@ -77,40 +77,24 @@ describe('validateProjectPath', () => {
 });
 
 describe('validateReadPath', () => {
-  const ALLOWED_ROOT = path.resolve('/home/user');
-
   it('returns resolved path for relative path within project', () => {
     const result = validateReadPath(PROJECT_ROOT, 'src/index.ts');
     expect(result).toBe(path.resolve(PROJECT_ROOT, 'src/index.ts'));
   });
 
-  it('allows absolute paths under an allowed root', () => {
-    const result = validateReadPath(PROJECT_ROOT, '/home/user/.claude/sessions/test.jsonl', [ALLOWED_ROOT]);
+  it('allows absolute paths outside the project root', () => {
+    const result = validateReadPath(PROJECT_ROOT, '/home/user/.claude/sessions/test.jsonl');
     expect(result).toBe(path.resolve('/home/user/.claude/sessions/test.jsonl'));
   });
 
-  it('allows Windows absolute paths under an allowed root', () => {
-    const winRoot = 'C:\\Users\\test';
-    const result = validateReadPath(PROJECT_ROOT, 'C:\\Users\\test\\.claude\\sessions\\test.jsonl', [winRoot]);
+  it('allows Windows absolute paths outside the project root', () => {
+    const result = validateReadPath(PROJECT_ROOT, 'C:\\Users\\test\\.claude\\sessions\\test.jsonl');
     expect(result).toBe(path.resolve('C:\\Users\\test\\.claude\\sessions\\test.jsonl'));
   });
 
-  it('throws PATH_TRAVERSAL for absolute path not in any allowed root', () => {
-    try {
-      validateReadPath(PROJECT_ROOT, '/etc/passwd', [ALLOWED_ROOT]);
-      expect.fail('Should have thrown');
-    } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).toBe('PATH_TRAVERSAL');
-    }
-  });
-
-  it('throws PATH_TRAVERSAL for relative path escaping project without allowed root', () => {
-    try {
-      validateReadPath(PROJECT_ROOT, '../../../etc/passwd');
-      expect.fail('Should have thrown');
-    } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).toBe('PATH_TRAVERSAL');
-    }
+  it('allows relative paths escaping the project root', () => {
+    const result = validateReadPath(PROJECT_ROOT, '../sibling/file.txt');
+    expect(result).toBe(path.resolve(PROJECT_ROOT, '../sibling/file.txt'));
   });
 
   it('throws PATH_TRAVERSAL for null bytes', () => {
@@ -124,22 +108,7 @@ describe('validateReadPath', () => {
 
   it('throws PATH_TRAVERSAL for UNC paths', () => {
     try {
-      validateReadPath(PROJECT_ROOT, '\\\\server\\share\\file.txt', [ALLOWED_ROOT]);
-      expect.fail('Should have thrown');
-    } catch (error) {
-      expect((error as NodeJS.ErrnoException).code).toBe('PATH_TRAVERSAL');
-    }
-  });
-
-  it('allows reading from multiple allowed roots', () => {
-    const root2 = path.resolve('/opt/data');
-    const result = validateReadPath(PROJECT_ROOT, '/opt/data/file.txt', [ALLOWED_ROOT, root2]);
-    expect(result).toBe(path.resolve('/opt/data/file.txt'));
-  });
-
-  it('ignores relative allowed roots (only absolute allowed)', () => {
-    try {
-      validateReadPath(PROJECT_ROOT, '/somewhere/file.txt', ['relative/path']);
+      validateReadPath(PROJECT_ROOT, '\\\\server\\share\\file.txt');
       expect.fail('Should have thrown');
     } catch (error) {
       expect((error as NodeJS.ErrnoException).code).toBe('PATH_TRAVERSAL');
@@ -148,7 +117,7 @@ describe('validateReadPath', () => {
 
   it('throws PATH_TRAVERSAL for forward-slash UNC paths', () => {
     try {
-      validateReadPath(PROJECT_ROOT, '//server/share/file.txt', [ALLOWED_ROOT]);
+      validateReadPath(PROJECT_ROOT, '//server/share/file.txt');
       expect.fail('Should have thrown');
     } catch (error) {
       expect((error as NodeJS.ErrnoException).code).toBe('PATH_TRAVERSAL');

@@ -24,6 +24,7 @@ import type {
 } from '@hammoc/shared';
 import { ApiError } from './client';
 import i18n from '../../i18n';
+import { socketIdHeader } from './socketHeader';
 
 const API_BASE = '/api';
 
@@ -93,6 +94,8 @@ export async function importApply(req: {
     headers: {
       'Content-Type': 'application/json',
       'Accept-Language': i18n.language || 'en',
+      // The applying screen alone is spared the watcher's echo of the files it writes (SR-C v2 #3).
+      ...socketIdHeader(),
     },
     body: JSON.stringify(req),
   });

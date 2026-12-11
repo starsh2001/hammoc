@@ -1,7 +1,7 @@
 {
   "name": "hammoc",
-  "version": "1.9.0",
-  "description": "Web-based IDE for managing Claude Code sessions, projects, and workflows",
+  "version": "2.0.0",
+  "description": "Browser workspace for building and maintaining software with Claude, Codex, or both",
   "type": "module",
   "license": "AGPL-3.0-only",
   "author": {
@@ -15,13 +15,14 @@
   "keywords": [
     "claude",
     "claude-code",
+    "codex",
     "ide",
     "ai",
     "session-manager",
     "developer-tools"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   },
   "workspaces": [
     "packages/*"
@@ -31,7 +32,8 @@
   },
   "files": [
     "bin/",
-    "scripts/",
+    "scripts/postinstall.cjs",
+    "packages/bundled-skills/",
     "packages/server/dist/",
     "packages/server/resources/",
     "packages/server/package.json",
@@ -49,7 +51,8 @@
     "format": "prettier --write packages/*/src",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "postinstall": "node scripts/postinstall.cjs",
-    "prepublishOnly": "npm run build:manual-shards && npm run build",
+    "check:runtime-deps": "node scripts/check-runtime-dependencies.mjs",
+    "prepublishOnly": "npm run check:runtime-deps && npm run build:manual-shards && npm run build",
     "test:integration": "node scripts/run-integration-test.mjs",
     "build:manual-shards": "node scripts/build-manual-shards.mjs",
     "bmad:refresh": "bmad-method install -f -i codex",
@@ -57,16 +60,19 @@
     "bmad:validate": "bmad-method validate"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.177",
+    "@anthropic-ai/claude-agent-sdk": "0.3.322",
     "@anthropic-ai/sdk": "^0.100.1",
     "@homebridge/node-pty-prebuilt-multiarch": "^0.13.1",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@simple-git/argv-parser": "2.0.1",
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/headless": "5.5.0",
+    "acorn": "^8.18.0",
     "bcrypt": "^6.0.0",
     "chokidar": "^5.0.0",
+    "compression": "^1.8.2",
     "cookie-session": "^2.1.1",
     "cors": "^2.8.5",
-    "cross-env": "^10.1.0",
     "express": "^4.21.0",
     "helmet": "^8.1.0",
     "i18next": "^24.2.3",
@@ -75,14 +81,20 @@
     "jsonc-parser": "^3.3.1",
     "jszip": "^3.10.1",
     "multer": "^2.1.1",
+    "proper-lockfile": "^4.1.2",
     "rehype-raw": "^7.0.0",
     "rehype-sanitize": "^6.0.0",
-    "sharp": "^0.34.5",
-    "simple-git": "^3.27.0",
+    "seek-bzip": "^2.0.0",
+    "sharp": "^0.35.5",
+    "simple-git": "^4.0.2",
     "socket.io": "^4.8.0",
     "web-push": "^3.6.7",
     "yaml": "^2.8.3",
     "zod": "^4.3.6"
+  },
+  "optionalDependencies": {
+    "esbuild": "~0.28.2",
+    "isolated-vm": "^6.2.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

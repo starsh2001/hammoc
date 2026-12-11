@@ -30,6 +30,7 @@ import { usePdfViewerStore } from '../../stores/pdfViewerStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useOverlayBackHandler } from '../../hooks/useOverlayBackHandler';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { fileSystemApi } from '../../services/api/fileSystem';
 
 // Load the pdf.js worker as a same-origin bundled asset (resolved by Vite at
@@ -39,6 +40,30 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
   import.meta.url,
 ).toString();
+
+// Predefined Adobe CMaps (e.g. UniKS-UCS2-H in older Korean PDFs) — without them pdf.js
+// drops the glyphs of every font that names one. Bundled as same-origin assets like the
+// worker (a URL per file; each is fetched only when a document asks for it). Never
+// inlined: small ones would become data: URLs, which the CSP's connect-src refuses.
+const CMAP_URLS: Record<string, string> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>('@pdfjs-cmaps/*.bcmap', { query: '?url&no-inline', import: 'default', eager: true }),
+  ).map(([file, url]) => [file.slice(file.lastIndexOf('/') + 1, -'.bcmap'.length), url]),
+);
+
+/** pdf.js asks this for a CMap by name (main thread — the worker cannot see the URL map). */
+export class BundledCMapReaderFactory {
+  async fetch({ name }: { name: string }): Promise<{ cMapData: Uint8Array; isCompressed: boolean }> {
+    const url = CMAP_URLS[name];
+    if (!url) throw new Error(`Unknown CMap: ${name}`);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Unable to load CMap ${name}: ${res.status}`);
+    return { cMapData: new Uint8Array(await res.arrayBuffer()), isCompressed: true };
+  }
+}
+
+// One object for the life of the module — react-pdf reloads the document when `options` changes.
+const DOCUMENT_OPTIONS = { CMapReaderFactory: BundledCMapReaderFactory, cMapPacked: true };
 
 const ZOOM_STEP = 0.25;
 const MIN_SCALE = 0.25;
@@ -115,14 +140,12 @@ export function PdfViewer() {
   const zoomIn = useCallback(() => setScale((s) => Math.min(MAX_SCALE, s + ZOOM_STEP)), []);
   const zoomOut = useCallback(() => setScale((s) => Math.max(MIN_SCALE, s - ZOOM_STEP)), []);
 
-  // Keyboard: Escape closes, arrows flip pages
+  // Keyboard: Escape closes (when this viewer is the topmost overlay), arrows flip pages
+  useOverlayEscape(!!openPdf, handleClose);
   useEffect(() => {
     if (!openPdf) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        handleClose();
-      } else if (e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowLeft') {
         goPrev();
       } else if (e.key === 'ArrowRight') {
         goNext();
@@ -130,7 +153,7 @@ export function PdfViewer() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [openPdf, handleClose, goPrev, goNext]);
+  }, [openPdf, goPrev, goNext]);
 
   // Body scroll lock
   useEffect(() => {
@@ -164,32 +187,34 @@ export function PdfViewer() {
 
   return (
     <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/50 z-[55] transition-[left,right] duration-300 ease-in-out"
-        style={insetStyle}
-        onClick={handleClose}
-      />
-
       {/* Viewer Panel */}
       <div
-        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-[#1c2129] transition-[left,right] duration-300 ease-in-out"
+        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-surface-page transition-[left,right] duration-300 ease-in-out"
         style={insetStyle}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-[#3a4d5e] bg-gray-50 dark:bg-[#263240]">
+        {/* Header — on phones the title gets its own line above the controls: the
+             controls alone (~322px) would leave the title a character or two in one
+             row (RU-12.2 v2 #44). Desktop keeps the single row. */}
+        <div
+          className={`${isMobile ? 'flex flex-col gap-1' : 'flex items-center justify-between'} px-4 py-2 border-b border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-raised`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <FileText className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" />
-            <span className="truncate text-sm font-mono text-gray-700 dark:text-gray-200">
+            <span
+              className="truncate text-sm font-mono text-gray-700 dark:text-gray-200"
+              title={filePath}
+            >
               {filePath}
             </span>
           </div>
-          <div className="flex items-center gap-1 ml-3">
+          <div
+            className={isMobile ? 'flex items-center gap-1 self-end' : 'flex items-center gap-1 ml-3'}
+          >
             {/* Page navigation */}
             <button
               onClick={goPrev}
               disabled={pageNumber <= 1}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               aria-label={t('pdfViewer.prevPage')}
             >
               <ChevronLeft className="w-4 h-4" />
@@ -200,17 +225,17 @@ export function PdfViewer() {
             <button
               onClick={goNext}
               disabled={numPages === 0 || pageNumber >= numPages}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               aria-label={t('pdfViewer.nextPage')}
             >
               <ChevronRight className="w-4 h-4" />
             </button>
-            <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+            <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
             {/* Zoom */}
             <button
               onClick={zoomOut}
               disabled={scale <= MIN_SCALE}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               aria-label={t('pdfViewer.zoomOut')}
             >
               <ZoomOut className="w-4 h-4" />
@@ -221,17 +246,17 @@ export function PdfViewer() {
             <button
               onClick={zoomIn}
               disabled={scale >= MAX_SCALE}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               aria-label={t('pdfViewer.zoomIn')}
             >
               <ZoomIn className="w-4 h-4" />
             </button>
-            <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+            <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
             {/* Download */}
             <a
               href={fileSystemApi.getDownloadUrl(openPdf.projectSlug, filePath)}
               download
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('files.download')}
               title={t('files.download')}
             >
@@ -240,7 +265,7 @@ export function PdfViewer() {
             {/* Close */}
             <button
               onClick={handleClose}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('pdfViewer.close')}
             >
               <X className="w-5 h-5" />
@@ -261,7 +286,11 @@ export function PdfViewer() {
           <div className="w-fit mx-auto">
           <Document
             file={fileSource}
+            options={DOCUMENT_OPTIONS}
             onLoadSuccess={(pdf) => setNumPages(pdf.numPages)}
+            // Only the current page is rendered, so a link (a table of contents) to
+            // another page has nothing to scroll to — turn the page instead.
+            onItemClick={({ pageNumber: target }) => setPageNumber(target)}
             loading={
               <div className="flex items-center gap-2 py-12 text-gray-500 dark:text-gray-300">
                 <Loader2 className="w-6 h-6 animate-spin" />
@@ -272,7 +301,7 @@ export function PdfViewer() {
               <div className="flex flex-col items-center gap-2 py-12 text-red-500">
                 <AlertTriangle className="w-8 h-8" />
                 <p className="text-sm">{t('pdfViewer.loadFailed')}</p>
-                <p className="text-xs text-gray-400">{displayName}</p>
+                <p className="text-xs text-gray-400 break-all">{displayName}</p>
               </div>
             }
             noData={

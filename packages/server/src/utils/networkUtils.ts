@@ -4,9 +4,14 @@
  */
 
 import { isIP } from 'net';
+import os from 'os';
+import type { IncomingHttpHeaders } from 'http';
 import type { Socket } from 'socket.io';
 import type { Request } from 'express';
 import { config } from '../config/index.js';
+import { createLogger } from './logger.js';
+
+const log = createLogger('network');
 
 /**
  * Strict IPv4 octet pattern — rejects leading zeros, ports, suffixes.
@@ -121,19 +126,26 @@ function extractRightmostIP(headerValue: string | undefined): string {
 
 /**
  * Read proxy headers to determine real client IP.
- * Priority: CF-Connecting-IP > X-Forwarded-For > X-Real-IP.
+ * Priority: X-Forwarded-For > X-Real-IP > CF-Connecting-IP.
  * Returns empty string if no valid proxy header found.
+ *
+ * X-Forwarded-For comes first because its rightmost entry is the one header value
+ * every proxy writes itself — nginx and Caddy append the peer they saw, and
+ * Cloudflare appends the visitor before cloudflared relays it. CF-Connecting-IP
+ * is only trustworthy when Cloudflare is the proxy: nginx/Caddy pass a
+ * client-sent copy through untouched, so ranking it first let any visitor pick
+ * their own throttle key (or a loopback / private address) per request.
  */
 function extractFromProxyHeaders(headers: Record<string, string | string[] | undefined>): string {
-  // CF-Connecting-IP is set by Cloudflare and is a single IP (most reliable)
-  const cfIP = validateIP(headers['cf-connecting-ip'] as string | undefined);
-  if (cfIP) return cfIP;
-  // X-Forwarded-For is standard for reverse proxies
+  // X-Forwarded-For is standard for reverse proxies (Cloudflare included)
   const forwarded = extractRightmostIP(headers['x-forwarded-for'] as string | undefined);
   if (forwarded) return forwarded;
   // X-Real-IP is used by nginx
   const realIP = validateIP(headers['x-real-ip'] as string | undefined);
   if (realIP) return realIP;
+  // CF-Connecting-IP: last resort for a Cloudflare setup that relays no X-Forwarded-For
+  const cfIP = validateIP(headers['cf-connecting-ip'] as string | undefined);
+  if (cfIP) return cfIP;
   return '';
 }
 
@@ -168,18 +180,150 @@ export function extractRequestIP(req: Request): string {
 }
 
 /**
+ * Headers a reverse proxy or tunnel adds on behalf of the client it relays.
+ * A browser never sends these on its own.
+ */
+const FORWARDING_HEADERS = [
+  'forwarded',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-real-ip',
+  'cf-connecting-ip',
+  'true-client-ip',
+];
+
+/**
+ * Whether a request carries proxy forwarding headers — i.e. a loopback peer
+ * is a proxy relaying someone else, not a program running on this machine.
+ * Loopback-only bypasses (MCP endpoint, launcher token) require its absence.
+ */
+export function hasForwardingHeaders(headers: IncomingHttpHeaders | undefined): boolean {
+  if (!headers) return false;
+  return FORWARDING_HEADERS.some((name) => headers[name] !== undefined);
+}
+
+/** Throttle key of the server computer itself (127.0.0.0/8, ::1). */
+export const LOOPBACK_THROTTLE_KEY = 'loopback';
+
+/**
+ * Bucket key for per-client throttling (login attempts). Loopback addresses
+ * share LOOPBACK_THROTTLE_KEY; IPv4 (including the IPv4-mapped IPv6 form)
+ * keys on the full address; IPv6 keys on its /64, because one subscriber is
+ * routinely handed a whole /64 and could otherwise try a fresh address on
+ * every attempt.
+ */
+export function throttleKeyForIP(ip: string): string {
+  if (!ip) return 'unknown';
+  if (isLoopbackIP(ip)) return LOOPBACK_THROTTLE_KEY;
+  const mapped = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  if (isIP(mapped) === 4) return mapped;
+  if (isIP(ip) !== 6) return ip;
+
+  // Expand `::` and an embedded IPv4 tail, then keep the first four hextets.
+  let addr = ip.split('%')[0].toLowerCase();
+  const lastColon = addr.lastIndexOf(':');
+  const tail = addr.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const o = tail.split('.').map((part) => parseInt(part, 10));
+    addr = `${addr.slice(0, lastColon + 1)}${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
+  }
+  const [head, rest] = addr.split('::');
+  const headGroups = head ? head.split(':') : [];
+  const restGroups = rest ? rest.split(':') : [];
+  const groups = rest === undefined
+    ? headGroups
+    : [...headGroups, ...new Array(8 - headGroups.length - restGroups.length).fill('0'), ...restGroups];
+  return `${groups.slice(0, 4).map((g) => parseInt(g || '0', 16).toString(16)).join(':')}::/64`;
+}
+
+/** Throttle bucket of the client behind a request (same IP judgment as every other check). */
+export function clientThrottleKey(req: Request): string {
+  return throttleKeyForIP(extractRequestIP(req));
+}
+
+let warnedUntrustedLocalProxy = false;
+let warnedRemoteProxy = false;
+
+/**
+ * One-time server-log warnings for a proxy setup that leaves every client
+ * looking like the proxy itself: login throttling then lumps all visitors into
+ * one bucket, and local-network-only features see every proxied visitor as
+ * local. Diagnostic only — nothing about the request changes.
+ */
+export function warnIfProxyMisconfigured(req: Request): void {
+  if (warnedUntrustedLocalProxy && warnedRemoteProxy) return;
+  if (!hasForwardingHeaders(req.headers)) return;
+  const peer = req.socket?.remoteAddress || '';
+  if (isPeerLoopback(peer)) {
+    if (!config.server.trustProxy && !warnedUntrustedLocalProxy) {
+      warnedUntrustedLocalProxy = true;
+      log.warn(
+        'Requests are reaching Hammoc through a reverse proxy or tunnel on this machine, but proxy trust is off. ' +
+        'Every visitor looks like 127.0.0.1: one visitor\'s failed logins lock everyone out, and local-network-only ' +
+        'features (the terminal) are open to anyone signed in through the proxy. Restart with --trust-proxy (TRUST_PROXY=true).'
+      );
+    }
+    return;
+  }
+  if (config.server.trustProxy && !warnedRemoteProxy) {
+    warnedRemoteProxy = true;
+    log.warn(
+      `Proxy headers arrived from ${peer}, which is not this machine. Forwarded client addresses are trusted only ` +
+      'from a proxy on the same machine, so every visitor counts as that proxy for login throttling. ' +
+      'Run the reverse proxy on the Hammoc host, or connect it over loopback.'
+    );
+  }
+}
+
+/** Test seam: re-arm the one-time proxy warnings. */
+export function resetProxyWarningsForTests(): void {
+  warnedUntrustedLocalProxy = false;
+  warnedRemoteProxy = false;
+}
+
+/** Whether a host names only this machine: `localhost` or a loopback IP. */
+export function isLoopbackHost(host: string): boolean {
+  return host.toLowerCase() === 'localhost' || isLoopbackIP(host);
+}
+
+/**
  * Check if the server binding address is an external interface.
  * Returns true for 0.0.0.0, ::, or non-loopback/non-localhost addresses.
  */
 export function isExternalBinding(host: string): boolean {
   if (!host) return false;
+  return !isLoopbackHost(host);
+}
 
-  // Wildcard bindings — listen on all interfaces
-  if (host === '0.0.0.0' || host === '::') return true;
+/** First non-internal IPv4 of this machine — where the LAN reaches an all-interfaces bind. */
+export function firstLanIPv4(interfaces = os.networkInterfaces()): string | null {
+  for (const addrs of Object.values(interfaces)) {
+    for (const addr of addrs || []) {
+      if (addr.family === 'IPv4' && !addr.internal) return addr.address;
+    }
+  }
+  return null;
+}
 
-  // Loopback addresses and localhost are not external
-  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return false;
+/**
+ * The hosts a server bound to `bindHost` answers on, in the order to offer them.
+ * All interfaces: localhost and the LAN. `localhost`, 127.0.0.1 and ::1: localhost
+ * alone. Any other address (127.0.0.2, one NIC, a host name): that address alone —
+ * localhost does not reach it, and neither does another NIC. Never empty.
+ */
+export function reachableHosts(bindHost: string, interfaces = os.networkInterfaces()): string[] {
+  if (bindHost === '0.0.0.0' || bindHost === '::') {
+    const lanIP = firstLanIPv4(interfaces);
+    return lanIP ? ['localhost', lanIP] : ['localhost'];
+  }
+  if (bindHost.toLowerCase() === 'localhost' || bindHost === '127.0.0.1' || bindHost === '::1') {
+    return ['localhost'];
+  }
+  return [bindHost];
+}
 
-  // Anything else (e.g. 192.168.1.100) is an external interface
-  return true;
+/** A host as it goes in a URL — an IPv6 literal takes brackets. */
+export function hostForUrl(host: string): string {
+  return isIP(host) === 6 ? `[${host}]` : host;
 }

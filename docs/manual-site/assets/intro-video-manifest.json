@@ -1,0 +1,48 @@
+{
+  "createdAt": "2026-10-04T03:20:28.629Z",
+  "rendererSha256": "dcf3afff5da446062fa1e743f74fcc7babe2674d72b1269b273dd050e7e9fbad",
+  "sourceCaptureManifest": "capture-manifest.json",
+  "sourceScreenshots": [
+    "grovespec-overview.png",
+    "grovespec-focus.png",
+    "grovespec-review.png",
+    "grovespec-mobile-next.png",
+    "grovespec-mobile-focus.png",
+    "weavedoc-evidence.png",
+    "sessions.png",
+    "harness.png"
+  ],
+  "screenshotLanguage": "en",
+  "sourceData": "Synthetic English fixtures in an isolated Docker copy of Hammoc",
+  "illustrativeDiagrams": true,
+  "actualAiResults": false,
+  "browserErrors": [],
+  "outputs": [
+    {
+      "language": "en",
+      "file": "hammoc-intro-en.mp4",
+      "poster": "hammoc-intro-en-poster.jpg",
+      "subtitles": "hammoc-intro-en.vtt",
+      "durationSeconds": 45,
+      "fps": 60,
+      "width": 1920,
+      "height": 1080,
+      "frames": 2700,
+      "hasAudio": false,
+      "bytes": 2374309
+    },
+    {
+      "language": "ko",
+      "file": "hammoc-intro-ko.mp4",
+      "poster": "hammoc-intro-ko-poster.jpg",
+      "subtitles": "hammoc-intro-ko.vtt",
+      "durationSeconds": 45,
+      "fps": 60,
+      "width": 1920,
+      "height": 1080,
+      "frames": 2700,
+      "hasAudio": false,
+      "bytes": 2309867
+    }
+  ]
+}

@@ -25,7 +25,7 @@ interface ReadParams {
 }
 
 interface UpdateParams {
-  scope: 'project' | 'user';
+  scope: 'project' | 'user' | 'local';
   projectSlug?: string;
 }
 
@@ -72,7 +72,7 @@ export async function copyMcp(body: HarnessMcpCopyRequest): Promise<HarnessMcpCo
 export async function deleteMcp(
   name: string,
   params: UpdateParams,
-  body: { expectedMtime?: string },
+  body: { expectedMtime?: string; expectedVersion?: string },
 ): Promise<{ success: true }> {
   return api.delete<{ success: true }>(
     `/harness/mcps/${encodeURIComponent(name)}${qs({

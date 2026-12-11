@@ -6,30 +6,20 @@
  */
 
 import path from 'path';
+import { isWithin, realTargetOf } from '../utils/pathContainment.js';
 
 /**
- * Validates a path for read-only access with whitelist enforcement.
- * Resolved path must fall under projectRoot or one of the allowedRoots.
- * Blocks null bytes and UNC/device paths.
- * @param projectRoot Absolute path to the project root
+ * Validates a path for read-only access.
+ * Read endpoints intentionally accept any local file — sessions reference
+ * files outside the project root (other repos, home-dir configs, logs) and
+ * opening them is harmless. Only null bytes and UNC/device paths (network
+ * access) are rejected. Mutating endpoints go through validateProjectPath,
+ * which still confines writes to the project root.
+ * @param projectRoot Absolute path to the project root (base for relative paths)
  * @param requestedPath Relative or absolute path requested by the client
- * @param allowedRoots Additional allowed root directories for read access
  * @returns Resolved absolute path
  */
-/**
- * Check if `target` is contained within `root` using path.relative.
- * Handles Windows case-insensitivity and root path edge cases (/, C:\).
- */
-function isContainedIn(target: string, root: string): boolean {
-  const rel = path.relative(root, target);
-  // Empty string means exact match; '..' or '../*' means escape; absolute means different drive
-  if (rel === '') return true;
-  if (path.isAbsolute(rel)) return false;
-  if (rel === '..' || rel.startsWith('..' + path.sep)) return false;
-  return true;
-}
-
-export function validateReadPath(projectRoot: string, requestedPath: string, allowedRoots: string[] = []): string {
+export function validateReadPath(projectRoot: string, requestedPath: string): string {
   // Null byte check
   if (requestedPath.includes('\0')) {
     const err = new Error('Invalid path: null byte detected');
@@ -57,19 +47,7 @@ export function validateReadPath(projectRoot: string, requestedPath: string, all
     throw err;
   }
 
-  // Check if path falls under project root or any allowed root
-  // Only accept absolute allowed roots to prevent CWD-dependent behavior
-  const roots = [projectRoot, ...allowedRoots.filter(r => path.isAbsolute(r))];
-
-  for (const root of roots) {
-    if (isContainedIn(resolvedPath, root)) {
-      return resolvedPath;
-    }
-  }
-
-  const err = new Error('Invalid path: outside allowed directories');
-  (err as NodeJS.ErrnoException).code = 'PATH_TRAVERSAL';
-  throw err;
+  return resolvedPath;
 }
 
 export function validateProjectPath(projectRoot: string, requestedPath: string): string {
@@ -101,5 +79,52 @@ export function validateProjectPath(projectRoot: string, requestedPath: string):
     throw err;
   }
 
+  return resolvedPath;
+}
+
+/**
+ * Link policy (RU-12.1.1 v2 #7, owner decision 2026-10-27 — same rule as the
+ * harness, RU-10.1.1 #10): a path inside the project is followed only while its
+ * real location — links, junctions and dangling links resolved — stays inside
+ * the project's. A link committed to someone else's repository must not let the
+ * explorer read, write or delete files outside it. Links within the project
+ * (monorepo packages) are followed as before.
+ */
+export async function isInsideProjectOnDisk(absolutePath: string, realProjectRoot: string): Promise<boolean> {
+  try {
+    return isWithin(await realTargetOf(absolutePath), realProjectRoot);
+  } catch {
+    return false; // a link loop
+  }
+}
+
+/** The project root's real location, the base {@link isInsideProjectOnDisk} compares against. */
+export async function realProjectRootOf(projectRoot: string): Promise<string> {
+  return realTargetOf(projectRoot).catch(() => path.resolve(projectRoot));
+}
+
+async function assertInsideProjectOnDisk(projectRoot: string, absolutePath: string): Promise<void> {
+  if (!(await isInsideProjectOnDisk(absolutePath, await realProjectRootOf(projectRoot)))) {
+    const err = new Error('Invalid path: leads outside the project through a link');
+    (err as NodeJS.ErrnoException).code = 'PATH_TRAVERSAL';
+    throw err;
+  }
+}
+
+/** {@link validateProjectPath} plus the link policy ({@link isInsideProjectOnDisk}). */
+export async function validateProjectPathOnDisk(projectRoot: string, requestedPath: string): Promise<string> {
+  const resolvedPath = validateProjectPath(projectRoot, requestedPath);
+  await assertInsideProjectOnDisk(projectRoot, resolvedPath);
+  return resolvedPath;
+}
+
+/**
+ * {@link validateReadPath} plus the link policy for paths inside the project.
+ * A path named outside the project stays readable — only a project path that a
+ * link carries elsewhere is refused.
+ */
+export async function validateReadPathOnDisk(projectRoot: string, requestedPath: string): Promise<string> {
+  const resolvedPath = validateReadPath(projectRoot, requestedPath);
+  if (isWithin(resolvedPath, projectRoot)) await assertInsideProjectOnDisk(projectRoot, resolvedPath);
   return resolvedPath;
 }

@@ -3,8 +3,8 @@
  * [Source: Story 4.2 - Task 8.2, Story 4.5 - Task 10, Story 4.6, Story 4.8 - Task 4]
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { useChatStore } from '../chatStore';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { useChatStore, appendEngineNotice } from '../chatStore';
 import { useMessageStore } from '../messageStore';
 import { usePreferencesStore } from '../preferencesStore';
 
@@ -92,9 +92,606 @@ describe('useChatStore', () => {
     });
   });
 
+  describe('sendMessage — codex payload branching (Story 41.4)', () => {
+    beforeEach(() => {
+      mockEmit.mockClear();
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    afterEach(() => {
+      // Claude-side state set inside this suite must not leak into the
+      // Claude payload pins below (zustand store is file-global).
+      useChatStore.setState({ selectedModel: '', selectedEffort: undefined });
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    it('unborn codex send carries provider + codex policies and NO Claude vocabulary', () => {
+      useChatStore.setState({
+        currentSessionProvider: 'codex',
+        codexSandboxPolicy: 'read-only',
+        codexApprovalPolicy: 'never',
+        // Claude-side state that must NOT leak into a codex payload:
+        selectedModel: 'opus',
+        selectedEffort: 'high',
+      });
+
+      useChatStore.getState().sendMessage('hello codex', {
+        workingDirectory: '/path/to/project',
+        sessionId: 'codex-session-1',
+        attachments: [
+          { id: 'a1', type: 'image' as const, name: 'x.png', size: 10, mimeType: 'image/png', data: 'AAA=' },
+        ],
+      });
+
+      expect(mockEmit).toHaveBeenCalledWith('chat:send', {
+        content: 'hello codex',
+        workingDirectory: '/path/to/project',
+        sessionId: 'codex-session-1',
+        resume: undefined,
+        provider: 'codex',
+        // BS-14: images are SHARED vocabulary now — same stripped wire shape
+        // as the Claude payload (File objects and client-only fields dropped).
+        images: [{ mimeType: 'image/png', data: 'AAA=', name: 'x.png' }],
+        codexSandboxPolicy: 'read-only',
+        codexApprovalPolicy: 'never',
+      });
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.permissionMode).toBeUndefined();
+      expect(payload.effort).toBeUndefined();
+      // NEVER the Claude model fallback chain — 'opus' to codex is a live rejection
+      expect(payload.model).toBeUndefined();
+    });
+
+    it('codex payload strips client-only attachment fields; no attachments ⇒ images undefined (BS-14)', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+
+      useChatStore.getState().sendMessage('with image', {
+        workingDirectory: '/p',
+        sessionId: 's',
+        attachments: [
+          { id: 'a1', type: 'image' as const, name: 'shot.png', size: 12, mimeType: 'image/png', data: 'QUJD', preview: 'data:image/png;base64,QUJD' },
+        ],
+      });
+      expect(mockEmit.mock.calls[0][1].images).toEqual([
+        { mimeType: 'image/png', data: 'QUJD', name: 'shot.png' },
+      ]);
+
+      mockEmit.mockClear();
+      useChatStore.getState().sendMessage('plain', { workingDirectory: '/p', sessionId: 's' });
+      expect(mockEmit.mock.calls[0][1].images).toBeUndefined();
+    });
+
+    // RU-08 v2 verify48 신규-A: a Codex send with no model is also what a turn the server opens
+    // itself sends — and that one runs on the conversation's recorded pick. Default after a pick
+    // must say so, or the server runs the pick the person just cleared.
+    it('an axis set back to Default sends its Default marker; an untouched or picked axis sends none', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      useChatStore.getState().setSelectedCodexModel('gpt-6.1-sol');
+      useChatStore.getState().setSelectedCodexModel('');
+      useChatStore.getState().sendMessage('again', { workingDirectory: '/p', sessionId: 's', resume: true });
+      let payload = mockEmit.mock.calls[0][1];
+      expect(payload.modelDefault).toBe(true);
+      expect(payload.model).toBeUndefined();
+      expect(payload.effortDefault).toBeUndefined(); // effort never touched here
+
+      mockEmit.mockClear();
+      useChatStore.getState().setSelectedCodexEffort('high');
+      useChatStore.getState().setSelectedCodexEffort('');
+      useChatStore.getState().setSelectedCodexModel('gpt-6.1-sol');
+      useChatStore.getState().sendMessage('again', { workingDirectory: '/p', sessionId: 's', resume: true });
+      payload = mockEmit.mock.calls[0][1];
+      expect(payload).toMatchObject({ model: 'gpt-6.1-sol', effortDefault: true });
+      expect(payload.modelDefault).toBeUndefined();
+      expect(payload.codexEffort).toBeUndefined();
+
+      mockEmit.mockClear();
+      useChatStore.getState().resetCodexSessionState();
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      useChatStore.getState().sendMessage('again', { workingDirectory: '/p', sessionId: 's', resume: true });
+      payload = mockEmit.mock.calls[0][1];
+      expect(payload.modelDefault).toBeUndefined();
+      expect(payload.effortDefault).toBeUndefined();
+    });
+
+    it('codex resume send omits provider (the server record is the single source)', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+
+      useChatStore.getState().sendMessage('again', {
+        workingDirectory: '/path/to/project',
+        sessionId: 'codex-session-1',
+        resume: true,
+      });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.resume).toBe(true);
+      expect(payload.provider).toBeUndefined();
+      expect(payload.codexSandboxPolicy).toBe('workspace-write'); // pinned default
+      expect(payload.codexApprovalPolicy).toBe('auto'); // pinned default (BS-44)
+    });
+
+    it('/compact on an existing codex session shows compacting at once; on a new one it is plain text', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex', isStreaming: false, compactionPhase: null });
+      useChatStore.getState().sendMessage('/compact', { workingDirectory: '/p', sessionId: 's', resume: true });
+      expect(useChatStore.getState().compactionPhase).toBe('running');
+      expect(mockEmit.mock.calls[0][1].content).toBe('/compact');
+
+      useChatStore.setState({ isStreaming: false, compactionPhase: null });
+      useChatStore.getState().sendMessage('/compact', { workingDirectory: '/p', sessionId: 'new' });
+      expect(useChatStore.getState().compactionPhase).toBeNull();
+      useChatStore.setState({ isStreaming: false });
+    });
+
+    it('sends selectedCodexModel as model ("" ⇒ omit for the Codex config default)', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex', selectedCodexModel: 'gpt-5.4' });
+      useChatStore.getState().sendMessage('x', { workingDirectory: '/p', sessionId: 's' });
+      expect(mockEmit.mock.calls[0][1].model).toBe('gpt-5.4');
+
+      mockEmit.mockClear();
+      useChatStore.setState({ selectedCodexModel: '' });
+      useChatStore.getState().sendMessage('y', { workingDirectory: '/p', sessionId: 's' });
+      expect(mockEmit.mock.calls[0][1].model).toBeUndefined();
+    });
+
+    it('sends selectedCodexEffort as codexEffort ("" ⇒ omit for the config default, BS-13)', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex', selectedCodexEffort: 'xhigh' });
+      useChatStore.getState().sendMessage('x', { workingDirectory: '/p', sessionId: 's' });
+      expect(mockEmit.mock.calls[0][1].codexEffort).toBe('xhigh');
+
+      mockEmit.mockClear();
+      useChatStore.setState({ selectedCodexEffort: '' });
+      useChatStore.getState().sendMessage('y', { workingDirectory: '/p', sessionId: 's' });
+      // No selection ⇒ the key is ABSENT (byte-identical payload to pre-BS-13)
+      expect('codexEffort' in mockEmit.mock.calls[0][1]).toBe(false);
+    });
+
+    it('codex fork send carries forkSession WITHOUT resumeSessionAt (Story 41.5 HEAD fork)', () => {
+      // Live-caught 2026-07-16: the 41.4 codex payload branch dropped
+      // forkSession, so a codex fork silently became a plain resume on the
+      // SOURCE thread — this pin keeps the field on the wire.
+      useChatStore.setState({ currentSessionProvider: 'codex', selectedCodexModel: 'gpt-5.4' });
+
+      useChatStore.getState().sendMessage('fork prompt', {
+        workingDirectory: '/path/to/project',
+        sessionId: 'codex-session-1',
+        resume: true,
+        forkSession: true,
+      });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.forkSession).toBe(true);
+      expect(payload.resume).toBe(true);
+      expect(payload.model).toBe('gpt-5.4'); // fork turn re-asserts the model
+      expect('resumeSessionAt' in payload).toBe(false);
+    });
+
+    it('codex non-fork sends carry no forkSession key (byte-stable payload)', () => {
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      useChatStore.getState().sendMessage('plain', { workingDirectory: '/p', sessionId: 's', resume: true });
+      expect('forkSession' in mockEmit.mock.calls[0][1]).toBe(false);
+    });
+
+    it('claude sessions never leak codex fields (regression pin)', () => {
+      // codex control state populated but the session is claude
+      useChatStore.setState({
+        currentSessionProvider: 'claude',
+        selectedCodexModel: 'gpt-5.4',
+        selectedCodexEffort: 'low',
+        codexSandboxPolicy: 'danger-full-access',
+        codexApprovalPolicy: 'never',
+      });
+
+      useChatStore.getState().sendMessage('hello claude', {
+        workingDirectory: '/path/to/project',
+      });
+
+      const payload = mockEmit.mock.calls[0][1];
+      // Story 44.2: the unborn claude send now declares its provider EXPLICITLY
+      // (symmetric with codex) — this is the claude identity, not a codex leak.
+      expect(payload.provider).toBe('claude');
+      expect(payload.codexSandboxPolicy).toBeUndefined();
+      expect(payload.codexApprovalPolicy).toBeUndefined();
+      expect(payload.codexEffort).toBeUndefined();
+      expect(payload.permissionMode).toBe('auto'); // Claude payload unchanged
+    });
+
+    it('resetCodexSessionState restores provider + control defaults', () => {
+      useChatStore.setState({
+        currentSessionProvider: 'codex',
+        selectedCodexModel: 'gpt-5.4',
+        selectedCodexEffort: 'ultra',
+        codexSandboxPolicy: 'read-only',
+        codexApprovalPolicy: 'never',
+      });
+
+      useChatStore.getState().resetCodexSessionState();
+
+      const s = useChatStore.getState();
+      expect(s.currentSessionProvider).toBe('claude');
+      expect(s.selectedCodexModel).toBe('');
+      expect(s.selectedCodexEffort).toBe('');
+      expect(s.codexSandboxPolicy).toBe('workspace-write');
+      expect(s.codexApprovalPolicy).toBe('auto');
+    });
+  });
+
+  // The provider value alone cannot say whether anything decided it: the reset
+  // default IS 'claude'. Surfaces that would otherwise state a guess as fact
+  // read `providerResolved` instead.
+  describe('providerResolved — evidence vs. the reset default', () => {
+    beforeEach(() => {
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    it('starts unresolved after a session switch', () => {
+      expect(useChatStore.getState().providerResolved).toBe(false);
+      expect(useChatStore.getState().currentSessionProvider).toBe('claude');
+    });
+
+    it('resolves on a payload naming claude — the case the default hides', () => {
+      useChatStore.getState().resolveSessionProvider('claude');
+
+      const s = useChatStore.getState();
+      expect(s.currentSessionProvider).toBe('claude');
+      expect(s.providerResolved).toBe(true);
+      // Evidence, not a decision: the 44.2 seed still owns an unborn session.
+      expect(s.providerSelectionTouched).toBe(false);
+    });
+
+    it('resolves on a payload naming codex', () => {
+      useChatStore.getState().resolveSessionProvider('codex');
+
+      expect(useChatStore.getState().currentSessionProvider).toBe('codex');
+      expect(useChatStore.getState().providerResolved).toBe(true);
+    });
+
+    it('resolves through the user and seed paths too', () => {
+      useChatStore.getState().setCurrentSessionProvider('codex');
+      expect(useChatStore.getState().providerResolved).toBe(true);
+
+      useChatStore.getState().resetCodexSessionState();
+      expect(useChatStore.getState().providerResolved).toBe(false);
+
+      useChatStore.getState().seedSessionProvider('codex');
+      expect(useChatStore.getState().providerResolved).toBe(true);
+    });
+  });
+
+  // ── Story 44.2: provider seed semantics + explicit unborn provider ──────────
+  describe('provider seed + touched semantics (Story 44.2)', () => {
+    beforeEach(() => {
+      mockEmit.mockClear();
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    afterEach(() => {
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    it('unborn claude send carries explicit provider; resume send stays bare', () => {
+      useChatStore.getState().sendMessage('first', { workingDirectory: '/p', sessionId: 's1' });
+      expect(mockEmit.mock.calls[0][1].provider).toBe('claude');
+
+      mockEmit.mockClear();
+      useChatStore.getState().sendMessage('again', { workingDirectory: '/p', sessionId: 's1', resume: true });
+      expect('provider' in mockEmit.mock.calls[0][1]).toBe(false);
+    });
+
+    it('seedSessionProvider applies the provider WITHOUT marking touched', () => {
+      useChatStore.getState().seedSessionProvider('codex', {
+        configured: 'codex',
+        reason: 'codex-not-authenticated',
+      });
+
+      const s = useChatStore.getState();
+      expect(s.currentSessionProvider).toBe('codex');
+      expect(s.providerSelectionTouched).toBe(false);
+      expect(s.providerSeedNotice).toEqual({ configured: 'codex', reason: 'codex-not-authenticated' });
+    });
+
+    it('seedSessionProvider without a notice clears any prior notice', () => {
+      useChatStore.getState().seedSessionProvider('claude', {
+        configured: 'codex',
+        reason: 'codex-not-installed',
+      });
+      useChatStore.getState().seedSessionProvider('codex');
+
+      const s = useChatStore.getState();
+      expect(s.currentSessionProvider).toBe('codex');
+      expect(s.providerSeedNotice).toBeNull();
+    });
+
+    it('setCurrentSessionProvider (user path) marks touched and clears the seed notice', () => {
+      useChatStore.getState().seedSessionProvider('claude', {
+        configured: 'codex',
+        reason: 'codex-not-authenticated',
+      });
+
+      useChatStore.getState().setCurrentSessionProvider('codex');
+
+      const s = useChatStore.getState();
+      expect(s.currentSessionProvider).toBe('codex');
+      expect(s.providerSelectionTouched).toBe(true);
+      expect(s.providerSeedNotice).toBeNull();
+    });
+
+    it('resetCodexSessionState clears the two seed states (session switch)', () => {
+      useChatStore.getState().setCurrentSessionProvider('codex');
+      useChatStore.getState().seedSessionProvider('claude', {
+        configured: 'codex',
+        reason: 'codex-not-installed',
+      });
+
+      useChatStore.getState().resetCodexSessionState();
+
+      const s = useChatStore.getState();
+      expect(s.providerSelectionTouched).toBe(false);
+      expect(s.providerSeedNotice).toBeNull();
+    });
+  });
+
+  // ── Story 44.3: codex defaults seed + control-touch semantics ───────────────
+  describe('codex defaults seed + touched semantics (Story 44.3)', () => {
+    beforeEach(() => {
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    afterEach(() => {
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    it('seedCodexDefaults applies all five axes WITHOUT marking touched', () => {
+      useChatStore.getState().seedCodexDefaults({
+        model: 'gpt-5.6-codex',
+        effort: 'high',
+        serviceTier: 'priority',
+        approvalPolicy: 'on-request',
+        sandboxPolicy: 'read-only',
+      });
+
+      const s = useChatStore.getState();
+      expect(s.selectedCodexModel).toBe('gpt-5.6-codex');
+      expect(s.selectedCodexEffort).toBe('high');
+      expect(s.selectedCodexServiceTier).toBe('priority');
+      expect(s.codexApprovalPolicy).toBe('on-request');
+      expect(s.codexSandboxPolicy).toBe('read-only');
+      expect(s.codexControlTouches).toEqual({});
+    });
+
+    it.each([
+      ['setSelectedCodexModel', () => useChatStore.getState().setSelectedCodexModel('gpt-5.4')],
+      ['setSelectedCodexEffort', () => useChatStore.getState().setSelectedCodexEffort('max')],
+      ['setSelectedCodexServiceTier', () => useChatStore.getState().setSelectedCodexServiceTier('priority')],
+      ['setCodexSandboxPolicy', () => useChatStore.getState().setCodexSandboxPolicy('read-only')],
+      ['setCodexApprovalPolicy', () => useChatStore.getState().setCodexApprovalPolicy('never')],
+    ])('%s (user path) marks its axis in codexControlTouches', (_name, invoke) => {
+      expect(useChatStore.getState().codexControlTouches).toEqual({});
+      invoke();
+      expect(Object.keys(useChatStore.getState().codexControlTouches)).toHaveLength(1);
+    });
+
+    // RU-03.2.1 v2 #37: the seed used to be skipped whole once ANY axis was
+    // touched, leaving the untouched axes on the Codex config default.
+    it('seedCodexDefaults keeps a touched axis and fills the untouched ones', () => {
+      useChatStore.getState().setCodexApprovalPolicy('never');
+      useChatStore.getState().seedCodexDefaults({
+        model: 'gpt-5.6-codex', effort: 'high', serviceTier: 'priority',
+        approvalPolicy: 'on-request', sandboxPolicy: 'read-only',
+      });
+      expect(useChatStore.getState()).toMatchObject({
+        codexApprovalPolicy: 'never',
+        selectedCodexModel: 'gpt-5.6-codex', selectedCodexEffort: 'high',
+        selectedCodexServiceTier: 'priority', codexSandboxPolicy: 'read-only',
+      });
+    });
+
+    it('seedCodexDefaults changes nothing once every axis is touched (including clears)', () => {
+      const store = useChatStore.getState();
+      store.setSelectedCodexModel('');
+      store.setSelectedCodexEffort('low');
+      store.setSelectedCodexServiceTier('');
+      store.setCodexApprovalPolicy('never');
+      store.setCodexSandboxPolicy('danger-full-access');
+      useChatStore.getState().seedCodexDefaults({
+        model: 'gpt-5.6-codex', effort: 'high', serviceTier: 'priority',
+        approvalPolicy: 'on-request', sandboxPolicy: 'read-only',
+      });
+      expect(useChatStore.getState()).toMatchObject({
+        selectedCodexModel: '', selectedCodexEffort: 'low', selectedCodexServiceTier: '',
+        codexApprovalPolicy: 'never', codexSandboxPolicy: 'danger-full-access',
+      });
+    });
+
+    // Without this the policy axes have no memory across sessions: the chain is
+    // recomputed on every entry, so a value cycled in chat is discarded the
+    // moment the user leaves. Written on every pick (not only while 'latest' is
+    // selected) so turning 'latest' on later restores the true most-recent one.
+    it.each([
+      ['setCodexSandboxPolicy', () => useChatStore.getState().setCodexSandboxPolicy('danger-full-access'),
+        'lastCodexSandboxPolicy', 'danger-full-access'],
+      ['setCodexApprovalPolicy', () => useChatStore.getState().setCodexApprovalPolicy('never'),
+        'lastCodexApprovalPolicy', 'never'],
+    ])('%s remembers the pick as the latest-restore source', (_name, invoke, key, expected) => {
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, [key as string]: undefined },
+      });
+
+      invoke();
+
+      expect(usePreferencesStore.getState().preferences[key as 'lastCodexApprovalPolicy']).toBe(expected);
+    });
+
+    it('resetCodexSessionState clears codexControlTouches (session switch)', () => {
+      useChatStore.getState().setSelectedCodexModel('gpt-5.4');
+      useChatStore.getState().setSelectedCodexServiceTier('priority');
+      expect(useChatStore.getState().codexControlTouches).toEqual({ model: true, serviceTier: true });
+
+      useChatStore.getState().resetCodexSessionState();
+
+      expect(useChatStore.getState().codexControlTouches).toEqual({});
+      expect(useChatStore.getState().selectedCodexServiceTier).toBe('');
+    });
+
+    it('restores untouched axes while preserving user clears and policy selections', () => {
+      const store = useChatStore.getState();
+      store.setSelectedCodexModel('');
+      store.setSelectedCodexServiceTier('');
+      store.setCodexApprovalPolicy('untrusted');
+      store.restoreCodexSessionSettings({
+        model: 'gpt-runtime', effort: 'high', serviceTier: 'priority',
+        approvalPolicy: 'never', sandboxPolicy: 'danger-full-access',
+      });
+
+      expect(useChatStore.getState()).toMatchObject({
+        selectedCodexModel: '', selectedCodexEffort: 'high', selectedCodexServiceTier: '',
+        codexApprovalPolicy: 'untrusted', codexSandboxPolicy: 'danger-full-access',
+        codexSettingsRestored: true, activeModel: 'gpt-runtime',
+      });
+    });
+
+    it('resets snapshot ownership and active model when switching sessions', () => {
+      useChatStore.getState().restoreCodexSessionSettings({ model: 'gpt-old', serviceTier: 'priority' });
+      useChatStore.getState().setSelectedCodexEffort('high');
+      useChatStore.getState().resetCodexSessionState();
+      expect(useChatStore.getState()).toMatchObject({ codexSettingsRestored: false, codexControlTouches: {}, activeModel: null });
+    });
+
+    it('seeded values ride the codex send payload (model/effort present, policies always)', () => {
+      mockEmit.mockClear();
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      useChatStore.getState().seedCodexDefaults({
+        model: 'gpt-5.6-codex',
+        effort: 'high',
+        serviceTier: 'priority',
+        approvalPolicy: 'on-request',
+        sandboxPolicy: 'read-only',
+      });
+
+      useChatStore.getState().sendMessage('go', { workingDirectory: '/p', sessionId: 's1' });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.model).toBe('gpt-5.6-codex');
+      expect(payload.codexEffort).toBe('high');
+      expect(payload.codexServiceTier).toBe('priority');
+      expect(payload.codexApprovalPolicy).toBe('on-request');
+      expect(payload.codexSandboxPolicy).toBe('read-only');
+    });
+
+    it("seeding '' model/effort keeps the config-default omission semantics", () => {
+      mockEmit.mockClear();
+      useChatStore.setState({ currentSessionProvider: 'codex' });
+      useChatStore.getState().seedCodexDefaults({
+        model: '',
+        effort: '',
+        serviceTier: '',
+        approvalPolicy: 'untrusted',
+        sandboxPolicy: 'workspace-write',
+      });
+
+      useChatStore.getState().sendMessage('go', { workingDirectory: '/p', sessionId: 's1' });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect('model' in payload).toBe(false);
+      expect('codexEffort' in payload).toBe(false);
+      expect('codexServiceTier' in payload).toBe(false);
+      expect(payload.codexApprovalPolicy).toBe('untrusted');
+      expect(payload.codexSandboxPolicy).toBe('workspace-write');
+    });
+  });
+
+  // Story 47.5 (AC3): when a turn is replaced the server skips the confirmed broadcast, so the
+  // previous turn's only on-screen copy is its live segments — and the send moment used to wipe
+  // them. Salvage happens in the display layer; the server-side skip stays as is.
+  describe('sendMessage — replaced-turn salvage (Story 47.5)', () => {
+    beforeEach(() => {
+      mockEmit.mockClear();
+      useChatStore.getState().resetCodexSessionState();
+    });
+
+    it('salvages leftover live segments into history before clearing them', () => {
+      useChatStore.setState({
+        streamingSessionId: 'session-1',
+        streamingMessageId: 'msg-prev',
+        streamingSegments: [{ type: 'text', content: 'PREVIOUS-ANSWER' }],
+      });
+
+      useChatStore.getState().sendMessage('next question', {
+        workingDirectory: '/p',
+        sessionId: 'session-1',
+        resume: true,
+      });
+
+      const messages = useMessageStore.getState().messages;
+      expect(messages.map((m) => m.content).join('\n')).toContain('PREVIOUS-ANSWER');
+      expect(messages.map((m) => m.id)).toContain('msg-prev-text-0');
+      expect(useChatStore.getState().streamingSegments).toEqual([]);
+    });
+
+    it('does not touch the message store on the normal path (completeStreaming already emptied the segments)', () => {
+      const addMessages = vi.spyOn(useMessageStore.getState(), 'addMessages');
+      useChatStore.setState({ streamingSegments: [] });
+
+      useChatStore.getState().sendMessage('next question', {
+        workingDirectory: '/p',
+        sessionId: 'session-1',
+        resume: true,
+      });
+
+      expect(addMessages).not.toHaveBeenCalled();
+      addMessages.mockRestore();
+    });
+
+    // RU-03.1 v2 #9 (ISSUE-122, exposure 2): segments no stream of this conversation
+    // owns — a late frame flush after leaving another one — are not its previous turn.
+    it.each([
+      ['another conversation\'s stream', 'session-0'],
+      ['no stream at all', null],
+    ])('drops leftover segments owned by %s instead of recording them here', (_label, owner) => {
+      useChatStore.setState({
+        streamingSessionId: owner,
+        streamingMessageId: 'msg-prev',
+        streamingSegments: [{ type: 'text', content: 'OTHER-CONVERSATION' }],
+      });
+
+      useChatStore.getState().sendMessage('next question', {
+        workingDirectory: '/p',
+        sessionId: 'session-1',
+        resume: true,
+      });
+
+      expect(useMessageStore.getState().messages).toEqual([]);
+      expect(useChatStore.getState().streamingSegments).toEqual([]);
+    });
+
+    it('leaves no duplicate once the authoritative copy replaces the messages', () => {
+      useChatStore.setState({
+        streamingSessionId: 'session-1',
+        streamingMessageId: 'msg-prev',
+        streamingSegments: [{ type: 'text', content: 'PREVIOUS-ANSWER' }],
+      });
+      useChatStore.getState().sendMessage('next question', {
+        workingDirectory: '/p',
+        sessionId: 'session-1',
+        resume: true,
+      });
+      expect(useMessageStore.getState().messages).toHaveLength(1);
+
+      // stream:complete-messages / stream:history replace wholesale, never append.
+      useMessageStore.getState().setMessages([
+        { id: 'authoritative-1', type: 'assistant', content: 'PREVIOUS-ANSWER', timestamp: new Date().toISOString() },
+      ]);
+
+      const messages = useMessageStore.getState().messages;
+      expect(messages).toHaveLength(1);
+      expect(messages[0].id).toBe('authoritative-1');
+    });
+  });
+
   describe('sendMessage', () => {
     beforeEach(() => {
       mockEmit.mockClear();
+      // Story 41.4 regression guard: the Claude payload pins below assume the
+      // default provider — reset in case a prior test flipped it.
+      useChatStore.getState().resetCodexSessionState();
     });
 
     it('emits chat:send event via WebSocket', () => {
@@ -109,8 +706,30 @@ describe('useChatStore', () => {
         workingDirectory: '/path/to/project',
         sessionId: undefined,
         resume: undefined,
-        permissionMode: 'default',
+        provider: 'claude', // Story 44.2: unborn first send is always explicit
+        permissionMode: 'auto',
       });
+    });
+
+    it('clears a stale lastResultError at the send moment (active sender skips startStreaming)', () => {
+      const staleError = { subtype: 'error', result: 'previous turn failed' };
+      useChatStore.setState({ lastResultError: staleError });
+      useChatStore.getState().sendMessage('next turn', {
+        workingDirectory: '/p',
+        sessionId: 'sid',
+        resume: true,
+      });
+      expect(useChatStore.getState().lastResultError).toBeNull();
+
+      // Codex branch shares the same pre-branch clear
+      useChatStore.setState({ lastResultError: staleError, currentSessionProvider: 'codex' });
+      useChatStore.getState().sendMessage('next codex turn', {
+        workingDirectory: '/p',
+        sessionId: 'sid',
+        resume: true,
+      });
+      expect(useChatStore.getState().lastResultError).toBeNull();
+      useChatStore.getState().resetCodexSessionState();
     });
 
     it('includes sessionId and resume when provided', () => {
@@ -127,7 +746,7 @@ describe('useChatStore', () => {
         workingDirectory: '/path/to/project',
         sessionId: 'session-123',
         resume: true,
-        permissionMode: 'default',
+        permissionMode: 'auto',
       });
     });
 
@@ -163,7 +782,8 @@ describe('useChatStore', () => {
         workingDirectory: '/path/to/project',
         sessionId: undefined,
         resume: undefined,
-        permissionMode: 'default',
+        provider: 'claude', // Story 44.2: unborn first send is always explicit
+        permissionMode: 'auto',
         images: [
           { mimeType: 'image/png', data: 'iVBORw0KGgo=', name: 'screenshot.png' },
           { mimeType: 'image/jpeg', data: '/9j/4AAQSkZJRg==', name: 'photo.jpg' },
@@ -753,9 +1373,9 @@ describe('useChatStore', () => {
   });
 
   describe('permissionMode', () => {
-    it('has initial permissionMode set to default', () => {
+    it('has initial permissionMode set to the built-in auto default', () => {
       const { permissionMode } = useChatStore.getState();
-      expect(permissionMode).toBe('default');
+      expect(permissionMode).toBe('auto');
     });
 
     it('updates permissionMode via setPermissionMode', () => {
@@ -769,6 +1389,24 @@ describe('useChatStore', () => {
 
       setPermissionMode('default');
       expect(useChatStore.getState().permissionMode).toBe('default');
+    });
+
+    // RU-01.2.1 v2 #56: the chip / Shift+Tab steps are marked so the server can keep a
+    // passing mode off a running engine; plan approval and settings are not cycle steps.
+    it('marks chip and Shift+Tab changes as cycle steps, and nothing else', () => {
+      const { setPermissionMode } = useChatStore.getState();
+      const sent = (origin?: string) => {
+        mockEmit.mockClear();
+        setPermissionMode('auto', origin);
+        return mockEmit.mock.calls.find((c) => c[0] === 'permission:mode-change')?.[1];
+      };
+      for (const origin of ['button-click', 'button-arrow-forward', 'button-arrow-back', 'shift-tab']) {
+        expect(sent(origin)).toMatchObject({ mode: 'auto', origin, cycleStep: true });
+      }
+      for (const origin of ['plan-exit', 'global-settings', undefined]) {
+        expect(sent(origin)?.cycleStep).toBeUndefined();
+      }
+      useChatStore.setState({ permissionMode: 'default' }); // the file-global store — leave it as found
     });
 
     it('includes permissionMode in sendMessage emit', () => {
@@ -919,6 +1557,19 @@ describe('useChatStore', () => {
       // No pre-check block → the message reaches the server, where auto-compact (claude/SDK) handles it.
       expect(mockEmit).toHaveBeenCalledWith('chat:send', expect.objectContaining({ content: 'next', resume: true }));
     });
+
+    // RU-03.1 v2 #6: the check points the user to /compact — the compaction request
+    // itself (header button or typed, with or without instructions) must get through.
+    it.each(['/compact', '/compact keep the API notes'])('lets %s through when auto-compact is OFF', (content) => {
+      usePreferencesStore.setState((s) => ({ preferences: { ...s.preferences, autoCompactEnabled: false } }));
+      try {
+        useChatStore.getState().setContextUsage(overflowUsage);
+        useChatStore.getState().sendMessage(content, { workingDirectory: '/p', sessionId: 'sid', resume: true });
+        expect(mockEmit).toHaveBeenCalledWith('chat:send', expect.objectContaining({ content, resume: true }));
+      } finally {
+        usePreferencesStore.setState((s) => ({ preferences: { ...s.preferences, autoCompactEnabled: true } }));
+      }
+    });
   });
 
   describe('N:M tool finalize — anchor-section reconcile (Story 37.21)', () => {
@@ -1043,6 +1694,128 @@ describe('useChatStore', () => {
 
       const payload = mockEmit.mock.calls[0][1];
       expect(payload.effort).toBeUndefined();
+    });
+  });
+
+  describe('claude session-pin (modelTouched/effortTouched → explicit send flags)', () => {
+    beforeEach(() => {
+      mockEmit.mockClear();
+      useChatStore.setState({
+        selectedModel: '', modelTouched: false,
+        selectedEffort: undefined, effortTouched: false,
+        projectSettings: null,
+      });
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, defaultModel: '', defaultEffort: undefined },
+      });
+    });
+
+    afterEach(() => {
+      useChatStore.setState({ selectedModel: '', modelTouched: false, selectedEffort: undefined, effortTouched: false, projectSettings: null });
+    });
+
+    it('setSelectedModel pins the session; resetSelectedModel unpins and re-seeds the chain', () => {
+      useChatStore.getState().setSelectedModel('claude-opus-4-8');
+      expect(useChatStore.getState().modelTouched).toBe(true);
+
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, defaultModel: 'sonnet' },
+      });
+      useChatStore.getState().resetSelectedModel();
+      expect(useChatStore.getState().selectedModel).toBe('sonnet');
+      expect(useChatStore.getState().modelTouched).toBe(false);
+    });
+
+    it('an explicit pick sends model + modelExplicit', () => {
+      useChatStore.getState().setSelectedModel('claude-opus-4-8');
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+
+      expect(mockEmit).toHaveBeenCalledWith('chat:send', expect.objectContaining({
+        model: 'claude-opus-4-8',
+        modelExplicit: true,
+      }));
+    });
+
+    it('a default-chain resolution sends model WITHOUT modelExplicit (never recorded)', () => {
+      // Session-switch reset seeds the chain value into selectedModel — same
+      // wire model as an explicit pick, but unflagged.
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, defaultModel: 'sonnet' },
+      });
+      useChatStore.getState().resetSelectedModel();
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.model).toBe('sonnet');
+      expect(payload.modelExplicit).toBeUndefined();
+    });
+
+    it('picking Default ("") explicitly still falls through the chain unflagged', () => {
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, defaultModel: 'sonnet' },
+      });
+      useChatStore.getState().setSelectedModel(''); // explicit Default pick
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+
+      const payload = mockEmit.mock.calls[0][1];
+      expect(payload.model).toBe('sonnet');
+      expect(payload.modelExplicit).toBeUndefined();
+    });
+
+    // RU-01.2.1 v2 #58: Default after a pick must reach the server as Default — "no model" is
+    // also what a turn the server opens itself sends, and that one follows the recorded pick.
+    it('an axis set back to Default sends its Default marker; an untouched axis sends none', () => {
+      useChatStore.getState().setSelectedModel('claude-opus-4-8');
+      useChatStore.getState().setSelectedModel('');
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+      let payload = mockEmit.mock.calls[0][1];
+      expect(payload.modelDefault).toBe(true);
+      expect(payload.modelExplicit).toBeUndefined();
+      expect(payload.effortDefault).toBeUndefined(); // effort never touched — the join may still restore it
+
+      mockEmit.mockClear();
+      useChatStore.getState().setSelectedEffort('high');
+      useChatStore.getState().setSelectedEffort(undefined); // the bar clicked again — or a Max the model dropped
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+      payload = mockEmit.mock.calls[0][1];
+      expect(payload.effortDefault).toBe(true);
+      expect(payload.effort).toBeUndefined();
+
+      mockEmit.mockClear();
+      useChatStore.setState({ selectedModel: '', modelTouched: false, selectedEffort: undefined, effortTouched: false });
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+      payload = mockEmit.mock.calls[0][1];
+      expect(payload.modelDefault).toBeUndefined();
+      expect(payload.effortDefault).toBeUndefined();
+    });
+
+    it('going back to Default forgets the model the picked turn reported (it no longer names Default)', () => {
+      useChatStore.setState({ activeModel: 'claude-opus-4-8' });
+      useChatStore.getState().setSelectedModel('claude-opus-4-8');
+      expect(useChatStore.getState().activeModel).toBe('claude-opus-4-8');
+      useChatStore.getState().setSelectedModel('');
+      expect(useChatStore.getState().activeModel).toBeNull();
+      // Default → Default keeps a report that came from a Default turn.
+      useChatStore.setState({ activeModel: 'claude-sonnet-5-5' });
+      useChatStore.getState().setSelectedModel('');
+      expect(useChatStore.getState().activeModel).toBe('claude-sonnet-5-5');
+    });
+
+    it('an explicit effort pick sends effort + effortExplicit; the seeded default stays unflagged', () => {
+      // Seeded default (resetSelectedEffort) — rides the wire unflagged.
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, defaultEffort: 'high' },
+      });
+      useChatStore.getState().resetSelectedEffort();
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+      expect(mockEmit.mock.calls[0][1].effort).toBe('high');
+      expect(mockEmit.mock.calls[0][1].effortExplicit).toBeUndefined();
+
+      // Explicit pick — flagged.
+      mockEmit.mockClear();
+      useChatStore.getState().setSelectedEffort('max');
+      useChatStore.getState().sendMessage('Hello', { workingDirectory: '/path' });
+      expect(mockEmit.mock.calls[0][1]).toMatchObject({ effort: 'max', effortExplicit: true });
     });
   });
 
@@ -1264,7 +2037,7 @@ describe('useChatStore', () => {
   // to an indefinite "checking…" — the regression behind this suite).
   describe('setUsageThrottledUntil (monotonic while a window is active)', () => {
     beforeEach(() => {
-      useChatStore.setState({ usageThrottledUntil: null, subscriptionRateLimit: null });
+      useChatStore.setState({ usageThrottledUntil: null, usageThrottleNotedAt: null, subscriptionRateLimit: null });
     });
 
     it('stores a declared window and lets a LATER window extend it', () => {
@@ -1294,12 +2067,114 @@ describe('useChatStore', () => {
       expect(useChatStore.getState().usageThrottledUntil).toBeNull();
     });
 
+    // "Fresh" = read after the window was learned. A value read before it (the server's held-over
+    // value, which REST fills write right after the window) keeps it — chatStore.usageFreshness.
     it('fresh usage data clears the window (probing evidently works again)', () => {
-      useChatStore.getState().setUsageThrottledUntil(Date.now() + 300_000);
+      const now = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      useChatStore.getState().setUsageThrottledUntil(now + 300_000);
+      clock.mockReturnValue(now + 1_000);
       useChatStore.getState().setSubscriptionRateLimit({
         fiveHour: { utilization: 0.1, reset: 'r', status: 'normal' },
+        checkedAgoMs: 0,
       });
+      clock.mockRestore();
       expect(useChatStore.getState().usageThrottledUntil).toBeNull();
     });
+  });
+
+  describe('codexRateLimit (Story 44.5 — live-only codex usage slice)', () => {
+    beforeEach(() => {
+      useChatStore.setState({ codexRateLimit: null, codexRateLimitGeneration: 0 });
+    });
+
+    const SNAPSHOT = { primary: { usedPercent: 12, windowMinutes: 300, resetsAt: 1785284347 }, planType: 'plus' };
+
+    it('setCodexRateLimit without a generation (WS turn push) always writes', () => {
+      useChatStore.getState().setCodexRateLimit(SNAPSHOT);
+      expect(useChatStore.getState().codexRateLimit).toEqual(SNAPSHOT);
+
+      // A later push overwrites — last live observation wins.
+      const next = { primary: { usedPercent: 13, windowMinutes: 300 } };
+      useChatStore.getState().setCodexRateLimit(next);
+      expect(useChatStore.getState().codexRateLimit).toEqual(next);
+    });
+
+    it('clearCodexRateLimit nulls the value and bumps the generation', () => {
+      useChatStore.getState().setCodexRateLimit(SNAPSHOT);
+      const before = useChatStore.getState().codexRateLimitGeneration;
+
+      useChatStore.getState().clearCodexRateLimit();
+
+      expect(useChatStore.getState().codexRateLimit).toBeNull();
+      expect(useChatStore.getState().codexRateLimitGeneration).toBe(before + 1);
+    });
+
+    it('a REST fill carrying a pre-clear generation is dropped (stale-refill guard)', () => {
+      const generation = useChatStore.getState().codexRateLimitGeneration;
+      useChatStore.getState().clearCodexRateLimit(); // status transition raced the fetch
+
+      useChatStore.getState().setCodexRateLimit(SNAPSHOT, generation);
+
+      expect(useChatStore.getState().codexRateLimit).toBeNull();
+    });
+
+    it('a REST fill with the current generation writes normally', () => {
+      const generation = useChatStore.getState().codexRateLimitGeneration;
+      useChatStore.getState().setCodexRateLimit(SNAPSHOT, generation);
+      expect(useChatStore.getState().codexRateLimit).toEqual(SNAPSHOT);
+    });
+  });
+
+  // Story 57.4: the edit form's state lives in the store so a virtualized bubble can
+  // unmount and come back with it, and a summary can open a form on an unmounted bubble.
+  describe('edit draft state (Story 57.4)', () => {
+    beforeEach(() => {
+      useChatStore.getState().setEditingMessageUuid(null);
+    });
+
+    it('opening an edit starts a fresh draft that takes focus once', () => {
+      useChatStore.getState().setEditingDraft('stale');
+      useChatStore.getState().setEditingMessageUuid('m-1');
+      const s = useChatStore.getState();
+      expect(s.editingMessageUuid).toBe('m-1');
+      expect(s.editingDraft).toBeNull();
+      expect(s.editingIsSummary).toBe(false);
+      expect(s.editingNeedsFocus).toBe(true);
+      s.consumeEditingFocus();
+      expect(useChatStore.getState().editingNeedsFocus).toBe(false);
+    });
+
+    it('keeps the draft while the edit is open and drops it on close', () => {
+      useChatStore.getState().setEditingMessageUuid('m-1');
+      useChatStore.getState().setEditingDraft('half-typed');
+      expect(useChatStore.getState().editingDraft).toBe('half-typed');
+      useChatStore.getState().setEditingMessageUuid(null);
+      expect(useChatStore.getState().editingDraft).toBeNull();
+      expect(useChatStore.getState().editingNeedsFocus).toBe(false);
+    });
+
+    it('a summary opens the target\'s edit seeded with the summary', () => {
+      useChatStore.getState().openSummaryEdit('m-2', 'condensed text');
+      const s = useChatStore.getState();
+      expect(s.editingMessageUuid).toBe('m-2');
+      expect(s.editingDraft).toBe('condensed text');
+      expect(s.editingIsSummary).toBe(true);
+      expect(s.editingNeedsFocus).toBe(true);
+    });
+  });
+});
+
+describe('appendEngineNotice', () => {
+  const retry = (attempt: number, error: string) => ({ kind: 'api_retry' as const, attempt, maxRetries: 10, errors: [error] });
+
+  it('updates a retry line in place while the retries run back to back', () => {
+    const segs = appendEngineNotice(appendEngineNotice([], retry(1, 'overloaded (529)')), retry(2, 'unknown'));
+    expect(segs).toEqual([{ type: 'notice', notice: { kind: 'api_retry', attempt: 2, maxRetries: 10, errors: ['overloaded (529)', 'unknown'] } }]);
+  });
+
+  it('starts a new line once something else came between', () => {
+    const segs = appendEngineNotice([{ type: 'notice', notice: retry(1, 'a') }, { type: 'text', content: 'hi' }], retry(1, 'b'));
+    expect(segs).toHaveLength(3);
   });
 });

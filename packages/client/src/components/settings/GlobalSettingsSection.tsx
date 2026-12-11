@@ -2,30 +2,41 @@
  * GlobalSettingsSection - Global settings form for SettingsPage
  * Story 10.2: Theme, Default Model, Permission Mode, Chat Timeout
  * Epic 22: i18n support with useTranslation
+ *
+ * Engine-scoped controls moved to the Global submenu subpages:
+ * ClaudeGlobalSettingsSection (transmission / model / effort / residency /
+ * permission-mode axis / chat timeout / background wait) and
+ * CodexGlobalSettingsSection (the four Codex axes). This page keeps the
+ * engine-neutral settings only, plus the default-provider picker (choosing
+ * BETWEEN engines is itself engine-neutral). The codex catalog / connect
+ * helpers stay exported from here for those subpages + ProjectSettingsSection.
+ * Story 56.4: the theme fieldset gains the per-mode preset picker and the
+ * cross-device theme sync toggle.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { RefreshCw } from 'lucide-react';
 import { usePreferencesStore } from '../../stores/preferencesStore';
 import { usePanelStore } from '../../stores/panelStore';
-import { useChatStore } from '../../stores/chatStore';
+import { useThemeStore } from '../../stores/themeStore';
 import { useTheme, type Theme } from '../../hooks/useTheme';
-import { getVisibleModelGroups } from '../ModelSelector';
+import { useCodexStatus } from '../../hooks/useCodexStatus';
 import { SettingsSyncNotice } from './SettingsSyncNotice';
+import { CommittedNumberInput } from './CommittedNumberInput';
 import { DeviceLocalBadge } from '../DeviceLocalBadge';
-import { EngineModeBadge } from './EngineModeBadge';
-import { EngineModeDescription } from './EngineModeDescription';
-import type { EngineMode, PermissionMode, PermissionSyncPolicy, SupportedLanguage, ThinkingEffort } from '@hammoc/shared';
-import { SUPPORTED_LANGUAGES, isCreditOnlyModel } from '@hammoc/shared';
+import { api } from '../../services/api/client';
+import type { CodexModelEntry, CodexModelsResponse, CodexServiceTierOption, EngineProvider, SupportedLanguage, ThemePresetMode } from '@hammoc/shared';
+import { SUPPORTED_LANGUAGES, CHAIN_MAX_ITEMS, CHAIN_MAX_ITEMS_MIN, CHAIN_MAX_ITEMS_MAX, THEME_PRESETS, DISK_SPACE_CRITICAL_GB, DISK_SPACE_GB_MAX, DISK_SPACE_WARN_GB, ASSISTANT_NAME_MAX_LENGTH, DEFAULT_ASSISTANT_NAME, resolveAssistantEnabled, resolveAssistantName } from '@hammoc/shared';
+import { isValidNumericPreference, resolveChainMaxItems, resolveDiskSpaceGb } from '@hammoc/shared';
 
-const EFFORT_OPTIONS: { value: ThinkingEffort; labelKey: string }[] = [
-  { value: 'low', labelKey: 'advanced.effortOption.low' },
-  { value: 'medium', labelKey: 'advanced.effortOption.medium' },
-  { value: 'high', labelKey: 'advanced.effortOption.high' },
-  { value: 'xhigh', labelKey: 'advanced.effortOption.xhigh' },
-  { value: 'max', labelKey: 'advanced.effortOption.max' },
-];
+/** The two disk-space thresholds (2026-10-11), in GB. */
+const DISK_SPACE_FIELDS = [
+  { key: 'diskSpaceWarnGb', id: 'disk-space-warn', setting: 'warn', fallback: DISK_SPACE_WARN_GB },
+  { key: 'diskSpaceCriticalGb', id: 'disk-space-critical', setting: 'critical', fallback: DISK_SPACE_CRITICAL_GB },
+] as const;
 
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: 'English',
@@ -36,125 +47,244 @@ const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   pt: 'Português',
 };
 
+/**
+ * Story 44.3: live codex model catalog for the settings selects — the SAME
+ * `/api/codex-models` source as the in-session CodexModelSelector (AC5: no
+ * hardcoded duplicate list; the server's TTL cache absorbs the cost). A fetch
+ * failure degrades to the config-default-only option plus a one-line notice
+ * (CodexModelSelector's graceful fallback, mirrored). Exported for
+ * ProjectSettingsSection (same catalog, same rules).
+ */
+export function useCodexModelList(): { models: CodexModelEntry[] | null; fetchFailed: boolean } {
+  const [models, setModels] = useState<CodexModelEntry[] | null>(null);
+  const [fetchFailed, setFetchFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<CodexModelsResponse>('/codex-models')
+      .then((res) => {
+        if (cancelled) return;
+        setModels(res.models);
+        if (res.error) setFetchFailed(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setModels([]);
+        setFetchFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { models, fetchFailed };
+}
+
+/**
+ * Story 44.3: which catalog entry feeds the effort options — the selected
+ * default model's entry, or the catalog's config-default (`isDefault`) entry
+ * when no default model is chosen. `undefined` (no isDefault after account
+ * filtering, catalog still loading, fetch failed) degrades the effort select
+ * to the config-default-only option — same spirit as the fetch-failure path.
+ */
+export function resolveCodexEffortSource(
+  models: CodexModelEntry[] | null,
+  selectedModelId: string,
+): CodexModelEntry | undefined {
+  if (!models) return undefined;
+  return selectedModelId ? models.find((m) => m.id === selectedModelId) : models.find((m) => m.isDefault);
+}
+
+/** BS-31: settings option text for a catalog speed tier — upstream name + description, untranslated. */
+export function codexServiceTierLabel(tier: CodexServiceTierOption): string {
+  return tier.description ? `${tier.name} — ${tier.description}` : tier.name;
+}
+
+/** BS-31: display name for a tier id from ANY catalog entry (the stale-clear notice names a tier the new entry lacks). */
+export function codexServiceTierName(models: CodexModelEntry[] | null, id: string): string {
+  return models?.flatMap((m) => m.serviceTiers ?? []).find((tier) => tier.id === id)?.name ?? id;
+}
+
+/**
+ * Story 44.3: connect-guide panel shown IN PLACE of an engine's defaults group
+ * when that engine is not connected (AC5 — bidirectional: Claude and Codex get
+ * the same treatment). Links to the Account tab instead of duplicating login
+ * UI here (AC4 — placement dedup with the account cards). Saved values are
+ * never cleared by disconnection — the panel only hides the controls.
+ * `to` points at the engine's account subpage (the account menu is split per
+ * engine now); the bare /settings/account default redirects to the Claude one.
+ */
+export function EngineConnectNotice({ message, testId, to = '/settings/account' }: { message: string; testId: string; to?: string }) {
+  const { t } = useTranslation('settings');
+  const navigate = useNavigate();
+  return (
+    <div
+      data-testid={testId}
+      className="p-4 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/10"
+    >
+      <p className="text-sm text-amber-800 dark:text-amber-300">{message}</p>
+      <button
+        type="button"
+        onClick={() => navigate(to)}
+        className="mt-2 text-sm font-medium text-blue-600 dark:text-blue-400 underline hover:no-underline"
+      >
+        {t('global.goToAccountTab')}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Story 56.4: counterpart of DeviceLocalBadge for the theme fieldset while
+ * cross-device theme sync is on (same chip, the sync notice's icon).
+ */
+function ThemeSyncedBadge({ className = '' }: { className?: string }) {
+  const { t } = useTranslation('settings');
+  return (
+    <span
+      data-testid="theme-badge-synced"
+      title={t('theme.sync.badgeTooltip')}
+      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium align-middle
+                  bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300
+                  border border-blue-200 dark:border-blue-700 ${className}`}
+    >
+      <RefreshCw className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="whitespace-nowrap">{t('theme.sync.badge')}</span>
+    </span>
+  );
+}
+
+const THEME_PRESET_SLOTS: readonly ThemePresetMode[] = ['light', 'dark'];
+
 export function GlobalSettingsSection() {
   const { t, i18n } = useTranslation('settings');
-  const { preferences, overrides, updatePreference, setLanguage } = usePreferencesStore();
-  const { theme, setTheme } = useTheme();
-  const permissionModePref = preferences.permissionMode ?? 'default';
-  const engineModePref = preferences.engineMode ?? 'sdk';
-  const setPermissionMode = useChatStore((s) => s.setPermissionMode);
-  const isOverridden = useCallback((field: string) => overrides.includes(field), [overrides]);
+  const { preferences, updatePreference, setLanguage } = usePreferencesStore();
+  const assistantEnabled = resolveAssistantEnabled(preferences);
+  const { theme, setTheme, resolvedTheme, presets, setPreset } = useTheme();
+  // Which mode slot's preset cards are shown — starts on the mode currently on
+  // screen; the other slot stays editable (applies when that mode is active).
+  const [presetSlot, setPresetSlot] = useState<ThemePresetMode>(resolvedTheme);
+  const themeSyncEnabled = preferences.themeSyncEnabled === true;
+  const defaultProviderPref = preferences.defaultProvider ?? 'claude';
+  // Codex connection state for the default-provider hint — the provider picker
+  // itself never disables (a preference is a declaration, not a live pick).
+  const { codexStatus } = useCodexStatus();
+  const codexConnected = codexStatus?.cliInstalled === true && codexStatus?.authenticated === true;
 
   const handleThemeChange = useCallback((newTheme: Theme) => {
     setTheme(newTheme);
     toast.success(t('toast.themeChanged'));
   }, [setTheme, t]);
 
-  const handleModelChange = useCallback((value: string) => {
-    updatePreference('defaultModel', value);
-    toast.success(t('toast.modelChanged'));
-  }, [updatePreference, t]);
+  const handlePresetChange = useCallback((slot: ThemePresetMode, id: string) => {
+    setPreset(slot, id);
+    toast.success(t('toast.themeChanged'));
+  }, [setPreset, t]);
 
-  const handlePermissionChange = useCallback((value: PermissionMode | 'latest') => {
-    updatePreference('permissionMode', value);
-    // When a fixed mode is selected, also update the current session
-    if (value !== 'latest') {
-      setPermissionMode(value);
-    }
-    toast.success(t('toast.permissionChanged'));
-  }, [updatePreference, setPermissionMode, t]);
+  // The store action owns the sync semantics (OFF→ON sends the toggle and this
+  // device's bundle in one PATCH) — never PATCH the toggle from here.
+  const handleThemeSyncChange = useCallback(() => {
+    const next = !themeSyncEnabled;
+    useThemeStore.getState().setThemeSync(next);
+    if (next) toast.info(t('theme.sync.overwriteNotice'));
+    else toast.success(t('toast.settingSaved'));
+  }, [themeSyncEnabled, t]);
 
-  const handleEngineModeChange = useCallback((value: EngineMode) => {
-    updatePreference('engineMode', value);
-    toast.success(t('toast.engineModeChanged'));
-  }, [updatePreference, t]);
-
-  const handleTimeoutChange = useCallback((value: number) => {
-    updatePreference('chatTimeoutMs', value);
-    toast.success(t('toast.timeoutChanged'));
-  }, [updatePreference, t]);
-
-  const handleResidentMaxChange = useCallback((value: number) => {
-    updatePreference('sdkMaxResidentEngines', value);
-    toast.success(t('toast.residentMaxChanged'));
-  }, [updatePreference, t]);
-
-  const handleResidentIdleChange = useCallback((value: number) => {
-    updatePreference('sdkIdleTimeoutMs', value);
-    toast.success(t('toast.residentIdleChanged'));
+  const handleDefaultProviderChange = useCallback((value: EngineProvider) => {
+    updatePreference('defaultProvider', value);
+    toast.success(t('toast.defaultProviderChanged'));
   }, [updatePreference, t]);
 
   const handleLanguageChange = useCallback((value: string) => {
     if (!(SUPPORTED_LANGUAGES as readonly string[]).includes(value)) return;
-    setLanguage(value as SupportedLanguage);
-    toast.success(t('toast.languageChanged'));
+    // Toast once i18next has switched: `t` reads the current language at call time, and a
+    // language picked for the first time becomes current only after its chunk has loaded
+    // (RU-13.2 v2 verify29 #35). A failed load ends on the English fallback — so does the screen.
+    void setLanguage(value as SupportedLanguage).then(() => {
+      toast.success(t('toast.languageChanged'));
+    });
   }, [setLanguage, t]);
-
-  const currentTimeout = preferences.chatTimeoutMs ?? 300000;
-  const currentResidentMax = preferences.sdkMaxResidentEngines ?? 8;
-  const currentResidentIdle = preferences.sdkIdleTimeoutMs ?? 600000;
 
   return (
     <div className="space-y-8">
       <SettingsSyncNotice />
 
-      {/* Engine Mode Setting (Epic 33 — conversation engine: SDK or CLI). Top of Global: the primary,
-          highest-impact choice — it gates which engine every chat below runs on. */}
+      {/* Default engine PROVIDER for new sessions (Story 44.2) — top of Global: which
+          engine (Claude or Codex) a new session is born on is the highest-level birth
+          decision; per-engine HOW controls live on the Claude/Codex subpages.
+          Card order is alphabetical, NOT primary/secondary — the engines are peers
+          (Epic 44 Hard Constraint 1); "default" is whatever this setting declares.
+          Selection stays enabled even when Codex is not connected: the preference is
+          a declaration, not a live pick — the session seed handles availability
+          fallback (with a visible reason) at runtime (AC3). */}
       <fieldset>
-        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
-          {t('global.engineMode')}
+        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-1">
+          {t('global.defaultProvider')}
         </legend>
-        {/* Side-by-side cards (two prominent choices read better than a tall stack of wide buttons). */}
+        <p className="text-xs text-gray-500 dark:text-gray-300 mb-3">
+          {t('global.defaultProviderAxisDesc')}
+        </p>
         <div className="grid grid-cols-2 gap-3">
           {([
-            { value: 'sdk' as const, labelKey: 'global.engineModeOption.sdk', descKey: 'global.engineModeDesc.sdk', badgeTone: 'recommended' as const },
-            { value: 'cli' as const, labelKey: 'global.engineModeOption.cli', descKey: 'global.engineModeDesc.cli', badgeTone: 'beta' as const },
+            { value: 'claude' as const, label: 'Claude', descKey: 'global.defaultProviderDesc.claude' },
+            { value: 'codex' as const, label: 'Codex', descKey: 'global.defaultProviderDesc.codex' },
           ]).map((opt) => (
             <label
               key={opt.value}
               className={`
                 relative flex flex-col gap-2 p-4 rounded-lg border cursor-pointer transition-colors
-                ${engineModePref === opt.value
+                ${defaultProviderPref === opt.value
                   ? 'border-blue-500 ring-1 ring-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                  : 'border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-surface-line-strong hover:bg-gray-50 dark:hover:bg-surface-raised'
                 }
               `}
             >
               <input
                 type="radio"
-                name="engineMode"
+                name="defaultProvider"
                 value={opt.value}
-                checked={engineModePref === opt.value}
-                onChange={() => handleEngineModeChange(opt.value)}
+                checked={defaultProviderPref === opt.value}
+                onChange={() => handleDefaultProviderChange(opt.value)}
                 className="sr-only"
-                aria-describedby={`engine-desc-${opt.value}`}
+                aria-describedby={`default-provider-desc-${opt.value}`}
               />
               <div className="flex items-center gap-2 flex-wrap">
                 <div className={`w-4 h-4 rounded-full border-2 flex-shrink-0 flex items-center justify-center ${
-                  engineModePref === opt.value
+                  defaultProviderPref === opt.value
                     ? 'border-blue-500'
                     : 'border-gray-400 dark:border-gray-500'
                 }`}>
-                  {engineModePref === opt.value && (
+                  {defaultProviderPref === opt.value && (
                     <div className="w-2 h-2 rounded-full bg-blue-500" />
                   )}
                 </div>
-                <span className={`text-base font-semibold ${engineModePref === opt.value ? 'text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-white'}`}>
-                  {t(opt.labelKey)}
+                <span className={`text-base font-semibold ${defaultProviderPref === opt.value ? 'text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-white'}`}>
+                  {opt.label}
                 </span>
-                <EngineModeBadge tone={opt.badgeTone} />
               </div>
-              <EngineModeDescription descKey={opt.descKey} id={`engine-desc-${opt.value}`} />
+              <p id={`default-provider-desc-${opt.value}`} className="text-xs text-gray-500 dark:text-gray-300">
+                {t(opt.descKey)}
+              </p>
             </label>
           ))}
         </div>
+        {codexStatus && !codexConnected && (
+          <p className="mt-2 text-xs text-amber-600 dark:text-amber-400" data-testid="default-provider-codex-hint">
+            {t('global.defaultProviderCodexHint')}
+          </p>
+        )}
       </fieldset>
 
       {/* Theme Setting */}
       <fieldset>
         <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
           {t('global.theme')}
-          <DeviceLocalBadge className="ml-2" />
+          {themeSyncEnabled ? (
+            <ThemeSyncedBadge className="ml-2" />
+          ) : (
+            <span data-testid="theme-badge-device-local">
+              <DeviceLocalBadge className="ml-2" />
+            </span>
+          )}
         </legend>
         <div className="flex flex-wrap gap-3">
           {([
@@ -168,7 +298,7 @@ export function GlobalSettingsSection() {
                 relative flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${theme === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-surface-line-strong text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-raised'
                 }
               `}
             >
@@ -190,86 +320,130 @@ export function GlobalSettingsSection() {
             {t('global.themeSystemUnsupported')}
           </p>
         )}
-      </fieldset>
 
-      {/* Default Model Setting */}
-      <div>
-        <label
-          htmlFor="default-model"
-          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
-        >
-          {t('global.defaultModel')}
-        </label>
-        <select
-          id="default-model"
-          value={preferences.defaultModel ?? ''}
-          onChange={(e) => handleModelChange(e.target.value)}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
-                     focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          {getVisibleModelGroups(preferences.allowCreditOnlyModels ?? false, preferences.defaultModel).map((group) => (
-            <optgroup key={group.label} label={group.labelKey ? t(group.labelKey) : group.label}>
-              {group.models.map((model) => (
-                <option key={model.value} value={model.value}>
-                  {model.label}{model.description ? ` — ${model.description}` : ''}{isCreditOnlyModel(model.value) ? ' · Credit' : ''}
-                </option>
+        {/* Preset picker (Story 56.4) — one mode slot at a time; cards come from
+            the registry and swatches reference its CSS variables only. */}
+        <div className="mt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <span className="text-sm font-medium text-gray-900 dark:text-white">
+              {t('theme.presetHeading')}
+            </span>
+            <div
+              role="group"
+              aria-label={t('theme.presetHeading')}
+              className="inline-flex rounded-lg border border-gray-300 dark:border-surface-line-strong overflow-hidden"
+            >
+              {THEME_PRESET_SLOTS.map((slot) => (
+                <button
+                  key={slot}
+                  type="button"
+                  aria-pressed={presetSlot === slot}
+                  onClick={() => setPresetSlot(slot)}
+                  className={`px-4 py-2 text-sm transition-colors ${
+                    presetSlot === slot
+                      ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
+                      : 'text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-raised'
+                  }`}
+                >
+                  {t(`theme.slot.${slot}`)}
+                </button>
               ))}
-            </optgroup>
-          ))}
-        </select>
-      </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {THEME_PRESETS.filter((preset) => preset.baseMode === presetSlot).map((preset) => {
+              const selected = presets[presetSlot] === preset.id;
+              const applied = selected && presetSlot === resolvedTheme;
+              const [pageVar, surfaceVar, accentVar] = preset.swatchVars;
+              return (
+                <label
+                  key={preset.id}
+                  data-testid={`theme-preset-card-${preset.id}`}
+                  className={`
+                    relative flex sm:flex-col gap-3 p-3 rounded-lg border cursor-pointer transition-colors
+                    ${selected
+                      ? 'border-blue-500 ring-1 ring-blue-500 bg-blue-50 dark:bg-blue-900/20'
+                      : 'border-gray-300 dark:border-surface-line-strong hover:bg-gray-50 dark:hover:bg-surface-raised'
+                    }
+                  `}
+                >
+                  <input
+                    type="radio"
+                    name={`themePreset-${presetSlot}`}
+                    value={preset.id}
+                    checked={selected}
+                    onChange={() => handlePresetChange(presetSlot, preset.id)}
+                    className="sr-only"
+                    aria-describedby={`theme-preset-desc-${preset.id}`}
+                  />
+                  <div
+                    data-testid="theme-preset-swatch"
+                    aria-hidden="true"
+                    className="relative w-20 sm:w-full h-14 shrink-0 rounded-md overflow-hidden border border-gray-200 dark:border-surface-line"
+                    style={{ backgroundColor: `var(${pageVar})` }}
+                  >
+                    <div
+                      className="absolute left-2 bottom-2 top-4 right-6 rounded-sm border border-black/10"
+                      style={{ backgroundColor: `var(${surfaceVar})` }}
+                    />
+                    <div
+                      className="absolute right-2 top-2 w-3 h-3 rounded-full"
+                      style={{ backgroundColor: `var(${accentVar})` }}
+                    />
+                  </div>
+                  <div className="min-w-0 flex flex-col gap-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-sm font-semibold ${selected ? 'text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-white'}`}>
+                        {t(preset.labelKey)}
+                      </span>
+                      {applied && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-600 text-white">
+                          {t('theme.applied')}
+                        </span>
+                      )}
+                    </div>
+                    <p id={`theme-preset-desc-${preset.id}`} className="text-xs text-gray-500 dark:text-gray-300">
+                      {t(preset.descriptionKey)}
+                    </p>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          {presetSlot !== resolvedTheme && (
+            <p className="mt-2 text-xs text-gray-500 dark:text-gray-300" data-testid="theme-slot-hint">
+              {t(`theme.slotHint.${presetSlot}`)}
+            </p>
+          )}
+        </div>
 
-      {/* Credit-only model gate — expose Mythos-class (Fable/Mythos) models in pickers */}
-      <div>
-        <label className="flex items-center gap-3 cursor-pointer">
+        {/* Cross-device theme sync (Story 56.4) — OFF by default (device-local). */}
+        <div className="mt-5 flex items-start gap-3">
           <input
             type="checkbox"
-            checked={preferences.allowCreditOnlyModels ?? false}
-            onChange={(e) => {
-              updatePreference('allowCreditOnlyModels', e.target.checked);
-              toast.success(t('toast.settingChanged', { label: t('global.allowCreditOnlyModels') }));
-            }}
-            className="w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
+            id="themeSyncEnabled"
+            checked={themeSyncEnabled}
+            onChange={handleThemeSyncChange}
+            className="mt-1 w-4 h-4 rounded border-gray-300 dark:border-surface-line-strong text-blue-600 focus:ring-blue-500"
           />
           <div>
-            <span className="text-sm text-gray-900 dark:text-white">{t('global.allowCreditOnlyModels')}</span>
-            <p className="text-xs text-gray-500 dark:text-gray-300">{t('global.allowCreditOnlyModelsDesc')}</p>
+            <label
+              htmlFor="themeSyncEnabled"
+              className="text-sm font-medium text-gray-900 dark:text-white cursor-pointer"
+            >
+              {t('theme.sync.label')}
+            </label>
+            <p className="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
+              {t('theme.sync.desc')}
+            </p>
+            {!themeSyncEnabled && (
+              <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5" data-testid="theme-sync-overwrite-notice">
+                {t('theme.sync.overwriteNotice')}
+              </p>
+            )}
           </div>
-        </label>
-      </div>
-
-      {/* Default Thinking Effort */}
-      <div>
-        <label
-          htmlFor="default-effort"
-          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
-        >
-          {t('advanced.defaultEffort')}
-        </label>
-        <select
-          id="default-effort"
-          value={preferences.defaultEffort ?? ''}
-          onChange={(e) => {
-            const val = e.target.value;
-            updatePreference('defaultEffort', val === '' ? undefined : val as ThinkingEffort);
-            toast.success(t('toast.settingChanged', { label: t('advanced.defaultEffort') }));
-          }}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
-                     focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="">{t('advanced.sdkDefault')}</option>
-          {EFFORT_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {t(opt.labelKey)}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          {t('advanced.defaultEffortDesc')}
-        </p>
-      </div>
+        </div>
+      </fieldset>
 
       {/* Language Setting (Epic 22) */}
       <div>
@@ -283,8 +457,8 @@ export function GlobalSettingsSection() {
           id="language"
           value={preferences.language ?? i18n.language ?? 'en'}
           onChange={(e) => handleLanguageChange(e.target.value)}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                     bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           {SUPPORTED_LANGUAGES.map((lang) => (
@@ -314,8 +488,8 @@ export function GlobalSettingsSection() {
             toast.success(t('toast.settingSaved'));
           }}
           placeholder={t('global.displayNamePlaceholder')}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                     bg-white dark:bg-surface-raised text-gray-900 dark:text-white
                      placeholder:text-gray-400 dark:placeholder:text-gray-500
                      focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
@@ -324,122 +498,147 @@ export function GlobalSettingsSection() {
         </p>
       </div>
 
-      {/* Permission Mode Setting */}
-      <fieldset>
-        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
-          {t('global.permissionMode')}
-        </legend>
-        <div className="space-y-2">
-          {([
-            { value: 'latest' as const, labelKey: 'global.permissionModeLabel.latest', descKey: 'global.permissionDesc.latest' },
-            { value: 'plan' as const, labelKey: 'global.permissionModeLabel.plan', descKey: 'global.permissionDesc.plan' },
-            { value: 'default' as const, labelKey: 'global.permissionModeLabel.default', descKey: 'global.permissionDesc.default' },
-            { value: 'acceptEdits' as const, labelKey: 'global.permissionModeLabel.acceptEdits', descKey: 'global.permissionDesc.acceptEdits' },
-            { value: 'bypassPermissions' as const, labelKey: 'global.permissionModeLabel.bypass', descKey: 'global.permissionDesc.bypass' },
-          ]).map((opt) => (
-            <label
-              key={opt.value}
-              className={`
-                relative flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors
-                ${permissionModePref === opt.value
-                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                  : 'border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240]'
-                }
-              `}
-            >
-              <input
-                type="radio"
-                name="permissionMode"
-                value={opt.value}
-                checked={permissionModePref === opt.value}
-                onChange={() => handlePermissionChange(opt.value)}
-                className="sr-only"
-                aria-describedby={`permission-desc-${opt.value}`}
-              />
-              <div className={`w-4 h-4 mt-0.5 rounded-full border-2 flex-shrink-0 flex items-center justify-center ${
-                permissionModePref === opt.value
-                  ? 'border-blue-500'
-                  : 'border-gray-400 dark:border-gray-500'
-              }`}>
-                {permissionModePref === opt.value && (
-                  <div className="w-2 h-2 rounded-full bg-blue-500" />
-                )}
-              </div>
-              <div>
-                <span className={`text-sm font-medium ${permissionModePref === opt.value ? 'text-blue-700 dark:text-blue-300' : 'text-gray-900 dark:text-white'}`}>
-                  {t(opt.labelKey)}
-                </span>
-                <p
-                  id={`permission-desc-${opt.value}`}
-                  className="text-xs text-gray-500 dark:text-gray-300 mt-0.5"
-                >
-                  {t(opt.descKey)}
-                </p>
-              </div>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      {/* Auto-approve safety checks in Bypass mode */}
-      <div className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          id="autoApproveSafetyChecks"
-          checked={preferences.autoApproveSafetyChecks ?? true}
-          onChange={() => {
-            updatePreference('autoApproveSafetyChecks', !(preferences.autoApproveSafetyChecks ?? true));
-            toast.success(t('toast.settingSaved'));
-          }}
-          className="mt-1 w-4 h-4 rounded border-gray-300 dark:border-[#455568] text-blue-600 focus:ring-blue-500"
-        />
-        <div>
-          <label
-            htmlFor="autoApproveSafetyChecks"
-            className="text-sm font-medium text-gray-900 dark:text-white cursor-pointer"
-          >
-            {t('global.autoApproveSafetyChecks')}
-          </label>
-          <p className="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
-            {t('global.autoApproveSafetyChecksDesc')}
+      {/* BS-47: the assistant as a whole — off hides its card, floating button and
+          Alt+H, and closes its screens; nothing of it is deleted. Synced like the name. */}
+      <div className="flex items-start gap-4">
+        <div className="flex-1 min-w-0">
+          <p id="assistant-enabled-label" className="text-sm font-medium text-gray-900 dark:text-white">
+            {t('global.assistantEnabled', { name: resolveAssistantName(preferences) })}
+          </p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            {t('global.assistantEnabledDesc')}
           </p>
         </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={assistantEnabled}
+          aria-labelledby="assistant-enabled-label"
+          onClick={() => {
+            // On is the default — store only the off switch (null clears it).
+            updatePreference('assistantEnabled', assistantEnabled ? false : undefined);
+            toast.success(t('toast.settingSaved'));
+          }}
+          className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors ${
+            assistantEnabled ? 'bg-cyan-500' : 'bg-gray-300 dark:bg-gray-600'
+          }`}
+          data-testid="assistant-enabled-toggle"
+        >
+          <span
+            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+              assistantEnabled ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
       </div>
 
-      {/* Permission Sync Policy */}
-      <fieldset>
-        <legend className="text-sm font-medium text-gray-900 dark:text-white mb-3">
-          {t('global.permissionSync')}
+      {/* BS-45: the representative's name — empty means the default (Hami). */}
+      <div className={assistantEnabled ? undefined : 'opacity-50'}>
+        <label
+          htmlFor="assistant-name"
+          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
+        >
+          {t('global.assistantName')}
+        </label>
+        <input
+          type="text"
+          id="assistant-name"
+          disabled={!assistantEnabled}
+          value={preferences.assistantName ?? ''}
+          maxLength={ASSISTANT_NAME_MAX_LENGTH}
+          onChange={(e) => {
+            updatePreference('assistantName', e.target.value || undefined);
+          }}
+          onBlur={() => {
+            toast.success(t('toast.settingSaved'));
+          }}
+          placeholder={DEFAULT_ASSISTANT_NAME}
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                     bg-white dark:bg-surface-raised text-gray-900 dark:text-white
+                     placeholder:text-gray-400 dark:placeholder:text-gray-500
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.assistantNameDesc', { name: DEFAULT_ASSISTANT_NAME })}
+        </p>
+      </div>
+
+      {/* Prompt Chain Max Items — the box shows the cap in effect (resolveChainMaxItems,
+          what the server enforces) and saves on blur / Enter only: a half-typed value
+          outside the range would be refused by the server and take the rest of the
+          debounced batch with it. Out of range reverts; empty clears back to the default. */}
+      <div>
+        <label
+          htmlFor="chain-max-items"
+          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
+        >
+          {t('global.chainMaxItems')}
+        </label>
+        <CommittedNumberInput
+          id="chain-max-items"
+          min={CHAIN_MAX_ITEMS_MIN}
+          max={CHAIN_MAX_ITEMS_MAX}
+          step={1}
+          value={typeof preferences.chainMaxItems === 'number' ? resolveChainMaxItems(preferences) : undefined}
+          onCommit={(n) => {
+            if (n !== undefined && !isValidNumericPreference('chainMaxItems', n)) return false;
+            updatePreference('chainMaxItems', n);
+            toast.success(t('toast.settingSaved'));
+            return true;
+          }}
+          placeholder={String(CHAIN_MAX_ITEMS)}
+          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                     bg-white dark:bg-surface-raised text-gray-900 dark:text-white
+                     placeholder:text-gray-400 dark:placeholder:text-gray-500
+                     focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.chainMaxItemsDesc', { default: CHAIN_MAX_ITEMS, min: CHAIN_MAX_ITEMS_MIN, max: CHAIN_MAX_ITEMS_MAX })}
+        </p>
+      </div>
+
+      {/* Disk-space thresholds (2026-10-11), in GB — each box shows the threshold in
+          effect (resolveDiskSpaceGb, what the server judges with); out of range reverts,
+          empty clears back to the default, 0 turns that one off. The server judges the
+          disks again as soon as one changes. */}
+      <fieldset data-testid="disk-space-settings">
+        <legend className="text-sm font-medium text-gray-900 dark:text-white">
+          {t('global.diskSpace.title')}
         </legend>
-        <div className="flex flex-wrap gap-3">
-          {([
-            { value: 'streaming' as const, labelKey: 'global.permissionSyncOption.streaming', descKey: 'global.permissionSyncDesc.streaming' },
-            { value: 'always' as const, labelKey: 'global.permissionSyncOption.always', descKey: 'global.permissionSyncDesc.always' },
-          ]).map((opt) => (
-            <label
-              key={opt.value}
-              title={t(opt.descKey)}
-              className={`
-                relative flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
-                ${(preferences.permissionSyncPolicy === 'streaming' ? 'streaming' : 'always') === opt.value
-                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
-                }
-              `}
-            >
-              <input
-                type="radio"
-                name="permissionSyncPolicy"
-                value={opt.value}
-                checked={(preferences.permissionSyncPolicy === 'streaming' ? 'streaming' : 'always') === opt.value}
-                onChange={() => {
-                  updatePreference('permissionSyncPolicy', opt.value as PermissionSyncPolicy);
-                  toast.success(t('toast.settingSaved'));
-                }}
-                className="sr-only"
-              />
-              {t(opt.labelKey)}
-            </label>
+        <p className="mt-1 mb-3 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.diskSpace.description')}
+        </p>
+        <div className="space-y-4">
+          {DISK_SPACE_FIELDS.map(({ key, id, setting, fallback }) => (
+            <div key={key}>
+              <label htmlFor={id} className="block text-sm text-gray-900 dark:text-white mb-2">
+                {t(`global.diskSpace.${setting}`)}
+              </label>
+              <div className="flex items-center gap-2">
+                <CommittedNumberInput
+                  id={id}
+                  min={0}
+                  max={DISK_SPACE_GB_MAX}
+                  step={0.1}
+                  value={typeof preferences[key] === 'number' ? resolveDiskSpaceGb(preferences[key], fallback) : undefined}
+                  onCommit={(n) => {
+                    if (n !== undefined && !isValidNumericPreference(key, n)) return false;
+                    updatePreference(key, n);
+                    toast.success(t('toast.settingSaved'));
+                    return true;
+                  }}
+                  placeholder={String(fallback)}
+                  className="w-32 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                             bg-white dark:bg-surface-raised text-gray-900 dark:text-white
+                             placeholder:text-gray-400 dark:placeholder:text-gray-500
+                             focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <span className="text-sm text-gray-500 dark:text-gray-300">GB</span>
+              </div>
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                {t(`global.diskSpace.${setting}Desc`, { default: fallback })}
+              </p>
+            </div>
           ))}
         </div>
       </fieldset>
@@ -460,7 +659,7 @@ export function GlobalSettingsSection() {
                 relative flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.markdownDefaultMode ?? 'edit') === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-surface-line-strong text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-raised'
                 }
               `}
             >
@@ -501,7 +700,7 @@ export function GlobalSettingsSection() {
                 relative flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.fileExplorerViewMode ?? 'grid') === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-surface-line-strong text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-raised'
                 }
               `}
             >
@@ -542,7 +741,7 @@ export function GlobalSettingsSection() {
                 relative flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.panelDefaultOpen !== false) === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-surface-line-strong text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-raised'
                 }
               `}
             >
@@ -583,7 +782,7 @@ export function GlobalSettingsSection() {
                 relative flex items-center gap-2 px-4 py-2 rounded-lg border cursor-pointer transition-colors
                 ${(preferences.panelDefaultSide ?? 'right') === opt.value
                   ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
-                  : 'border-gray-300 dark:border-[#455568] text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-[#263240]'
+                  : 'border-gray-300 dark:border-surface-line-strong text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-raised'
                 }
               `}
             >
@@ -609,114 +808,6 @@ export function GlobalSettingsSection() {
           {t('global.panelDefaultSideDesc')}
         </p>
       </fieldset>
-
-      {/* Chat Timeout Setting */}
-      <div>
-        <label
-          htmlFor="chat-timeout"
-          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
-        >
-          {t('global.chatTimeout')}
-          {isOverridden('chatTimeoutMs') && (
-            <span className="ml-2 text-xs text-amber-600 dark:text-amber-400 font-normal">
-              {t('global.chatTimeoutOverride')}
-            </span>
-          )}
-        </label>
-        <select
-          id="chat-timeout"
-          value={currentTimeout}
-          onChange={(e) => handleTimeoutChange(Number(e.target.value))}
-          disabled={isOverridden('chatTimeoutMs')}
-          aria-disabled={isOverridden('chatTimeoutMs')}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
-                     focus:outline-none focus:ring-2 focus:ring-blue-500
-                     disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {([
-            { value: 60000, labelKey: 'global.timeoutOption.1m' },
-            { value: 180000, labelKey: 'global.timeoutOption.3m' },
-            { value: 300000, labelKey: 'global.timeoutOption.5mDefault' },
-            { value: 600000, labelKey: 'global.timeoutOption.10m' },
-            { value: 1800000, labelKey: 'global.timeoutOption.30m' },
-          ]).map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {t(opt.labelKey)}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          {t('global.chatTimeoutDesc')}
-        </p>
-      </div>
-
-      {/* Resident Engine bounds (Epic 38 — SDK-only process residency). Both settings govern
-          how many / how long warm engine processes are kept BETWEEN turns; they never affect a
-          turn in progress (a live turn is never retired). Ignored in CLI mode. */}
-      <div>
-        <label
-          htmlFor="resident-max"
-          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
-        >
-          {t('global.residentMax')}
-        </label>
-        <select
-          id="resident-max"
-          value={currentResidentMax}
-          onChange={(e) => handleResidentMaxChange(Number(e.target.value))}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
-                     focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          {([
-            { value: 4, labelKey: 'global.residentMaxOption.n4' },
-            { value: 8, labelKey: 'global.residentMaxOption.n8' },
-            { value: 16, labelKey: 'global.residentMaxOption.n16' },
-            { value: 32, labelKey: 'global.residentMaxOption.n32' },
-            { value: 64, labelKey: 'global.residentMaxOption.n64' },
-          ]).map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {t(opt.labelKey)}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          {t('global.residentMaxDesc')}
-        </p>
-      </div>
-
-      {/* Resident Engine Idle Timeout */}
-      <div>
-        <label
-          htmlFor="resident-idle"
-          className="block text-sm font-medium text-gray-900 dark:text-white mb-2"
-        >
-          {t('global.residentIdle')}
-        </label>
-        <select
-          id="resident-idle"
-          value={currentResidentIdle}
-          onChange={(e) => handleResidentIdleChange(Number(e.target.value))}
-          className="w-full max-w-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-[#455568]
-                     bg-white dark:bg-[#263240] text-gray-900 dark:text-white
-                     focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          {([
-            { value: 300000, labelKey: 'global.residentIdleOption.5m' },
-            { value: 600000, labelKey: 'global.residentIdleOption.10mDefault' },
-            { value: 1800000, labelKey: 'global.residentIdleOption.30m' },
-            { value: 3600000, labelKey: 'global.residentIdleOption.60m' },
-          ]).map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {t(opt.labelKey)}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
-          {t('global.residentIdleDesc')}
-        </p>
-      </div>
 
     </div>
   );

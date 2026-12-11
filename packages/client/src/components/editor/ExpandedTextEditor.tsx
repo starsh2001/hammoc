@@ -14,20 +14,20 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EditorView } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { Maximize2, X, Loader2, Eye, Pencil } from 'lucide-react';
 
 import { useTextExpansionStore } from '../../stores/textExpansionStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useTheme } from '../../hooks/useTheme';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { MarkdownRenderer } from '../MarkdownRenderer';
+import { loadChunk } from '../../utils/chunkReload';
+import { loadMarkdownLanguage } from '../../utils/languageExtension';
 
-const LazyCodeMirror = lazy(() => import('@uiw/react-codemirror'));
-const lazyMarkdownExt = (): Promise<Extension> =>
-  import('@codemirror/lang-markdown').then((m) => m.markdown());
+// Mounted globally — the editor core arrives with this chunk on first open, never with the entry.
+const LazyCodeMirror = lazy(() => loadChunk('editor:codemirror', () => import('./WrappedCodeMirror')));
 
 const MIN_CONTENT_WIDTH = 480;
 
@@ -70,7 +70,9 @@ export function ExpandedTextEditor() {
   useEffect(() => {
     if (!isMarkdown) return;
     let alive = true;
-    void lazyMarkdownExt().then((ext) => {
+    // Same Markdown language as the file editor and the Raw editors it expands — a
+    // leading frontmatter block reads as YAML, not as a heading (RU-12.2 v2 #46)
+    void loadMarkdownLanguage().then((ext) => {
       if (alive) setMarkdownExt(ext);
     });
     return () => {
@@ -79,25 +81,13 @@ export function ExpandedTextEditor() {
   }, [isMarkdown]);
 
   const extensions = useMemo<Extension[]>(() => {
-    const exts: Extension[] = [EditorView.lineWrapping];
+    const exts: Extension[] = [];
     if (isMarkdown && markdownExt) exts.push(markdownExt);
-    if (readOnly) exts.push(EditorView.editable.of(false));
     return exts;
-  }, [isMarkdown, markdownExt, readOnly]);
+  }, [isMarkdown, markdownExt]);
 
-  // Esc closes the overlay. stopImmediatePropagation prevents the underlying
-  // harness modal (which also listens for Esc) from closing at the same time.
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        close();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, close]);
+  // Esc closes the overlay — and only it, not the harness modal underneath.
+  useOverlayEscape(isOpen, close);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -126,14 +116,14 @@ export function ExpandedTextEditor() {
       />
 
       <div
-        className="fixed inset-0 z-[70] flex flex-col bg-white dark:bg-[#1c2129] transition-[left,right] duration-300 ease-in-out"
+        className="fixed inset-0 z-[70] flex flex-col bg-white dark:bg-surface-page transition-[left,right] duration-300 ease-in-out"
         style={panelSide === 'right' ? { right: editorInset } : { left: editorInset }}
         role="dialog"
         aria-modal="true"
         aria-label={label}
         data-testid="expanded-text-editor"
       >
-        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-[#3a4d5e] bg-gray-50 dark:bg-[#263240]">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-raised">
           <div className="flex items-center gap-2 min-w-0">
             <Maximize2 className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" />
             <span className="truncate text-sm font-mono text-gray-700 dark:text-gray-200">
@@ -150,7 +140,7 @@ export function ExpandedTextEditor() {
               <button
                 type="button"
                 onClick={toggleMarkdownPreview}
-                className="flex items-center gap-1 px-3 py-1 text-sm font-medium whitespace-nowrap text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-[#253040] hover:bg-gray-200 dark:hover:bg-[#2d3a4a] rounded transition-colors"
+                className="flex items-center gap-1 px-3 py-1 text-sm font-medium whitespace-nowrap text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-surface-subtle hover:bg-gray-200 dark:hover:bg-surface-hover rounded transition-colors"
                 aria-pressed={isMarkdownPreview}
                 aria-label={isMarkdownPreview ? t('editor.editMode') : t('editor.previewLabel')}
               >
@@ -170,7 +160,7 @@ export function ExpandedTextEditor() {
             <button
               type="button"
               onClick={handleClose}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('editor.close')}
             >
               <X className="w-5 h-5" />
@@ -179,7 +169,7 @@ export function ExpandedTextEditor() {
         </div>
 
         {isMarkdown && isMarkdownPreview ? (
-          <div className="flex-1 overflow-y-auto p-4 bg-white dark:bg-[#1c2129]">
+          <div className="flex-1 overflow-y-auto p-4 bg-white dark:bg-surface-page">
             <div className="max-w-4xl mx-auto">
               <MarkdownRenderer content={content} projectSlug={projectSlug} basePath={basePath} />
             </div>
@@ -202,7 +192,7 @@ export function ExpandedTextEditor() {
               <LazyCodeMirror
                 value={content}
                 extensions={extensions}
-                theme={resolvedTheme === 'dark' ? oneDark : 'light'}
+                theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
                 onChange={(value: string) => setContent(value)}
                 height="100%"
                 style={{ height: '100%' }}
@@ -213,6 +203,7 @@ export function ExpandedTextEditor() {
                   foldGutter: false,
                 }}
                 readOnly={readOnly}
+                editable={!readOnly}
               />
             </Suspense>
           </div>

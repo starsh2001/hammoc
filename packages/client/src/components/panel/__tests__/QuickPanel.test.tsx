@@ -10,8 +10,8 @@ import { QuickPanel } from '../QuickPanel';
 // Mock PanelTabSwitcher
 vi.mock('../PanelTabSwitcher', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  PanelTabSwitcher: ({ activePanel, onSwitchPanel }: any) => (
-    <div data-testid="panel-tab-switcher" data-active-panel={activePanel}>
+  PanelTabSwitcher: ({ activePanel, onSwitchPanel, types }: any) => (
+    <div data-testid="panel-tab-switcher" data-active-panel={activePanel} data-types={types.join(',')}>
       <button data-testid="panel-tab-files" onClick={() => onSwitchPanel('files')}>Files</button>
       <button data-testid="panel-tab-sessions" onClick={() => onSwitchPanel('sessions')}>Sessions</button>
       <button data-testid="panel-tab-git" onClick={() => onSwitchPanel('git')}>Git</button>
@@ -41,6 +41,14 @@ vi.mock('../../git/QuickGitPanel', () => ({
 vi.mock('../../terminal/QuickTerminal', () => ({
   QuickTerminal: () => <div data-testid="terminal-panel-content" />,
 }));
+vi.mock('../../representative/HamiTabContent', () => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  HamiTabContent: ({ overlay, onNavigate }: any) => (
+    <button type="button" data-testid="hami-tab-content" data-overlay={String(overlay)} onClick={onNavigate}>hami</button>
+  ),
+}));
+
+import { usePreferencesStore } from '../../../stores/preferencesStore';
 
 describe('QuickPanel', () => {
   const defaultProps = {
@@ -88,11 +96,11 @@ describe('QuickPanel', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  // TC-QP-7: Escape key calls onClose
-  it('should call onClose when Escape key is pressed', () => {
+  // TC-QP-7: Escape key calls onClose — on a PC only from inside the panel (RU-12.2 v2 #23)
+  it('should call onClose when Escape key is pressed inside the panel', () => {
     const onClose = vi.fn();
     render(<QuickPanel {...defaultProps} activePanel="sessions" onClose={onClose} />);
-    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('button', { name: '패널 닫기' }), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -141,9 +149,10 @@ describe('QuickPanel', () => {
     expect(screen.getByTestId('git-panel-content')).toBeInTheDocument();
   });
 
-  it('should render QuickTerminal content for terminal', () => {
+  it('should render QuickTerminal content for terminal', async () => {
     render(<QuickPanel {...defaultProps} activePanel="terminal" />);
-    expect(screen.getByTestId('terminal-panel-content')).toBeInTheDocument();
+    // The terminal is a lazy chunk (Story BS-28) — it mounts once the chunk resolves
+    expect(await screen.findByTestId('terminal-panel-content')).toBeInTheDocument();
   });
 
   // TC-QP-11: Panel has correct aria-label per type
@@ -280,5 +289,44 @@ describe('QuickPanel', () => {
     render(<QuickPanel {...defaultProps} activePanel="terminal" />);
     const panel = screen.getByTestId('quick-panel');
     expect(panel.className).not.toContain('md:w-96');
+  });
+
+  // Story 63.5: Hami's tab
+  describe("Hami's tab (Story 63.5)", () => {
+    beforeEach(() => usePreferencesStore.setState({ preferences: {}, loaded: true }));
+
+    it('the tab row and the content take five tabs while the assistant is on, four when off', () => {
+      const { unmount } = render(<QuickPanel {...defaultProps} activePanel="sessions" />);
+      expect(screen.getByTestId('panel-tab-switcher')).toHaveAttribute('data-types', 'sessions,files,git,terminal,hami');
+      unmount();
+      usePreferencesStore.setState({ preferences: { assistantEnabled: false }, loaded: true });
+      render(<QuickPanel {...defaultProps} activePanel="sessions" />);
+      expect(screen.getByTestId('panel-tab-switcher')).toHaveAttribute('data-types', 'sessions,files,git,terminal');
+    });
+
+    it("holds Hami's tab content, named by the assistant, without 'open in tab'", () => {
+      render(<QuickPanel {...defaultProps} activePanel="hami" />);
+      expect(screen.getByTestId('quick-panel-content-hami')).toContainElement(screen.getByTestId('hami-tab-content'));
+      expect(screen.getByTestId('quick-panel')).toHaveAttribute('aria-label', 'Hami');
+      expect(screen.queryByTestId('panel-open-in-tab')).not.toBeInTheDocument();
+    });
+
+    it('a covering panel closes on a move from inside; a side panel stays', () => {
+      const onClose = vi.fn();
+      const { unmount } = render(<QuickPanel {...defaultProps} activePanel="hami" isMobile onClose={onClose} />);
+      expect(screen.getByTestId('hami-tab-content')).toHaveAttribute('data-overlay', 'true');
+      fireEvent.click(screen.getByTestId('hami-tab-content'));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      unmount();
+      render(<QuickPanel {...defaultProps} activePanel="hami" onClose={onClose} />);
+      fireEvent.click(screen.getByTestId('hami-tab-content'));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('opened over the file editor, it sits above it', () => {
+      render(<QuickPanel {...defaultProps} activePanel="hami" isMobile aboveEditor />);
+      expect(screen.getByTestId('quick-panel').className).toContain('z-[70]');
+      expect(screen.getByTestId('quick-panel-backdrop').className).toContain('z-[65]');
+    });
   });
 });

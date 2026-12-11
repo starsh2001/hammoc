@@ -93,6 +93,6 @@ export async function deleteCommand(
       scope: req.scope,
       projectSlug: req.projectSlug,
     })}`,
-    { expectedMtime: req.expectedMtime },
+    { expectedMtime: req.expectedMtime, ...(req.expectedVersion !== undefined ? { expectedVersion: req.expectedVersion } : {}) },
   );
 }

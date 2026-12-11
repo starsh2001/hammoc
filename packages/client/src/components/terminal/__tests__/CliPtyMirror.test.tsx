@@ -12,7 +12,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
-import { CliPtyMirror } from '../CliPtyMirror';
+// ISSUE-132: the `CliPtyMirror` gate is closed while CLI transmission mode is blocked,
+// so these tests drive the panel itself — the behaviour under test is the xterm frame
+// pipeline, not the gate (the gate's own contract is asserted at the bottom).
+import { CliPtyMirror, MirrorPanel } from '../CliPtyMirror';
 import { useMessageStore } from '../../../stores/messageStore';
 import {
   saveFrameSnapshot,
@@ -115,7 +118,7 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
   }
 
   it('starts collapsed: nothing subscribes and no terminal mounts until expanded', () => {
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     // Default collapsed → the xterm effect returns early, so nothing touches the socket yet and
     // the action buttons (which live in the expanded header) are absent.
     expect(socketMock.on).not.toHaveBeenCalled();
@@ -124,14 +127,14 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
   });
 
   it('subscribes to cli:screen-frame and requests the current screen once expanded', () => {
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     expect(socketMock.on).toHaveBeenCalledWith('cli:screen-frame', expect.any(Function));
     expect(socketMock.emit).toHaveBeenCalledWith('cli:request-screen-frame');
   });
 
   it('repaints the whole frame inside a synchronized update (full clear + redraw)', () => {
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     handlers['cli:screen-frame']?.({ sessionId: 's', frame: '\x1b[31mERR\x1b[0m output' });
 
@@ -140,7 +143,7 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
   });
 
   it('repaints the whole screen on each frame (no delta accumulation)', () => {
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     handlers['cli:screen-frame']?.({ sessionId: 's', frame: 'frame one' });
     handlers['cli:screen-frame']?.({ sessionId: 's', frame: 'frame two' });
@@ -155,7 +158,7 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
     saveFrameSnapshot('sess-X', 'CACHED SCREEN');
     flushSnapshotsNow();
 
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
 
     // The cached frame is painted immediately on mount — no cli:screen-frame event needed — so the
@@ -166,7 +169,7 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
 
   it('caches each incoming frame for the viewed session (so a later remount can pre-paint it)', () => {
     useMessageStore.setState({ currentSessionId: 'sess-Y' });
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     handlers['cli:screen-frame']?.({ sessionId: 'sess-Y', frame: 'LIVE FRAME' });
     flushSnapshotsNow();
@@ -174,13 +177,13 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
     // Re-mounting (e.g. after a reconnect) pre-paints the frame we just cached.
     cleanup();
     mockTerminal.write.mockClear();
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     expect(mockTerminal.write).toHaveBeenCalledWith('\x1b[?2026h\x1b[2J\x1b[HLIVE FRAME\x1b[?2026l');
   });
 
   it('removes the cli:screen-frame listener on unmount (no leak)', () => {
-    const { unmount } = render(<CliPtyMirror />);
+    const { unmount } = render(<MirrorPanel />);
     expandPanel();
     unmount();
     expect(socketMock.off).toHaveBeenCalledWith('cli:screen-frame', expect.any(Function));
@@ -191,7 +194,7 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
     setClipboard({ writeText });
     mockTerminal.getSelection.mockReturnValue('claude screen text');
 
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     fireEvent.click(screen.getByLabelText('cliPtyMirror.copy'));
 
@@ -205,7 +208,7 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
     Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true, writable: true });
     mockTerminal.getSelection.mockReturnValue('fallback text');
 
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     fireEvent.click(screen.getByLabelText('cliPtyMirror.copy'));
 
@@ -218,11 +221,22 @@ describe('CliPtyMirror — full-screen frame (Story 37.8)', () => {
     setClipboard({ writeText });
     mockTerminal.getSelection.mockReturnValue('   ');
 
-    render(<CliPtyMirror />);
+    render(<MirrorPanel />);
     expandPanel();
     fireEvent.click(screen.getByLabelText('cliPtyMirror.copy'));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(writeText).not.toHaveBeenCalled();
+  });
+});
+
+describe('CliPtyMirror gate (ISSUE-132)', () => {
+  it('renders nothing even when the stored settings still say CLI with the mirror on', () => {
+    // The store mocks at the top of this file report engineMode 'cli' +
+    // engineModeOverride 'cli' + cliPtyMirror true — the exact state of a user who
+    // configured CLI mode before it was blocked. The turn runs on the SDK engine, so
+    // a mirror would sit there forever without frames.
+    const { container } = render(<CliPtyMirror />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

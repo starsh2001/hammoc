@@ -21,10 +21,12 @@ tests/integration/reports/
 .playwright-mcp/
 screenshots/
 
-# Claude Code
-.claude/
+# Claude Code: machine-local settings and runtime scratch stay out of git.
+**/.claude/settings.local.json
+**/.claude/tmp/
+**/.claude/worktrees/
+**/.claude/*.lock
 .qlaude/
-CLAUDE.md
 
 # AI tools
 .codex-*
@@ -52,6 +54,10 @@ Thumbs.db
 npm-debug.log*
 logs/
 
+# Probe raw output (regenerable by re-running scripts/probe-*.mjs)
+scripts/.slash-matrix.jsonl
+scripts/.probe-*
+
 # Build outputs
 dist/
 build/
@@ -62,14 +68,9 @@ coverage/
 
 # Debug
 .ai/debug-log.md
-# BMAD (local only)
-.bmad-core/
+# BMad: other .bmad-* folders are app state; .bmad-core installs are kept.
 .bmad-*/
+!.bmad-core/
 
-# Docs (except MANUAL and curated queue templates)
-docs/*
-!docs/MANUAL.md
-!docs/queue-templates/
-
-# Local research / scratch notes (kept on disk, not tracked)
-harness-engineering-report.md
+# Ad-hoc capture screenshots at the repo root
+/screenshot-*.png

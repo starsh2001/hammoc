@@ -8,6 +8,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 import { LoadingSpinner } from './LoadingSpinner';
+import { ServerUnreachableScreen } from './ServerUnreachableScreen';
 
 interface PublicRouteProps {
   children: React.ReactNode;
@@ -19,7 +20,7 @@ interface PublicRouteProps {
  * - Opposite role of AuthGuard
  */
 export function PublicRoute({ children }: PublicRouteProps) {
-  const { isAuthenticated, isLoading, checkAuth } = useAuthStore();
+  const { isAuthenticated, isLoading, isPasswordConfigured, isServerUnreachable, checkAuth } = useAuthStore();
   const navigate = useNavigate();
 
   // Trigger auth check so isLoading resolves even when children (LoginPage)
@@ -28,21 +29,34 @@ export function PublicRoute({ children }: PublicRouteProps) {
     checkAuth();
   }, [checkAuth]);
 
+  // A server with no password has nothing to log in with — first-run setup is the
+  // onboarding wizard's (BS-9), the same judgment AuthGuard makes for protected pages.
+  const needsSetup = isPasswordConfigured === false;
+
   useEffect(() => {
-    if (!isLoading && isAuthenticated) {
+    if (isLoading) return;
+    if (needsSetup) {
+      navigate('/onboarding', { replace: true });
+    } else if (isAuthenticated) {
       navigate('/', { replace: true });
     }
-  }, [isAuthenticated, isLoading, navigate]);
+  }, [isAuthenticated, isLoading, needsSetup, navigate]);
+
+  // Checked before isLoading so the retry screen stays mounted (with its
+  // own inline spinner) while a retry is in flight.
+  if (isServerUnreachable) {
+    return <ServerUnreachableScreen />;
+  }
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-[#1c2129]">
+      <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-surface-page">
         <LoadingSpinner size="lg" />
       </div>
     );
   }
 
-  if (isAuthenticated) {
+  if (isAuthenticated || needsSetup) {
     return null;
   }
 

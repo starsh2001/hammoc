@@ -1,9 +1,3 @@
-/**
- * Prefix-based status matching.
- * Handles statuses with parenthetical annotations like
- * "Ready for Review (QA fixes applied — REACT-001, PERF-001)".
- */
-export function statusMatches(actual: string | null | undefined, expected: string): boolean {
-  if (actual == null) return false;
-  return actual === expected || actual.startsWith(expected + ' ');
-}
+// Story 61.3: the status matching lives in @hammoc/shared (the board badge judgment is shared
+// with the server's board tools); this module keeps the client import path.
+export { statusMatches, statusName } from '@hammoc/shared';

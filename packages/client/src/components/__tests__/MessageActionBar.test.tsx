@@ -105,6 +105,34 @@ describe('MessageActionBar', () => {
     Object.assign(navigator, { clipboard: mockClipboard });
   });
 
+  // RU-03.2.3 v2 #10: a refused copy shows as failed, never as copied
+  it('shows a failed copy as failed, not copied', async () => {
+    mockClipboard.writeText.mockRejectedValueOnce(new DOMException('Write permission denied.', 'NotAllowedError'));
+    const onCopy = vi.fn();
+    render(<MessageActionBar role="assistant" content="test" onCopy={onCopy} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /클립보드에 복사/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '복사 실패' })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /메시지 복사됨/i })).not.toBeInTheDocument();
+    expect(onCopy).not.toHaveBeenCalled();
+  });
+
+  it('shows a fallback copy the browser refused as failed', async () => {
+    Object.assign(navigator, { clipboard: undefined });
+    document.execCommand = vi.fn().mockReturnValue(false);
+
+    render(<MessageActionBar role="assistant" content="fallback test" />);
+    fireEvent.click(screen.getByRole('button', { name: /클립보드에 복사/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '복사 실패' })).toBeInTheDocument();
+    });
+    Object.assign(navigator, { clipboard: mockClipboard });
+  });
+
   // ActionBar renders when disabled — edit button is visible but disabled
   it('renders ActionBar when disabled with edit button disabled', () => {
     render(<MessageActionBar role="user" content="test" disabled onEdit={vi.fn()} />);

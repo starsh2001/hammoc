@@ -20,6 +20,25 @@ export interface FileReadResponse {
   mimeType: string;
   /** Last modification time as ISO 8601 — used by client as baseline for stale-write detection */
   mtime: string;
+  /**
+   * Content version of the text read (`<byte size>:<sha256 prefix>`, RU-15.1 v2 #3) —
+   * the second half of the stale-write baseline, sent back as `expectedVersion`.
+   * Present only when `content` is the whole text (absent for binary and truncated
+   * reads) and from servers that know it.
+   */
+  version?: string;
+}
+
+/**
+ * Body for PUT /api/projects/:projectSlug/fs/write
+ */
+export interface FileWriteRequest {
+  content: string;
+  /** The `mtime` the caller last read — refuses the write if the file changed since */
+  expectedMtime?: string;
+  /** The `version` the caller last read — refuses the write if the content changed
+   * since, even when the mtime did not (coarse-mtime volumes) */
+  expectedVersion?: string;
 }
 
 /**
@@ -55,17 +74,22 @@ export interface FileWriteResponse {
   size: number;
   /** New last-modification time (ISO 8601) — client stores this as the next stale-write baseline */
   mtime: string;
+  /** Content version of what was written — the next baseline's second half (absent from older servers) */
+  version?: string;
 }
 
 /**
- * 409 response body when expectedMtime doesn't match the file's current mtime.
+ * 409 response body when expectedMtime / expectedVersion doesn't match the file on disk.
  * Client shows a conflict banner and offers overwrite or reload.
  */
 export interface StaleWriteErrorPayload {
   code: typeof FILE_SYSTEM_ERRORS.STALE_WRITE.code;
   message: string;
-  /** Current on-disk mtime (ISO 8601) — client uses this to reload */
+  /** Current on-disk mtime (ISO 8601) — client uses this to reload ('' when the file is gone) */
   currentMtime: string;
+  /** Current on-disk content version — an "overwrite" sends it back with `currentMtime`
+   * (absent when the file is gone and from older servers) */
+  currentVersion?: string;
 }
 
 /**

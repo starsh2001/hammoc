@@ -14,8 +14,11 @@ import { PluginPanel } from './harness/PluginPanel';
 import { SkillPanel } from './harness/SkillPanel';
 import { McpPanel } from './harness/McpPanel';
 import { HookPanel } from './harness/HookPanel';
+import { CodexHookPanel } from './harness/CodexHookPanel';
 import { CommandPanel } from './harness/CommandPanel';
 import { AgentPanel } from './harness/AgentPanel';
+import { OutputStylePanel } from './harness/OutputStylePanel';
+import { TranscriptRetentionPanel } from './harness/TranscriptRetentionPanel';
 import { ClaudeMdPanel } from './harness/ClaudeMdPanel';
 import { SnippetPanel } from './harness/SnippetPanel';
 import { FavoritesPanel } from './harness/FavoritesPanel';
@@ -28,16 +31,16 @@ import { useHarnessMcpStore } from '../../stores/harnessMcpStore';
 import { useHarnessHookStore } from '../../stores/harnessHookStore';
 import { useHarnessCommandStore } from '../../stores/harnessCommandStore';
 import { useHarnessAgentStore } from '../../stores/harnessAgentStore';
+import { useHarnessOutputStyleStore } from '../../stores/harnessOutputStyleStore';
 import { useClaudeMdStore } from '../../stores/claudeMdStore';
 import { useSnippetStore } from '../../stores/snippetStore';
 import { useHarnessShareScopeStore } from '../../stores/harnessShareScopeStore';
 import { useHarnessLintStore } from '../../stores/harnessLintStore';
 import { getSocket } from '../../services/socket';
 import type { HarnessExternalChangeEvent } from '@hammoc/shared';
-import {
-  useSecretOnSharedDialogStore,
-  deriveLocalSiblingPath,
-} from '../../stores/secretOnSharedDialogStore';
+import { useSecretOnSharedDialogStore } from '../../stores/secretOnSharedDialogStore';
+import { useTextExpansionStore } from '../../stores/textExpansionStore';
+import { describeSecretGuidance } from '../../services/secretOnSharedRouter';
 import { SecretOnSharedDialog } from './harness/SecretOnSharedDialog';
 import { BundleEntryButton } from './harness/BundleEntryButton';
 import { BundleExportDialog } from './harness/BundleExportDialog';
@@ -51,6 +54,8 @@ export type HarnessSubSection =
   | 'hooks'
   | 'commands'
   | 'agents'
+  | 'outputStyles'
+  | 'transcripts'
   | 'claudeMd'
   | 'snippets'
   | 'favorites';
@@ -62,14 +67,20 @@ export const HARNESS_SUB_SECTIONS: readonly HarnessSubSection[] = [
   'hooks',
   'commands',
   'agents',
+  'outputStyles',
+  'transcripts',
   'claudeMd',
   'snippets',
   'favorites',
 ] as const;
 
+export type HookEngine = 'claude' | 'codex';
+
 interface Props {
   projectSlug: string;
   activeSubSection: HarnessSubSection;
+  /** Which engine the hooks sub-section opens on (Story BS-40 deep link). Default Claude. */
+  initialHookEngine?: HookEngine;
 }
 
 export const LINT_DOMAIN_BY_SECTION: Partial<Record<HarnessSubSection, LintCardDomain>> = {
@@ -80,12 +91,28 @@ export const LINT_DOMAIN_BY_SECTION: Partial<Record<HarnessSubSection, LintCardD
   agents: 'agent',
 };
 
-export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props) {
+export function HarnessWorkbenchSection({ projectSlug, activeSubSection, initialHookEngine = 'claude' }: Props) {
   const { t } = useTranslation('settings');
   const [lintPrefsOpen, setLintPrefsOpen] = useState(false);
+  // Story BS-40: the hooks sub-section shows one engine at a time. The Codex
+  // side is read on demand (it starts a Codex app-server), so it is not in the
+  // prefetch below.
+  const [hookEngine, setHookEngine] = useState<HookEngine>(initialHookEngine);
+  useEffect(() => setHookEngine(initialHookEngine), [initialHookEngine]);
   const shareMode = useHarnessShareScopeStore((s) => s.mode);
   const secretDialogPayload = useSecretOnSharedDialogStore((s) => s.payload);
   const closeSecretDialog = useSecretOnSharedDialogStore((s) => s.close);
+  // RU-11.3 v2 verify15 new-A: a save refused from the fullscreen expansion
+  // (command / agent body or Raw) opens its dialog here, under the expansion
+  // that still covers the screen. Close the expansion so the dialog, the
+  // re-read replaced body and the editor's notices all show in the editor
+  // modal. Nothing is lost — the expansion forwarded every keystroke to the
+  // host editor's draft.
+  useEffect(() => {
+    if (secretDialogPayload && useTextExpansionStore.getState().isOpen) {
+      useTextExpansionStore.getState().close();
+    }
+  }, [secretDialogPayload]);
 
   // Prefetch every sub-section's data in parallel as soon as the user enters
   // the workbench, so switching between sub-sections feels instant. Each
@@ -98,6 +125,8 @@ export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props
     void useHarnessHookStore.getState().load(projectSlug);
     void useHarnessCommandStore.getState().load(projectSlug);
     void useHarnessAgentStore.getState().load(projectSlug);
+    // Story BS-27: output style cards + engine-reported active style.
+    void useHarnessOutputStyleStore.getState().load(projectSlug);
     // Story 29.1: prefetch both CLAUDE.md columns in parallel.
     void useClaudeMdStore.getState().load('user');
     void useClaudeMdStore.getState().load('project', projectSlug);
@@ -127,6 +156,27 @@ export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props
       socket.off('harness:external-change', handler);
       socket.emit('harness:unsubscribe', { scope: 'project', projectSlug });
     };
+  }, [projectSlug]);
+
+  // RU-11.3 v2 #2: a save made in a workbench editor is the server's own write —
+  // the watcher drops it, so no external-change event re-runs the lint. Every
+  // save (and toggle, copy, delete) re-reads its card list, so a list that
+  // changes once loaded re-runs the lint as an outside change would.
+  useEffect(() => {
+    const schedule = () => useHarnessLintStore.getState().scheduleReload(projectSlug);
+    const reloaded = (
+      s: { isLoading: boolean; lastProjectSlug?: string },
+      prev: { isLoading: boolean },
+      changed: boolean,
+    ) => changed && !prev.isLoading && !s.isLoading && s.lastProjectSlug === projectSlug;
+    const unsubscribers = [
+      useHarnessSkillStore.subscribe((s, p) => { if (reloaded(s, p, s.cards !== p.cards)) schedule(); }),
+      useHarnessMcpStore.subscribe((s, p) => { if (reloaded(s, p, s.cards !== p.cards)) schedule(); }),
+      useHarnessHookStore.subscribe((s, p) => { if (reloaded(s, p, s.cardsByEvent !== p.cardsByEvent)) schedule(); }),
+      useHarnessCommandStore.subscribe((s, p) => { if (reloaded(s, p, s.cards !== p.cards)) schedule(); }),
+      useHarnessAgentStore.subscribe((s, p) => { if (reloaded(s, p, s.cards !== p.cards)) schedule(); }),
+    ];
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [projectSlug]);
 
   return (
@@ -168,10 +218,40 @@ export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props
       />
     )}
     {activeSubSection === 'hooks' && (
-      <HookPanel
-        projectSlug={projectSlug}
-        onOpenLintPreferences={() => setLintPrefsOpen(true)}
-      />
+      <div className="flex flex-col gap-3 min-w-0">
+        <div
+          role="tablist"
+          aria-label={t('harness.hook.engineSwitch.label')}
+          className="inline-flex self-start rounded-md border border-gray-300 dark:border-gray-700 overflow-hidden"
+        >
+          {(['claude', 'codex'] as const).map((engine) => (
+            <button
+              key={engine}
+              type="button"
+              role="tab"
+              aria-selected={hookEngine === engine}
+              data-testid={`hook-engine-${engine}`}
+              onClick={() => setHookEngine(engine)}
+              className={
+                'px-3 py-1 text-xs '
+                + (hookEngine === engine
+                  ? 'bg-blue-600 text-white font-medium'
+                  : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700')
+              }
+            >
+              {t(`harness.hook.engineSwitch.${engine}`)}
+            </button>
+          ))}
+        </div>
+        {hookEngine === 'claude' ? (
+          <HookPanel
+            projectSlug={projectSlug}
+            onOpenLintPreferences={() => setLintPrefsOpen(true)}
+          />
+        ) : (
+          <CodexHookPanel projectSlug={projectSlug} />
+        )}
+      </div>
     )}
     {activeSubSection === 'commands' && (
       <CommandPanel
@@ -185,6 +265,8 @@ export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props
         onOpenLintPreferences={() => setLintPrefsOpen(true)}
       />
     )}
+    {activeSubSection === 'outputStyles' && <OutputStylePanel projectSlug={projectSlug} />}
+    {activeSubSection === 'transcripts' && <TranscriptRetentionPanel projectSlug={projectSlug} />}
     {activeSubSection === 'claudeMd' && <ClaudeMdPanel projectSlug={projectSlug} />}
     {activeSubSection === 'snippets' && <SnippetPanel projectSlug={projectSlug} />}
     {activeSubSection === 'favorites' && <FavoritesPanel projectSlug={projectSlug} />}
@@ -197,10 +279,10 @@ export function HarnessWorkbenchSection({ projectSlug, activeSubSection }: Props
     {secretDialogPayload && (
       <SecretOnSharedDialog
         targetPath={secretDialogPayload.targetPath}
-        siblingLocalPath={deriveLocalSiblingPath(secretDialogPayload.targetPath) ?? secretDialogPayload.targetPath}
-        willAutoCreateSibling
+        {...describeSecretGuidance(secretDialogPayload.origin, secretDialogPayload)}
         secretLocations={secretDialogPayload.secretLocations}
         actionLabelKey={secretDialogPayload.actionLabelKey}
+        consequenceKey={secretDialogPayload.consequenceKey}
         onMoveToLocal={() => {
           secretDialogPayload.onMoveToLocal();
           closeSecretDialog();

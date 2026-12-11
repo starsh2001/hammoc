@@ -6,7 +6,8 @@
  * any of them writes the single shared `enabledPlugins` key to
  * `~/.claude/settings.json`.
  *
- * External-change events (another tab toggled, user edited the file by hand)
+ * External-change events (another tab toggled, user edited the file by hand —
+ * the user scope's files and the current project's settings files)
  * flow through `useHarnessPluginStore.handleExternalChange` which refetches
  * the card list.
  */
@@ -14,10 +15,12 @@
 import { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { HarnessPluginCard } from '@hammoc/shared';
+import { HAMMOC_PLUGIN_KEY, type HarnessPluginCard } from '@hammoc/shared';
 import { useHarnessPluginStore } from '../../../stores/harnessPluginStore';
 import { generateUUID } from '../../../utils/uuid';
 import { getSocket } from '../../../services/socket';
+import { HammocToolsPluginNotice } from './HammocToolsCard';
+import { EngineSkippedNotice } from './EngineSkippedNotice';
 
 interface Props {
   projectSlug: string;
@@ -28,12 +31,19 @@ interface CardGatingResult {
   tooltipKey?: string;
 }
 
+/** Badge colour per install scope — local matches the other panels' local badge (RU-11.1.2 v2 #41). */
+const SCOPE_BADGE_CLASS: Record<HarnessPluginCard['scope'], string> = {
+  user: 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200',
+  project: 'bg-orange-100 dark:bg-orange-900/50 text-orange-800 dark:text-orange-200',
+  local: 'bg-teal-100 dark:bg-teal-900/40 text-teal-800 dark:text-teal-200',
+};
+
 function computeGating(
   card: HarnessPluginCard,
   currentProjectPath: string | undefined,
 ): CardGatingResult {
   if (card.scope === 'user') return { toggleEnabled: true };
-  // scope === 'project'
+  // 'project' and 'local' installs belong to one project — toggled only from it (RU-11.1.2 v2 #41).
   if (!card.projectPath) {
     return { toggleEnabled: false, tooltipKey: 'harness.plugin.projectScopeAmbiguous' };
   }
@@ -52,12 +62,16 @@ export function PluginPanel({ projectSlug }: Props) {
 
   const cards = useHarnessPluginStore((s) => s.cards);
   const currentProjectPath = useHarnessPluginStore((s) => s.currentProjectPath);
+  const engineSkipped = useHarnessPluginStore((s) => s.engineSkipped);
+  const notAFile = useHarnessPluginStore((s) => s.notAFile);
   const isLoading = useHarnessPluginStore((s) => s.isLoading);
   const error = useHarnessPluginStore((s) => s.error);
+  const actionError = useHarnessPluginStore((s) => s.actionError);
   const bannerVisible = useHarnessPluginStore((s) => s.bannerVisible);
   const load = useHarnessPluginStore((s) => s.load);
   const toggle = useHarnessPluginStore((s) => s.toggle);
   const dismissBanner = useHarnessPluginStore((s) => s.dismissBanner);
+  const clearEngineUnreadableNotice = useHarnessPluginStore((s) => s.clearEngineUnreadableNotice);
   const handleExternalChange = useHarnessPluginStore((s) => s.handleExternalChange);
 
   useEffect(() => {
@@ -72,6 +86,8 @@ export function PluginPanel({ projectSlug }: Props) {
   useEffect(() => {
     const socket = getSocket();
     socket.emit('harness:subscribe', { scope: 'user' });
+    // A project install's on/off lives in the project's settings files (RU-11.1.2 #18).
+    socket.emit('harness:subscribe', { scope: 'project', projectSlug });
     const handler = (payload: Parameters<typeof handleExternalChange>[0]) => {
       handleExternalChange(payload);
     };
@@ -79,8 +95,9 @@ export function PluginPanel({ projectSlug }: Props) {
     return () => {
       socket.off('harness:external-change', handler);
       socket.emit('harness:unsubscribe', { scope: 'user' });
+      socket.emit('harness:unsubscribe', { scope: 'project', projectSlug });
     };
-  }, [handleExternalChange]);
+  }, [handleExternalChange, projectSlug]);
 
   const handleNewSession = () => {
     const newSessionId = generateUUID();
@@ -89,6 +106,8 @@ export function PluginPanel({ projectSlug }: Props) {
   };
 
   const isForbidden = error?.code === 'HARNESS_FORBIDDEN';
+  // A failed read comes first; a toggle's notice stays until the next toggle (RU-11.1.2 #31).
+  const shownError = error && !isForbidden ? error : actionError;
 
   const cardKeys = useMemo(
     () => cards.map((c, idx) => `${c.key}#${c.scope}#${c.projectPath ?? ''}#${idx}`),
@@ -123,9 +142,47 @@ export function PluginPanel({ projectSlug }: Props) {
         </div>
       )}
 
+      <EngineSkippedNotice
+        files={engineSkipped}
+        onNormalized={(rewritten) => {
+          if (rewritten) clearEngineUnreadableNotice();
+          return load(projectSlug);
+        }}
+      />
+
+      {/* A folder where a settings file goes turns no plugin on or off — name it (RU-10.1.2 v2 verify25 #33). */}
+      {notAFile.length > 0 && (
+        <div
+          data-testid="plugin-not-a-file"
+          className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 px-3 py-2 text-sm text-amber-900 dark:text-amber-100"
+        >
+          <p className="font-medium">{t('harness.plugin.notAFile.title')}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {notAFile.map((file) => (
+              <li key={file} className="break-all">
+                <code className="font-mono">{file}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {isForbidden && (
         <div className="rounded-md border border-yellow-300 bg-yellow-50 dark:border-yellow-700 dark:bg-yellow-900/30 px-3 py-2 text-sm text-yellow-900 dark:text-yellow-100">
           {t('harness.plugin.readonly.forbidden')}
+        </div>
+      )}
+
+      {/* A failed read or toggle shows its reason — a failed read is not an empty list (RU-11.1.2 #21). */}
+      {shownError && (
+        <div
+          role="alert"
+          data-testid="plugin-panel-error"
+          className="rounded-md border border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-900/30 px-3 py-2 text-sm text-red-900 dark:text-red-100"
+        >
+          {/* A refused toggle has already re-read the list — the editors' "reload or overwrite"
+              wording names buttons this panel lacks; say what happened and what to do (RU-11.1.2 #30). */}
+          {shownError.code === 'HARNESS_STALE_WRITE' ? t('harness.plugin.toggle.staleReloaded') : shownError.message}
         </div>
       )}
 
@@ -140,7 +197,7 @@ export function PluginPanel({ projectSlug }: Props) {
         </div>
       )}
 
-      {!isLoading && !isForbidden && cards.length === 0 && (
+      {!isLoading && !error && cards.length === 0 && (
         <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-600 dark:text-gray-400">
           <p className="font-medium text-gray-800 dark:text-gray-200">
             {t('harness.plugin.empty')}
@@ -183,7 +240,7 @@ export function PluginPanel({ projectSlug }: Props) {
                     aria-label={card.enabled ? t('harness.plugin.toggle.on') : t('harness.plugin.toggle.off')}
                     onChange={(e) => {
                       if (!gating.toggleEnabled) return;
-                      void toggle(card.key, e.target.checked, projectSlug);
+                      void toggle(card.key, e.target.checked, projectSlug, card.settingsScope);
                     }}
                     className="h-4 w-4"
                   />
@@ -193,9 +250,7 @@ export function PluginPanel({ projectSlug }: Props) {
                 <span
                   className={
                     'inline-flex rounded px-1.5 py-0.5 font-medium '
-                    + (card.scope === 'user'
-                      ? 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200'
-                      : 'bg-orange-100 dark:bg-orange-900/50 text-orange-800 dark:text-orange-200')
+                    + SCOPE_BADGE_CLASS[card.scope]
                   }
                 >
                   {t(`harness.plugin.scope.${card.scope}`)}
@@ -221,6 +276,8 @@ export function PluginPanel({ projectSlug }: Props) {
                 </span>
               </div>
               <ComponentCounts counts={card.componentCounts} t={t} />
+              {/* Story 61.2: this toggle is the bundled skills only — the tools live in MCP. */}
+              {card.key === HAMMOC_PLUGIN_KEY && <HammocToolsPluginNotice projectSlug={projectSlug} />}
             </div>
           );
         })}

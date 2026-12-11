@@ -22,14 +22,17 @@ import {
   AlignJustify,
   Sparkles,
   ChevronRight,
+  Download,
 } from 'lucide-react';
 
 import { useGitStatus } from '../../hooks/useGitStatus';
 import { useGitStore } from '../../stores/gitStore';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { GitFileList } from './GitFileList';
-import { DiffViewer } from '../DiffViewer';
+import { LazyDiffViewer } from '../LazyDiffViewer';
 import { ConfirmModal } from '../ConfirmModal';
 import { generateUUID } from '../../utils/uuid';
+import { formatDate } from '../../utils/formatters';
 
 export function GitTab() {
   const { t } = useTranslation('common');
@@ -42,6 +45,8 @@ export function GitTab() {
   const isLoading = useGitStore((s) => s.isLoading);
   const error = useGitStore((s) => s.error);
   const errorCode = useGitStore((s) => s.errorCode);
+  const errorDetails = useGitStore((s) => s.errorDetails);
+  const statusError = useGitStore((s) => s.statusError);
   const fetchLog = useGitStore((s) => s.fetchLog);
   const fetchBranches = useGitStore((s) => s.fetchBranches);
   const stageFiles = useGitStore((s) => s.stageFiles);
@@ -65,6 +70,7 @@ export function GitTab() {
   const [diffBefore, setDiffBefore] = useState('');
   const [diffAfter, setDiffAfter] = useState('');
   const [diffIsBinary, setDiffIsBinary] = useState(false);
+  const [diffTooLarge, setDiffTooLarge] = useState(false);
   const [diffLoading, setDiffLoading] = useState(false);
   // Diff layout persists in localStorage so the user's pick survives reloads.
   // Default stays 'inline' because the slide panel is narrow (600px / 80vw).
@@ -119,15 +125,22 @@ export function GitTab() {
     return () => document.removeEventListener('mousedown', handleMouseDown);
   }, [branchDropdownOpen]);
 
+  const closeBranchDropdown = useCallback(() => {
+    setBranchDropdownOpen(false);
+    setActiveBranchIndex(-1);
+  }, []);
+  useOverlayEscape(branchDropdownOpen, closeBranchDropdown);
+
   // Branch dropdown keyboard
   useEffect(() => {
     if (!branchDropdownOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      // A control inside the dropdown already handled this key (the new-branch input's
+      // Enter creates a branch) — acting on it here too would also check out the
+      // highlighted branch.
+      if (e.defaultPrevented) return;
       const branchList = branches?.local ?? [];
-      if (e.key === 'Escape') {
-        setBranchDropdownOpen(false);
-        setActiveBranchIndex(-1);
-      } else if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         setActiveBranchIndex((prev) => Math.min(prev + 1, branchList.length - 1));
       } else if (e.key === 'ArrowUp') {
@@ -142,51 +155,64 @@ export function GitTab() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [branchDropdownOpen, activeBranchIndex, branches, handleBranchSelect]);
 
-  // Slide panel open/close
+  // Slide panel open/close. Every open or close starts a new panel request; a diff response
+  // or close timer left over from an earlier one must not land on the panel now showing.
+  const diffRequestRef = useRef(0);
+  const diffCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const openDiffPanel = useCallback(async (path: string, staged: boolean) => {
     if (!projectSlug) return;
+    const request = ++diffRequestRef.current;
+    if (diffCloseTimerRef.current) {
+      clearTimeout(diffCloseTimerRef.current);
+      diffCloseTimerRef.current = null;
+    }
     setSelectedFile({ path, staged });
     setDiffLoading(true);
     setPanelVisible(true);
     requestAnimationFrame(() => setPanelAnimating(true));
-    const { before, after, isBinary } = await fetchDiff(projectSlug, path, staged);
+    const { before, after, isBinary, tooLarge } = await fetchDiff(projectSlug, path, staged);
+    if (request !== diffRequestRef.current) return;
     setDiffBefore(before);
     setDiffAfter(after);
     setDiffIsBinary(isBinary);
+    setDiffTooLarge(tooLarge);
     setDiffLoading(false);
   }, [projectSlug, fetchDiff]);
 
   const closeDiffPanel = useCallback(() => {
+    diffRequestRef.current++;
     setPanelAnimating(false);
-    setTimeout(() => {
+    if (diffCloseTimerRef.current) clearTimeout(diffCloseTimerRef.current);
+    diffCloseTimerRef.current = setTimeout(() => {
+      diffCloseTimerRef.current = null;
       setPanelVisible(false);
       setSelectedFile(null);
       setDiffBefore('');
       setDiffAfter('');
       setDiffIsBinary(false);
+      setDiffTooLarge(false);
     }, 350);
   }, []);
 
+  useEffect(() => () => {
+    if (diffCloseTimerRef.current) clearTimeout(diffCloseTimerRef.current);
+  }, []);
+
   // Escape key for diff panel
-  useEffect(() => {
-    if (!panelVisible) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDiffPanel();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [panelVisible, closeDiffPanel]);
+  useOverlayEscape(panelVisible, closeDiffPanel);
 
   // Handlers
+  // Keep what the user typed when the operation fails, so it can be retried as-is.
   const handleCommit = useCallback(async () => {
     if (!projectSlug || !commitMessage.trim()) return;
-    await commitAction(projectSlug, commitMessage.trim());
+    if (!(await commitAction(projectSlug, commitMessage.trim()))) return;
     setCommitMessage('');
   }, [projectSlug, commitMessage, commitAction]);
 
   const handleCreateBranch = useCallback(async () => {
     if (!projectSlug || !newBranchName.trim()) return;
-    await createBranchAction(projectSlug, newBranchName.trim());
+    if (!(await createBranchAction(projectSlug, newBranchName.trim()))) return;
     setNewBranchName('');
     setBranchDropdownOpen(false);
   }, [projectSlug, newBranchName, createBranchAction]);
@@ -209,6 +235,24 @@ export function GitTab() {
   const allEmpty = staged.length === 0 && unstaged.length === 0 && untracked.length === 0;
   const commitDisabled = staged.length === 0 || !commitMessage.trim() || isLoading;
 
+  // Git not installed on the server — initializing a repository cannot help
+  if (status && status.gitInstalled === false) {
+    return (
+      <div data-testid="git-not-installed" className="flex flex-col items-center justify-center h-full p-8 text-center gap-4">
+        <p className="text-sm text-gray-500 dark:text-gray-300">{t('git.notInstalled')}</p>
+        <a
+          href="https://git-scm.com/downloads"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm"
+        >
+          <Download className="w-4 h-4" />
+          {t('git.installButton')}
+        </a>
+      </div>
+    );
+  }
+
   // Git not initialized
   if (status && status.initialized === false) {
     return (
@@ -229,18 +273,28 @@ export function GitTab() {
           className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg disabled:opacity-50 flex items-center gap-2"
         >
           {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-          {t('git.initButton')}
+          <span>{t('git.initButton')}</span>
         </button>
       </div>
     );
   }
 
-  // Loading state before first status
+  // Before the first status: loading, or why the status could not be read (a project whose
+  // folder is gone) — polling keeps trying and the next successful read shows the tab.
   if (!status) {
     return (
       <div className="flex items-center gap-2 justify-center h-full text-sm text-gray-500 dark:text-gray-300">
-        <Loader2 className="w-4 h-4 animate-spin" />
-        <span>{t('loadingStatus')}</span>
+        {statusError ? (
+          <>
+            <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+            <span role="alert" className="text-red-700 dark:text-red-400">{statusError}</span>
+          </>
+        ) : (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>{t('loadingStatus')}</span>
+          </>
+        )}
       </div>
     );
   }
@@ -253,7 +307,7 @@ export function GitTab() {
           <div className="flex items-center gap-2 mb-2">
             <KeyRound className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
             <span className="text-sm font-medium text-amber-800 dark:text-amber-200">{t('git.authFailed.title')}</span>
-            <button type="button" onClick={clearError} className="ml-auto text-amber-500 hover:text-amber-700">
+            <button type="button" onClick={clearError} aria-label={t('button.close')} className="ml-auto text-amber-500 hover:text-amber-700">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -281,23 +335,33 @@ export function GitTab() {
 
       {/* Error banner (non-auth errors) */}
       {error && errorCode !== 'GIT_AUTH_FAILED' && (
-        <div className="flex items-center gap-2 px-4 py-2 bg-red-50 dark:bg-red-900/20 border-b border-red-200 dark:border-red-800">
-          <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
-          <span className="text-sm text-red-700 dark:text-red-400 flex-1">{error}</span>
-          <button type="button" onClick={clearError} className="text-red-500 hover:text-red-700">
+        <div className="flex items-start gap-2 px-4 py-2 bg-red-50 dark:bg-red-900/20 border-b border-red-200 dark:border-red-800">
+          <AlertCircle className="w-4 h-4 mt-0.5 text-red-500 flex-shrink-0" />
+          <div className="flex-1 min-w-0">
+            <span className="text-sm text-red-700 dark:text-red-400">{error}</span>
+            {errorDetails && (
+              <pre
+                data-testid="git-error-details"
+                className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-red-700 dark:text-red-300"
+              >
+                {errorDetails}
+              </pre>
+            )}
+          </div>
+          <button type="button" onClick={clearError} aria-label={t('button.close')} className="mt-0.5 text-red-500 hover:text-red-700">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {/* Top Bar: Branch selector + Pull/Push */}
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e]">
+      <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-300 dark:border-surface-line">
         {/* Branch selector */}
-        <div className="relative flex-1" ref={branchDropdownRef}>
+        <div className="relative flex-1 min-w-0" ref={branchDropdownRef}>
           <button
             type="button"
             onClick={() => { setBranchDropdownOpen((o) => !o); setActiveBranchIndex(-1); }}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240] text-sm w-full max-w-xs"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-surface-line-strong hover:bg-gray-50 dark:hover:bg-surface-raised text-sm w-full max-w-xs"
             role="combobox"
             aria-expanded={branchDropdownOpen}
             aria-haspopup="listbox"
@@ -310,7 +374,7 @@ export function GitTab() {
           </button>
 
           {branchDropdownOpen && (
-            <div className="absolute top-full left-0 mt-1 w-64 bg-white dark:bg-[#1c2129] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg z-40 max-h-64 overflow-y-auto">
+            <div className="absolute top-full left-0 mt-1 w-64 bg-white dark:bg-surface-page border border-gray-300 dark:border-surface-line rounded-lg shadow-lg z-40 max-h-64 overflow-y-auto">
               <ul role="listbox" aria-label={t('git.branchList')}>
                 {(branches?.local ?? []).map((branch, index) => (
                   <li
@@ -322,8 +386,8 @@ export function GitTab() {
                       branch === status?.branch
                         ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
                         : activeBranchIndex === index
-                          ? 'bg-gray-100 dark:bg-[#263240]'
-                          : 'hover:bg-gray-50 dark:hover:bg-[#263240]'
+                          ? 'bg-gray-100 dark:bg-surface-raised'
+                          : 'hover:bg-gray-50 dark:hover:bg-surface-raised'
                     } text-gray-700 dark:text-gray-200`}
                     onClick={() => handleBranchSelect(branch)}
                   >
@@ -333,7 +397,7 @@ export function GitTab() {
                 ))}
               </ul>
               {/* New branch input */}
-              <div className="border-t border-gray-300 dark:border-[#3a4d5e] px-3 py-2">
+              <div className="border-t border-gray-300 dark:border-surface-line px-3 py-2">
                 <div className="flex items-center gap-1">
                   <Plus className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   <input
@@ -360,7 +424,7 @@ export function GitTab() {
           type="button"
           onClick={() => pullAction(projectSlug)}
           disabled={isLoading}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240] text-sm disabled:opacity-50"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-surface-line-strong hover:bg-gray-50 dark:hover:bg-surface-raised text-sm disabled:opacity-50"
           title={t('git.pull')}
         >
           <ArrowDown className="w-4 h-4 text-gray-600 dark:text-gray-300" />
@@ -372,7 +436,7 @@ export function GitTab() {
           type="button"
           onClick={() => pushAction(projectSlug)}
           disabled={isLoading}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-[#455568] hover:bg-gray-50 dark:hover:bg-[#263240] text-sm disabled:opacity-50"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-surface-line-strong hover:bg-gray-50 dark:hover:bg-surface-raised text-sm disabled:opacity-50"
           title={t('git.push')}
         >
           <ArrowUp className="w-4 h-4 text-gray-600 dark:text-gray-300" />
@@ -387,6 +451,28 @@ export function GitTab() {
       {/* File list section */}
       <div className="flex-1 overflow-y-auto">
         <div className="p-4 space-y-3">
+          {/* AI assist: delegate split commit to Claude in a new session.
+              Only visible when there are actual changes to commit. */}
+          {!allEmpty && (
+            <button
+              type="button"
+              onClick={handleSplitCommit}
+              data-testid="git-split-commit-chip"
+              className="group w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border border-dashed border-purple-300/80 dark:border-purple-400/30 bg-purple-50/40 dark:bg-purple-500/[0.06] hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:border-purple-400 dark:hover:border-purple-400/60 transition-colors text-left"
+            >
+              <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-gray-800 dark:text-gray-100 truncate">
+                  {t('git.splitCommitTitle')}
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                  {t('git.splitCommitSubtitle')}
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-purple-500 dark:text-purple-400 flex-shrink-0 transition-transform group-hover:translate-x-0.5" />
+            </button>
+          )}
+
           {allEmpty && status?.initialized !== false ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <CheckCircle className="w-10 h-10 text-green-400 mb-3" />
@@ -424,36 +510,14 @@ export function GitTab() {
             </>
           )}
 
-          {/* AI assist: delegate split commit to Claude in a new session.
-              Only visible when there are actual changes to commit. */}
-          {!allEmpty && (
-            <button
-              type="button"
-              onClick={handleSplitCommit}
-              data-testid="git-split-commit-chip"
-              className="group w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border border-dashed border-purple-300/80 dark:border-purple-400/30 bg-purple-50/40 dark:bg-purple-500/[0.06] hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:border-purple-400 dark:hover:border-purple-400/60 transition-colors text-left"
-            >
-              <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 flex-shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-gray-800 dark:text-gray-100 truncate">
-                  {t('git.splitCommitTitle')}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                  {t('git.splitCommitSubtitle')}
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-purple-500 dark:text-purple-400 flex-shrink-0 transition-transform group-hover:translate-x-0.5" />
-            </button>
-          )}
-
           {/* Commit area */}
-          <div className="border border-gray-300 dark:border-[#3a4d5e] rounded-lg p-3 space-y-2">
+          <div className="border border-gray-300 dark:border-surface-line rounded-lg p-3 space-y-2">
             <textarea
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}
               placeholder={t('git.commitPlaceholder')}
               rows={3}
-              className="w-full text-sm bg-transparent border border-gray-300 dark:border-[#3a4d5e] rounded-lg px-3 py-2 text-gray-700 dark:text-gray-200 placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full text-sm bg-transparent border border-gray-300 dark:border-surface-line rounded-lg px-3 py-2 text-gray-700 dark:text-gray-200 placeholder-gray-400 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button
               type="button"
@@ -462,7 +526,7 @@ export function GitTab() {
               className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {t('git.commit')}
+              <span>{t('git.commit')}</span>
             </button>
           </div>
 
@@ -476,7 +540,7 @@ export function GitTab() {
                 {commits.map((c) => (
                   <li
                     key={c.hash}
-                    className="flex items-start gap-2 px-3 py-2 rounded-lg hover:bg-gray-50 dark:hover:bg-[#263240]/30"
+                    className="flex items-start gap-2 px-3 py-2 rounded-lg hover:bg-gray-50 dark:hover:bg-surface-raised/30"
                   >
                     <span className="text-xs font-mono text-blue-500 dark:text-blue-400 pt-0.5 flex-shrink-0">
                       {c.hash.slice(0, 7)}
@@ -524,20 +588,20 @@ export function GitTab() {
           />
           {/* Panel */}
           <div
-            className={`fixed top-0 right-0 h-full w-[600px] max-w-[80vw] bg-white dark:bg-[#1c2129] shadow-xl z-50 transition-transform duration-300 ease-in-out flex flex-col ${
+            className={`fixed top-0 right-0 h-full w-[600px] max-w-[80vw] bg-white dark:bg-surface-page shadow-xl z-50 transition-transform duration-300 ease-in-out flex flex-col ${
               panelAnimating ? 'translate-x-0' : 'translate-x-full'
             }`}
           >
             {/* Panel header */}
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-300 dark:border-[#3a4d5e]">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-300 dark:border-surface-line">
               <span className="text-sm font-mono text-gray-700 dark:text-gray-200 truncate flex-1 min-w-0">
                 {selectedFile?.path}
               </span>
-              {!diffIsBinary && (
+              {!diffIsBinary && !diffTooLarge && (
                 <div
                   role="group"
                   aria-label={t('diff.layoutGroup', 'Diff layout')}
-                  className="flex items-center rounded border border-gray-300 dark:border-[#3a4d5e] overflow-hidden shrink-0"
+                  className="flex items-center rounded border border-gray-300 dark:border-surface-line overflow-hidden shrink-0"
                 >
                   <button
                     type="button"
@@ -547,8 +611,8 @@ export function GitTab() {
                     title={t('diff.switchToInline')}
                     className={`p-1 ${
                       diffLayout === 'inline'
-                        ? 'bg-gray-200 dark:bg-[#253040] text-gray-700 dark:text-gray-100'
-                        : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-[#253040]'
+                        ? 'bg-gray-200 dark:bg-surface-subtle text-gray-700 dark:text-gray-100'
+                        : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-surface-subtle'
                     }`}
                   >
                     <AlignJustify className="w-4 h-4" />
@@ -561,8 +625,8 @@ export function GitTab() {
                     title={t('diff.switchToSideBySide')}
                     className={`p-1 ${
                       diffLayout === 'side-by-side'
-                        ? 'bg-gray-200 dark:bg-[#253040] text-gray-700 dark:text-gray-100'
-                        : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-[#253040]'
+                        ? 'bg-gray-200 dark:bg-surface-subtle text-gray-700 dark:text-gray-100'
+                        : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-surface-subtle'
                     }`}
                   >
                     <Columns2 className="w-4 h-4" />
@@ -572,7 +636,8 @@ export function GitTab() {
               <button
                 type="button"
                 onClick={closeDiffPanel}
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] shrink-0"
+                aria-label={t('diff.closeDiffViewer')}
+                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle shrink-0"
               >
                 <X className="w-5 h-5 text-gray-500" />
               </button>
@@ -590,12 +655,22 @@ export function GitTab() {
                   className="flex flex-col items-center justify-center h-full gap-2 text-sm text-gray-500 dark:text-gray-300"
                 >
                   <span className="font-medium">{t('git.binaryFileDiffers')}</span>
-                  <span className="text-xs text-gray-400 dark:text-gray-500">
+                  <span className="text-xs text-gray-400 dark:text-gray-500 break-all text-center">
+                    {selectedFile?.path}
+                  </span>
+                </div>
+              ) : diffTooLarge ? (
+                <div
+                  data-testid="git-diff-too-large-notice"
+                  className="flex flex-col items-center justify-center h-full gap-2 text-sm text-gray-500 dark:text-gray-300"
+                >
+                  <span className="font-medium">{t('git.diffTooLarge')}</span>
+                  <span className="text-xs text-gray-400 dark:text-gray-500 break-all text-center">
                     {selectedFile?.path}
                   </span>
                 </div>
               ) : (
-                <DiffViewer
+                <LazyDiffViewer
                   filePath={selectedFile?.path ?? ''}
                   original={diffBefore}
                   modified={diffAfter}
@@ -623,5 +698,5 @@ function formatRelativeDate(dateStr: string, t: (key: string, opts?: Record<stri
   if (diffMin < 60) return t('git.minutesAgo', { count: diffMin });
   if (diffHour < 24) return t('git.hoursAgo', { count: diffHour });
   if (diffDay < 30) return t('git.daysAgo', { count: diffDay });
-  return date.toLocaleDateString();
+  return formatDate(date);
 }

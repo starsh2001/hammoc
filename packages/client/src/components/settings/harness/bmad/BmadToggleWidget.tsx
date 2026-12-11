@@ -16,7 +16,7 @@ export function BmadToggleWidget({ keyDef }: { keyDef: BmadKeyDef }) {
   return (
     <div className="flex items-start justify-between gap-3 py-1.5" data-testid={`bmad-key-${keyDef.id}`}>
       <div className="min-w-0">
-        <label className="block text-sm font-medium text-gray-200">
+        <label className="block text-sm font-medium text-gray-800 dark:text-gray-200">
           {t(`harness.bmad.keys.${keyDef.id}.label`)}
         </label>
         <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">

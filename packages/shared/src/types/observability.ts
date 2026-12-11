@@ -50,10 +50,19 @@ export interface McpCallAggregate {
   serverName: string | null;
   toolName: string;
   count: number;
-  /** Mean of non-null durationMs across the group (0 when all orphans). */
+  /**
+   * Mean of non-null durationMs across the group. 0 when every call is an orphan —
+   * read `orphanCount === count` as "no measured duration", not as "instant".
+   */
   avgDurationMs: number;
   /** Count of records whose `success === false`. */
   errorCount: number;
+  /**
+   * Count of orphan records (started, never returned — `durationMs === null`),
+   * which the average leaves out (RU-10.2.2 v2 #29). Absent from servers that
+   * predate it; read absent as 0.
+   */
+  orphanCount?: number;
 }
 
 /** Filter/query for the MCP call log (AC-A2). */
@@ -64,7 +73,12 @@ export interface ObservabilityQuery {
   tool?: string;
   /** Filter to a single session. */
   sessionId?: string;
-  /** Only records within the last N days (defaults to the retention window). */
+  /**
+   * Only the N sessions with the most recent calls in the period (Story 31.3 AC-A2.a
+   * "최근 N 세션" — RU-11.3 v2 #30). Applied before the server / tool filters.
+   */
+  recentSessions?: number;
+  /** Only records within the last N days (defaults to OBSERVABILITY_DEFAULT_SINCE_DAYS; never wider than the retention window). */
   sinceDays?: number;
 }
 
@@ -73,6 +87,34 @@ export interface ObservabilityMcpCallsResponse {
   aggregates: McpCallAggregate[];
   /** Most-recent-first slice of raw records (capped by the server). */
   timeline: McpCallRecord[];
+  /**
+   * Every (server, tool) pair recorded in the period, before the server / tool
+   * filters — the filter choices, so picking one server still offers the others
+   * (RU-11.3 v2 #27).
+   */
+  facets: McpCallFacet[];
+  /**
+   * Every session with calls in the period, before the session / server / tool
+   * filters, most recent call first — the session choices (RU-11.3 v2 #30).
+   */
+  sessions: McpCallSession[];
+}
+
+/** One (server, tool) pair present in the call log. */
+export interface McpCallFacet {
+  serverName: string | null;
+  toolName: string;
+}
+
+/** One session present in the call log for the period. */
+export interface McpCallSession {
+  sessionId: string;
+  /** epoch ms of the session's latest call in the period. */
+  lastCallAt: number;
+  /** Calls the session made in the period. */
+  callCount: number;
+  /** The session's user-given name, when it has one. */
+  name?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,6 +183,13 @@ export interface ExactTokenCountResponse {
   cached: boolean;
   /** True when the count_tokens proxy failed — client keeps the approximation (AC-B3.c). */
   failed?: boolean;
+  /**
+   * sha256 of the text the server actually counted (RU-10.2.2 v2 #14). Differs
+   * from the request's `contentHash` when the element changed since the list
+   * was built — the result belongs to this hash, not the requested one.
+   * Omitted when the element could not be resolved.
+   */
+  contentHash?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +232,14 @@ export interface ObservabilityTokenizerPrefResponse {
 // Retention
 // ---------------------------------------------------------------------------
 
-/** Default MCP-log retention window in days (AC-A3.b). */
-export const OBSERVABILITY_RETENTION_DAYS = 30;
+/**
+ * MCP-log retention window in days (AC-A3.b). Covers the panel's longest period choice (90 days),
+ * so every period it offers is answered in full (RU-10.2.2 v2 #27 — owner chose 90 over 30).
+ */
+export const OBSERVABILITY_RETENTION_DAYS = 90;
+
+/** Period a query covers when it names none — the panel's default choice. */
+export const OBSERVABILITY_DEFAULT_SINCE_DAYS = 30;
 
 /** Max timeline records returned by …/mcp-calls (server-side cap). */
 export const OBSERVABILITY_TIMELINE_CAP = 500;

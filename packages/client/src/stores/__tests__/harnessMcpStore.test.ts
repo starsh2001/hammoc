@@ -107,6 +107,9 @@ describe('harnessMcpStore', () => {
       { scope: 'user' as const, path: 'settings.json' },
       { scope: 'user' as const, path: 'mcp.disabled.json' },
       { scope: 'project' as const, path: 'mcp.disabled.json' },
+      // SR-C v2 #8: a turned-off local server's backup, and `~/.claude.json` (user/local servers).
+      { scope: 'user' as const, path: 'local-disabled/proj/mcp.disabled.json' },
+      { scope: 'user' as const, path: '../.claude.json' },
     ];
     for (const { scope, path } of tracked) {
       it(`reloads on ${scope} ${path}`, async () => {

@@ -57,16 +57,45 @@ describe('CLAUDE.md routes (Story 29.1, supertest)', () => {
 
   // ─────────── GET /claude-md ───────────
 
-  it('GET returns 404 with HARNESS_FILE_NOT_FOUND when missing', async () => {
+  // RU-10.2.2 v2 #32: no file yet is the empty state, not an error — a 404 here
+  // logged a failed request per missing column each time the workbench opened.
+  it('GET answers a missing file as 200 exists:false with the absolute path and no generation', async () => {
     const res = await request(app)
       .get('/api/harness/claude-md')
       .query({ scope: 'project', projectSlug: 'any' });
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('HARNESS_FILE_NOT_FOUND');
-    // AC4.c — 404 must include the resolved absolute path in details so the
-    // client can render the empty-state "Create CLAUDE.md?" dialog with the
-    // canonical location even before the file exists.
-    expect(res.body.error.details.absolutePath).toBe(path.join(tmpProject, 'CLAUDE.md'));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      exists: false,
+      scope: 'project',
+      projectSlug: 'any',
+      path: 'CLAUDE.md',
+      // AC4.c — the create-confirm dialog shows where the file will be created.
+      absolutePath: path.join(tmpProject, 'CLAUDE.md'),
+    });
+    // No mtime / version / content: an old client that ignores `exists` must not
+    // send a guard the server can only refuse as stale.
+    expect(res.body).not.toHaveProperty('mtime');
+    expect(res.body).not.toHaveProperty('version');
+    expect(res.body).not.toHaveProperty('content');
+  });
+
+  it('GET answers a missing user-scope file as 200 exists:false', async () => {
+    const res = await request(app).get('/api/harness/claude-md').query({ scope: 'user' });
+    expect(res.status).toBe(200);
+    expect(res.body.exists).toBe(false);
+    expect(res.body.scope).toBe('user');
+    expect(res.body).not.toHaveProperty('projectSlug');
+    expect(res.body.absolutePath).toBe(path.join(tmpHome, 'CLAUDE.md'));
+  });
+
+  it('GET marks a present file exists:true', async () => {
+    await fs.writeFile(path.join(tmpProject, 'CLAUDE.md'), 'x');
+    const res = await request(app)
+      .get('/api/harness/claude-md')
+      .query({ scope: 'project', projectSlug: 'any' });
+    expect(res.status).toBe(200);
+    expect(res.body.exists).toBe(true);
+    expect(res.body.content).toBe('x');
   });
 
   it('GET reads project-root CLAUDE.md (sibling of .claude/)', async () => {
@@ -168,5 +197,42 @@ describe('CLAUDE.md routes (Story 29.1, supertest)', () => {
       .send({ scope: 'project', content: 'x' });
     expect(post.status).toBe(400);
     expect(put.status).toBe(400);
+  });
+
+  // RU-15.1 v2 #3 hole 2: a same-mtime external write (coarse-mtime volume)
+  // passed the mtime-only check and was overwritten.
+  it('RU-15.1 v2 #3: PUT with the read version is refused (409, currentVersion) after a same-mtime external write; overwrite resends both', async () => {
+    const abs = path.join(tmpProject, 'CLAUDE.md');
+    await fs.writeFile(abs, '# mine\n');
+    const read = await request(app).get('/api/harness/claude-md').query({ scope: 'project', projectSlug: 'any' });
+    expect(read.status).toBe(200);
+    expect(typeof read.body.version).toBe('string');
+    const before = await fs.stat(abs);
+    await fs.writeFile(abs, '# external\n');
+    await fs.utimes(abs, before.atime, new Date(read.body.mtime));
+
+    const stale = await request(app)
+      .put('/api/harness/claude-md')
+      .send({ scope: 'project', projectSlug: 'any', content: '# editor\n', expectedMtime: read.body.mtime, expectedVersion: read.body.version });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('HARNESS_STALE_WRITE');
+    expect(stale.body.error.details.currentMtime).toBe(read.body.mtime);
+    expect(typeof stale.body.error.details.currentVersion).toBe('string');
+    expect(stale.body.error.details.currentVersion).not.toBe(read.body.version);
+    expect(await fs.readFile(abs, 'utf-8')).toBe('# external\n');
+
+    // "Overwrite" sends what the conflict named — both halves — and goes through.
+    const over = await request(app)
+      .put('/api/harness/claude-md')
+      .send({
+        scope: 'project',
+        projectSlug: 'any',
+        content: '# editor\n',
+        expectedMtime: stale.body.error.details.currentMtime,
+        expectedVersion: stale.body.error.details.currentVersion,
+      });
+    expect(over.status).toBe(200);
+    expect(typeof over.body.version).toBe('string');
+    expect(await fs.readFile(abs, 'utf-8')).toBe('# editor\n');
   });
 });

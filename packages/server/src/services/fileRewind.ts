@@ -10,12 +10,17 @@
  *
  * Why CLI mode may reuse an SDK `query()` here even though Epic 32 exists to keep
  * conversation streaming OFF the SDK billing path: **rewind is a file-checkpoint
- * operation with no model call — 0 tokens.** A throwaway `query({ prompt: '' })`
- * is resumed only to drive its file-rewind control request; its async iterator is
- * never consumed, so no turn is ever sent to the model. Verified against real
- * claude (Story 32.5 AC4): rewinding a CLI-created session moved session/weekly
- * utilization by 0 and returned in ~2s (file op, not a model round-trip). Billing
- * is by *token usage*, so a 0-token rewind is neutral regardless of engine.
+ * operation with no model call — 0 tokens.** The throwaway query is resumed only to
+ * drive its file-rewind control request, and its prompt is a streaming input that
+ * yields NO message until the rewind is done (`silentPrompt`). That matters: the SDK
+ * writes a *string* prompt to the engine's stdin as a user message the moment the
+ * query is created — iterator consumed or not — so the old `query({ prompt: '' })`
+ * ran a real, billed model turn (`(no content)` + the whole conversation) on every
+ * preview/apply and appended an empty user record + the model's reply to the JSONL
+ * (RU-01.1.2 v2 verify21 신규-A; measured RU-02 v2 verify5 ⓐ–ⓓ). A silent input
+ * sends nothing, so no turn starts and no user/assistant record is written. It must
+ * stay open until the rewind returns: an input that ends at once makes the SDK close
+ * the engine's stdin before the control request is answered.
  *
  * This is therefore the documented exception to the 32.4 rule "the CLI engine does
  * not spawn the SDK directly": it is allowed precisely because it costs nothing.
@@ -28,11 +33,24 @@
  *  docs/stories/32.5.story.md#AC1-AC3; node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts:2290-2300]
  */
 
-import { query, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
-import { SessionService } from './sessionService.js';
+import { query, type RewindFilesResult, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { createLogger } from '../utils/logger.js';
+import { resolveBundledBinaryPath } from '../utils/bundledBinaryModelSupport.js';
 
 const log = createLogger('fileRewind');
+
+/**
+ * A streaming prompt that yields no message and ends only when `end()` is called —
+ * the query's control channel stays usable while no user turn is ever sent.
+ */
+function silentPrompt(): { prompt: AsyncIterable<SDKUserMessage>; end: () => void } {
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => { end = resolve; });
+  async function* nothingUntilEnded(): AsyncGenerator<SDKUserMessage, void> {
+    await ended;
+  }
+  return { prompt: nothingUntilEnded(), end };
+}
 
 /**
  * Rewind tracked files for `sessionId` to their state at `messageUuid`. `dryRun`
@@ -41,19 +59,19 @@ const log = createLogger('fileRewind');
  * `session:rewind-files` handler maps it to the wire identically for either engine.
  *
  * @param cwd Project working directory — locates the session JSONL + tracked files.
- *            Pass `undefined` only when unknown; the dirty-marker side effect is then
- *            skipped (the SDK still resolves a cwd, but cannot be flagged for cleanup).
  */
 export async function rewindSessionFiles(
   params: { sessionId: string; messageUuid: string; dryRun?: boolean },
   cwd: string | undefined,
 ): Promise<RewindFilesResult> {
   const { sessionId, messageUuid, dryRun } = params;
+  const input = silentPrompt();
   const rewindQuery = query({
-    prompt: '',
+    prompt: input.prompt,
     options: {
       resume: sessionId,
       cwd,
+      pathToClaudeCodeExecutable: resolveBundledBinaryPath() ?? undefined,
       enableFileCheckpointing: true,
       // Do NOT pass sessionId here — CLI rejects --session-id combined with
       // --resume unless --fork-session is also set. resume: sessionId already
@@ -66,13 +84,9 @@ export async function rewindSessionFiles(
     log.info(`rewindFiles result: canRewind=${result.canRewind}, filesChanged=${result.filesChanged?.length ?? 0}, insertions=${result.insertions ?? 0}, deletions=${result.deletions ?? 0}`);
     return result;
   } finally {
-    // Mark session as dirty BEFORE close — the throwaway query({ prompt: '' })
-    // leaves an empty user message in the JSONL. On the SDK send path that empty
-    // message triggers cache_control 400, so cleanRewindDirty strips it before the
-    // next SDK resume. (Interactive claude --resume tolerates it — verified Story
-    // 32.5 AC4 — so the CLI engine does not clean; any later SDK resume self-heals.)
-    if (cwd) new SessionService().markRewindDirty(cwd, sessionId);
-    // Clean up the throwaway query object.
+    // Finish the silent input (so the SDK's input pump returns instead of waiting
+    // forever), then tear the throwaway query down.
+    input.end();
     try { rewindQuery.close(); } catch { /* best-effort */ }
   }
 }

@@ -9,7 +9,7 @@
 // @vitest-environment jsdom
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { BrandLogo } from '../BrandLogo';
 
 const mockNavigate = vi.fn();
@@ -44,6 +44,18 @@ describe('BrandLogo', () => {
     renderLogo();
     fireEvent.click(screen.getByTestId('brand-logo'));
     expect(mockNavigate).toHaveBeenCalledWith('/');
+  });
+
+  it("on Hami's screens the mark leads to Hami's conversation list, not the project list", () => {
+    render(
+      <MemoryRouter initialEntries={['/project/hami-home/session/s1']}>
+        <Routes>
+          <Route path="/project/:projectSlug/session/:sessionId" element={<BrandLogo hami />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByTestId('brand-logo'));
+    expect(mockNavigate).toHaveBeenCalledWith('/project/hami-home/sessions');
   });
 
   it('exposes both desktop and mobile logo images', () => {

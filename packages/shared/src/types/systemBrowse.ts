@@ -113,6 +113,18 @@ export const SYSTEM_BROWSE_ERRORS = {
     message: 'A file or directory with that name already exists.',
     httpStatus: 409,
   },
+  /** A rename of a registered project's folder (or a folder above one) — relocation's job. */
+  PROJECT_FOLDER: {
+    code: 'PROJECT_FOLDER',
+    message: 'This folder is (or holds) a registered project — use the project relocation instead.',
+    httpStatus: 409,
+  },
+  /** A write into (or around) a folder a project relocation is moving right now. */
+  RELOCATING: {
+    code: 'RELOCATING',
+    message: 'A project is being relocated here — try again when the move finishes.',
+    httpStatus: 409,
+  },
   INVALID_NAME: {
     code: 'INVALID_NAME',
     message: 'Invalid name: contains path separators, reserved characters, or a reserved device name.',

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { FolderSearch, Loader2 } from 'lucide-react';
 import { useProjectStore } from '../../../stores/projectStore';
 import { DirectoryBrowserDialog } from '../../files/DirectoryBrowserDialog';
+import { useServerPathExample } from '../../../hooks/useServerPathExample';
 
 interface Props {
   onNext: () => void;
@@ -15,10 +16,11 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pathExample = useServerPathExample();
   const validateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
-    isCreating, createError, pathValidation, isValidating,
+    isCreating, createError, pathValidation, pathValidationFailed, isValidating,
     createProject, validatePath, clearCreateError, clearPathValidation,
   } = useProjectStore();
 
@@ -31,36 +33,42 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
     };
   }, [clearCreateError, clearPathValidation]);
 
+  // A create error is the verdict on the request that failed, and the path is this step's whole
+  // request — so a path change (typed or browsed) drops it along with the path's own verdicts.
+  // Otherwise the failed request's message keeps showing over (and hiding) the new path's state.
+  // [Source: RU-06.2 v2 verify21 new-A — same rule as NewProjectDialog, RU-04.2.2 v2 verify20]
   const handlePathChange = useCallback((value: string) => {
     setPath(value);
     setLocalError(null);
+    clearCreateError();
     clearPathValidation();
     if (validateTimerRef.current) clearTimeout(validateTimerRef.current);
     const trimmed = value.trim();
     if (!trimmed) return;
     validateTimerRef.current = setTimeout(() => { validatePath(trimmed); }, 400);
-  }, [clearPathValidation, validatePath]);
+  }, [clearCreateError, clearPathValidation, validatePath]);
 
   const handleSubmit = useCallback(async () => {
     const trimmed = path.trim();
     if (!trimmed) {
-      setLocalError(t('newProjectDialog.pathRequired'));
+      setLocalError(t('common:newProjectDialog.pathRequired'));
       return;
     }
 
+    // A failed request is not a verdict — ask again instead of replaying its error.
     let validation = pathValidation;
-    if (!validation || validation.valid === undefined) {
+    if (!validation || validation.valid === undefined || pathValidationFailed) {
       validation = await validatePath(trimmed);
     }
 
     if (!validation.valid) {
-      setLocalError(validation.error || t('newProjectDialog.pathInvalid'));
+      setLocalError(validation.error || t('common:newProjectDialog.pathInvalid'));
       return;
     }
 
     const result = await createProject(trimmed, false);
     if (result) onNext();
-  }, [path, pathValidation, validatePath, createProject, onNext, t]);
+  }, [path, pathValidation, pathValidationFailed, validatePath, createProject, onNext, t]);
 
   const displayError = localError || createError ||
     (pathValidation && !pathValidation.valid && !pathValidation.isProject ? pathValidation.error : null);
@@ -72,7 +80,7 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
             {t('wizard.firstProject.title')}
           </h1>
-          <p className="mt-2 text-gray-600 dark:text-gray-300">
+          <p className="mt-2 text-balance text-gray-600 dark:text-gray-300">
             {t('wizard.firstProject.description')}
           </p>
         </div>
@@ -85,14 +93,10 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
               value={path}
               onChange={(e) => handlePathChange(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
-              placeholder={
-                navigator.platform.toLowerCase().includes('win')
-                  ? 'C:\\Users\\user\\my-project'
-                  : '/Users/user/my-project'
-              }
+              placeholder={pathExample}
               disabled={isCreating}
-              className="flex-1 px-4 py-3 rounded-lg border border-gray-300 dark:border-[#455568]
-                         bg-white dark:bg-[#1c2129] text-gray-900 dark:text-white text-sm
+              className="flex-1 px-4 py-3 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         bg-white dark:bg-surface-page text-gray-900 dark:text-white text-sm
                          focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
                          disabled:opacity-50 min-h-[44px]"
               aria-describedby={displayError ? 'project-path-error' : undefined}
@@ -102,10 +106,10 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
               type="button"
               onClick={() => setBrowserOpen(true)}
               disabled={isCreating}
-              className="px-3 py-3 rounded-lg border border-gray-300 dark:border-[#455568]
-                         hover:bg-gray-50 dark:hover:bg-[#263240] transition-colors
+              className="px-3 py-3 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                         hover:bg-gray-50 dark:hover:bg-surface-raised transition-colors
                          disabled:opacity-50 min-h-[44px]"
-              aria-label={t('newProjectDialog.browseAria')}
+              aria-label={t('common:newProjectDialog.browseAria')}
             >
               <FolderSearch className="w-5 h-5 text-gray-500 dark:text-gray-400" />
             </button>
@@ -114,7 +118,7 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
           {isValidating && (
             <p className="text-xs text-gray-500 flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
-              {t('newProjectDialog.pathValidating')}
+              {t('common:newProjectDialog.pathValidating')}
             </p>
           )}
 
@@ -135,7 +139,7 @@ export function FirstProjectStep({ onNext, onSkip }: Props) {
                        disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
           >
             {isCreating && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-            {isCreating ? t('button.creating') : t('wizard.firstProject.create')}
+            <span>{isCreating ? t('common:button.creating') : t('wizard.firstProject.create')}</span>
           </button>
           <button
             type="button"

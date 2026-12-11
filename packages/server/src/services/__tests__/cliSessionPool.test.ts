@@ -127,12 +127,81 @@ describe('cliSessionPool', () => {
     });
   });
 
+  describe('removeEnv (RU-06.1 v2 verify15 new-A — login PTY must not inherit the API key)', () => {
+    const KEY = 'ANTHROPIC_API_KEY';
+    let saved: string | undefined;
+    beforeEach(() => { saved = process.env[KEY]; process.env[KEY] = 'sk-ant-test-inherited'; });
+    afterEach(() => { if (saved === undefined) delete process.env[KEY]; else process.env[KEY] = saved; });
+
+    const spawnEnv = () =>
+      (vi.mocked(nodePty.spawn).mock.calls[0][2] as { env: Record<string, string> }).env;
+    const hasVar = (env: Record<string, string>, name: string) =>
+      Object.keys(env).some((k) => (process.platform === 'win32' ? k.toUpperCase() === name : k === name));
+
+    it('drops the listed inherited variables and keeps the rest', () => {
+      process.env.HAMMOC_TEST_VAR = 'keep-me';
+      cliSessionPool.spawnClaude({ cwd: os.tmpdir(), args: [], extraEnv: { BROWSER: 'none' }, removeEnv: [KEY] });
+
+      const env = spawnEnv();
+      expect(hasVar(env, KEY)).toBe(false);
+      expect(env.HAMMOC_TEST_VAR).toBe('keep-me');
+      expect(env.BROWSER).toBe('none');
+      delete process.env.HAMMOC_TEST_VAR;
+    });
+
+    it('leaves the variable in place when no removal list is given (chat engine spawns)', () => {
+      cliSessionPool.spawnClaude({ cwd: '/proj', args: [] });
+      expect(spawnEnv()[KEY]).toBe('sk-ant-test-inherited');
+    });
+  });
+
   describe('interrupt', () => {
     it('writes Ctrl+C to the PTY without removing it', () => {
       const { handle } = cliSessionPool.spawnClaude({ cwd: '/proj', args: [] });
       cliSessionPool.interrupt(handle);
       expect(mockWrite).toHaveBeenCalledWith('\x03');
       expect(cliSessionPool.has(handle)).toBe(true);
+    });
+  });
+
+  describe('guarded write (2026-09-01 EPIPE runaway prevention)', () => {
+    it('forwards a normal write while the PTY is alive', () => {
+      const { pty } = cliSessionPool.spawnClaude({ cwd: '/proj', args: [] });
+      pty.write('hello');
+      expect(mockWrite).toHaveBeenCalledWith('hello');
+    });
+
+    it('makes writes a no-op after the PTY exits (no throw, no forward)', () => {
+      const { pty } = cliSessionPool.spawnClaude({ cwd: '/proj', args: [] });
+      // Fire the onExit listener the pool registered (first onExit registration).
+      const exitCb = mockOnExit.mock.calls[0][0] as (e: { exitCode: number }) => void;
+      exitCb({ exitCode: 0 });
+
+      expect(() => pty.write('after-exit')).not.toThrow();
+      expect(mockWrite).not.toHaveBeenCalledWith('after-exit');
+    });
+
+    it('absorbs an EPIPE thrown by the underlying write instead of letting it bubble', () => {
+      const { pty } = cliSessionPool.spawnClaude({ cwd: '/proj', args: [] });
+      mockWrite.mockImplementationOnce(() => {
+        const err = new Error('write EPIPE') as NodeJS.ErrnoException;
+        err.code = 'EPIPE';
+        throw err;
+      });
+
+      // The first write hits EPIPE (swallowed); subsequent writes are no-ops (dead pipe).
+      expect(() => pty.write('doomed')).not.toThrow();
+      mockWrite.mockClear();
+      pty.write('again');
+      expect(mockWrite).not.toHaveBeenCalled();
+    });
+
+    it('re-throws a non-pipe write error (does not silently mask real faults)', () => {
+      const { pty } = cliSessionPool.spawnClaude({ cwd: '/proj', args: [] });
+      mockWrite.mockImplementationOnce(() => {
+        throw new Error('some other failure');
+      });
+      expect(() => pty.write('x')).toThrow('some other failure');
     });
   });
 

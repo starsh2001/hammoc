@@ -30,6 +30,8 @@ const pathRefQuerySchema = z.object({
 const writeBodySchema = z.object({
   content: z.string(),
   expectedMtime: z.string().optional(),
+  // Content version last read (RU-15.1 v2 #3) — catches a same-mtime external write.
+  expectedVersion: z.string().optional(),
 });
 
 const patchBodySchema = z.object({
@@ -39,6 +41,7 @@ const patchBodySchema = z.object({
     value: z.unknown().optional(),
   })),
   expectedMtime: z.string().optional(),
+  expectedVersion: z.string().optional(),
 });
 
 function parseQuery(req: Request, res: Response): HarnessPathRef | null {
@@ -88,6 +91,7 @@ const MESSAGE_KEY: Record<typeof MAPPED_CODES[number], string> = {
 function handleError(req: Request, res: Response, error: unknown): void {
   const nodeError = error as NodeJS.ErrnoException & {
     currentMtime?: string;
+    currentVersion?: string;
     relativePath?: string;
     lines?: number[];
     paths?: string[];
@@ -100,7 +104,10 @@ function handleError(req: Request, res: Response, error: unknown): void {
         message: req.t!(MESSAGE_KEY[key]),
       };
       if (key === 'HARNESS_STALE_WRITE') {
-        body.details = { currentMtime: nodeError.currentMtime ?? '' };
+        body.details = {
+          currentMtime: nodeError.currentMtime ?? '',
+          ...(nodeError.currentVersion !== undefined ? { currentVersion: nodeError.currentVersion } : {}),
+        };
       }
       // Story 30.1 (AC4.c): surface the secret locations + the offending path
       // so the client dialog can list them and compute the `*.local.<ext>`
@@ -184,6 +191,7 @@ export const harnessController = {
         format: body.data.format,
         ops: body.data.ops as HarnessStructuredPatchOp[],
         expectedMtime: body.data.expectedMtime,
+        expectedVersion: body.data.expectedVersion,
       });
       res.json(result);
     } catch (error) {

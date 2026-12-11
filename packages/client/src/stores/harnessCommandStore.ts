@@ -36,16 +36,29 @@ interface HarnessCommandStoreState {
   malformed: HarnessCommandMalformedEntry[];
   paletteVisibleCount: number;
   lastProjectSlug?: string;
+  /**
+   * True while the list on screen came from a successful read for `lastProjectSlug`.
+   * A cold read (first, project change, reset) clears it with the list; a failed warm
+   * read keeps it, since the earlier list stays (RU-11.1.1 v2 verify33 new-A). An empty
+   * list that was not read is "unknown", not "none".
+   */
+  loaded: boolean;
   isLoading: boolean;
   error?: { code: string; message: string; details?: Record<string, unknown> };
 
   load(projectSlug?: string): Promise<void>;
+  /** Copies and reloads; a failure is thrown to the caller, which decides where it shows. */
   copy(req: HarnessCommandCopyRequest): Promise<HarnessCommandCopyResponse>;
   copyDirectory(
     req: HarnessCommandDirectoryCopyRequest,
   ): Promise<HarnessCommandDirectoryCopyResponse>;
   /** Components call this after `createCommand`/`updateCommand`/`deleteCommand` succeeds. */
   notifySlashCommandsChanged(): void;
+  /**
+   * Shows a copy failure under the list. Only the panel knows whether a dialog asked for
+   * the attempt — a failure there stays in that dialog (RU-11.1.1 v2 verify21 new-B).
+   */
+  reportCopyFailure(err: unknown): void;
   handleExternalChange(payload: HarnessExternalChangeEvent): void;
   reset(): void;
 }
@@ -66,18 +79,28 @@ function emitSlashCommandsChanged(projectSlug?: string): void {
   }
 }
 
+/**
+ * Bumped by every `load` and `reset` — an answer for an older request (another
+ * project, or a read overtaken by a newer one) is dropped (RU-11.1.1 v2 #13).
+ */
+let loadSeq = 0;
+
 export const useHarnessCommandStore = create<HarnessCommandStoreState>((set, get) => ({
   cards: [],
   malformed: [],
   paletteVisibleCount: 0,
+  loaded: false,
   isLoading: false,
 
   async load(projectSlug?: string) {
+    const seq = ++loadSeq;
     // Stale-while-revalidate: keep cached tree on screen when re-entering the
     // panel for the same project; only show the loading skeleton on first load,
-    // project change, or recovery from an error.
+    // project change, or recovery from a failed first read.
     const state = get();
-    const isWarmCache = state.lastProjectSlug === projectSlug && !state.error;
+    // Warm only when the list on screen was read for this project — an error left by a
+    // copy or a failed warm read does not wipe a good list (RU-11.1.1 v2 verify33 new-A).
+    const isWarmCache = state.lastProjectSlug === projectSlug && state.loaded;
     if (isWarmCache) {
       set({ error: undefined, lastProjectSlug: projectSlug });
     } else {
@@ -85,6 +108,7 @@ export const useHarnessCommandStore = create<HarnessCommandStoreState>((set, get
         cards: [],
         malformed: [],
         paletteVisibleCount: 0,
+        loaded: false,
         isLoading: true,
         error: undefined,
         lastProjectSlug: projectSlug,
@@ -92,16 +116,19 @@ export const useHarnessCommandStore = create<HarnessCommandStoreState>((set, get
     }
     try {
       const res: HarnessCommandListResponse = await listCommands(projectSlug);
+      if (seq !== loadSeq) return;
       set({
         cards: res.cards,
         malformed: res.malformed,
         paletteVisibleCount: res.paletteVisibleCount,
+        loaded: true,
         isLoading: false,
       });
       // Sync the chat slash palette so external workbench loads (e.g. the user
       // came back to a tab after editing files in their IDE) trigger a refetch.
       emitSlashCommandsChanged(projectSlug);
     } catch (err) {
+      if (seq !== loadSeq) return;
       set({
         isLoading: false,
         error: {
@@ -115,22 +142,23 @@ export const useHarnessCommandStore = create<HarnessCommandStoreState>((set, get
 
   async copy(req: HarnessCommandCopyRequest): Promise<HarnessCommandCopyResponse> {
     set({ error: undefined });
-    try {
-      const res = await copyCommand(req);
-      const slug = get().lastProjectSlug;
-      await get().load(slug);
-      emitSlashCommandsChanged(slug);
-      return res;
-    } catch (err) {
-      set({
-        error: {
-          code: toErrorCode(err),
-          message: toErrorMessage(err),
-          details: toErrorDetails(err),
-        },
-      });
-      throw err;
-    }
+    // A failure is not recorded here: a secret question opens the panel's dialog (RU-11.1.1
+    // v2 #23), and a refusal of a dialog's answer shows in that dialog (verify21 new-B).
+    const res = await copyCommand(req);
+    const slug = get().lastProjectSlug;
+    await get().load(slug);
+    emitSlashCommandsChanged(slug);
+    return res;
+  },
+
+  reportCopyFailure(err: unknown) {
+    set({
+      error: {
+        code: toErrorCode(err),
+        message: toErrorMessage(err),
+        details: toErrorDetails(err),
+      },
+    });
   },
 
   async copyDirectory(
@@ -172,10 +200,12 @@ export const useHarnessCommandStore = create<HarnessCommandStoreState>((set, get
   },
 
   reset() {
+    loadSeq += 1;
     set({
       cards: [],
       malformed: [],
       paletteVisibleCount: 0,
+      loaded: false,
       lastProjectSlug: undefined,
       isLoading: false,
       error: undefined,

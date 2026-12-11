@@ -4,7 +4,9 @@
  * [Extended: Story 13.3 - Task 2, 3, 4 — Context menu, inline input, delete dialog]
  */
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, useId } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
 import {
   Folder,
@@ -98,8 +100,9 @@ export interface FileTreeContextMenuProps {
   targetType: 'file' | 'directory';
   onNewFile: () => void;
   onNewFolder: () => void;
-  onRename: () => void;
-  onDelete: () => void;
+  /** Omitted for a menu that targets no entry of its own (the grid's background). */
+  onRename?: () => void;
+  onDelete?: () => void;
   onClose: () => void;
   onCopy?: () => void;
   onCut?: () => void;
@@ -167,12 +170,15 @@ export function FileTreeContextMenu({
     ...((onCopy || onCut || onPaste) ? [{ type: 'separator' as const }] : []),
     ...(onDownload && targetType === 'file' ? [{ icon: Download, label: t('files.download'), action: onDownload, danger: false }] : []),
     ...(onDownload && targetType === 'file' ? [{ type: 'separator' as const }] : []),
-    { icon: Pencil, label: t('files.rename'), action: onRename, danger: false },
-    { icon: Trash2, label: t('button.delete'), action: onDelete, danger: true },
+    ...(onRename ? [{ icon: Pencil, label: t('files.rename'), action: onRename, danger: false }] : []),
+    ...(onDelete ? [{ icon: Trash2, label: t('button.delete'), action: onDelete, danger: true }] : []),
   ];
+  // A trailing separator with nothing after it (no rename/delete) is dropped.
+  while (menuItems.length > 0 && 'type' in menuItems[menuItems.length - 1]) menuItems.pop();
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      e.preventDefault();
       onClose();
       return;
     }
@@ -197,13 +203,13 @@ export function FileTreeContextMenu({
     <div
       ref={menuRef}
       role="menu"
-      className="fixed z-50 bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg py-1 min-w-[160px]"
+      className="fixed z-50 bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded-lg shadow-lg py-1 min-w-[160px]"
       style={{ left: adjustedPos.x, top: adjustedPos.y }}
       onKeyDown={handleKeyDown}
     >
       {menuItems.map((item, i) => {
         if ('type' in item) {
-          return <hr key={`sep-${i}`} className="border-t border-gray-300 dark:border-[#3a4d5e] my-1" />;
+          return <hr key={`sep-${i}`} className="border-t border-gray-300 dark:border-surface-line my-1" />;
         }
         const Icon = item.icon;
         const isDisabled = 'disabled' in item && item.disabled;
@@ -218,8 +224,8 @@ export function FileTreeContextMenu({
               isDisabled
                 ? 'text-gray-400 dark:text-gray-500 cursor-not-allowed'
                 : item.danger
-                  ? 'text-red-500 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-[#253040] cursor-pointer'
-                  : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040] cursor-pointer'
+                  ? 'text-red-500 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-surface-subtle cursor-pointer'
+                  : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle cursor-pointer'
             }`}
             onClick={(e) => {
               e.stopPropagation();
@@ -245,10 +251,25 @@ export interface InlineInputProps {
   onCancel: () => void;
 }
 
+/**
+ * Settle an inline name input once. The input stays on screen until the create or
+ * rename it started has finished, so a blur in that window (a click elsewhere) must
+ * not send the same request a second time.
+ */
+export function useSettleOnce() {
+  const settledRef = useRef(false);
+  return (fn: () => void) => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    fn();
+  };
+}
+
 export function InlineInput({ initialValue, entryType, depth, onConfirm, onCancel }: InlineInputProps) {
   const { t } = useTranslation('common');
   const [value, setValue] = useState(initialValue);
   const inputRef = useRef<HTMLInputElement>(null);
+  const settle = useSettleOnce();
 
   useEffect(() => {
     if (!inputRef.current) return;
@@ -263,20 +284,20 @@ export function InlineInput({ initialValue, entryType, depth, onConfirm, onCance
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      onConfirm(value);
+      settle(() => onConfirm(value));
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      onCancel();
+      settle(onCancel);
     }
   };
 
-  const handleBlur = () => {
+  const handleBlur = () => settle(() => {
     if (value.trim()) {
       onConfirm(value);
     } else {
       onCancel();
     }
-  };
+  });
 
   return (
     <div
@@ -295,7 +316,7 @@ export function InlineInput({ initialValue, entryType, depth, onConfirm, onCance
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
-        className="text-sm bg-white dark:bg-[#1c2129] dark:text-white border border-blue-500 rounded px-1 py-0 outline-none flex-1 h-5 leading-5"
+        className="text-sm bg-white dark:bg-surface-page dark:text-white border border-blue-500 rounded px-1 py-0 outline-none flex-1 h-5 leading-5"
         aria-label={initialValue ? t('files.renameAria') : t('files.newItemAria')}
       />
     </div>
@@ -313,38 +334,42 @@ export interface DeleteConfirmDialogProps {
 
 export function DeleteConfirmDialog({ name, type, onConfirm, onCancel }: DeleteConfirmDialogProps) {
   const { t } = useTranslation('common');
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
-    };
-    document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
-  }, [onCancel]);
+  useOverlayEscape(true, onCancel);
+  const titleId = useId();
+  const descriptionId = useId();
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       onClick={onCancel}
     >
+      {/* Announced as a dialog with its title and message, so focus landing on
+          Cancel tells a screen reader what is being cancelled. */}
       <div
-        className="bg-white dark:bg-[#263240] rounded-lg shadow-xl p-6 max-w-sm mx-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        className="bg-white dark:bg-surface-raised rounded-lg shadow-xl p-6 min-w-0 max-w-sm mx-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 mb-4">
-          <Trash2 className="w-5 h-5 text-red-500" />
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{t('files.deleteConfirmTitle')}</h3>
+          <Trash2 className="w-5 h-5 text-red-500" aria-hidden="true" />
+          <h3 id={titleId} className="text-lg font-semibold text-gray-900 dark:text-white">{t('files.deleteConfirmTitle')}</h3>
         </div>
-        <p className="text-sm text-gray-700 dark:text-gray-200 mb-1">
-          {t('files.deleteConfirmMessage', { name, type: t(type === 'directory' ? 'files.folder' : 'files.file') })}
-        </p>
-        <p className="text-sm text-gray-500 dark:text-gray-300 mb-6">
-          {t('files.cannotUndo')}
-        </p>
+        <div id={descriptionId}>
+          <p className="text-sm text-gray-700 dark:text-gray-200 mb-1">
+            {t('files.deleteConfirmMessage', { name, type: t(type === 'directory' ? 'files.folder' : 'files.file') })}
+          </p>
+          <p className="text-sm text-gray-500 dark:text-gray-300 mb-6">
+            {t('files.cannotUndo')}
+          </p>
+        </div>
         <div className="flex justify-end gap-3">
           <button
             autoFocus
             onClick={onCancel}
-            className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-[#253040] rounded-lg hover:bg-gray-200 dark:hover:bg-[#2d3a4a]"
+            className="px-4 py-2 text-sm text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-surface-subtle rounded-lg hover:bg-gray-200 dark:hover:bg-surface-hover"
           >
             {t('button.cancel')}
           </button>
@@ -379,6 +404,13 @@ interface FileTreeProps {
   hasClipboard?: boolean;
   cutPath?: string;
   refreshTrigger?: number;
+  /**
+   * Expanded folders held by the owner. A host that swaps the tree out (search
+   * results, the grid view) keeps this, so the tree comes back as it was left;
+   * without it the tree keeps its own set and starts collapsed on every mount.
+   */
+  expandedDirs?: Set<string>;
+  onExpandedDirsChange?: Dispatch<SetStateAction<Set<string>>>;
 }
 
 export function FileTree({
@@ -398,9 +430,13 @@ export function FileTree({
   hasClipboard = false,
   cutPath,
   refreshTrigger,
+  expandedDirs: ownerExpandedDirs,
+  onExpandedDirsChange,
 }: FileTreeProps) {
   const { t } = useTranslation('common');
-  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
+  const [ownExpandedDirs, setOwnExpandedDirs] = useState<Set<string>>(new Set());
+  const expandedDirs = ownerExpandedDirs ?? ownExpandedDirs;
+  const setExpandedDirs = onExpandedDirsChange ?? setOwnExpandedDirs;
   const [dirCache, setDirCache] = useState<Map<string, DirectoryEntry[]>>(new Map());
   const [loadingDirs, setLoadingDirs] = useState<Set<string>>(new Set());
   const [dirErrors, setDirErrors] = useState<Map<string, string>>(new Map());
@@ -439,9 +475,18 @@ export function FileTree({
     loadDirectory(basePath);
   }, [basePath, loadDirectory]);
 
-  // Reload all cached directories when refreshTrigger changes (e.g. after upload)
+  // Folders the owner kept expanded while this tree was unmounted are read afresh on
+  // mount; one that is gone by now shows its error on its own row only.
+  useEffect(() => {
+    expandedDirs.forEach((dir) => { if (dir !== basePath) loadDirectory(dir); });
+  }, []);
+
+  // Reload all cached directories when refreshTrigger changes (e.g. after upload).
+  // A collapsed folder's cached listing is just as stale (an upload can land in it —
+  // collapsing does not move the current path), so it is dropped: expanding reads afresh.
   useEffect(() => {
     if (refreshTrigger === undefined || refreshTrigger === 0) return;
+    setDirCache((prev) => new Map([...prev].filter(([dir]) => dir === basePath || expandedDirs.has(dir))));
     loadDirectory(basePath);
     expandedDirs.forEach((dir) => loadDirectory(dir));
   }, [refreshTrigger]);
@@ -449,23 +494,19 @@ export function FileTree({
   const toggleDir = useCallback(
     (path: string) => {
       const willExpand = !expandedDirs.has(path);
+      // The updater stays pure: with an owner-held set it runs while the owner renders.
       setExpandedDirs((prev) => {
         const next = new Set(prev);
-        if (next.has(path)) {
-          next.delete(path);
-        } else {
-          next.add(path);
-          if (!dirCache.has(path)) {
-            loadDirectory(path);
-          }
-        }
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
         return next;
       });
       if (willExpand) {
+        if (!dirCache.has(path)) loadDirectory(path);
         onNavigate?.(path);
       }
     },
-    [dirCache, expandedDirs, loadDirectory, onNavigate],
+    [dirCache, expandedDirs, setExpandedDirs, loadDirectory, onNavigate],
   );
 
   const retryLoadDirectory = useCallback(
@@ -693,7 +734,7 @@ export function FileTree({
       <div className="p-3">
         <div className="flex items-center gap-1.5 text-xs text-red-500 dark:text-red-400">
           <AlertCircle className="w-3.5 h-3.5" />
-          <span>{dirErrors.get(basePath)}</span>
+          <span className="min-w-0">{dirErrors.get(basePath)}</span>
           <button
             className="text-xs text-blue-500 dark:text-blue-400 hover:underline cursor-pointer ml-2"
             onClick={() => retryLoadDirectory(basePath)}
@@ -926,7 +967,7 @@ function FileTreeNode({
         role="treeitem"
         aria-expanded={isDirectory ? isExpanded : undefined}
         aria-selected={!isDirectory ? isCurrentOpen : undefined}
-        className={`group flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer select-none transition-colors hover:bg-gray-100 dark:hover:bg-[#253040]/50 ${highlightClass} ${focusClass} ${cutClass}`}
+        className={`group flex items-center gap-1.5 px-2 py-1 rounded cursor-pointer select-none transition-colors hover:bg-gray-100 dark:hover:bg-surface-subtle/50 ${highlightClass} ${focusClass} ${cutClass}`}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
         onClick={handleClick}
         onContextMenu={(e) => onContextMenu(e, path, entry.type)}
@@ -960,7 +1001,7 @@ function FileTreeNode({
 
         {enableContextMenu && (
           <button
-            className="ml-auto p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-gray-200 dark:hover:bg-[#2d3a4a] transition-opacity"
+            className="ml-auto p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-gray-200 dark:hover:bg-surface-hover transition-opacity"
             onClick={(e) => onMenuButtonClick(e, path, entry.type)}
             aria-label={t('files.moreMenu')}
           >
@@ -977,7 +1018,7 @@ function FileTreeNode({
               style={{ paddingLeft: `${(depth + 1) * 16 + 8}px` }}
             >
               <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{error}</span>
+              <span className="min-w-0">{error}</span>
               <button
                 className="text-xs text-blue-500 dark:text-blue-400 hover:underline cursor-pointer ml-2"
                 onClick={(e) => {

@@ -3,13 +3,21 @@
  * [Source: Story 21.3 - Task 1]
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { createPortal } from 'react-dom';
 import { MoreVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { BoardItem } from '@hammoc/shared';
-import { resolveBadge } from './constants';
+import type { BoardCardActionId, BoardItem } from '@hammoc/shared';
+import { boardCardActionsFor } from '@hammoc/shared';
+import { resolveBadge, workflowCardAction } from './constants';
+import type { IssueLinkStatus } from '../../utils/grovespecIssueLink';
 
+/**
+ * The menu carries no engine of its own: every session-starting action runs on
+ * the engine picked in the board's run-engine selector (Story BS-36), and with
+ * the selector on Default the server resolves its default-engine chain.
+ */
 export interface CardContextMenuProps {
   item: BoardItem;
   onQuickFix?: (item: BoardItem) => void;
@@ -26,8 +34,16 @@ export interface CardContextMenuProps {
   onRequestQAReview?: (item: BoardItem) => void;
   onIssueStatusChange?: (item: BoardItem, status: string) => void;
   onCommitAndComplete?: (item: BoardItem) => void;
+  /** GroveSpec projects only (Story BS-42). */
+  onGrovespecIssue?: (item: BoardItem) => void;
+  /** Linked GroveSpec node state — `complete` unlocks the manual "Complete Issue". */
+  linkStatus?: IssueLinkStatus;
   onMenuClose?: () => void;
 }
+
+/** Space between the button and the menu, and the menu's minimum distance to the viewport edge. */
+const MENU_GAP = 4;
+const MENU_MARGIN = 8;
 
 interface MenuItem {
   label: string;
@@ -36,87 +52,33 @@ interface MenuItem {
   title?: string;
 }
 
-function getStoryWorkflowActions(
-  item: BoardItem,
-  badgeId: string,
-  onWorkflowAction: ((item: BoardItem) => void) | undefined,
-  onValidateAndFixAction: ((item: BoardItem) => void) | undefined,
-  onValidateOnlyAction: ((item: BoardItem) => void) | undefined,
-  onCommitAndComplete: ((item: BoardItem) => void) | undefined,
-  onRequestQAReview: ((item: BoardItem) => void) | undefined,
-  t: (key: string) => string,
-): MenuItem[] {
-  // Draft — validate+fix and validate-only
-  if (badgeId === 'draft') {
-    const items: MenuItem[] = [];
-    if (onValidateAndFixAction) {
-      items.push({ label: t('workflow.validateAndFixStory'), action: () => onValidateAndFixAction(item) });
-    }
-    const validateOnly = onValidateOnlyAction ?? onWorkflowAction;
-    if (validateOnly) {
-      items.push({ label: t('workflow.validateStoryOnly'), action: () => validateOnly(item) });
-    }
-    return items;
-  }
-
-  // Approved — start dev first, then validate options
-  if (badgeId === 'approved') {
-    const items: MenuItem[] = [];
-    if (onWorkflowAction) {
-      items.push({ label: t('workflow.startDevelopment'), action: () => onWorkflowAction(item) });
-    }
-    if (onValidateAndFixAction) {
-      items.push({ label: t('workflow.validateAndFixStory'), action: () => onValidateAndFixAction(item) });
-    }
-    if (onValidateOnlyAction) {
-      items.push({ label: t('workflow.validateStoryOnly'), action: () => onValidateOnlyAction(item) });
-    }
-    return items;
-  }
-
-  if (!onWorkflowAction) return [];
-
-  // QA gate compound badges
-  if (badgeId === 'qa-passed' || badgeId === 'qa-waived') {
-    const items: MenuItem[] = [];
-    if (onCommitAndComplete) {
-      items.push({ label: t('workflow.commitAndCompleteStory'), action: () => onCommitAndComplete(item) });
-    }
-    items.push({ label: t('workflow.completeStory'), action: () => onWorkflowAction(item) });
-    return items;
-  }
-  // FAIL/CONCERNS gate: apply fixes is always offered. With no qa-fix marker for
-  // the current gate (gateFixState undefined — legacy story or external project)
-  // we can't tell if Dev already fixed it, so also offer re-review. A 'needed'
-  // marker means QA flagged it and it's unaddressed → apply fixes only.
-  if (badgeId === 'qa-failed' || badgeId === 'qa-concerns') {
-    const items: MenuItem[] = [
-      { label: t('workflow.applyQAFix'), action: () => onWorkflowAction(item) },
-    ];
-    if (item.gateFixState !== 'needed' && onRequestQAReview) {
-      items.push({ label: t('workflow.reviewStory'), action: () => onRequestQAReview(item) });
-    }
-    return items;
-  }
-  // qa-fixed = a marker matching the current gate says Dev applied fixes
-  // → the next step is QA re-review.
-  if (badgeId === 'qa-fixed') {
-    return [{ label: t('workflow.reviewStory'), action: () => onWorkflowAction(item) }];
-  }
-
-  // No gate — request QA review
-  if (badgeId === 'ready-for-review' || badgeId === 'ready-for-done') {
-    return [{ label: t('workflow.reviewStory'), action: () => onWorkflowAction(item) }];
-  }
-
-  const labelMap: Record<string, string> = {
-    'in-progress': t('workflow.resumeDevelopment'),
-  };
-
-  const label = labelMap[badgeId];
-  if (!label) return [];
-  return [{ label, action: () => onWorkflowAction(item) }];
-}
+// Screen labels of the shared card actions (Story 61.3) — issue and story menus name some
+// actions differently.
+const ISSUE_ACTION_LABELS: Partial<Record<BoardCardActionId, string>> = {
+  'quick-fix': 'issue.quickFix',
+  'grovespec-work': 'issue.grovespecWork',
+  'promote-to-story': 'issue.promoteToStory',
+  'promote-to-epic': 'issue.promoteToEpic',
+  'resume-dev': 'issue.resumeDev',
+  'commit-and-done': 'issue.commitAndMarkDone',
+};
+const STORY_ACTION_LABELS: Partial<Record<BoardCardActionId, string>> = {
+  'validate-and-fix': 'workflow.validateAndFixStory',
+  'validate-only': 'workflow.validateStoryOnly',
+  'start-dev': 'workflow.startDevelopment',
+  'resume-dev': 'workflow.resumeDevelopment',
+  'commit-and-done': 'workflow.commitAndCompleteStory',
+  'mark-done': 'workflow.completeStory',
+  'apply-qa-fixes': 'workflow.applyQAFix',
+  'qa-review': 'workflow.reviewStory',
+};
+const EPIC_ACTION_LABELS: Partial<Record<BoardCardActionId, string>> = {
+  'create-next-story': 'epic.createNextStory',
+};
+const DISABLED_TITLES: Partial<Record<BoardCardActionId, string>> = {
+  'promote-to-story': 'issue.alreadyPromotedToStory',
+  'promote-to-epic': 'issue.alreadyPromotedToEpic',
+};
 
 export function CardContextMenu({
   item,
@@ -134,12 +96,14 @@ export function CardContextMenu({
   onRequestQAReview,
   onIssueStatusChange,
   onCommitAndComplete,
+  onGrovespecIssue,
+  linkStatus,
   onMenuClose,
 }: CardContextMenuProps) {
   const { t } = useTranslation('board');
   const [isOpen, setIsOpen] = useState(false);
   const [focusIndex, setFocusIndex] = useState(-1);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -147,38 +111,79 @@ export function CardContextMenu({
   const menuItems: MenuItem[] = [];
   const badge = resolveBadge(item);
 
+  // The session-starting items come from the shared card actions (Story 61.3) — same order,
+  // same conditions as the board tools. The board page passes onPromote only on BMad boards and
+  // onGrovespecIssue only on GroveSpec boards, so those callbacks carry the methodology here.
+  const methodology = onPromote ? 'bmad' : onGrovespecIssue ? 'grovespec' : undefined;
+  const cardActions = boardCardActionsFor(item, { methodology });
+  const workflowActionId = workflowCardAction(cardActions);
+  const callbackFor = (id: BoardCardActionId): (() => void) | undefined => {
+    const isWorkflow = id === workflowActionId;
+    switch (id) {
+      case 'quick-fix':
+        return onQuickFix && (() => onQuickFix(item));
+      case 'grovespec-work':
+        return onGrovespecIssue && (() => onGrovespecIssue(item));
+      case 'promote-to-story':
+        return onPromote && (() => onPromote(item, 'story'));
+      case 'promote-to-epic':
+        return onPromote && (() => onPromote(item, 'epic'));
+      case 'commit-and-done':
+        return onCommitAndComplete && (() => onCommitAndComplete(item));
+      case 'validate-and-fix':
+        return onValidateAndFixAction && (() => onValidateAndFixAction(item));
+      case 'validate-only': {
+        const validateOnly = onValidateOnlyAction ?? (isWorkflow ? onWorkflowAction : undefined);
+        return validateOnly && (() => validateOnly(item));
+      }
+      case 'create-next-story':
+        return onCreateNextStory && (() => onCreateNextStory(item));
+      default:
+        if (isWorkflow) return onWorkflowAction && (() => onWorkflowAction(item));
+        // A QA review that is not the card's workflow step is a re-request.
+        if (id === 'qa-review') return onRequestQAReview && (() => onRequestQAReview(item));
+        return undefined;
+    }
+  };
+  const labels =
+    item.type === 'issue' ? ISSUE_ACTION_LABELS : item.type === 'story' ? STORY_ACTION_LABELS : EPIC_ACTION_LABELS;
+  const pushCardActions = () => {
+    for (const a of cardActions) {
+      const run = callbackFor(a.id);
+      if (!run) continue;
+      const label =
+        a.id === 'qa-review' && (badge.id === 'qa-passed' || badge.id === 'qa-waived')
+          ? 'workflow.requestQAReview'
+          : labels[a.id];
+      if (!label) continue;
+      const blockedTitle = DISABLED_TITLES[a.id];
+      menuItems.push({
+        label: t(label),
+        action: run,
+        ...(a.enabled ? {} : { disabled: true, title: blockedTitle ? t(blockedTitle) : a.reason }),
+      });
+    }
+  };
+
   if (item.type === 'issue') {
     if (badge.id === 'open') {
-      if (onQuickFix) {
-        menuItems.push({ label: t('issue.quickFix'), action: () => onQuickFix(item) });
-      }
-      if (onPromote) {
-        menuItems.push({
-          label: t('issue.promoteToStory'),
-          action: () => onPromote(item, 'story'),
-          disabled: !!item.linkedStory,
-          title: item.linkedStory ? t('issue.alreadyPromotedToStory') : undefined,
-        });
-        menuItems.push({
-          label: t('issue.promoteToEpic'),
-          action: () => onPromote(item, 'epic'),
-          disabled: !!item.linkedEpic,
-          title: item.linkedEpic ? t('issue.alreadyPromotedToEpic') : undefined,
-        });
-      }
+      pushCardActions();
       if (onEdit) {
         menuItems.push({ label: t('common:button.edit'), action: () => onEdit(item) });
       }
       if (onClose) {
         menuItems.push({ label: t('common:button.close'), action: () => onClose(item) });
       }
-    } else if (badge.id === 'in-progress' && onWorkflowAction) {
-      menuItems.push({ label: t('issue.resumeDev'), action: () => onWorkflowAction(item) });
+    } else if (badge.id === 'in-progress') {
+      pushCardActions();
+      // Linked nodes all done with no open recheck → the user may close the issue.
+      // Never automatic (Story BS-42 AC 12).
+      if (linkStatus?.complete && onIssueStatusChange) {
+        menuItems.push({ label: t('issue.markDone'), action: () => onIssueStatusChange(item, 'Done') });
+      }
     } else if (badge.id === 'ready-for-done' && onIssueStatusChange) {
       // Ready for Done → commit & done, then plain done
-      if (onCommitAndComplete) {
-        menuItems.push({ label: t('issue.commitAndMarkDone'), action: () => onCommitAndComplete(item) });
-      }
+      pushCardActions();
       menuItems.push({ label: t('issue.markDone'), action: () => onIssueStatusChange(item, 'Done') });
     } else if ((badge.id === 'closed' || badge.id === 'done' || badge.id === 'promoted') && onReopen) {
       menuItems.push({ label: t('issue.reopen'), action: () => onReopen(item) });
@@ -190,27 +195,12 @@ export function CardContextMenu({
       });
     }
   } else if (item.type === 'story') {
-    const workflowItems = getStoryWorkflowActions(item, badge.id, onWorkflowAction, onValidateAndFixAction, onValidateOnlyAction, onCommitAndComplete, onRequestQAReview, t);
-    for (const wi of workflowItems) {
-      menuItems.push(wi);
-    }
-    // QA re-request: stories that passed/waived QA can re-request
-    if (
-      onRequestQAReview &&
-      (badge.id === 'qa-passed' || badge.id === 'qa-waived')
-    ) {
-      menuItems.push({
-        label: t('workflow.requestQAReview'),
-        action: () => onRequestQAReview(item),
-      });
-    }
+    pushCardActions();
   } else if (item.type === 'epic') {
     if (onViewEpicStories) {
       menuItems.push({ label: t('epic.viewSubStories'), action: () => onViewEpicStories(item) });
     }
-    if (badge.id !== 'done' && onCreateNextStory) {
-      menuItems.push({ label: t('epic.createNextStory'), action: () => onCreateNextStory(item) });
-    }
+    pushCardActions();
   }
 
   const closeMenu = useCallback(() => {
@@ -219,14 +209,28 @@ export function CardContextMenu({
     onMenuClose?.();
   }, [onMenuClose]);
 
-  // Compute menu position when opened
-  useEffect(() => {
-    if (!isOpen || !buttonRef.current) return;
+  // Place the menu once it is rendered (hidden) and measurable: below the
+  // button when it fits, else above when there is more room there; on the
+  // side it lands it is height-capped to the viewport and scrolls inside, so
+  // every item stays reachable even for a card at the bottom of the screen.
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setMenuPos(null);
+      return;
+    }
+    if (!buttonRef.current || !menuRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();
     const menuWidth = 192; // w-48 = 12rem = 192px
     let left = rect.right - menuWidth;
     if (left < 0) left = rect.left;
-    setMenuPos({ top: rect.bottom + 4, left });
+    const height = menuRef.current.scrollHeight;
+    const roomBelow = Math.max(0, window.innerHeight - rect.bottom - MENU_GAP - MENU_MARGIN);
+    const roomAbove = Math.max(0, rect.top - MENU_GAP - MENU_MARGIN);
+    if (height <= roomBelow || roomBelow >= roomAbove) {
+      setMenuPos({ top: rect.bottom + MENU_GAP, left, maxHeight: roomBelow });
+    } else {
+      setMenuPos({ top: rect.top - MENU_GAP - Math.min(height, roomAbove), left, maxHeight: roomAbove });
+    }
   }, [isOpen]);
 
   // Outside click to close
@@ -245,6 +249,8 @@ export function CardContextMenu({
     return () => document.removeEventListener('mousedown', handleMouseDown);
   }, [isOpen, closeMenu]);
 
+  useOverlayEscape(isOpen, closeMenu);
+
   // Keyboard navigation
   useEffect(() => {
     if (!isOpen) return;
@@ -255,10 +261,6 @@ export function CardContextMenu({
         .filter((i) => i !== -1);
 
       switch (e.key) {
-        case 'Escape':
-          e.preventDefault();
-          closeMenu();
-          break;
         case 'ArrowDown': {
           e.preventDefault();
           if (enabledItems.length === 0) break;
@@ -315,12 +317,16 @@ export function CardContextMenu({
         <MoreVertical className="w-4 h-4" />
       </button>
 
-      {isOpen && menuPos && createPortal(
+      {isOpen && createPortal(
         <div
           ref={menuRef}
           role="menu"
-          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left }}
-          className="w-48 bg-white dark:bg-[#263240] border border-gray-300 dark:border-[#3a4d5e] rounded-lg shadow-lg z-50 py-1"
+          style={
+            menuPos
+              ? { position: 'fixed', top: menuPos.top, left: menuPos.left, maxHeight: menuPos.maxHeight, overflowY: 'auto' }
+              : { position: 'fixed', top: 0, left: 0, visibility: 'hidden' }
+          }
+          className="w-48 bg-white dark:bg-surface-raised border border-gray-300 dark:border-surface-line rounded-lg shadow-lg z-50 py-1"
         >
           {menuItems.map((mi, idx) => (
             <button
@@ -332,8 +338,8 @@ export function CardContextMenu({
                 mi.disabled
                   ? 'text-gray-500 dark:text-gray-400 cursor-not-allowed'
                   : idx === focusIndex
-                    ? 'bg-gray-100 dark:bg-[#253040] text-gray-900 dark:text-white'
-                    : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#253040]'
+                    ? 'bg-gray-100 dark:bg-surface-subtle text-gray-900 dark:text-white'
+                    : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle'
               }`}
               onClick={(e) => {
                 e.stopPropagation();

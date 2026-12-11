@@ -5,7 +5,9 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { DEFAULT_PERMISSION_MODE } from '@hammoc/shared';
 import { HelpSection } from '../HelpSection';
+import { PERMISSION_CYCLE } from '../../PermissionModeSelector';
 
 describe('HelpSection', () => {
   const originalPlatform = navigator.platform;
@@ -38,13 +40,35 @@ describe('HelpSection', () => {
     expect(screen.getByText(/즐겨찾기로 등록 가능/)).toBeInTheDocument();
   });
 
-  it('TC-3: renders all three Permission Mode options', () => {
+  // RU-13.2 v2 verify14 #25: the guide once kept its own three-mode copy with
+  // "Ask before edits (default)" baked into the label, missing Auto and Bypass.
+  it('TC-3: renders every permission mode, tagging only the shared default', () => {
     render(<HelpSection />);
 
     expect(screen.getByText('권한 모드')).toBeInTheDocument();
-    expect(screen.getByText('Plan')).toBeInTheDocument();
-    expect(screen.getByText('Ask before edits (기본)')).toBeInTheDocument();
-    expect(screen.getByText('Edit Automatically')).toBeInTheDocument();
+    for (const label of ['Plan', 'Ask before edits', 'Edit Automatically', 'Auto', 'Bypass']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText(/모든 권한 확인을 건너뜁니다/)).toBeInTheDocument();
+
+    const tagged = screen.getAllByText('(기본)');
+    expect(tagged).toHaveLength(1);
+    expect(tagged[0].closest('li')).toBe(screen.getByTestId(`help-permission-${DEFAULT_PERMISSION_MODE}`));
+    expect(DEFAULT_PERMISSION_MODE).toBe('auto');
+  });
+
+  it('TC-3b: lists exactly the modes the input selector cycles through', () => {
+    render(<HelpSection />);
+    const listed = screen.getAllByTestId(/^help-permission-/).map((el) => el.dataset.testid!.replace('help-permission-', ''));
+    expect([...listed].sort()).toEqual([...PERMISSION_CYCLE].sort());
+  });
+
+  it('TC-3c: the note points at the Claude global page and the Codex policies', () => {
+    render(<HelpSection />);
+    const note = screen.getByText(/기본 권한 모드는/);
+    expect(note.textContent).toContain('설정 > 전역 설정 > Claude 전역 설정');
+    expect(note.textContent).toContain('프로젝트 설정');
+    expect(note.textContent).toContain('Codex 전역 설정');
   });
 
   it('TC-4: renders BMad Method guide', () => {

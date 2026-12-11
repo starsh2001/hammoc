@@ -21,7 +21,7 @@ import {
   DEFAULT_CONTEXT_WINDOW,
 } from '../../stores/observabilityStore';
 import { useChatStore } from '../../stores/chatStore';
-import { McpCallChart } from './harness/observability/McpCallChart';
+import { McpCallChart, isMcpFilterActive } from './harness/observability/McpCallChart';
 import { McpCallTimeline } from './harness/observability/McpCallTimeline';
 import { TokenAttributionChart } from './harness/observability/TokenAttributionChart';
 
@@ -30,10 +30,14 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
 
   const aggregates = useObservabilityStore((s) => s.aggregates);
   const timeline = useObservabilityStore((s) => s.timeline);
+  const facets = useObservabilityStore((s) => s.facets);
+  const sessions = useObservabilityStore((s) => s.sessions);
   const filter = useObservabilityStore((s) => s.filter);
   const mcpLoading = useObservabilityStore((s) => s.mcpLoading);
+  const mcpError = useObservabilityStore((s) => s.mcpError);
   const attribution = useObservabilityStore((s) => s.attribution);
   const attrLoading = useObservabilityStore((s) => s.attrLoading);
+  const attrError = useObservabilityStore((s) => s.attrError);
   const exactByHash = useObservabilityStore((s) => s.exactByHash);
   const exactPending = useObservabilityStore((s) => s.exactPending);
   const tokenizer = useObservabilityStore((s) => s.tokenizer);
@@ -56,7 +60,7 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
   return (
     <div className="flex flex-col gap-5" data-testid="observability-panel">
       <div>
-        <h3 className="text-sm font-semibold text-gray-100">{t('harness.observability.title')}</h3>
+        <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">{t('harness.observability.title')}</h3>
         <p className="text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.subtitle')}</p>
       </div>
 
@@ -64,11 +68,14 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
       <div className="flex flex-col gap-3">
         <McpCallChart
           aggregates={aggregates}
+          facets={facets}
+          sessions={sessions}
           filter={filter}
           onFilterChange={(patch) => store.setFilter(patch)}
           loading={mcpLoading}
+          error={mcpError}
         />
-        <McpCallTimeline timeline={timeline} />
+        <McpCallTimeline timeline={timeline} error={mcpError} filtered={isMcpFilterActive(filter)} />
       </div>
 
       {/* (B) token attribution */}
@@ -79,15 +86,16 @@ export function ObservabilityPanel({ projectSlug }: { projectSlug: string }) {
         contextWindow={contextWindow}
         onRequestExact={(item) => void store.requestExactCount(projectSlug, item)}
         loading={attrLoading}
+        error={attrError}
       />
 
       {/* (B4) tokenizer tier toggle — panel-internal, persists globally */}
-      <section data-testid="observability-tokenizer" className="rounded border border-gray-700 bg-gray-800/40 p-3">
-        <h4 className="mb-1 text-sm font-semibold text-gray-100">{t('harness.observability.tokenizer.title')}</h4>
+      <section data-testid="observability-tokenizer" className="rounded border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-3">
+        <h4 className="mb-1 text-sm font-semibold text-gray-900 dark:text-gray-100">{t('harness.observability.tokenizer.title')}</h4>
         <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">{t('harness.observability.tokenizer.help')}</p>
         <div className="flex flex-col gap-1.5">
           {tokenizerOptions.map((opt) => (
-            <label key={opt} className="flex items-center gap-2 text-xs text-gray-200">
+            <label key={opt} className="flex items-center gap-2 text-xs text-gray-800 dark:text-gray-200">
               <input
                 type="radio"
                 name="observability-tokenizer"

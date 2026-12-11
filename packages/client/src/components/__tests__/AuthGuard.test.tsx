@@ -17,6 +17,7 @@ vi.mock('../../services/api/client', () => ({
 }));
 
 vi.mock('../../services/socket', () => ({
+  setSocketSessionRefusedHandler: vi.fn(),
   getSocket: vi.fn(() => ({ on: vi.fn(), off: vi.fn() })),
   disconnectSocket: vi.fn(),
 }));
@@ -49,6 +50,7 @@ describe('AuthGuard', () => {
       isLoading: false,
       error: null,
       rateLimitInfo: null,
+      isServerUnreachable: false,
       checkAuth: vi.fn().mockResolvedValue(undefined),
     });
   });
@@ -94,6 +96,23 @@ describe('AuthGuard', () => {
     await waitFor(() => {
       expect(screen.getByText('Protected Content')).toBeInTheDocument();
     });
+  });
+
+  it('should show server-unreachable screen instead of redirecting to /login', async () => {
+    useAuthStore.setState({ isServerUnreachable: true, isLoading: false });
+    renderWithRouter();
+    // Test i18n is forced to ko
+    expect(screen.getByText('서버에 연결할 수 없습니다')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 연결' })).toBeInTheDocument();
+    expect(screen.queryByText('Login Page')).not.toBeInTheDocument();
+    expect(screen.queryByText('Protected Content')).not.toBeInTheDocument();
+  });
+
+  it('should keep unreachable screen mounted while a retry is loading', () => {
+    useAuthStore.setState({ isServerUnreachable: true, isLoading: true });
+    renderWithRouter();
+    expect(screen.getByText('서버에 연결할 수 없습니다')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /연결 확인 중/ })).toBeDisabled();
   });
 
   it('should call checkAuth on mount', () => {

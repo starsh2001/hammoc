@@ -2,7 +2,7 @@
 
 ### 1.1 Installation
 
-**Option A: Run with npx (no install)**
+**Option A: Run with npx (no global install)**
 
 ```bash
 npx hammoc
@@ -17,28 +17,40 @@ hammoc
 
 **Option C: From source (development)**
 
+Use the latest Node.js 22 patch (at least 22.13.0) for the source development toolchain.
+
 ```bash
 git clone https://github.com/starsh2001/hammoc.git
 cd hammoc
 npm install
+npm run build -w packages/shared
 npm run dev
 ```
 
+Build the shared package before the first development run. If you later edit `packages/shared`, rebuild it or run `npm run dev -w packages/shared` in a separate terminal to watch for changes. In development the server runs on port 3001 and the app opens at http://localhost:5173.
+
 ### 1.2 System Requirements
 
-- **Node.js** >= 18.0.0 (v22 LTS recommended)
-- **Claude Code CLI** installed and authenticated
+- **Node.js** >= 22.0.0 (latest Node.js 22 patch recommended; for source development, use a Node.js 22 patch at least 22.13.0)
+- **At least one connected engine** — Claude, Codex, or both:
+  - **Claude** — Connect a Claude account or an Anthropic API key during onboarding. Hammoc includes the Claude runtime; a separate Claude Code CLI installation is not required
+  - **Codex** — Press **Install** during onboarding (or in Settings › Account) and Hammoc downloads its own pinned copy of Codex (a download of up to about 170 MB) on the machine running Hammoc, then sign in with your ChatGPT account. A separately installed Codex CLI is not required (§2.27)
 - Modern browser (Chrome, Firefox, Safari, Edge)
+
+Claude sessions currently use the SDK engine; the separate Claude CLI transmission mode is disabled (§13.17). Codex runs from the Hammoc-managed copy described in §2.27.
+
+**Script Runner dependencies:** `isolated-vm` and `esbuild` are installed as optional npm dependencies. If either cannot be installed or loaded, Hammoc can still start and serve chat, but script execution (including dry runs and methodology auto loops) is unavailable. The Script Runner hub shows the reason; see §16.11 for recovery steps.
 
 ### 1.3 First Launch
 
 Open http://localhost:3000 in your browser. A multi-step onboarding wizard walks you through initial setup. Steps that are already configured are automatically skipped — returning users go straight to the login screen.
 
 1. **Display Name** — Optionally set a name for the AI to use when addressing you (can also be changed later in Settings, see §13.12). Click **Next** or **Skip**
-2. **Password** — Set an admin password (minimum 4 characters) to protect your instance. On return visits this step becomes a login screen instead. After too many failed attempts, login is temporarily locked with a countdown timer
-3. **Auth Method** — Choose how to connect to Claude:
-   - **Claude subscription** — Sign in with a Pro, Max, Team, or Enterprise account. An OAuth flow opens the authorization page in a new tab; copy the authorization code back into the wizard to complete sign-in
-   - **API key** — Enter an Anthropic API key directly (format: `sk-ant-...`)
+2. **Password** — Set an admin password (minimum 12 characters) to protect your instance. Choosing the first password also asks for the **setup code** the server prints in the terminal where you started it (and in its log file) — opening the setup link printed next to it fills the code in. This keeps whoever reaches a fresh install over the network first from claiming it. On return visits this step becomes a login screen instead. After too many failed attempts, login is temporarily locked with a countdown timer; each repeat lockout lasts longer
+3. **Connect Engines** — Claude and Codex appear as **equal-rank connection cards**, each showing its live connected/not-connected state. Connect whichever you want — Claude only, Codex only, or both. **At least one connected engine** is required to proceed; with zero connected the Continue button stays disabled with a "connect at least one engine" hint. Connected cards remain clickable to re-check the account or sign in again
+   - **Claude card** — opens the Claude connect step. Choose **Claude subscription** (sign in with a Pro, Max, Team, or Enterprise account — an OAuth flow opens the authorization page in a new tab; copy the authorization code back into the wizard) or **API key** (enter an Anthropic API key directly, format: `sk-ant-...`)
+   - **Codex card** — opens the ChatGPT connect step (§2.27). If Codex is not installed yet, press **Install** — Hammoc downloads and manages its own copy (§2.27); if it's installed but signed out, an in-app device-auth flow shows a verification link and a one-time code — open the link **on any device** (your phone works) and enter the code there. Already connected? The step just shows your account
+   - Completing or skipping an engine sub-step always returns to the engine hub — the cards refresh their state, and **Continue** unlocks once one engine is connected. A Codex-only setup completes onboarding just fine; Claude is not required
 4. **First Project** — Enter a project directory path or click **Browse** to pick a folder visually (see §5.2 for the directory picker). Click **Skip** to add a project later
 5. **All Set** — Confirmation screen with auto-redirect to the home page
 
@@ -68,29 +80,40 @@ hammoc --version            # Show version
 hammoc --help               # Show help
 ```
 
-All options are also available as environment variables (see [Environment Variables](#14-environment-variables)).
+All options are also available as environment variables (see [Environment Variables](#15-environment-variables)).
+
+Only one Hammoc server can run on one data folder (`~/.hammoc`) at a time — a second server is refused even on another `--port` (see [Another Hammoc server is using this data folder](#165-port-already-in-use)).
 
 ### 1.6 Remote Access (Reverse Proxy)
 
-If you need to expose Hammoc through a reverse proxy (Cloudflare Tunnel, nginx, etc.), use `--trust-proxy` and `--cors-origin`:
+Anyone signed in to Hammoc can run commands on this computer through chat, so the password is what stands between the network and your machine. Before opening Hammoc beyond your own network, prefer a VPN (e.g. Tailscale) or a sign-in check in front of the tunnel (e.g. Cloudflare Access) — and use a long, random password.
+
+If you expose Hammoc through a reverse proxy or tunnel (Cloudflare Tunnel, nginx, etc.), use `--trust-proxy` and `--cors-origin`:
 
 ```bash
 npx hammoc --trust-proxy --cors-origin https://hammoc.yourdomain.com
 ```
 
+When the proxy runs on the same computer, add `--host 127.0.0.1` too, so the port can be reached only through the proxy.
+
 **What `--trust-proxy` enables:**
-- Reads real client IP from proxy headers for access control (e.g. localhost-only endpoints)
-- Sets session cookies with `Secure` flag (HTTPS-only)
+- Reads the real client IP from proxy headers — sent by a proxy on the same computer — for login throttling and local-network-only features. Without it, every visitor arriving through the proxy looks like `127.0.0.1`: one visitor's failed logins lock everyone out, and the terminal opens to anyone signed in through the proxy. Hammoc writes a warning to its log when it sees a proxy without this flag
+- Sends HSTS and asks browsers to upgrade sub-resources to HTTPS
 
 **What `--cors-origin` does:**
-- Restricts cross-origin requests to the specified URL only
-- Without it, any website can make authenticated requests to your Hammoc instance
+- Names the public address your browser uses. Hammoc accepts state-changing requests and WebSocket connections only from its own address. If your proxy rewrites the `Host` header (nginx does unless you add `proxy_set_header Host $host;`), set `--cors-origin` to that address — otherwise requests are refused as cross-origin, and the server log says so with the fix. Cloudflare Tunnel, ngrok and Caddy pass the `Host` header through unchanged
 
 **Security features (always active, no configuration needed):**
-- Security headers (CSP, X-Frame-Options, HSTS, etc.)
-- Server management APIs (restart, update) restricted to localhost only
+- Security headers (CSP, X-Frame-Options; HSTS with `--trust-proxy`)
+- Session cookies are marked `Secure` whenever the connection is HTTPS — Hammoc's own TLS (§1.7) or a TLS proxy on the same computer
+- Pages from other origins — other sites, or another port on the same host such as a dev server — cannot act on Hammoc or open its WebSocket, even in a signed-in browser
+- Changing the password signs out every other session at once, including connections that are already open
+- The first password can only be chosen with the setup code from the server console (§1.3)
+- Server management APIs (restart, update) restricted to the local network
 - Terminal access restricted to local network IPs
-- Login brute-force protection (5 failed attempts → 30s lockout per IP)
+- Login brute-force protection: 5 failed attempts lock that client out, and each repeat lockout doubles (30 seconds up to 15 minutes). At most 100 failed attempts per hour are accepted across all clients (sign-ins on the server computer itself are exempt, so you can always get in there); IPv6 clients count per /64
+- `~/.hammoc/config.json` (password hash, session key) is readable by your user account only
+- The version number is shown only to signed-in users
 
 > **Note:** Hammoc does not apply request-level rate limiting itself — traffic shaping is an infrastructure concern. Configure it at your reverse proxy / WAF / API gateway (nginx `limit_req`, Cloudflare WAF rules, etc.).
 
@@ -104,7 +127,6 @@ Hammoc automatically enables HTTPS when TLS certificates are found:
 2. Restart Hammoc — it will detect the files and start an HTTPS server
 3. The startup log will show `TLS: enabled (certs from ~/.hammoc/)`
 
-If no certificates are found, the server runs over HTTP as usual.
+If no certificates are found, the server runs over HTTP as usual. With TLS enabled, session cookies are marked `Secure` automatically.
 
 > **Tip:** For local development, you can generate self-signed certificates with `mkcert` or `openssl`. For production, use certificates from Let's Encrypt or your domain provider.
-

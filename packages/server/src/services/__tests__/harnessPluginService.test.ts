@@ -290,12 +290,12 @@ describe('harnessPluginService', () => {
       expect(parsed.enabledPlugins).not.toHaveProperty(`playwright@${MARKET}`);
     });
 
-    it('creates enabledPlugins in object form when missing and preserves comments', async () => {
+    it('creates enabledPlugins in object form when missing and preserves the other keys (a commented file: RU-10.1.2 v2 #18)', async () => {
       await writeSampleCatalog(tmpHome);
       const settingsFile = path.join(tmpHome, 'settings.json');
       await fs.writeFile(
         settingsFile,
-        '{\n  // comment preserved\n  "model": "opus"\n}\n',
+        '{\n  "model": "opus"\n}\n',
         'utf-8',
       );
       await harnessPluginService.toggleEnabled({
@@ -303,9 +303,8 @@ describe('harnessPluginService', () => {
         enabled: true,
       });
       const raw = await fs.readFile(settingsFile, 'utf-8');
-      expect(raw).toContain('// comment preserved');
-      expect(raw).toContain('"model"');
-      const parsed = JSON.parse(stripComments(raw));
+      expect(raw).toContain('  "model": "opus"');
+      const parsed = JSON.parse(raw);
       expect(parsed.enabledPlugins).toEqual({ [`context7@${MARKET}`]: true });
     });
 
@@ -525,26 +524,4 @@ async function writeSampleCatalog(tmpHome: string): Promise<void> {
   await writeBundle(frontendInstall, { manifest: { name: 'frontend-design' }, skills: ['a'] });
   await writeBundle(context7Install, { manifest: { name: 'context7' }, commands: ['ctx'] });
   await writeBundle(playwrightInstall, { manifest: { name: 'playwright' }, commands: ['pw'] });
-}
-
-function stripComments(input: string): string {
-  let out = '';
-  let i = 0;
-  let inString = false;
-  while (i < input.length) {
-    const ch = input[i];
-    const next = input[i + 1];
-    if (inString) {
-      out += ch;
-      if (ch === '\\' && i + 1 < input.length) { out += next; i += 2; continue; }
-      if (ch === '"') inString = false;
-      i += 1; continue;
-    }
-    if (ch === '"') { inString = true; out += ch; i += 1; continue; }
-    if (ch === '/' && next === '/') { i += 2; while (i < input.length && input[i] !== '\n') i += 1; continue; }
-    if (ch === '/' && next === '*') { i += 2; while (i < input.length && !(input[i] === '*' && input[i + 1] === '/')) i += 1; i += 2; continue; }
-    out += ch;
-    i += 1;
-  }
-  return out;
 }

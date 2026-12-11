@@ -67,6 +67,13 @@ export interface BmadStoryStatus {
    * Derived from explicit marker comments in the story, never from file mtime.
    */
   gateFixState?: 'needed' | 'applied';
+  /**
+   * Short hash of the story file's content (absent when it could not be read)
+   * — changes whenever anything writes the story, e.g. a QA review's QA
+   * Results or the person's edit after a validate-only pass. The dashboard
+   * tells one round of a repeating step from the next by it.
+   */
+  revision?: string;
 }
 
 /** Epic with its stories */
@@ -81,6 +88,12 @@ export interface BmadEpicStatus {
   stories: BmadStoryStatus[];
   /** Number of stories defined in the PRD epic file (may exceed stories.length) */
   plannedStories?: number;
+  /**
+   * The planned story ids themselves (`3.1`, `3.2`, …), ascending — the next
+   * story to draft is the first one with no story file, as the %bmad-auto
+   * runtime picks it. Present exactly when `plannedStories` is.
+   */
+  plannedStoryIds?: string[];
   /** Project-relative path to the PRD file containing this epic */
   filePath?: string;
 }
@@ -110,6 +123,21 @@ export interface GateParseError {
   message: string;
 }
 
+/**
+ * One surfaced read/validation failure outside gate YAML parsing (the provider
+ * degrades instead of throwing — the GroveSpec/WeaveDoc `parseErrors` idiom):
+ * a missing or ill-typed core-config value, a configured path that leaves the
+ * project, a directory or document that exists but cannot be read, a gate whose
+ * decision is outside PASS|CONCERNS|FAIL|WAIVED. Whatever it names is shown as
+ * absent, so the UI must say it was not read rather than let it pass as "none".
+ */
+export interface BmadParseError {
+  source: 'config' | 'documents' | 'stories' | 'qa' | 'gates';
+  /** Project-relative file or directory path (or the config key's file). */
+  file: string;
+  message: string;
+}
+
 export interface BmadStatusResponse {
   config: BmadConfig;
   documents: BmadDocuments;
@@ -117,6 +145,8 @@ export interface BmadStatusResponse {
   epics: BmadEpicStatus[];
   /** QA gate files that failed to parse. Omitted/empty when all gates parsed. */
   gateParseErrors?: GateParseError[];
+  /** Other read/validation failures. Omitted entirely when there are none. */
+  parseErrors?: BmadParseError[];
 }
 
 export const BMAD_STATUS_ERRORS = {

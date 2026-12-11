@@ -3,18 +3,23 @@
  * [Source: Story 3.6 - Task 6]
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BrowseResponse } from '@hammoc/shared';
 import { NewProjectDialog } from '../NewProjectDialog';
 import { useProjectStore } from '../../stores/projectStore';
 import { systemBrowseApi } from '../../services/api/systemBrowse.js';
+import { resetServerPathExampleCache } from '../../hooks/useServerPathExample';
 
-// Mock the project store
-vi.mock('../../stores/projectStore', () => ({
-  useProjectStore: vi.fn(),
-}));
+// Mock the project store. The real zustand hook also exposes `getState` (the
+// dialog reads the LIVE fetching flag through it), so the mock mirrors that by
+// delegating to the hook mock — per-test mockReturnValue overrides flow through.
+vi.mock('../../stores/projectStore', () => {
+  const hook = vi.fn();
+  (hook as unknown as { getState: () => unknown }).getState = () => hook();
+  return { useProjectStore: hook };
+});
 
 // Mock the system browse API consumed by the directory browser dialog (Story 34.2)
 vi.mock('../../services/api/systemBrowse.js', () => ({
@@ -33,7 +38,7 @@ describe('NewProjectDialog', () => {
   const mockClearCreateError = vi.fn();
   const mockClearPathValidation = vi.fn();
   const mockAbortCreation = vi.fn();
-  const mockFetchBmadVersions = vi.fn();
+  const mockFetchMethodologyBundles = vi.fn();
 
   const defaultStoreState = {
     isCreating: false,
@@ -45,18 +50,47 @@ describe('NewProjectDialog', () => {
     clearCreateError: mockClearCreateError,
     clearPathValidation: mockClearPathValidation,
     abortCreation: mockAbortCreation,
-    bmadVersions: ['4.44.3'],
-    isFetchingVersions: false,
-    fetchBmadVersions: mockFetchBmadVersions,
+    methodologyBundles: [{ methodology: 'bmad', versions: ['4.44.3'] }],
+    isFetchingBundles: false,
+    fetchMethodologyBundles: mockFetchMethodologyBundles,
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(useProjectStore).mockReturnValue(defaultStoreState);
+    // Each test asks for the server home afresh — a home kept from an earlier test would land
+    // its example after that test ended.
+    resetServerPathExampleCache();
   });
 
   afterEach(() => {
+    // Unmount before the mocks are reset: an answer still on its way (the server home for the
+    // path example) would otherwise re-render the dialog against a reset store mock.
+    cleanup();
     vi.resetAllMocks();
+  });
+
+  // RU-06.2 v2 #19: the path example comes from the server's home, not the browser's OS.
+  describe('path example', () => {
+    it('follows the server home format even when the browser runs another OS', async () => {
+      const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+      vi.mocked(systemBrowseApi.browse).mockResolvedValue({
+        path: null, parent: null, home: '/home/kim', isDriveRoots: true, entries: [],
+      } as BrowseResponse);
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      await waitFor(() =>
+        expect(document.getElementById('project-path')).toHaveAttribute('placeholder', '/home/kim/my-project'),
+      );
+      platform.mockRestore();
+    });
+
+    it('does not ask the server while the dialog is closed', () => {
+      render(<NewProjectDialog isOpen={false} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      expect(systemBrowseApi.browse).not.toHaveBeenCalled();
+    });
   });
 
   describe('Rendering', () => {
@@ -85,13 +119,37 @@ describe('NewProjectDialog', () => {
       expect(screen.getByLabelText('프로젝트 경로')).toBeInTheDocument();
     });
 
-    it('renders BMad checkbox checked by default', () => {
+    it('defaults the methodology picker to the first installable methodology', () => {
       render(
         <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
       );
 
-      const checkbox = screen.getByRole('checkbox', { name: /BMad Method 초기화/ });
-      expect(checkbox).toBeChecked();
+      const select = screen.getByLabelText('방법론') as HTMLSelectElement;
+      expect(select).toBeInTheDocument();
+      expect(select.value).toBe('bmad');
+      // Version sub-select is visible for a selected (non-None) methodology
+      expect(screen.getByLabelText('버전')).toBeInTheDocument();
+    });
+
+    // RU-04.2.2 v2 verify12 신규-A (#22): the version picker kept the indent and the
+    // short box of its days as a checkbox sub-option, so it sat 4px in from the
+    // methodology picker above it and fell under the dialog's 44px touch target.
+    // jsdom computes no layout, so this pins the classes that decide it; the real
+    // alignment is re-read in the Z layout sweep's new-project shots.
+    it('lines the version picker up with the methodology picker: same left edge, same box height', () => {
+      render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+
+      const methodology = screen.getByLabelText('방법론');
+      const version = screen.getByLabelText('버전');
+      const sizing = (el: HTMLElement) =>
+        el.className.split(/\s+/).filter((c) => /^(w-|min-h-|py-|px-)/.test(c)).sort();
+      expect(sizing(version)).toEqual(sizing(methodology));
+      expect(sizing(version)).toContain('min-h-[44px]');
+      const offset = /^-?(m|p)(l|x|s)-/;
+      expect(version.parentElement!.className.split(/\s+/).filter((c) => offset.test(c))).toEqual([]);
+      expect(methodology.parentElement!.className.split(/\s+/).filter((c) => offset.test(c))).toEqual([]);
     });
 
     it('renders cancel and create buttons', () => {
@@ -101,6 +159,54 @@ describe('NewProjectDialog', () => {
 
       expect(screen.getByRole('button', { name: '취소' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '생성' })).toBeInTheDocument();
+    });
+
+    it('shows a load error with retry when the bundles fetch failed (not a silent None-only picker)', async () => {
+      // A failed fetch must not masquerade as "no methodologies exist": without
+      // the error surface, submitting would silently create a plain project
+      // against the documented "defaults to the first installable" behavior.
+      const user = userEvent.setup();
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        methodologyBundles: [],
+        isFetchingBundles: false,
+        bundlesError: '서버 오류',
+      });
+
+      render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+
+      expect(screen.getByText('방법론 목록을 불러오지 못했습니다.')).toBeInTheDocument();
+      expect(screen.queryByLabelText('방법론')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: '다시 시도' }));
+      // Once from the open effect + once from the retry button.
+      expect(mockFetchMethodologyBundles).toHaveBeenCalledTimes(2);
+    });
+
+    it('blocks submit while the bundles fetch has failed (button disabled + Enter guarded)', async () => {
+      // Same hazard as submitting mid-load through a different door: with the
+      // picker never initialized the selection is stuck at 'none', so a submit
+      // would silently create a plain project. The error banner offers retry.
+      const user = userEvent.setup();
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        methodologyBundles: [],
+        isFetchingBundles: false,
+        bundlesError: '서버 오류',
+      });
+
+      render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+
+      const pathInput = screen.getByLabelText('프로젝트 경로');
+      await user.type(pathInput, '/Users/user/new-project');
+
+      expect(screen.getByRole('button', { name: '생성' })).toBeDisabled();
+      await user.keyboard('{Enter}');
+      expect(mockCreateProject).not.toHaveBeenCalled();
     });
   });
 
@@ -137,20 +243,20 @@ describe('NewProjectDialog', () => {
       expect(mockOnClose).toHaveBeenCalled();
     });
 
-    it('toggles BMad checkbox', async () => {
+    it('switches methodology to None and hides the version selector', async () => {
       const user = userEvent.setup();
       render(
         <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
       );
 
-      const checkbox = screen.getByRole('checkbox', { name: /BMad Method 초기화/ });
-      expect(checkbox).toBeChecked();
+      const select = screen.getByLabelText('방법론') as HTMLSelectElement;
+      expect(select.value).toBe('bmad');
+      expect(screen.getByLabelText('버전')).toBeInTheDocument();
 
-      await user.click(checkbox);
-      expect(checkbox).not.toBeChecked();
-
-      await user.click(checkbox);
-      expect(checkbox).toBeChecked();
+      await user.selectOptions(select, 'none');
+      expect(select.value).toBe('none');
+      // Version selector is hidden when None is chosen
+      expect(screen.queryByLabelText('버전')).not.toBeInTheDocument();
     });
 
     it('validates path on blur', async () => {
@@ -196,12 +302,61 @@ describe('NewProjectDialog', () => {
       await user.click(screen.getByRole('button', { name: '생성' }));
 
       await waitFor(() => {
-        expect(mockCreateProject).toHaveBeenCalledWith('/Users/test/project', true, '4.44.3');
+        expect(mockCreateProject).toHaveBeenCalledWith('/Users/test/project', {
+          methodology: 'bmad',
+          methodologyVersion: '4.44.3',
+        });
       });
 
       await waitFor(() => {
-        expect(mockOnSuccess).toHaveBeenCalledWith('new-slug', false, undefined);
+        expect(mockOnSuccess).toHaveBeenCalledWith('new-slug', false, undefined, undefined);
       });
+    });
+
+    it('submits methodology none when None is selected (installs nothing)', async () => {
+      const user = userEvent.setup();
+      mockValidatePath.mockResolvedValue({ valid: true, exists: true, isProject: false });
+      mockCreateProject.mockResolvedValue({
+        project: { projectSlug: 'new-slug', originalPath: '/test' },
+        isExisting: false,
+      });
+
+      render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+
+      await user.selectOptions(screen.getByLabelText('방법론'), 'none');
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/Users/test/project');
+      await user.click(screen.getByRole('button', { name: '생성' }));
+
+      await waitFor(() => {
+        expect(mockCreateProject).toHaveBeenCalledWith('/Users/test/project', {
+          methodology: 'none',
+          methodologyVersion: undefined,
+        });
+      });
+    });
+
+    it('ignores submit while methodology bundles are still loading (pre-init guard)', async () => {
+      // Before the picker initializes, selectedMethodology is still 'none' — a
+      // submit in that window would silently create a PLAIN project against the
+      // documented "defaults to the first installable methodology" behavior.
+      // Enter bypasses the disabled footer button, so the handler must guard too.
+      const user = userEvent.setup();
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        methodologyBundles: [],
+        isFetchingBundles: true,
+      });
+
+      render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+
+      expect(screen.getByRole('button', { name: '생성' })).toBeDisabled();
+
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/Users/test/project{Enter}');
+      expect(mockCreateProject).not.toHaveBeenCalled();
     });
 
     it('submits with Enter key', async () => {
@@ -261,6 +416,213 @@ describe('NewProjectDialog', () => {
 
       const submit = screen.getByRole('button', { name: '생성' });
       expect(submit).toBeDisabled();
+    });
+  });
+
+  // Story 48.2 — a directory that already follows a methodology keeps it: the
+  // picker is pinned to the detection and nothing is installed.
+  describe('Detected Methodology Compliance (Story 48.2)', () => {
+    const detectedValidation = {
+      valid: true,
+      exists: true,
+      isProject: false,
+      detectedMethodology: 'grovespec' as const,
+    };
+
+    it('pins the picker to the detected methodology and hides the version select', () => {
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: detectedValidation,
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      expect(screen.getByText(/이미 GroveSpec이\(가\) 적용되어 있습니다/)).toBeInTheDocument();
+
+      const select = screen.getByLabelText('방법론') as HTMLSelectElement;
+      expect(select.value).toBe('grovespec');
+      expect(select).toBeDisabled();
+      // Nothing gets installed, so there is no version to choose.
+      expect(screen.queryByLabelText('버전')).not.toBeInTheDocument();
+    });
+
+    it('submits the detected methodology as is (not none)', async () => {
+      const user = userEvent.setup();
+      mockCreateProject.mockResolvedValue({
+        project: { projectSlug: 'new-slug', originalPath: '/test' },
+        isExisting: false,
+      });
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: detectedValidation,
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/Users/test/grove-project');
+      await user.click(screen.getByRole('button', { name: '생성' }));
+
+      await waitFor(() => {
+        expect(mockCreateProject).toHaveBeenCalledWith('/Users/test/grove-project', {
+          methodology: 'grovespec',
+          methodologyVersion: undefined,
+        });
+      });
+    });
+
+    it('pins the payload from the re-validation result, not from the rendered state', async () => {
+      // With `pathValidation` already in the store, submit takes the branch that
+      // SKIPS re-validation — so the case above never exercises the debounce
+      // window. Here the store holds nothing and the payload must come from the
+      // validation the submit handler awaits itself.
+      const user = userEvent.setup();
+      mockValidatePath.mockResolvedValue(detectedValidation);
+      mockCreateProject.mockResolvedValue({
+        project: { projectSlug: 'new-slug', originalPath: '/test' },
+        isExisting: false,
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      // Nothing is rendered as detected (pathValidation is null), and the picker
+      // still shows the default BMad — yet the payload must follow the disk.
+      expect((screen.getByLabelText('방법론') as HTMLSelectElement).value).toBe('bmad');
+
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/Users/test/grove-project');
+      await user.click(screen.getByRole('button', { name: '생성' }));
+
+      await waitFor(() => {
+        expect(mockCreateProject).toHaveBeenCalledWith('/Users/test/grove-project', {
+          methodology: 'grovespec',
+          methodologyVersion: undefined,
+        });
+      });
+    });
+
+    it('restores the user selection when the detection disappears', async () => {
+      // Evidence that the detection derives an effective value instead of
+      // overwriting the picker state: the user's own "None" survives.
+      const user = userEvent.setup();
+
+      const { rerender } = render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+
+      await user.selectOptions(screen.getByLabelText('방법론'), 'none');
+      expect((screen.getByLabelText('방법론') as HTMLSelectElement).value).toBe('none');
+
+      // Path edited to a directory that already follows GroveSpec
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: detectedValidation,
+      });
+      rerender(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      expect((screen.getByLabelText('방법론') as HTMLSelectElement).value).toBe('grovespec');
+
+      // ...and then to a clean directory
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: { valid: true, exists: true, isProject: false },
+      });
+      rerender(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      expect((screen.getByLabelText('방법론') as HTMLSelectElement).value).toBe('none');
+    });
+
+    it('applies no compliance UI at all for an already-registered project', () => {
+      // That screen already blocks creation; a picker locked for no visible
+      // reason would only blur what is actually blocking.
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: {
+          valid: true,
+          exists: true,
+          isProject: true,
+          projectSlug: 'existing-slug',
+          detectedMethodology: 'grovespec' as const,
+        },
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      expect(screen.queryByText(/적용되어 있습니다/)).not.toBeInTheDocument();
+      const select = screen.getByLabelText('방법론') as HTMLSelectElement;
+      expect(select).not.toBeDisabled();
+      expect(select.value).toBe('bmad');
+      expect(screen.getByLabelText('버전')).toBeInTheDocument();
+    });
+
+    // Story 48.3 — coexisting markers add a line INSIDE this same notice; no
+    // second box and no second alert region.
+    it('adds the multiple-marker line to the existing notice and keeps the picker pinned', () => {
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: {
+          ...detectedValidation,
+          detectedMethodologies: ['grovespec', 'weavedoc'] as const,
+        },
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      const notices = screen.getAllByRole('alert');
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toHaveTextContent('이미 GroveSpec이(가) 적용되어 있습니다');
+      expect(notices[0]).toHaveTextContent('방법론 마커가 여러 개 감지되었습니다');
+      expect(notices[0]).toHaveTextContent('GroveSpec, WeaveDoc');
+
+      // Multiple markers do not change which one is active, so the pin holds.
+      const select = screen.getByLabelText('방법론') as HTMLSelectElement;
+      expect(select.value).toBe('grovespec');
+      expect(select).toBeDisabled();
+    });
+  });
+
+  // RU-04.1 v2 verify13 new-A: the server refuses a methodology at the user's home (its
+  // commands and skills would reach every project), so the dialog picks None and says why.
+  describe('Home folder (RU-04.1 v2 verify13 new-A)', () => {
+    const homeValidation = { valid: true, exists: true, isProject: false, isHomeDirectory: true as const };
+
+    it('locks the picker at None, hides the version and explains why', () => {
+      vi.mocked(useProjectStore).mockReturnValue({ ...defaultStoreState, pathValidation: homeValidation });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      expect(screen.getByTestId('home-directory-notice')).toHaveTextContent('홈 폴더라서 방법론을 설치하지 않습니다');
+      const select = screen.getByLabelText('방법론') as HTMLSelectElement;
+      expect(select.value).toBe('none');
+      expect(select).toBeDisabled();
+      expect(screen.queryByLabelText('버전')).not.toBeInTheDocument();
+    });
+
+    it('submits none from the validation the submit awaits, even while the picker still shows BMad', async () => {
+      const user = userEvent.setup();
+      mockValidatePath.mockResolvedValue(homeValidation);
+      mockCreateProject.mockResolvedValue({
+        project: { projectSlug: 'home-slug', originalPath: '/home/me' },
+        isExisting: false,
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      expect((screen.getByLabelText('방법론') as HTMLSelectElement).value).toBe('bmad');
+
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/home/me');
+      await user.click(screen.getByRole('button', { name: '생성' }));
+
+      await waitFor(() => {
+        expect(mockCreateProject).toHaveBeenCalledWith('/home/me', { methodology: 'none', methodologyVersion: undefined });
+      });
+    });
+
+    it('a methodology already detected at the home keeps the detection notice instead', () => {
+      vi.mocked(useProjectStore).mockReturnValue({
+        ...defaultStoreState,
+        pathValidation: { ...homeValidation, detectedMethodology: 'bmad' as const },
+      });
+
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+
+      expect(screen.queryByTestId('home-directory-notice')).not.toBeInTheDocument();
+      expect((screen.getByLabelText('방법론') as HTMLSelectElement).value).toBe('bmad');
     });
   });
 
@@ -335,7 +697,7 @@ describe('NewProjectDialog', () => {
       );
 
       expect(screen.getByLabelText('프로젝트 경로')).toBeDisabled();
-      expect(screen.getByRole('checkbox')).toBeDisabled();
+      expect(screen.getByLabelText('방법론')).toBeDisabled();
     });
   });
 
@@ -382,6 +744,33 @@ describe('NewProjectDialog', () => {
       expect(mockOnClose).toHaveBeenCalled();
 
       confirmSpy.mockRestore();
+    });
+  });
+
+  describe('Late completion after cancel (RU-04.2.2 v2 #11)', () => {
+    it('does not navigate or close a reopened dialog when the cancelled create finishes late', async () => {
+      const user = userEvent.setup();
+      mockValidatePath.mockResolvedValue({ valid: true, exists: true, isProject: false });
+      let finishCreate!: (value: unknown) => void;
+      mockCreateProject.mockImplementation(() => new Promise((resolve) => { finishCreate = resolve; }));
+
+      const { rerender } = render(
+        <NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />
+      );
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/Users/test/project');
+      await user.click(screen.getByRole('button', { name: '생성' }));
+      await waitFor(() => expect(mockCreateProject).toHaveBeenCalled());
+
+      // Closed and opened again while the create was still in flight.
+      rerender(<NewProjectDialog isOpen={false} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      rerender(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      mockOnClose.mockClear();
+
+      finishCreate({ project: { projectSlug: 'new-slug', originalPath: '/test' }, isExisting: false });
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(mockOnSuccess).not.toHaveBeenCalled();
+      expect(mockOnClose).not.toHaveBeenCalled();
     });
   });
 
@@ -482,6 +871,25 @@ describe('NewProjectDialog', () => {
       expect(await screen.findByText('디렉토리 선택')).toBeInTheDocument();
       // Let the dialog's async load settle (tree content) before the test ends.
       await screen.findByText('proj');
+    });
+
+    // RU-09.2.1 v2 #28: the click leaves focus on "Browse" inside this dialog, so
+    // Esc used to reach this dialog's handler and close both — losing the input.
+    it('Esc right after opening the browser closes only the browser and keeps the typed path', async () => {
+      const user = userEvent.setup();
+      render(<NewProjectDialog isOpen={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      await user.type(screen.getByLabelText('프로젝트 경로'), '/typed');
+
+      const browse = screen.getByRole('button', { name: '디렉토리 찾아보기' });
+      await user.click(browse);
+      expect(await screen.findByText('디렉토리 선택')).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+
+      expect(screen.queryByText('디렉토리 선택')).not.toBeInTheDocument();
+      expect(mockOnClose).not.toHaveBeenCalled();
+      expect((screen.getByLabelText('프로젝트 경로') as HTMLInputElement).value).toBe('/typed');
+      // Focus is back on "Browse", so the next Esc closes the new project dialog.
+      expect(document.activeElement).toBe(browse);
     });
 
     it('fills the path input and runs existing validation when a path is selected (AC7)', async () => {

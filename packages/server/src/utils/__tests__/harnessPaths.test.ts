@@ -17,6 +17,8 @@ import {
   resolveBmadCoreConfigPath,
   resolveContextBuilderManifestPath,
   resolveContextBuilderScriptPath,
+  resolveMethodologyArchivePath,
+  resolveMethodologyArchiveRoot,
 } from '../harnessPaths.js';
 import { projectService } from '../../services/projectService.js';
 
@@ -284,6 +286,50 @@ describe('resolveContextBuilderManifestPath / resolveContextBuilderScriptPath (S
       await expect(resolveContextBuilderScriptPath(evil)).rejects.toMatchObject({
         code: HARNESS_ERRORS.HARNESS_PATH_DENIED.code,
       });
+    }
+  });
+});
+
+describe('resolveMethodologyArchivePath / resolveMethodologyArchiveRoot (Story 43.5)', () => {
+  const originalOverride = process.env.HAMMOC_HOME_OVERRIDE;
+
+  afterEach(() => {
+    if (originalOverride === undefined) {
+      delete process.env.HAMMOC_HOME_OVERRIDE;
+    } else {
+      process.env.HAMMOC_HOME_OVERRIDE = originalOverride;
+    }
+  });
+
+  it('resolves ~/.hammoc/methodology-archive/{slug}/{methodology}', async () => {
+    const home = path.join(os.tmpdir(), 'hammoc-home-' + Date.now());
+    process.env.HAMMOC_HOME_OVERRIDE = home;
+    const { archiveRoot, methodologyArchiveDir } = await resolveMethodologyArchivePath(
+      'my-slug',
+      'bmad',
+    );
+    expect(archiveRoot).toBe(path.join(home, '.hammoc', 'methodology-archive', 'my-slug'));
+    expect(methodologyArchiveDir).toBe(path.join(archiveRoot, 'bmad'));
+  });
+
+  it('rejects traversal-bearing slugs with HARNESS_PATH_DENIED (both resolvers)', async () => {
+    const backslash = String.fromCharCode(92);
+    const nul = String.fromCharCode(0);
+    for (const evil of ['', '..', '../escape', 'a/b', `a${backslash}b`, `a${nul}b`]) {
+      await expect(resolveMethodologyArchivePath(evil, 'bmad')).rejects.toMatchObject({
+        code: HARNESS_ERRORS.HARNESS_PATH_DENIED.code,
+      });
+      expect(() => resolveMethodologyArchiveRoot(evil)).toThrowError(
+        expect.objectContaining({ code: HARNESS_ERRORS.HARNESS_PATH_DENIED.code }),
+      );
+    }
+  });
+
+  it('rejects non-registered methodologies (none / arbitrary strings) — never a path component', async () => {
+    for (const m of ['none', 'not-a-methodology', '../evil'] as const) {
+      await expect(
+        resolveMethodologyArchivePath('my-slug', m as never),
+      ).rejects.toMatchObject({ code: HARNESS_ERRORS.HARNESS_PATH_DENIED.code });
     }
   });
 });

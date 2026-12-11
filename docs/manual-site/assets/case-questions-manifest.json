@@ -1,0 +1,11 @@
+{
+  "file": "case-questions.jpg",
+  "sha256": "b8bd25a5aae5866834a203063f896d0decbbc220c2d8374ce7a8ee8625ee188f",
+  "source": "D:/tmp/hammoc-launch-2.0/recordings/clarify-approved/page@c4d52e60537b1a9a44e00b3d9ab514c9.webm",
+  "sourceTimeSeconds": 90,
+  "sourceScene": "clarifying-questions",
+  "sourceManifest": "case-video-manifest.json",
+  "actualAiExecution": true,
+  "fictionalSampleProject": true,
+  "changes": "Unmodified extracted source frame; responsive display cropping only. The translated caption paraphrases the two actual export-scope questions outside the UI."
+}

@@ -38,6 +38,20 @@ const PROBE_PATHS: readonly string[] = [
 
 const GITIGNORE_DISCRIMINATOR = '../.gitignore';
 
+/**
+ * A project watcher event's path as the project-relative paths the share-scope
+ * API (and every badge key) takes. The watcher reports `.claude/` entries
+ * relative to `.claude/`, the project-root siblings with a `../` mark, and
+ * `.mcp.json` bare — which stands for the root file and `.claude/.mcp.json`
+ * alike. Sent as-is, `../CLAUDE.md` asked about a path outside the project and
+ * `agents/x.md` about the wrong file (RU-11.3 v2 verify11 #33).
+ */
+function eventPathToProjectPaths(eventPath: string): string[] {
+  if (eventPath.startsWith('../')) return [eventPath.slice('../'.length)];
+  if (eventPath === '.mcp.json') return ['.mcp.json', '.claude/.mcp.json'];
+  return [`.claude/${eventPath}`];
+}
+
 interface ShareScopeStoreState {
   mode: ShareMode;
   cards: Record<string, ShareScope>;
@@ -51,6 +65,12 @@ interface ShareScopeStoreState {
   evaluateMore(projectSlug: string, paths: string[]): Promise<void>;
   /** Lookup a single path's verdict without subscribing the whole tree. */
   getScope(path: string): ShareScope | undefined;
+  /**
+   * Re-read every known verdict and the Mode — `.gitignore` changed. Also called
+   * after the workbench appends a pattern itself: the watcher drops that write,
+   * so no event comes (RU-11.3 v2 #14).
+   */
+  reloadAll(projectSlug: string): Promise<void>;
   /** Wired to `harness:external-change` — see file header for the reload rules. */
   handleExternalChange(payload: HarnessExternalChangeEvent, projectSlug: string): void;
   reset(): void;
@@ -64,6 +84,13 @@ function knownPathsForProject(state: ShareScopeStoreState): string[] {
   return Array.from(new Set([...PROBE_PATHS, ...known]));
 }
 
+// Every verdict depends on the project's `.gitignore`, so an answer only lands while
+// its project is still the current one — a slower answer for the project left
+// behind would set this project's Mode banner and badges (RU-11.3 v2 #13). Full
+// reads (`load` / `reloadAll`) are numbered too: an older one's answer is dropped
+// once a newer one started.
+let fullReadSeq = 0;
+
 export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get) => ({
   mode: 'unknown',
   cards: {},
@@ -71,9 +98,18 @@ export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get)
   error: null,
 
   async load(projectSlug) {
-    set({ isLoading: true, error: null, lastProjectSlug: projectSlug });
+    const seq = ++fullReadSeq;
+    // A switch of project drops the other project's verdicts at once.
+    const switched = get().lastProjectSlug !== projectSlug;
+    set({
+      isLoading: true,
+      error: null,
+      lastProjectSlug: projectSlug,
+      ...(switched ? { mode: 'unknown' as ShareMode, cards: {} } : {}),
+    });
     try {
       const result = await fetchShareScope(projectSlug, [...PROBE_PATHS]);
+      if (seq !== fullReadSeq) return;
       set({
         mode: result.mode,
         cards: result.cards,
@@ -81,6 +117,7 @@ export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get)
         error: null,
       });
     } catch (err) {
+      if (seq !== fullReadSeq) return;
       const message = err instanceof ApiError
         ? err.message
         : err instanceof Error
@@ -101,10 +138,18 @@ export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get)
     if (newPaths.length === 0) return;
     try {
       const result = await fetchShareScope(projectSlug, newPaths);
+      if (get().lastProjectSlug !== projectSlug) return;
       set((s) => ({ cards: { ...s.cards, ...result.cards }, mode: result.mode }));
     } catch {
       // Silent — leave existing cards intact. Caller (panel mount) can retry.
     }
+  },
+
+  async reloadAll(projectSlug) {
+    const seq = ++fullReadSeq;
+    const reload = await fetchShareScope(projectSlug, knownPathsForProject(get()));
+    if (seq !== fullReadSeq || get().lastProjectSlug !== projectSlug) return;
+    set({ mode: reload.mode, cards: reload.cards });
   },
 
   getScope(path) {
@@ -117,10 +162,7 @@ export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get)
     // `.gitignore` change → recompute the entire share-scope (every verdict
     // depends on it). This is the only path that requires a full reload.
     if (payload.path === GITIGNORE_DISCRIMINATOR) {
-      void (async () => {
-        const reload = await fetchShareScope(projectSlug, knownPathsForProject(get()));
-        set({ mode: reload.mode, cards: reload.cards });
-      })();
+      void get().reloadAll(projectSlug);
       return;
     }
 
@@ -130,7 +172,8 @@ export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get)
     if (payload.type === 'created' || payload.type === 'modified' || payload.type === 'deleted') {
       void (async () => {
         try {
-          const result = await fetchShareScope(projectSlug, [payload.path]);
+          const result = await fetchShareScope(projectSlug, eventPathToProjectPaths(payload.path));
+          if (get().lastProjectSlug !== projectSlug) return;
           set((s) => ({
             cards: { ...s.cards, ...result.cards },
             // Defer mode updates to the canonical reload path — recomputing
@@ -145,6 +188,7 @@ export const useHarnessShareScopeStore = create<ShareScopeStoreState>((set, get)
   },
 
   reset() {
+    fullReadSeq += 1;
     set({ mode: 'unknown', cards: {}, isLoading: false, error: null, lastProjectSlug: undefined });
   },
 }));

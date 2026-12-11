@@ -11,7 +11,7 @@
  * sanitized (no inline scripts / click handlers) before it reaches the DOM.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Workflow,
@@ -27,6 +27,7 @@ import { useMermaidViewerStore } from '../../stores/mermaidViewerStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useOverlayBackHandler } from '../../hooks/useOverlayBackHandler';
+import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { useTheme } from '../../hooks/useTheme';
 
 const ZOOM_STEP = 0.25;
@@ -40,6 +41,13 @@ let _renderSeq = 0;
 
 type RenderStatus = 'loading' | 'ready' | 'error';
 
+/** Natural size of a rendered diagram, read from its viewBox (mermaid always sets one). */
+function intrinsicSvgSize(el: SVGSVGElement): { width: number; height: number } | null {
+  const box = (el.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+  if (box.length === 4 && box[2] > 0 && box[3] > 0) return { width: box[2], height: box[3] };
+  return null;
+}
+
 export function MermaidViewer() {
   const openMermaid = useMermaidViewerStore((s) => s.openMermaid);
   const closeViewer = useMermaidViewerStore((s) => s.closeViewer);
@@ -52,6 +60,7 @@ export function MermaidViewer() {
   const [errorMsg, setErrorMsg] = useState('');
   const [scale, setScale] = useState(1);
   const lastOpenRef = useRef<{ code: string } | null>(null);
+  const diagramRef = useRef<HTMLDivElement | null>(null);
 
   // Panel-aware positioning (same pattern as PdfViewer / ImageViewer)
   const isMobile = useIsMobile();
@@ -117,6 +126,22 @@ export function MermaidViewer() {
     };
   }, [code, isDark]);
 
+  // Give the rendered SVG its own pixel size. mermaid (useMaxWidth, the default for
+  // every diagram type) emits width="100%" and keeps the natural size only in the
+  // viewBox; inside the fit-content box below that is a circular width, so browsers
+  // fall back to 300px — every diagram then starts at 300px and zoom stops at the
+  // container width. With an intrinsic width, 100% is the diagram's real size and
+  // zoom grows past the view so wide diagrams scroll.
+  useLayoutEffect(() => {
+    if (status !== 'ready' || !svg) return;
+    const el = diagramRef.current?.querySelector('svg');
+    if (!el) return;
+    const size = intrinsicSvgSize(el);
+    if (!size) return;
+    el.setAttribute('width', String(size.width));
+    el.setAttribute('height', String(size.height));
+  }, [svg, status]);
+
   const handleClose = useCallback(() => closeViewer(), [closeViewer]);
   const handleReopen = useCallback(() => {
     const last = lastOpenRef.current;
@@ -128,18 +153,8 @@ export function MermaidViewer() {
   const zoomOut = useCallback(() => setScale((s) => Math.max(MIN_SCALE, s - ZOOM_STEP)), []);
   const resetZoom = useCallback(() => setScale(1), []);
 
-  // Keyboard: Escape closes
-  useEffect(() => {
-    if (!openMermaid) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        handleClose();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [openMermaid, handleClose]);
+  // Keyboard: Escape closes (when this viewer is the topmost overlay)
+  useOverlayEscape(!!openMermaid, handleClose);
 
   // Body scroll lock
   useEffect(() => {
@@ -157,20 +172,13 @@ export function MermaidViewer() {
 
   return (
     <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/50 z-[55] transition-[left,right] duration-300 ease-in-out"
-        style={insetStyle}
-        onClick={handleClose}
-      />
-
       {/* Viewer Panel */}
       <div
-        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-[#1c2129] transition-[left,right] duration-300 ease-in-out"
+        className="fixed inset-0 z-[60] flex flex-col bg-white dark:bg-surface-page transition-[left,right] duration-300 ease-in-out"
         style={insetStyle}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-[#3a4d5e] bg-gray-50 dark:bg-[#263240]">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-raised">
           <div className="flex items-center gap-2 min-w-0">
             <Workflow className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" />
             <span className="truncate text-sm font-medium text-gray-700 dark:text-gray-200">
@@ -182,7 +190,7 @@ export function MermaidViewer() {
             <button
               onClick={zoomOut}
               disabled={scale <= MIN_SCALE}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               aria-label={t('mermaidViewer.zoomOut')}
             >
               <ZoomOut className="w-4 h-4" />
@@ -193,23 +201,23 @@ export function MermaidViewer() {
             <button
               onClick={zoomIn}
               disabled={scale >= MAX_SCALE}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300 disabled:opacity-40"
+              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300 disabled:opacity-40"
               aria-label={t('mermaidViewer.zoomIn')}
             >
               <ZoomIn className="w-4 h-4" />
             </button>
             <button
               onClick={resetZoom}
-              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('mermaidViewer.resetZoom')}
             >
               <Maximize className="w-4 h-4" />
             </button>
-            <div className="w-px h-5 bg-gray-200 dark:bg-[#253040] mx-1" />
+            <div className="w-px h-5 bg-gray-200 dark:bg-surface-subtle mx-1" />
             {/* Close */}
             <button
               onClick={handleClose}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-[#253040] text-gray-500 dark:text-gray-300"
+              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-surface-subtle text-gray-500 dark:text-gray-300"
               aria-label={t('mermaidViewer.close')}
             >
               <X className="w-5 h-5" />
@@ -239,9 +247,13 @@ export function MermaidViewer() {
           )}
 
           {status === 'ready' && svg && (
+            // CSS zoom, not transform: scale() — zoom grows the layout box, so a diagram
+            // wider than the view scrolls from its left edge (auto margins collapse to 0)
+            // instead of spilling past the left side where scrolling cannot reach.
             <div
+              ref={diagramRef}
               className="w-fit mx-auto [&_svg]:max-w-none [&_svg]:h-auto"
-              style={{ transform: `scale(${scale})`, transformOrigin: 'top center' }}
+              style={{ zoom: scale }}
               // eslint-disable-next-line react/no-danger -- svg is produced by
               // mermaid with securityLevel 'strict' (dompurify-sanitized).
               dangerouslySetInnerHTML={{ __html: svg }}

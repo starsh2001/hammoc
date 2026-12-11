@@ -17,6 +17,7 @@ const mockSessionState = vi.hoisted(() => ({
 // Mock dashboardService (Story 20.1 — required by websocket.ts import)
 vi.mock('../../services/dashboardService.js', () => ({
   dashboardService: {
+    invalidate: vi.fn(),
     getProjectStatus: vi.fn().mockResolvedValue({
       projectSlug: 'test',
       activeSessionCount: 0,
@@ -39,6 +40,8 @@ vi.mock('../../middleware/session.js', () => ({
 }));
 
 import { initializeWebSocket } from '../websocket.js';
+import { allowSocketRequest } from '../../middleware/originGuard.js';
+import { AuthConfigService, getCurrentSecretVersion } from '../../services/authConfigService.js';
 
 describe('WebSocket Authentication', () => {
   let httpServer: HttpServer;
@@ -145,6 +148,42 @@ describe('WebSocket Authentication', () => {
           resolve();
         });
       });
+    });
+  });
+
+  // CORS never covers WebSocket handshakes — the origin check must be wired in.
+  describe('Handshake origin check', () => {
+    it('[HIGH] routes every handshake through the origin guard', () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((ioServer as any).engine.opts.allowRequest).toBe(allowSocketRequest);
+    });
+  });
+
+  // A password change must also end connections its stale sessions already
+  // opened — refusing new handshakes alone would leave them chatting.
+  describe('Password change (secret version)', () => {
+    it('[HIGH] disconnects open sockets when the secret version changes', async () => {
+      // Real config in the test-sandboxed home (vitest.setup.ts)
+      const auth = new AuthConfigService();
+      await auth.getSessionSecret();
+      getCurrentSecretVersion();
+
+      clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
+        transports: ['websocket'],
+        forceNew: true,
+      });
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Connection timeout')), 5000);
+        clientSocket.on('connect', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+      });
+
+      const disconnected = new Promise<string>((resolve) => clientSocket.on('disconnect', resolve));
+      await auth.rotateSessionSecret();
+
+      expect(await disconnected).toBe('io server disconnect');
     });
   });
 });

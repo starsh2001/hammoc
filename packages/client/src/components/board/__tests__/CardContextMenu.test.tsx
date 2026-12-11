@@ -379,3 +379,145 @@ describe('CardContextMenu', () => {
     });
   });
 });
+
+// Story BS-36: the engine comes from the board's run-engine selector, so the
+// menu carries no "(Codex)" variants (Story 41.5's variants were removed).
+describe('CardContextMenu — no engine variants', () => {
+  const mockQuickFix = vi.fn();
+  const mockWorkflowAction = vi.fn();
+  const mockPromote = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('Open issue: one Quick Action and no "(Codex)" items', () => {
+    render(
+      <CardContextMenu
+        item={issueItem}
+        onQuickFix={mockQuickFix}
+        onWorkflowAction={mockWorkflowAction}
+        onPromote={mockPromote}
+      />
+    );
+    fireEvent.click(screen.getByLabelText('카드 메뉴'));
+
+    expect(screen.getAllByText('바로 작업하기')).toHaveLength(1);
+    expect(screen.queryByText(/\(Codex\)/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('바로 작업하기'));
+    expect(mockQuickFix).toHaveBeenCalledWith(issueItem);
+  });
+
+  it('In Progress issue: one Resume Development and no "(Codex)" items', () => {
+    render(
+      <CardContextMenu
+        item={issueInProgress}
+        onQuickFix={mockQuickFix}
+        onWorkflowAction={mockWorkflowAction}
+      />
+    );
+    fireEvent.click(screen.getByLabelText('카드 메뉴'));
+
+    expect(screen.queryByText(/\(Codex\)/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('개발 이어가기'));
+    expect(mockWorkflowAction).toHaveBeenCalledWith(issueInProgress);
+  });
+});
+
+// Story BS-42: GroveSpec entry / resume / complete matrix
+describe('CardContextMenu — GroveSpec issue link', () => {
+  const onGrovespecIssue = vi.fn();
+  const onWorkflowAction = vi.fn();
+  const onIssueStatusChange = vi.fn();
+  const linked: BoardItem = { ...issueInProgress, linkedGrovespecNodes: ['TASK-2'] };
+  const done = { nodes: [], complete: true };
+  const notDone = { nodes: [], complete: false };
+
+  const open = (item: BoardItem, props: Record<string, unknown> = {}) => {
+    render(
+      <CardContextMenu
+        item={item}
+        onQuickFix={vi.fn()}
+        onWorkflowAction={onWorkflowAction}
+        onIssueStatusChange={onIssueStatusChange}
+        {...props}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('카드 메뉴'));
+  };
+  const labels = () => screen.getAllByRole('menuitem').map((el) => el.textContent);
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('Open issue: entry shown only when the callback is given (GroveSpec projects)', () => {
+    open(issueItem, { onGrovespecIssue });
+    fireEvent.click(screen.getByText('GroveSpec 작업으로 진행'));
+    expect(onGrovespecIssue).toHaveBeenCalledWith(issueItem);
+  });
+
+  it('Open issue without the callback (non-GroveSpec) has no entry', () => {
+    open(issueItem);
+    expect(screen.queryByText('GroveSpec 작업으로 진행')).not.toBeInTheDocument();
+    expect(screen.getByText('바로 작업하기')).toBeInTheDocument();
+  });
+
+  it('In Progress, unlinked: resume plus the GroveSpec entry again', () => {
+    open(issueInProgress, { onGrovespecIssue });
+    expect(labels()).toEqual(['개발 이어가기', 'GroveSpec 작업으로 진행']);
+  });
+
+  it('In Progress, linked, not complete: resume only', () => {
+    open(linked, { onGrovespecIssue, linkStatus: notDone });
+    expect(labels()).toEqual(['개발 이어가기']);
+  });
+
+  it('In Progress, linked, complete: resume plus a manual "Complete Issue"', () => {
+    open(linked, { onGrovespecIssue, linkStatus: done });
+    expect(labels()).toEqual(['개발 이어가기', '이슈 완료']);
+    fireEvent.click(screen.getByText('이슈 완료'));
+    expect(onIssueStatusChange).toHaveBeenCalledWith(linked, 'Done');
+  });
+
+  it('complete is ignored outside In Progress', () => {
+    open({ ...issueItem, linkedGrovespecNodes: ['TASK-2'] }, { onGrovespecIssue, linkStatus: done });
+    expect(screen.queryByText('이슈 완료')).not.toBeInTheDocument();
+  });
+});
+
+// RU-09.2.2 v2 #7
+describe('CardContextMenu — placement near the viewport edge', () => {
+  function openAt(buttonTop: number, menuHeight: number, viewportHeight = 800) {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewportHeight });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: buttonTop, bottom: buttonTop + 20, left: 300, right: 320, width: 20, height: 20, x: 300, y: buttonTop,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(menuHeight);
+    render(<CardContextMenu item={issueItem} onEdit={vi.fn()} onClose={vi.fn()} onDelete={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /메뉴/ }));
+    const menu = screen.getByRole('menu');
+    rect.mockRestore();
+    height.mockRestore();
+    return menu;
+  }
+
+  it('opens below the button when it fits', () => {
+    const menu = openAt(100, 200);
+    expect(menu.style.top).toBe('124px');
+  });
+
+  it('flips above a button near the bottom so the lower items stay reachable', () => {
+    const menu = openAt(740, 200);
+    expect(menu.style.top).toBe('536px'); // 740 - 4 gap - 200
+    expect(menu.style.visibility).not.toBe('hidden');
+  });
+
+  it('caps the height and scrolls inside when neither side fits', () => {
+    const menu = openAt(140, 400, 300);
+    // room below 300-160-12 = 128, room above 140-12 = 128 → stays below, capped
+    expect(menu.style.top).toBe('164px');
+    expect(menu.style.maxHeight).toBe('128px');
+    expect(menu.style.overflowY).toBe('auto');
+  });
+});

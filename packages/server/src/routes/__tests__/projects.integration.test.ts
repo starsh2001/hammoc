@@ -19,9 +19,11 @@ let testProjectsDir: string;
 
 // Mock AuthConfigService before importing app
 vi.mock('../../services/authConfigService.js', () => ({
+  getCurrentSecretVersion: () => 1,
   AuthConfigService: vi.fn().mockImplementation(() => ({
     getSessionSecret: vi.fn().mockResolvedValue('test-secret-key-for-integration-tests'),
     verifyPassword: vi.fn().mockResolvedValue(true),
+    isPasswordConfigured: vi.fn().mockReturnValue(true),
   })),
 }));
 
@@ -29,6 +31,7 @@ vi.mock('../../services/authConfigService.js', () => ({
 vi.mock('../../services/rateLimiter.js', () => ({
   rateLimiter: {
     canAttempt: vi.fn().mockReturnValue({ allowed: true }),
+    recordAttempt: vi.fn(),
     recordFailure: vi.fn(),
     reset: vi.fn(),
   },
@@ -40,6 +43,11 @@ vi.mock('../../services/projectService.js', async () => {
   class TestProjectService {
     getClaudeProjectsDir(): string {
       return testProjectsDir;
+    }
+
+    // RU-09.1.1 v2 #90: the list as the screens get it — here the scan as it is.
+    withLegacyNames<T>(projects: T[]): T[] {
+      return projects;
     }
 
     async scanProjects() {
@@ -128,14 +136,19 @@ vi.mock('../../services/projectService.js', async () => {
           lastModified = stat.mtime.toISOString();
         }
 
-        const isBmadProject = await this.checkBmadProject(index.originalPath);
+        // Derive the enum through the REAL registry (Epic 43) so this mock's
+        // wire shape cannot drift from production: methodology first, its
+        // materialized isBmadProject second (43.1 invariant).
+        const { detectMethodology } = await import('../../services/methodologyRegistry.js');
+        const methodology = await detectMethodology(index.originalPath);
 
         return {
           originalPath: index.originalPath,
           projectSlug,
           sessionCount,
           lastModified,
-          isBmadProject,
+          methodology,
+          isBmadProject: methodology === 'bmad',
         };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'INVALID_SESSION_INDEX') {
@@ -146,14 +159,8 @@ vi.mock('../../services/projectService.js', async () => {
     }
 
     async checkBmadProject(originalPath: string): Promise<boolean> {
-      const bmadCorePath = path.join(originalPath, '.bmad-core');
-
-      try {
-        const stat = await fs.stat(bmadCorePath);
-        return stat.isDirectory();
-      } catch {
-        return false;
-      }
+      const { detectMethodology } = await import('../../services/methodologyRegistry.js');
+      return (await detectMethodology(originalPath)) === 'bmad';
     }
 
     // Story 3.6 - Project creation methods
@@ -212,7 +219,7 @@ vi.mock('../../services/projectService.js', async () => {
     async createProject(
       request: import('@hammoc/shared').CreateProjectRequest
     ): Promise<import('@hammoc/shared').CreateProjectResponse> {
-      const { path: projectPath, setupBmad = true } = request;
+      const { path: projectPath, setupBmad } = request;
 
       const validation = await this.validatePath(projectPath);
       if (!validation.valid) {
@@ -249,7 +256,7 @@ vi.mock('../../services/projectService.js', async () => {
       );
       await fs.mkdir(path.join(claudeProjectDir, 'sessions'), { recursive: true });
 
-      if (setupBmad) {
+      if (setupBmad === true) {
         await this.setupBmadCore(projectPath);
       }
 
@@ -376,6 +383,7 @@ describe('Projects Integration Tests', () => {
         originalPath: '/Users/test/my-project',
         projectSlug: 'test-project-hash',
         sessionCount: 1,
+        methodology: 'none',
         isBmadProject: false,
       });
       expect(response.body.projects[0].lastModified).toBeDefined();
@@ -413,6 +421,8 @@ describe('Projects Integration Tests', () => {
         (p: { projectSlug: string }) => p.projectSlug === 'bmad-project-hash'
       );
       expect(bmadProject).toBeDefined();
+      // Enum wire contract (Epic 43): methodology + its derived boolean together.
+      expect(bmadProject.methodology).toBe('bmad');
       expect(bmadProject.isBmadProject).toBe(true);
 
       // Cleanup

@@ -16,6 +16,10 @@ interface UseSlashCommandsResult {
   commands: SlashCommand[];
   starCommands: Record<string, StarCommand[]>;
   isLoading: boolean;
+  /** The list on hand is this project's answer (a response, or a cached one) — until then an empty or partial list means "not known yet", not "none". */
+  isLoaded: boolean;
+  /** The last fetch for this project failed with no cached list to fall back to. */
+  loadFailed: boolean;
   refresh: () => void;
 }
 
@@ -62,9 +66,17 @@ export function useSlashCommands(projectSlug?: string): UseSlashCommandsResult {
   const [commands, setCommands] = useState<SlashCommand[]>(cached?.commands ?? []);
   const [starCommands, setStarCommands] = useState<Record<string, StarCommand[]>>(cached?.starCommands ?? {});
   const [isLoading, setIsLoading] = useState(false);
+  // Which project the list was settled for, and how. Keyed by slug so the render
+  // right after a project switch (before the effect runs) does not report the
+  // previous project's state (RU-11.2 v2 #28).
+  const [settled, setSettled] = useState<{ slug: string; failed: boolean } | null>(
+    cached && projectSlug ? { slug: projectSlug, failed: false } : null,
+  );
 
   // Track the latest request so stale responses are discarded (#1, #2)
   const requestIdRef = useRef(0);
+  const slugRef = useRef(projectSlug);
+  slugRef.current = projectSlug;
 
   const fetchCommands = useCallback(async (slug: string) => {
     const id = ++requestIdRef.current;
@@ -79,6 +91,7 @@ export function useSlashCommands(projectSlug?: string): UseSlashCommandsResult {
       cache.set(slug, { commands: response.commands, starCommands: response.starCommands ?? {} });
       setCommands(response.commands);
       setStarCommands(response.starCommands ?? {});
+      setSettled({ slug, failed: false });
 
       // Show warning toast for missing .claude/commands/ (once per project)
       if (response.warnings?.includes('MISSING_CLAUDE_COMMANDS') && !warnedProjects.has(slug)) {
@@ -94,9 +107,11 @@ export function useSlashCommands(projectSlug?: string): UseSlashCommandsResult {
       if (fallback) {
         setCommands(fallback.commands);
         setStarCommands(fallback.starCommands);
+        setSettled({ slug, failed: false });
       } else {
         setCommands([]);
         setStarCommands({});
+        setSettled({ slug, failed: true });
       }
     } finally {
       if (requestIdRef.current === id) {
@@ -106,30 +121,32 @@ export function useSlashCommands(projectSlug?: string): UseSlashCommandsResult {
   }, []);
 
   useEffect(() => {
-    if (projectSlug) {
-      fetchCommands(projectSlug);
-    } else {
-      setCommands([]);
-      setStarCommands({});
-    }
+    // The chat screen stays mounted across a project switch, so the list on
+    // screen is the previous project's until this fetch answers — show this
+    // project's cached list (or nothing) instead (RU-03.3 v2 #10).
+    const cachedForSlug = projectSlug ? cache.get(projectSlug) : undefined;
+    setCommands(cachedForSlug?.commands ?? []);
+    setStarCommands(cachedForSlug?.starCommands ?? {});
+    setSettled(cachedForSlug && projectSlug ? { slug: projectSlug, failed: false } : null);
+    if (projectSlug) fetchCommands(projectSlug);
   }, [projectSlug, fetchCommands]);
 
   // Re-fetch commands when page resumes from background (mobile).
   // Delayed to allow useAppResumeRecovery to reconnect socket and refresh auth first.
-  const slugRef = useRef(projectSlug);
-  slugRef.current = projectSlug;
-
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const handleVisibilityChange = () => {
       if (document.visibilityState !== 'visible') return;
-      const slug = slugRef.current;
-      if (!slug) return;
+      if (!slugRef.current) return;
       // Clear any existing timer to prevent duplicate fetches (#3)
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        fetchCommands(slug);
+        // The project at FIRE time: one captured when the timer was set would,
+        // after a switch, take the newest request id and put the previous
+        // project's list on this one (RU-03.3 v2 #10).
+        const slug = slugRef.current;
+        if (slug) fetchCommands(slug);
       }, 1500);
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -162,5 +179,13 @@ export function useSlashCommands(projectSlug?: string): UseSlashCommandsResult {
     };
   }, [fetchCommands]);
 
-  return { commands, starCommands, isLoading, refresh };
+  const settledHere = settled !== null && settled.slug === projectSlug;
+  return {
+    commands,
+    starCommands,
+    isLoading,
+    isLoaded: settledHere && !settled.failed,
+    loadFailed: settledHere && settled.failed,
+    refresh,
+  };
 }

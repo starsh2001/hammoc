@@ -6,7 +6,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BmadOverview } from '../BmadOverview';
-import { useBmadStatus } from '../../hooks/useBmadStatus';
+import { useMethodologyStatus } from '../../hooks/useMethodologyStatus';
 import { useProjectStore } from '../../stores/projectStore';
 import type { BmadStatusResponse } from '@hammoc/shared';
 import type { ProjectInfo } from '@hammoc/shared';
@@ -23,7 +23,7 @@ vi.mock('react-router-dom', async () => {
 });
 
 // Mock hooks and stores
-vi.mock('../../hooks/useBmadStatus.js');
+vi.mock('../../hooks/useMethodologyStatus.js');
 vi.mock('../../stores/projectStore.js');
 
 // Mock ProjectOverviewPage
@@ -34,6 +34,29 @@ vi.mock('../ProjectOverviewPage.js', () => ({
 // Mock uuid
 vi.mock('../../utils/uuid.js', () => ({
   generateUUID: () => 'mock-uuid-1234',
+}));
+
+// Engine-selector availability probes (MethodologyEngineSelect) — settled and
+// available, so the selector renders inert (GrovespecOverview.test pattern).
+vi.mock('../../hooks/useCliStatus', () => ({
+  useCliStatus: () => ({ isAvailable: true, isLoading: false }),
+}));
+vi.mock('../../hooks/useCodexStatus', () => ({
+  useCodexStatus: () => ({
+    codexStatus: { cliInstalled: true, authenticated: true },
+    isLoading: false,
+  }),
+}));
+
+// The launch buttons' "already going" lists, read and empty — a list not read
+// yet would (rightly) hold every start (RU-04.2.1 v2 #5).
+vi.mock('../../hooks/useDashboardLaunches.js', () => ({
+  useDashboardLaunches: () => ({ runs: [], sessions: [], forgetSession: vi.fn() }),
+}));
+
+// Session-start helper — the NextStepRecommender dispatch rides through it.
+vi.mock('../../utils/startSessionWithPrompt', () => ({
+  startSessionWithPrompt: vi.fn(() => 'mock-uuid-1234'),
 }));
 
 // Mock DocumentStatusCard (Story 12.3)
@@ -107,8 +130,14 @@ function setupMocks(opts: {
     projects: [opts.project],
   } as ReturnType<typeof useProjectStore>);
 
-  vi.mocked(useBmadStatus).mockReturnValue({
-    data: opts.data ?? null,
+  // BmadOverview now consumes the unified methodology-status hook and casts the
+  // envelope's `status` back to BmadStatusResponse (Story 43.3 rewire). The
+  // regression pin: swapping the data source leaves every render assertion below
+  // unchanged.
+  vi.mocked(useMethodologyStatus).mockReturnValue({
+    data: opts.data ? { methodology: 'bmad', status: opts.data } : null,
+    methodology: opts.data ? 'bmad' : null,
+    status: opts.data ?? null,
     isLoading: opts.isLoading ?? false,
     isRefreshing: false,
     error: opts.error ?? null,
@@ -163,6 +192,20 @@ describe('BmadOverview', () => {
     expect(screen.getByTestId('project-dashboard-page')).toBeInTheDocument();
   });
 
+  // ISSUE-124: cached data + refetch failure → stale notice, not the red error card
+  it('shows the stale notice instead of the error card when cached data is visible', () => {
+    setupMocks({ project: bmadProject, data: mockBmadData, error: '스캔 실패' });
+
+    render(<BmadOverview />);
+
+    expect(screen.getByTestId('methodology-stale-notice')).toBeInTheDocument();
+    expect(screen.queryByTestId('methodology-load-error')).not.toBeInTheDocument();
+    expect(screen.getByText('스캔 실패')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('다시 시도'));
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+  });
+
   // TC-BD-5: Retry button calls retry()
   it('calls retry when retry button is clicked', () => {
     setupMocks({ project: bmadProject, error: '에러 발생' });
@@ -195,6 +238,25 @@ describe('BmadOverview', () => {
     expect(screen.getByTestId('project-dashboard-page')).toBeInTheDocument();
   });
 
+  // RU-04.1 v2: what the provider could not read or validate is listed, not
+  // left to pass as an empty card.
+  it('lists provider parseErrors in a read-error notice', () => {
+    setupMocks({
+      project: bmadProject,
+      data: {
+        ...mockBmadData,
+        parseErrors: [{ source: 'gates', file: 'docs/qa/gates', message: 'could not be read (EACCES) — shown as empty' }],
+      },
+    });
+
+    render(<BmadOverview />);
+
+    const notice = screen.getByTestId('bmad-read-notice');
+    expect(notice).toHaveTextContent('BMad 파일 읽기 오류');
+    expect(notice).toHaveTextContent('docs/qa/gates');
+    expect(notice).toHaveTextContent('could not be read (EACCES)');
+  });
+
   // TC-BD-7: BMad section not rendered when data is null (non-BMad)
   it('does not render BMad cards for non-BMad projects', () => {
     setupMocks({ project: nonBmadProject });
@@ -213,5 +275,43 @@ describe('BmadOverview', () => {
 
     // Skeleton should render with animate-pulse
     expect(container.querySelector('.animate-pulse')).toBeInTheDocument();
+  });
+
+  // Run-engine selector (GroveSpec/WeaveDoc parity): rendered at the top of the
+  // BMad section, and an explicit pick rides every launch below it. The PROMPT
+  // stays untouched in both cases — the BMad slash/snippet form is
+  // engine-agnostic (native on Claude, a wrapper-skill description literal on
+  // Codex), so the pick only pins the engine.
+  it('renders the engine selector and threads an explicit Codex pick into a recommendation dispatch', async () => {
+    localStorage.clear();
+    setupMocks({ project: bmadProject, data: mockBmadData });
+
+    render(<BmadOverview />);
+
+    expect(screen.getByTestId('methodology-engine-select')).toBeInTheDocument();
+
+    // Pick Codex, then click a recommendation button (architecture is missing
+    // in the fixture, so the backend-arch snippet recommendation exists).
+    fireEvent.click(screen.getByTestId('methodology-engine-codex'));
+    const { startSessionWithPrompt } = await import('../../utils/startSessionWithPrompt');
+    fireEvent.click(screen.getByText('백엔드 아키텍처'));
+
+    expect(startSessionWithPrompt).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(startSessionWithPrompt).mock.calls[0][0];
+    expect(call.engine).toBe('codex');
+    expect(call.prompt).toBe('%create-backend-arch');
+
+    localStorage.clear();
+  });
+
+  it('omits the engine from the dispatch when the selector stays on Default', async () => {
+    localStorage.clear();
+    setupMocks({ project: bmadProject, data: mockBmadData });
+
+    render(<BmadOverview />);
+    const { startSessionWithPrompt } = await import('../../utils/startSessionWithPrompt');
+    fireEvent.click(screen.getByText('백엔드 아키텍처'));
+
+    expect(vi.mocked(startSessionWithPrompt).mock.calls[0][0].engine).toBeUndefined();
   });
 });

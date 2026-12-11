@@ -43,7 +43,7 @@ export class OnboardingErrorBoundary extends Component<Props, State> {
 
       return (
         <div
-          className="min-h-screen flex flex-col items-center justify-center p-6 bg-white dark:bg-[#1c2129]"
+          className="min-h-screen flex flex-col items-center justify-center p-6 bg-white dark:bg-surface-page"
           role="alert"
           aria-live="assertive"
         >
@@ -58,10 +58,18 @@ export class OnboardingErrorBoundary extends Component<Props, State> {
             <p className="text-gray-600 dark:text-gray-300">
               {i18n.t('common:error.loadingError')}
             </p>
+            {/* The raw message is a developer sentence (minified React error, property access…) —
+                kept for bug reports but folded under "error details" like the app ErrorBoundary,
+                never spread in the body (RU-06.2 v2 verify9 #23). */}
             {this.state.error && (
-              <p className="text-sm text-gray-500 dark:text-gray-400 font-mono">
-                {this.state.error.message}
-              </p>
+              <details className="text-left" data-testid="onboarding-error-details">
+                <summary className="text-xs text-gray-500 dark:text-gray-400 cursor-pointer hover:text-gray-600 dark:hover:text-gray-300 text-center">
+                  {i18n.t('common:error.details')}
+                </summary>
+                <pre className="mt-2 p-3 bg-gray-100 dark:bg-surface-raised rounded-lg text-xs text-gray-600 dark:text-gray-300 font-mono whitespace-pre-wrap wrap-anywhere overflow-auto max-h-32">
+                  {this.state.error.message}
+                </pre>
+              </details>
             )}
             <button
               onClick={this.handleRetry}

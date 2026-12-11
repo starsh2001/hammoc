@@ -55,10 +55,10 @@ describe('exactCount cache (AC-B3.b)', () => {
     countTokensMock.mockResolvedValue({ input_tokens: 42 });
 
     const first = await tokenCountService.exactCount('p', { kind: 'claudeMd-project', contentHash: 'hint' });
-    expect(first).toEqual({ tokens: 42, cached: false });
+    expect(first).toEqual({ tokens: 42, cached: false, contentHash: expect.any(String) });
 
     const second = await tokenCountService.exactCount('p', { kind: 'claudeMd-project', contentHash: 'hint' });
-    expect(second).toEqual({ tokens: 42, cached: true });
+    expect(second).toEqual({ tokens: 42, cached: true, contentHash: expect.any(String) });
     expect(countTokensMock).toHaveBeenCalledTimes(1);
   });
 
@@ -71,7 +71,7 @@ describe('exactCount cache (AC-B3.b)', () => {
     mockProjectClaudeMd('UNIQUE-B edited and longer now');
     countTokensMock.mockResolvedValueOnce({ input_tokens: 20 });
     const b = await tokenCountService.exactCount('p', { kind: 'claudeMd-project', contentHash: 'x' });
-    expect(b).toEqual({ tokens: 20, cached: false });
+    expect(b).toEqual({ tokens: 20, cached: false, contentHash: expect.any(String) });
     expect(countTokensMock).toHaveBeenCalledTimes(2);
   });
 });
@@ -83,12 +83,12 @@ describe('N-B authoritative server hash', () => {
 
     // First call with a garbage/forged hint.
     const r1 = await tokenCountService.exactCount('p', { kind: 'claudeMd-project', contentHash: 'forged-1' });
-    expect(r1).toEqual({ tokens: 99, cached: false });
+    expect(r1).toEqual({ tokens: 99, cached: false, contentHash: expect.any(String) });
 
     // Second call, SAME text but a DIFFERENT forged hint → still a cache HIT,
     // because the cache key is the server-recomputed sha of the real text.
     const r2 = await tokenCountService.exactCount('p', { kind: 'claudeMd-project', contentHash: 'forged-2' });
-    expect(r2).toEqual({ tokens: 99, cached: true });
+    expect(r2).toEqual({ tokens: 99, cached: true, contentHash: expect.any(String) });
     expect(countTokensMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -98,7 +98,7 @@ describe('non-blocking failure (AC-B3.c)', () => {
     mockProjectClaudeMd('UNIQUE-D fail path');
     countTokensMock.mockRejectedValue(new Error('429 rate limit'));
     const res = await tokenCountService.exactCount('p', { kind: 'claudeMd-project', contentHash: 'x' });
-    expect(res).toEqual({ tokens: 0, cached: false, failed: true });
+    expect(res).toEqual({ tokens: 0, cached: false, failed: true, contentHash: expect.any(String) });
   });
 
   it('no credentials → failed:true', async () => {

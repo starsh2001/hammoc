@@ -9,7 +9,9 @@
     "networkError": "네트워크 연결에 문제가 있습니다. 인터넷 연결을 확인하세요.",
     "invalidPath": "유효하지 않은 경로입니다: {{path}}",
     "serviceUnavailable": "Claude 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해주세요.",
-    "aborted": "작업이 취소되었습니다."
+    "aborted": "작업이 취소되었습니다.",
+    "payloadTooLarge": "요청이 너무 큽니다({{size}}). 이 작업은 {{limit}}까지 받습니다.",
+    "payloadTooLargeNoSize": "요청이 너무 큽니다. 이 작업은 {{limit}}까지 받습니다."
   },
   "auth": {
     "validation": {
@@ -22,7 +24,8 @@
       "success": "로그인 성공",
       "serverError": "로그인 처리 중 서버 오류",
       "invalidPassword": "패스워드가 올바르지 않습니다.",
-      "rateLimitExceeded": "로그인 시도 횟수를 초과했습니다. 잠시 후 다시 시도해주세요."
+      "rateLimitExceeded": "로그인 시도 횟수를 초과했습니다. 잠시 후 다시 시도해주세요.",
+      "passwordNotConfigured": "아직 비밀번호가 설정되지 않았습니다. 첫 설정을 마쳐 비밀번호를 정해 주세요."
     },
     "password": {
       "alreadySet": "패스워드가 이미 설정되어 있습니다.",
@@ -35,17 +38,44 @@
     "logout": {
       "success": "로그아웃 성공",
       "error": "로그아웃 처리 중 오류가 발생했습니다"
+    },
+    "setup": {
+      "codeRequired": "Hammoc 서버를 실행한 곳에 표시된 설정 코드를 입력하세요.",
+      "codeInvalid": "설정 코드가 올바르지 않습니다. Hammoc 서버를 실행한 터미널(또는 로그)에 표시된 코드를 입력하세요."
+    },
+    "origin": {
+      "notAllowed": "Hammoc과 다른 사이트나 포트에서 온 요청이라 차단했습니다. 리버스 프록시를 거쳐 접속한다면 그 주소를 --cors-origin으로 지정해 서버를 실행하세요."
     }
   },
   "project": {
     "validation": {
       "pathRequired": "프로젝트 경로가 필요합니다.",
       "slugRequired": "프로젝트 식별자가 필요합니다.",
+      "invalidSessionId": "대화 ID가 올바르지 않습니다.",
       "invalidPermissionMode": "유효하지 않은 Permission Mode: {{value}}",
+      "invalidProvider": "유효하지 않은 엔진 프로바이더: {{value}}",
+      "invalidEffort": "유효하지 않은 Claude effort: {{value}}",
+      "invalidEngineFallback": "엔진 넘기기 값은 true, false, null 중 하나여야 합니다.",
+      "invalidCodexApprovalPolicy": "유효하지 않은 Codex 승인 정책: {{value}}",
+      "invalidCodexSandboxPolicy": "유효하지 않은 Codex 샌드박스 정책: {{value}}",
+      "invalidCodexModelOrEffort": "Codex 모델/추론 강도 오버라이드는 비어 있지 않은 문자열이어야 합니다 (해제는 null).",
+      "invalidCodexServiceTier": "Codex 속도 등급 오버라이드는 비어 있지 않은 문자열이어야 합니다 (해제는 null).",
+      "invalidCodexMaxAgentThreads": "Codex 동시 하위 에이전트 수는 {{min}}~{{max}} 사이의 정수여야 합니다 (해제는 null).",
       "invalidModelId": "유효하지 않은 모델 ID입니다.",
       "invalidPathFormat": "유효하지 않은 경로 형식입니다.",
       "pathIsFile": "경로가 파일이며 디렉토리가 아닙니다.",
-      "pathParameterRequired": "경로가 필요합니다."
+      "pathSlugCollision": "이 경로는 기존 프로젝트({{path}})와 같은 내부 디렉토리({{slug}})로 인코딩되어 충돌합니다. 다른 경로를 선택하세요.",
+      "pathNotCreatable": "이 경로에 프로젝트 폴더를 만들 수 없습니다 ({{code}}).",
+      "pathParameterRequired": "경로가 필요합니다.",
+      "invalidMethodology": "유효하지 않거나 누락된 방법론입니다.",
+      "invalidLoopMax": "루프 반복 횟수는 {{min}}~{{max}} 사이의 정수여야 합니다.",
+      "invalidArchivePaths": "보관 대상 경로 목록이 유효하지 않습니다.",
+      "invalidOnboardingDismissed": "온보딩 숨김 값은 true, false, null 중 하나여야 합니다.",
+      "invalidSettingsBody": "설정 변경은 JSON 객체여야 합니다.",
+      "unknownSettingsKey": "알 수 없는 프로젝트 설정입니다: {{key}}",
+      "invalidProjectFlag": "{{key}} 값은 true, false, null 중 하나여야 합니다.",
+      "invalidCodexHookNoticeDismissed": "codexHookNoticeDismissed 는 128자 이하의 문자열 또는 null 이어야 합니다",
+      "invalidHammocTools": "hammocToolsOverride 는 Hammoc 도구 선택값({preset: all | standard | off} 또는 {preset: custom, bundles, allowIrreversible}) 또는 null 이어야 합니다"
     },
     "error": {
       "createFailed": "프로젝트 생성 중 오류가 발생했습니다.",
@@ -56,6 +86,7 @@
       "validatePathFailed": "경로 검증 중 오류가 발생했습니다.",
       "settingsLoadFailed": "설정을 불러오는 중 오류가 발생했습니다.",
       "settingsSaveFailed": "설정 저장 중 오류가 발생했습니다.",
+      "externalChangeStale": "표시된 뒤 값이 다시 바뀌었습니다. 새 값을 확인하고 다시 선택하세요.",
       "systemPromptFailed": "시스템 프롬프트를 가져오는 중 오류가 발생했습니다.",
       "openExplorerLocalOnly": "파일 탐색기 열기는 localhost에서만 사용할 수 있습니다.",
       "openExplorerFailed": "파일 탐색기를 여는 데 실패했습니다.",
@@ -66,7 +97,29 @@
       "pathNotFound": "경로를 찾을 수 없습니다.",
       "pathNotDirectory": "경로가 디렉토리가 아닙니다.",
       "alreadyBmad": "이미 BMad 프로젝트입니다.",
-      "alreadyExists": "프로젝트가 이미 존재합니다."
+      "alreadyExists": "프로젝트가 이미 존재합니다.",
+      "methodologyBundlesFailed": "방법론 번들을 가져오는 중 오류가 발생했습니다.",
+      "alreadyInstalled": "이미 방법론이 설치된 프로젝트입니다.",
+      "noMethodologyVersion": "사용 가능한 방법론 버전이 없습니다.",
+      "methodologySetupFailed": "방법론 설치 중 오류가 발생했습니다.",
+      "methodologyHomeRefused": "프로젝트 폴더가 홈 폴더라 방법론을 설치하지 않습니다. 설치하면 그 명령과 스킬이 모든 프로젝트에 적용됩니다.",
+      "methodologyTransitionFailed": "방법론 전환 중 오류가 발생했습니다.",
+      "archiveMoveFailed": "방법론 파일을 격리(archive)하는 중 오류가 발생했습니다.",
+      "relocationUnfinished": "끝나지 않은 위치 이동이 있어 지금은 바꿀 수 없습니다 — 프로젝트 목록의 배너에서 되돌리기를 마치세요.",
+      "invalidTransitionTarget": "전환 대상 방법론이 올바르지 않습니다.",
+      "noActiveMethodology": "전환할 활성 방법론이 없습니다.",
+      "relocating": "이 프로젝트를 새 폴더로 옮기는 중입니다. 이동이 끝난 뒤 다시 시도하세요.",
+      "runnerActive": "이 프로젝트에서 스크립트 러너가 아직 실행 중입니다. 실행을 멈추거나 끝난 뒤에 프로젝트를 삭제하세요.",
+      "selfProtectedDelete": "이 프로젝트 폴더 안에 Hammoc 자체나 Hammoc 데이터({{path}})가 있어 Hammoc 에서는 파일까지 삭제할 수 없습니다. 아무것도 삭제하지 않았습니다. 목록에서만 제거하거나 Hammoc 밖에서 폴더를 지우세요."
+    },
+    "relocation": {
+      "invalidRequest": "위치 이동 요청이 올바르지 않습니다.",
+      "failed": "프로젝트 위치 이동 요청을 처리하지 못했습니다.",
+      "forget": {
+        "not-found": "해당 이동 기록이 없습니다.",
+        "not-undoable": "끝난 이동의 백업만 지울 수 있습니다.",
+        "blocked": "그 이동이 지금 진행 중입니다."
+      }
     }
   },
   "board": {
@@ -75,6 +128,7 @@
       "internal": "내부 서버 오류",
       "issueNotFound": "이슈를 찾을 수 없습니다: {{value}}",
       "storyNotFound": "스토리를 찾을 수 없습니다: {{value}}",
+      "storyStatusConflict": "화면에 표시된 뒤 스토리 {{value}}의 상태가 바뀌어 아무것도 바꾸지 않았습니다",
       "statusNotFound": "스토리 상태를 찾을 수 없습니다: {{value}}"
     },
     "validation": {
@@ -99,13 +153,23 @@
     },
     "error": {
       "saveNameFailed": "세션 이름 저장 중 오류가 발생했습니다.",
+      "savePinFailed": "세션 고정 상태 저장 중 오류가 발생했습니다.",
+      "invalidOrigin": "대시보드 작업 이름이 올바르지 않습니다.",
+      "saveOriginFailed": "세션을 시작한 대시보드 작업을 저장하는 중 오류가 발생했습니다.",
+      "markAllReadFailed": "세션 읽음 처리 중 오류가 발생했습니다.",
       "projectNotFound": "프로젝트를 찾을 수 없습니다.",
       "listError": "세션 목록 조회 중 오류가 발생했습니다.",
       "invalidPath": "유효하지 않은 경로가 감지되었습니다.",
       "parseError": "세션 데이터 파싱 중 오류가 발생했습니다.",
       "deleteError": "세션 삭제 중 오류가 발생했습니다.",
-      "streamingDelete": "스트리밍 중인 세션은 삭제할 수 없습니다.",
-      "nameError": "세션 이름 업데이트 중 오류가 발생했습니다."
+      "streamingDelete": "응답을 생성 중인 대화는 삭제할 수 없습니다.",
+      "runnerHeldDelete": "스크립트 실행이 쥐고 있는 세션은 삭제할 수 없습니다. 먼저 실행을 멈추세요.",
+      "awaitingAnswerDelete": "답을 기다리는 중인 대화입니다. 중단한 뒤 삭제할 수 있습니다.",
+      "stopTimeoutDelete": "대화를 중단했지만 제때 끝나지 않아 삭제하지 않았습니다. 다시 시도하세요.",
+      "nameError": "세션 이름 업데이트 중 오류가 발생했습니다.",
+      "cleanupError": "유령 세션을 정리하지 못했습니다",
+      "exportError": "세션을 내보내지 못했습니다",
+      "notFound": "세션을 찾을 수 없습니다"
     }
   },
   "systemBrowse": {
@@ -122,6 +186,8 @@
       "permissionDenied": "권한이 거부되었습니다.",
       "alreadyExists": "같은 이름의 폴더가 이미 존재합니다.",
       "invalidName": "잘못된 폴더 이름입니다.",
+      "projectFolder": "등록된 프로젝트 폴더(또는 그 상위 폴더)입니다. 여기서 이름을 바꾸면 프로젝트의 대화 기록이 따라오지 않습니다. 프로젝트 카드의 '위치 이동…'을 쓰세요.",
+      "relocating": "이 위치에서 프로젝트를 옮기는 중입니다. 이동이 끝난 뒤 다시 시도하세요.",
       "browseError": "파일시스템 탐색 중 오류가 발생했습니다."
     }
   },
@@ -153,7 +219,8 @@
       "uploadLimitFileSize": "파일 크기가 10MB 제한을 초과합니다.",
       "uploadLimitFileCount": "파일이 너무 많습니다 (최대 10개).",
       "uploadLimitUnexpectedFile": "예상하지 못한 파일 필드입니다.",
-      "staleWrite": "파일을 연 이후 디스크에서 변경되었습니다. 다시 불러오거나 덮어쓰기를 선택하세요."
+      "staleWrite": "파일을 연 이후 디스크에서 변경되었습니다. 다시 불러오거나 덮어쓰기를 선택하세요.",
+      "invalidFileName": "서버의 파일 시스템에서 파일 이름으로 쓸 수 없는 이름입니다(: * ? \" < > | 같은 문자, 이름 끝의 점·공백, CON·NUL 같은 장치 이름)."
     }
   },
   "git": {
@@ -188,46 +255,6 @@
       "branchExists": "브랜치가 이미 존재합니다."
     }
   },
-  "queue": {
-    "validation": {
-      "slugRequired": "projectSlug가 필요합니다",
-      "itemsRequired": "items 배열은 비어있을 수 없습니다",
-      "invalidInput": "잘못된 큐 입력: {{value}}"
-    },
-    "error": {
-      "alreadyRunning": "이 프로젝트에서 이미 큐가 실행 중입니다",
-      "noRunningQueue": "이 프로젝트에 실행 중인 큐가 없습니다",
-      "sdkError": "SDK 오류: {{value}}",
-      "pausewordDetected": "응답에서 정지 키워드 \"{{value}}\"이(가) 감지되었습니다",
-      "sessionNotFound": "세션 이름 \"{{value}}\"을(를) 찾을 수 없습니다",
-      "sessionBusy": "세션이 현재 스트리밍 중이므로 충돌 방지를 위해 큐가 일시정지되었습니다"
-    },
-    "loop": {
-      "maxExceeded": "루프 최대 반복 초과: {{max}}회 반복 후에도 \"{{until}}\" 토큰이 감지되지 않아 일시정지됨"
-    },
-    "pause": {
-      "userPaused": "사용자가 일시정지했습니다",
-      "waitingForPermission": "{{value}} 대기 중: {{toolName}}",
-      "userAnswer": "사용자 응답",
-      "permissionApproval": "권한 승인",
-      "pausewordDetected": "응답에서 정지 키워드 \"{{value}}\"이(가) 감지됨 — 확인을 위해 일시정지됨"
-    }
-  },
-  "queueTemplate": {
-    "error": {
-      "listFailed": "템플릿 목록 조회에 실패했습니다",
-      "createFailed": "템플릿 생성에 실패했습니다",
-      "updateFailed": "템플릿 업데이트에 실패했습니다",
-      "deleteFailed": "템플릿 삭제에 실패했습니다",
-      "notFound": "템플릿을 찾을 수 없습니다",
-      "projectPathFailed": "프로젝트 경로를 확인할 수 없습니다",
-      "bmadConfigNotFound": "이 프로젝트에서 BMad 설정을 찾을 수 없습니다",
-      "prdNotFound": "PRD 파일을 찾을 수 없습니다"
-    },
-    "validation": {
-      "nameTemplateRequired": "name과 template은 비어있지 않은 문자열이어야 합니다"
-    }
-  },
   "notification": {
     "permission": {
       "title": "권한 필요"
@@ -237,36 +264,230 @@
     },
     "complete": {
       "title": "완료",
-      "lastMessage": "마지막 응답:",
-      "queueProgress": "큐: {{current}}/{{total}} ({{pct}}%)"
+      "lastUserMessage": "마지막 요청:",
+      "lastMessage": "마지막 응답:"
     },
     "error": {
       "title": "오류",
       "configRequired": "Bot Token과 Chat ID가 모두 설정되어야 합니다."
     },
-    "queueStart": {
-      "title": "큐 시작됨",
-      "body": "{{value}}개 항목 실행 예정"
+    "confirmation": {
+      "title": "재개 확인이 필요해요",
+      "runnerResume": "AI가 러너 '{{run}}'의 재개를 요청했어요. 대화를 열어 승인하거나 거절하세요.",
+      "toolCallTitle": "설정 변경 확인이 필요해요",
+      "toolCall": "AI가 Bypass 대화만 할 수 있는 변경({{tool}})을 요청했어요. 대화를 열어 승인하거나 거절하세요.",
+      "narrowSandbox": "샌드박스가 좁은 Codex 대화의 AI가 프로젝트에 속하지 않는 값의 변경({{tool}})을 요청했어요. 대화를 열어 승인하거나 거절하세요.",
+      "worktreeTitle": "작업 폴더 변경 확인이 필요해요",
+      "worktree": "AI가 다른 일이 도는 프로젝트의 작업 폴더 변경({{tool}})을 요청했어요. 대화를 열어 영향받는 일을 보고 승인하거나 거절하세요.",
+      "runLevelTitle": "실행 수준을 골라 주세요",
+      "runLevel": "AI가 '{{launch}}' 실행을 요청했어요. 대화를 열어 Auto나 Bypass를 고르거나 거절하세요.",
+      "scheduleTitle": "예약 확인이 필요해요",
+      "schedule": "AI가 다른 프로젝트('{{project}}')의 대화에 프롬프트 예약을 요청했어요. 대화를 열어 언제·어떤 권한으로 보내는지 보고 승인하거나 거절하세요."
     },
-    "queueComplete": {
-      "title": "큐 완료",
-      "body": "모든 항목이 처리되었습니다"
+    "runnerInterjection": {
+      "title": "러너가 멈췄어요",
+      "body": "'{{run}}' 러너가 멈췄어요 — {{cause}}. 다 고쳤으면 그 대화에서 재개를 누르세요. 재개하면 이 단계의 결과를 AI에게 다시 받아서 이어 가요.",
+      "conversation": "대화: {{title}}"
     },
-    "queuePaused": {
-      "title": "큐 일시정지"
+    "interjectionCause": {
+      "person": "'{{title}}' 대화에 보낸 메시지",
+      "personUntitled": "대화에 보낸 메시지",
+      "agent": "'{{title}}' 대화의 AI가 보낸 메시지",
+      "agentUntitled": "다른 대화의 AI가 보낸 메시지",
+      "schedule": "예약 발송 '{{head}}'",
+      "scheduleUntitled": "예약 발송",
+      "unknown": "대화에 들어온 메시지"
     },
-    "inputRequired": {
-      "title": "입력 필요",
-      "body": "사용자 응답 대기 중"
+    "limitAutoResume": {
+      "scheduled": {
+        "title": "자동 재개 예약됨",
+        "body": "사용량 한도로 작업이 중단되었습니다. {{time}} 에 자동으로 재개됩니다.",
+        "transientBody": "일시적 서버 오류(예: 529 Overloaded)로 작업이 중단되었습니다. {{time}} 에 자동으로 재시도됩니다."
+      },
+      "skipped": {
+        "title": "자동 재개 미예약",
+        "body": "사용량 한도로 작업이 중단되었지만 자동 재개를 예약하지 못했습니다: {{reason}}",
+        "reason": {
+          "retry-cap": "연속 자동 재시도 상한({{count}}회)에 도달했습니다.",
+          "unresolved": "한도가 풀리는 시각을 알아내지 못했습니다.",
+          "refused": {
+            "cap": "활성 예약이 이미 최대 개수입니다.",
+            "clamp-rejected": "지금 적용 중인 권한으로는 허용되지 않습니다.",
+            "past-fire-time": "재개할 시각이 이미 지났습니다.",
+            "invalid-recurrence": "재개 시각이 올바르지 않습니다.",
+            "relocating": "프로젝트를 옮기는 중입니다."
+          }
+        }
+      },
+      "held": {
+        "title": "자동 재개 건너뜀",
+        "body": "'{{run}}'은(는) 끼어들기로 멈춰 있어 자동으로 재개하지 않았어요 — {{cause}}. 확인한 뒤 직접 재개하세요."
+      },
+      "heldMembers": {
+        "title": "자동 재개가 일부 작업을 건너뜀",
+        "body": "'{{run}}'은(는) 자동으로 재개했지만, 다음 작업은 끼어들기로 멈춰 있어 함께 재개하지 않았어요. 각 대화에서 재개를 누르세요: {{members}}",
+        "member": "{{name}} ({{cause}})"
+      }
+    },
+    "diskSpace": {
+      "low": {
+        "title": "디스크 공간 부족",
+        "body": "{{drive}}의 남은 공간이 {{free}}입니다(경고 기준 {{threshold}}). 공간이 바닥나면 대화 기록이 저장되지 않고 작업이 실패할 수 있습니다."
+      },
+      "critical": {
+        "title": "디스크 공간이 거의 없음",
+        "body": "{{drive}}의 남은 공간이 {{free}}입니다. 대화 기록이 저장되지 않을 수 있습니다. 남은 공간이 {{threshold}} 이상으로 돌아올 때까지 스크립트 러너는 새 작업을 시작하지 않습니다."
+      }
     },
     "test": {
       "message": "테스트 알림입니다. Telegram 알림이 정상 작동합니다!"
+    },
+    "backup": {
+      "succeeded": {
+        "title": "백업 완료",
+        "body": "세션 기록이 정상적으로 백업되었습니다."
+      },
+      "partial": {
+        "title": "백업 부분 완료",
+        "body": "스냅샷은 만들어졌지만 일부 원본 파일을 읽지 못했습니다."
+      },
+      "failed": {
+        "title": "백업 실패",
+        "body": "백업이 완료되지 않았습니다."
+      },
+      "detail": {
+        "snapshot": "스냅샷: {{value}}",
+        "files": "파일: 새로 {{added}}개, 변경 {{changed}}개",
+        "data": "추가된 용량: {{value}}",
+        "unreadable": "읽지 못한 파일: {{count}}개",
+        "unclassified": "확인이 필요한 미분류 항목: {{count}}개",
+        "retryable": "다시 시도하면 성공할 수 있습니다.",
+        "notRetryable": "다시 시도해도 해결되지 않습니다 — 조치가 필요합니다."
+      },
+      "reason": {
+        "binary-missing": "원인: restic 이 설치되어 있지 않습니다.",
+        "version-unsupported": "원인: 설치된 restic 버전이 너무 낮습니다.",
+        "connector-missing": "원인: 네트워크 저장소 연결 도구가 설치되어 있지 않습니다.",
+        "host-key-mismatch": "원인: SFTP 서버가 목적지 저장 때 확인한 서버와 다릅니다. NAS 를 교체·재설치했다면 목적지를 다시 저장해 새 서버를 확인하세요. 그런 적이 없다면 먼저 네트워크를 점검하세요.",
+        "repository-missing": "원인: 목적지에 있던 백업 저장소가 지금은 보이지 않습니다. 디스크나 네트워크 공유가 연결됐는지 확인한 뒤 다시 시도하세요.",
+        "credentials-rejected": "원인: 저장소 비밀번호 또는 액세스 키가 거부되었습니다.",
+        "bucket-missing": "원인: 대상 버킷이 존재하지 않습니다.",
+        "network": "원인: 백업 대상에 연결하지 못했습니다.",
+        "permission-denied": "원인: 대상에 쓰기 권한이 없습니다.",
+        "repo-locked": "원인: 저장소가 잠겨 있습니다. Hammoc 은 락을 직접 풀지 않습니다 — 대상에서 직접 해제해 주세요.",
+        "redaction-leak": "원인: 삭감 후에도 시크릿이 남아 있어 백업을 시작하지 않았습니다.",
+        "unknown": "원인: 알 수 없음."
+      },
+      "failureStreak": {
+        "title": "백업이 계속 실패하고 있습니다",
+        "body": "백업이 {{count}}회 연속 실패했습니다.",
+        "action": "설정 화면에서 원인을 확인해 주세요."
+      },
+      "recovered": {
+        "title": "백업이 복구되었습니다",
+        "body": "연속 실패하던 백업이 다시 성공했습니다."
+      },
+      "massLoss": {
+        "title": "대량 세션 소실 감지",
+        "body": "한 백업 주기 사이에 기록 파일 {{count}}개가 사라졌습니다.",
+        "range": "구간: {{from}} → {{to}}",
+        "action": "의도한 삭제가 아니라면 설정 → 백업 → 복원에서 복원하세요."
+      },
+      "lossDetectionFailed": {
+        "title": "대량 소실 감지를 하지 못함",
+        "body": "백업 뒤 대량 세션 소실 감지를 하지 못해, {{since}} 이후의 소실 여부를 확인하지 못했습니다.",
+        "action": "설정 → 백업에서 스냅숏을 비교해 직접 확인하세요."
+      }
+    },
+    "restore": {
+      "succeeded": {
+        "title": "복원 완료",
+        "body": "스냅샷이 성공적으로 복원되었습니다. 설정 화면의 복원 후 체크리스트를 확인하세요."
+      },
+      "partial": {
+        "title": "복원 부분 완료",
+        "body": "복원이 끝났지만 일부 항목을 되돌리지 못했습니다."
+      },
+      "failed": {
+        "title": "복원 실패",
+        "body": "복원이 완료되지 않았습니다."
+      },
+      "detail": {
+        "files": "복원된 파일: {{count}}개",
+        "unwritable": "쓰지 못한 항목: {{count}}개"
+      }
+    },
+    "scheduledTurn": "예약 프롬프트 '{{head}}' · {{time}}",
+    "serverTime": "{{time}} (서버 시각 — {{timezone}})",
+    "engineFallback": {
+      "engine": {
+        "claude": "Claude",
+        "codex": "Codex"
+      },
+      "moved": "메시지를 {{engine}} 대화로 넘겼습니다 — 링크로 그 대화를 엽니다.",
+      "skipped": {
+        "tools-ran": "{{engine}}(으)로 넘기지 않았습니다: 이 턴에서 이미 도구가 실행됐습니다.",
+        "unavailable": "{{engine}}(으)로 넘기지 않았습니다: 지금 쓸 수 없습니다.",
+        "start-failed": "{{engine}}(으)로 넘기지 않았습니다: 새 대화가 시작되지 않았습니다."
+      }
+    },
+    "runner": {
+      "finished": {
+        "title": "러너 실행 끝남",
+        "body": "'{{run}}' 실행이 끝났습니다."
+      },
+      "errorPaused": {
+        "title": "러너가 오류로 멈춤",
+        "body": "'{{run}}' 실행이 멈췄습니다: {{reason}}. 확인하고 다시 시작해 주세요.",
+        "noReason": "기록된 이유가 없습니다"
+      },
+      "restoreFailed": {
+        "title": "러너를 복원하지 못함",
+        "body": "서버를 다시 시작한 뒤 러너 {{count}}개를 복원하지 못했습니다. 러너 허브에서 놓아줄 때까지 멈춘 채로 남습니다."
+      }
+    },
+    "schedule": {
+      "failed": {
+        "title": "예약 프롬프트가 실행되지 않음",
+        "body": "'{{head}}' 예약이 실행되지 않았습니다: {{reason}}",
+        "bodyNoPrompt": "예약이 실행되지 않았습니다: {{reason}}",
+        "reason": {
+          "project-unregistered": "프로젝트가 더 이상 등록되어 있지 않습니다.",
+          "project-retargeted": "예약한 프로젝트가 삭제되었고, 지금은 다른 폴더가 같은 이름을 쓰고 있습니다.",
+          "clamp-refused": "예약한 뒤 권한이 좁아져서, 예약 당시의 넓은 권한으로는 실행하지 않았습니다.",
+          "session-gone": "실행할 대화가 더 이상 없습니다.",
+          "chain-cap": "이 대화에 이미 대기 중인 메시지가 {{count}}개로, 더 넣을 수 없습니다.",
+          "chain-content-limit": "프롬프트가 대기 메시지에 담을 수 있는 길이를 넘습니다.",
+          "relocating": "프로젝트를 옮기는 중입니다.",
+          "held-interjection-unrecorded": "스크립트 실행 '{{run}}'이(가) 이 대화를 쓰고 있는데, 그 단계에 메시지를 넘기지 못했습니다.",
+          "session-spawn-failed": "새 대화를 시작하지 못했습니다({{detail}}).",
+          "runner-not-restored": "Hammoc 를 다시 시작한 뒤 스크립트 실행이 복원되지 않아 재개하지 못했습니다.",
+          "runner-resume-refused": "스크립트 실행이 재개를 거부했습니다({{detail}}).",
+          "unexpected": "예기치 않은 오류가 났습니다({{detail}}).",
+          "missed-grace": "예약 시각에 Hammoc 가 꺼져 있었고 {{count}}시간 넘게 지나 건너뛰었습니다."
+        }
+      }
+    },
+    "backupSetupInput": {
+      "title": "백업 설정이 입력을 기다림",
+      "body": "백업 설정 도우미가 카드에 비밀값을 입력하기를 기다리고 있습니다. 대화를 열어 입력해 주세요."
+    },
+    "claudeSession": {
+      "soon": {
+        "title": "Claude 로그인이 곧 끝남",
+        "body": "Claude 로그인이 {{time}}에 끝납니다. 그 전에 다시 로그인하지 않으면 자동 작업(러너·예약·자동 재개)이 멈춥니다."
+      },
+      "expired": {
+        "title": "Claude 로그인이 끝남",
+        "body": "Claude 로그인이 {{time}}에 끝났습니다. 다시 로그인할 때까지 자동 작업(러너·예약·자동 재개)이 돌지 못합니다."
+      }
     }
   },
   "ws": {
     "error": {
-      "queueSessionLocked": "큐가 실행 중인 세션에는 메시지를 보낼 수 없습니다.",
-      "queueAlreadyRunning": "이 프로젝트에서 이미 큐가 실행 중입니다",
+      "runnerSessionEditBranch": "이 대화는 스크립트 인스턴스 \"{{owner}}\"이(가) 사용 중이라 메시지를 편집해 갈래를 만들 수 없습니다(인스턴스가 자기 이전 턴을 잃게 됩니다). 새 메시지로 보내거나, 인스턴스가 끝난 뒤 편집하세요.",
+      "interjectionUnrecorded": "이 대화에서 작업 중인 러너에 메시지를 기록하지 못해 보내지 않았어요. 입력창에 되돌려 두었으니 다시 보내 주세요.",
+      "turnInProgress": "이 세션의 턴이 아직 실행 중이라(백그라운드 작업 대기 포함) 메시지를 보내지 않았습니다. 화면을 실행 중 상태로 복원했습니다 — 턴을 끝내려면 중단 버튼을 사용하세요.",
       "maxImages": "파일은 최대 {{value}}개까지 첨부할 수 있습니다.",
       "unsupportedImageFormat": "지원되지 않는 첨부 형식입니다: {{value}} (지원: PNG, JPEG, GIF, WebP, PDF)",
       "imageSizeExceeded": "이미지 크기가 10MB를 초과합니다: {{value}}",
@@ -276,6 +497,7 @@
       "projectPathNotFound": "지정된 프로젝트 경로가 존재하지 않습니다.",
       "sessionNotFound": "세션을 찾을 수 없습니다. 새 세션을 시작해주세요.",
       "timeout": "응답 시간이 초과되었습니다. 다시 시도해 주세요.",
+      "codexModelRejectedHint": "모델 셀렉터에서 이 계정이 지원하는 모델을 선택한 뒤 다시 시도하세요. 기본값(Codex config)은 config.toml에 고정된 모델이라 이 계정에서 거부될 수 있습니다.",
       "sessionListFailed": "세션 목록을 불러오는 데 실패했습니다.",
       "terminalDisabled": "터미널 기능이 비활성화되어 있습니다",
       "terminalProjectNotFound": "터미널용 프로젝트 경로를 찾을 수 없습니다",
@@ -283,20 +505,68 @@
       "terminalNotFound": "터미널을 찾을 수 없습니다",
       "ptySpawnError": "터미널 프로세스 생성에 실패했습니다",
       "chainContentTooLong": "체인 프롬프트 내용이 최대 길이를 초과했습니다.",
-      "chainMaxExceeded": "최대 10개의 체인 항목만 허용됩니다.",
+      "chainMaxExceeded": "최대 {{max}}개의 체인 항목만 허용됩니다.",
       "rewindMissingParams": "되돌리기에 sessionId와 messageUuid가 필요합니다",
       "rewindFailed": "파일 되돌리기 실패: {{error}}",
       "snippetNotFound": "스니펫 파일을 찾을 수 없습니다: {{name}}",
       "snippetParseError": "스니펫 파싱 오류: {{message}}",
       "snippetSizeExceeded": "스니펫 파일이 100KB 제한을 초과합니다: {{name}}",
       "engineTerminated": "엔진 프로세스가 응답을 완료하지 못하고 예기치 않게 종료되었습니다. 세션은 보존되어 있으며, 메시지를 다시 보내면 이어서 진행됩니다.",
-      "rewindWhileStreaming": "응답이 스트리밍되는 동안에는 파일을 되감을 수 없습니다. 먼저 현재 응답을 중지해주세요."
+      "steerUnanswered": "끼어들기 메시지를 엔진이 받았지만 답하지 않은 채 턴이 끝났습니다. 메시지는 이미 대화에 들어가 있으니, 답이 필요하면 다시 물어보세요.",
+      "rewindWhileStreaming": "응답이 스트리밍되는 동안에는 파일을 되감을 수 없습니다. 먼저 현재 응답을 중지해주세요.",
+      "rewindInProgress": "이 대화의 파일을 되감는 중입니다. 되감기가 끝난 뒤 다시 시도하세요.",
+      "codexPdfNotSupported": "Codex 세션은 PDF 첨부를 지원하지 않습니다. 이미지와 텍스트·코드 파일을 첨부할 수 있습니다.",
+      "textAttachmentSaveFailed": "첨부한 텍스트 파일을 프로젝트에 저장하지 못했습니다.",
+      "codexBranchNotSupported": "Codex 세션은 최신 지점에서만 포크할 수 있습니다. 과거 메시지에서의 브랜치와 되감기는 지원되지 않습니다.",
+      "codexNotInstalled": "Codex가 설치되어 있지 않습니다. 설정 > 계정 > Codex에서 설치하세요.",
+      "codexPreparing": "Codex를 준비하는 중입니다(Hammoc 관리 버전 내려받는 중). 잠시 후 다시 시도하세요.",
+      "codexNotAuthenticated": "Codex에 로그인되어 있지 않습니다. 설정 > 계정 > Codex에서 로그인하세요.",
+      "claudeNotAuthenticated": "Claude가 연결되어 있지 않습니다. 설정 → 계정 탭에서 로그인하거나 API 키를 등록하세요.",
+      "codexProviderMismatch": "이 세션은 다른 엔진({{provider}})으로 생성되었습니다. 세션의 엔진은 변경할 수 없습니다.",
+      "codexInvalidPolicy": "요청의 Codex 정책 값이 올바르지 않습니다.",
+      "codexSummaryNotSupported": "Codex 세션은 아직 요약 생성을 지원하지 않습니다.",
+      "restoreInProgress": "복원이 진행 중입니다 — 완료될 때까지 새 턴을 시작할 수 없습니다.",
+      "projectRelocating": "이 프로젝트를 새 폴더로 옮기는 중입니다. 이동이 끝난 뒤 다시 시도하세요.",
+      "turnSettingsNotApplied": "이 메시지는 이전 모델·권한 모드로 진행됩니다. 실행 중인 엔진이 앞선 작업을 백그라운드에서 마무리하는 중이라 변경을 거부했습니다({{reason}}). 그 작업이 끝난 뒤 보내는 메시지부터 선택이 적용됩니다.",
+      "turnModelNotApplied": "이 메시지는 이전 모델로 진행됩니다. 실행 중인 엔진이 앞선 작업을 백그라운드에서 마무리하는 중이라 변경을 거부했습니다({{reason}}). 그 작업이 끝난 뒤 보내는 메시지부터 선택이 적용됩니다.",
+      "turnPermissionModeNotApplied": "이 메시지는 이전 권한 모드로 진행됩니다. 실행 중인 엔진이 앞선 작업을 백그라운드에서 마무리하는 중이라 변경을 거부했습니다({{reason}}). 그 작업이 끝난 뒤 보내는 메시지부터 선택이 적용됩니다.",
+      "permissionModeNextMessage": "이번 응답은 {{mode}} 모드로 끝까지 진행됩니다. 실행 중인 엔진이 변경을 거부했습니다({{reason}}). 고른 모드는 다음 메시지부터 적용됩니다.",
+      "resumeSessionAtRequiresResume": "resumeSessionAt, rewindToMessageUuid, forkSession 에는 resume=true 와 유효한 sessionId 가 필요합니다"
+    },
+    "summary": {
+      "continuationHeader": "[이 지점 뒤에 이어진 대화의 요약] 이 대화에서 이 지점 뒤에 있던 메시지들은 아래 요약으로 갈음되어 이 분기에는 보이지 않습니다. 요약에 적힌 일은 이미 일어난 것으로 보고 이어 가세요."
+    },
+    "codexWriterLock": {
+      "holder": {
+        "codex-app": "Codex 앱",
+        "vscode": "VS Code 의 Codex 확장",
+        "terminal": "터미널의 Codex",
+        "other": "다른 Codex 프로그램"
+      },
+      "held": "{{program}}에서 이 대화를 쓰고 있어 보낼 수 없습니다. 창을 닫아도 뒤에서 계속 실행 중일 수 있으니, 그 프로그램을 완전히 종료한 뒤 다시 보내세요.",
+      "reacquired": "종료한 직후 {{program}}에서 이 대화를 다시 잡았습니다(뒤에서 다시 실행됨). 창만 닫지 말고 그 프로그램을 완전히 종료한 뒤 다시 보내세요.",
+      "hammoc": "Hammoc 의 다른 작업이 아직 이 대화를 쓰고 있습니다. 끝난 뒤 다시 보내세요.",
+      "unknown": "이 컴퓨터의 다른 Codex 프로그램이 이 대화를 쓰고 있어 보낼 수 없습니다. Codex 앱·VS Code 의 Codex 확장·터미널의 Codex 를 완전히 종료한 뒤(창을 닫아도 뒤에서 실행 중일 수 있음) 다시 보내세요."
+    },
+    "commandResult": {
+      "empty": "명령이 성공했다고 보고했지만 결과를 아무것도 내지 못했습니다. 명령이 전제하는 조건이 충족되지 않았을 가능성이 큽니다."
     }
   },
   "pathGuard": {
     "nullByte": "잘못된 경로: 널 바이트가 감지되었습니다",
     "absolutePath": "잘못된 경로: 절대 경로는 허용되지 않습니다",
     "traversal": "잘못된 경로: 경로 탐색이 감지되었습니다"
+  },
+  "representative": {
+    "error": {
+      "openFailed": "대표를 열지 못했습니다. 다시 시도해 주세요.",
+      "summaryFailed": "대표 요약을 불러오지 못했습니다.",
+      "newsFailed": "소식을 불러오지 못했습니다.",
+      "newsNotFound": "이 소식은 더 이상 없습니다.",
+      "newsReadFailed": "소식을 읽음으로 표시하지 못했습니다.",
+      "disabled": "비서가 꺼져 있습니다. 설정 › 전역 설정에서 켜 주세요.",
+      "startFailed": "Hami 에게 메시지를 맡기지 못했습니다. 다시 시도해 주세요."
+    }
   },
   "dashboard": {
     "error": {
@@ -337,12 +607,157 @@
   "preferences": {
     "readError": "환경설정을 불러오는 중 오류가 발생했습니다.",
     "writeError": "환경설정 저장에 실패했습니다.",
+    "invalidAssistantEnabled": "비서 사용 설정은 켜기 또는 끄기여야 합니다.",
+    "invalidHamiBubbles": "말풍선 설정은 Hami 소식 종류마다 켬 또는 끔이어야 합니다.",
+    "invalidServerLogLevel": "서버 로그 레벨은 ERROR, WARN, INFO, DEBUG, VERBOSE 중 하나여야 합니다.",
+    "invalidClaudeTurnLimit": "설정 {{key}} 값은 {{min}} ~ {{max}} 사이의 숫자이거나 null 이어야 합니다.",
+    "invalidClaudeTurnLimitInteger": "설정 {{key}} 값은 {{min}} ~ {{max}} 사이의 정수이거나 null 이어야 합니다.",
+    "invalidNumericPreference": "설정 {{key}} 값은 {{min}} ~ {{max}} 사이의 숫자이거나 null 이어야 합니다.",
+    "invalidNumericPreferenceInteger": "설정 {{key}} 값은 {{min}} ~ {{max}} 사이의 정수이거나 null 이어야 합니다.",
+    "invalidNumericPreferenceAtLeast": "설정 {{key}} 값은 {{min}} 이상의 정수이거나 null 이어야 합니다.",
+    "invalidNumericPreferenceOffOrAtLeast": "설정 {{key}} 값은 {{off}}(끔), {{min}} 이상의 정수, null 가운데 하나여야 합니다.",
+    "invalidHammocTools": "hammocToolsDefault 는 Hammoc 도구 선택값({preset: all | standard | off} 또는 {preset: custom, bundles, allowIrreversible}) 또는 null 이어야 합니다.",
     "telegram": {
       "readError": "Telegram 설정을 불러오는 중 오류가 발생했습니다.",
       "invalidBotToken": "유효하지 않은 Bot Token입니다.",
       "invalidChatId": "유효하지 않은 Chat ID입니다.",
       "writeError": "Telegram 설정 저장에 실패했습니다.",
       "testError": "테스트 알림 전송 중 서버 오류가 발생했습니다."
+    }
+  },
+  "promptSchedule": {
+    "error": "예약 요청 처리 중 오류가 발생했습니다.",
+    "invalidRequest": "잘못된 예약 요청입니다.",
+    "projectNotFound": "대상 프로젝트를 찾을 수 없습니다.",
+    "createRefused": "예약이 장부에서 거부되었습니다.",
+    "notFound": "예약을 찾을 수 없습니다.",
+    "notActive": "활성 상태가 아닌 예약입니다.",
+    "projectRelocating": "대상 프로젝트를 새 폴더로 옮기는 중입니다. 이동이 끝난 뒤 다시 시도하세요."
+  },
+  "runner": {
+    "error": {
+      "projectNotFound": "프로젝트를 찾을 수 없습니다: {{value}}",
+      "instanceNotFound": "스크립트 인스턴스를 찾을 수 없습니다: {{value}}",
+      "invalidRequest": "잘못된 요청입니다.",
+      "invalidArgs": "스크립트 인자가 올바르지 않습니다.",
+      "invalidState": "지금 인스턴스 상태에서는 할 수 없는 작업입니다. 목록을 새로 고친 뒤 다시 시도하세요.",
+      "isolationUnavailable": "이 서버에서는 스크립트 실행을 지원하지 않습니다: {{detail}}",
+      "rejected": "스크립트 러너가 요청을 거부했습니다: {{detail}}",
+      "scriptNotFound": "스크립트를 찾을 수 없습니다.",
+      "scriptExists": "같은 이름의 스크립트가 이미 있습니다.",
+      "invalidScriptName": "스크립트 이름이 올바르지 않습니다. 영문자·숫자·-·_만 쓸 수 있고, 첫 글자는 영문자나 숫자여야 합니다.",
+      "staleWrite": "불러온 뒤에 스크립트 파일이 바뀌었습니다.",
+      "internal": "스크립트 러너 내부 오류입니다.",
+      "projectRelocating": "프로젝트를 새 폴더로 옮기는 중이라 이동이 끝날 때까지 실행을 시작하거나 재개할 수 없습니다.",
+      "runLevelRequired": "이 프로젝트의 권한 설정으로는 실행이 승인을 기다리게 됩니다. Auto나 Bypass를 골라 시작하세요.",
+      "stopChanged": "확인한 뒤에 실행 상태가 바뀌었습니다. 지금 상태를 다시 확인하세요.",
+      "childProjectMismatch": "이 대화는 다른 프로젝트의 실행이 잡고 있어서, 이 프로젝트에서는 여기서 실행을 시작할 수 없습니다.",
+      "refusal": {
+        "notRestoreFailure": "이 복원 실패는 이미 정리됐습니다. 목록을 새로 고칩니다.",
+        "notPausable": "진행 중인 실행만 일시정지할 수 있습니다. 지금 상태: {{state}}",
+        "notResumable": "일시정지됐거나 확인이 필요한 실행만 재개할 수 있습니다. 지금 상태: {{state}}",
+        "editedResumeNotStopped": "고친 소스로 재개하려면 실행이 일시정지됐거나 확인이 필요한 상태여야 합니다. 지금 상태: {{state}}",
+        "sessionNotHeld": "이 실행은 그 대화를 이미 잡고 있지 않습니다.",
+        "childNotDeletable": "하위 작업은 따로 지울 수 없습니다. 맨 위 실행을 지우세요.",
+        "treeNotEnded": "실행과 모든 하위 작업이 끝나고 잡은 대화가 없어야 지울 수 있습니다."
+      },
+      "args": {
+        "notObject": "스크립트 인자는 JSON 객체여야 합니다.",
+        "unknownParameter": "스크립트에 없는 인자입니다: {{name}}",
+        "missingParameter": "필수 인자 {{name}}이(가) 없습니다.",
+        "parameterType": "인자 {{name}}은(는) {{type}} 값이어야 합니다."
+      },
+      "label": {
+        "empty": "실행 이름이 비어 있습니다.",
+        "tooLong": "실행 이름은 {{max}}자까지 쓸 수 있습니다.",
+        "multiline": "실행 이름은 한 줄이어야 합니다."
+      }
+    },
+    "state": {
+      "created": "준비 중",
+      "running": "진행 중",
+      "paused": "일시정지됨",
+      "error-paused": "확인이 필요해요",
+      "awaiting-children": "하위 작업 진행 중",
+      "completed": "완료",
+      "aborted": "종료됨"
+    }
+  },
+  "storyCatalog": {
+    "error": {
+      "projectPathFailed": "프로젝트 경로를 확인하지 못했습니다",
+      "bmadConfigNotFound": "BMad 설정(.bmad-core/core-config.yaml)을 찾을 수 없습니다",
+      "configUnreadable": "BMad 설정(.bmad-core/core-config.yaml)을 읽을 수 없습니다: {{reason}}",
+      "prdNotFound": "스토리를 추출할 PRD 내용을 찾을 수 없습니다"
+    }
+  },
+  "harness": {
+    "error": {
+      "pathDenied": "하네스 경로 이탈이 감지되었습니다.",
+      "forbidden": "이 작업은 허용되지 않습니다.",
+      "fileNotFound": "하네스 파일을 찾을 수 없습니다.",
+      "notAFile": "하네스 경로가 파일이 아닙니다.",
+      "rootMissing": "하네스 루트 디렉터리를 찾을 수 없습니다.",
+      "parentNotFound": "하네스 상위 디렉터리를 찾을 수 없습니다.",
+      "pluginNotFound": "플러그인이 설치되어 있지 않습니다.",
+      "pluginScopeDenied": "이 플러그인은 다른 프로젝트 범위에 속합니다.",
+      "skillNotFound": "스킬을 찾을 수 없습니다.",
+      "skillNameConflict": "같은 이름의 스킬이 이미 있습니다.",
+      "mcpNotFound": "MCP 서버를 찾을 수 없습니다.",
+      "mcpNameConflict": "같은 이름의 MCP 서버가 이미 있습니다.",
+      "hookNotFound": "훅을 찾을 수 없습니다.",
+      "hookInvalidEvent": "알 수 없는 훅 이벤트입니다.",
+      "commandNotFound": "슬래시 커맨드를 찾을 수 없습니다.",
+      "commandNameConflict": "같은 경로의 슬래시 커맨드가 이미 있습니다.",
+      "agentNotFound": "서브에이전트를 찾을 수 없습니다.",
+      "agentNameConflict": "같은 이름의 서브에이전트가 이미 있습니다.",
+      "staleWrite": "파일을 연 뒤 디스크에서 하네스 파일이 바뀌었습니다. 다시 불러와 변경 내용을 보거나, 덮어써서 내 내용을 유지하세요.",
+      "parseError": "YAML/JSONC 원본을 해석하지 못했습니다.",
+      "engineUnreadable": "이 파일에는 JSON 이 허용하지 않는 주석이나 끝 쉼표가 있어 엔진이 파일째 건너뜁니다 — 아무것도 바꾸지 않았습니다. 먼저 하네스 워크벤치에서 엔진이 읽는 형식으로 정리하세요.",
+      "recordHeld": "끝나지 않은 프로젝트 이동이 이 프로젝트 자리의 꺼 둔 로컬 항목을 잡고 있습니다 — 아무것도 바꾸지 않았습니다. 먼저 프로젝트 목록에서 그 이동을 되돌리세요.",
+      "recordNotOwned": "이 프로젝트 자리의 꺼 둔 로컬 항목이 이 프로젝트의 것인지 알 수 없습니다 — 주인 기록(~/.claude/local-disabled/<slug>/owner.json)을 읽을 수 없거나 다른 폴더를 가리킵니다. 아무것도 바꾸지 않았습니다. 먼저 그 파일을 고치거나 되돌리세요.",
+      "writeError": "하네스 파일을 처리하지 못했습니다.",
+      "secretOnShared": "git 이 무시하지 않아 커밋될 수 있는 파일에서 평문 토큰이 발견되었습니다. 커밋되지 않도록 값을 *.local.* 형제 파일로 옮기세요.",
+      "codexHookNotFound": "Codex 가 이 프로젝트에서 이 훅을 보고하지 않습니다. 새로고침한 뒤 다시 시도하세요.",
+      "codexHookChanged": "확인한 뒤에 Codex 훅이 바뀌었습니다. 바뀐 내용을 다시 확인한 뒤 승인하세요.",
+      "codexConfigStale": "다른 곳에서 Codex 설정을 바꿨습니다. 새로고침한 뒤 다시 시도하세요.",
+      "codexUnavailable": "Codex 에 연결하지 못했습니다. Codex CLI 설치를 확인한 뒤 다시 시도하세요.",
+      "codexWriteError": "Codex 가 변경을 반영하지 않았습니다. 승인된 것으로 표시하지 않습니다."
+    },
+    "bundle": {
+      "error": {
+        "notMultipart": "번들은 ZIP 파일로 올려야 합니다(multipart/form-data, \"file\" 필드).",
+        "uploadTooLarge": "번들이 업로드 상한 {{limit}} 보다 큽니다.",
+        "uploadUnexpectedField": "ZIP 파일은 \"file\" 필드로 올리세요.",
+        "uploadFailed": "올린 번들을 받지 못했습니다.",
+        "missingFile": "가져올 ZIP 파일을 고르세요.",
+        "secretAckMissing": "평문 시크릿을 포함해 내보내려면 먼저 포함을 확인하세요.",
+        "projectNotFound": "프로젝트를 찾을 수 없습니다.",
+        "exportFailed": "번들을 내보내지 못했습니다.",
+        "previewFailed": "번들을 읽지 못했습니다.",
+        "applyFailed": "번들을 적용하지 못했습니다.",
+        "pluginDepsFailed": "플러그인 의존성을 불러오지 못했습니다.",
+        "tokenNotFound": "가져오기 미리보기가 만료되었습니다. 같은 ZIP 파일을 다시 고르면 새 미리보기를 볼 수 있습니다.",
+        "tokenMismatch": "이 가져오기 미리보기는 다른 프로젝트의 것입니다. 이 프로젝트에서 ZIP 파일을 다시 고르세요.",
+        "incompatibleFuture": "더 새로운 버전의 Hammoc 에서 만든 번들이라 적용할 수 없습니다. Hammoc 을 업데이트한 뒤 다시 시도하세요.",
+        "incompatibleInvalid": "번들이 손상되었거나 매니페스트가 올바르지 않아 적용할 수 없습니다.",
+        "unsafePath": "번들에 안전하지 않은 경로가 있어 거부했습니다: {{path}}",
+        "tooLarge": "번들을 풀면 크기 한도 {{limit}}을(를) 넘어 가져올 수 없습니다.",
+        "stale": "미리보기 뒤에 {{path}} 경로의 내용이 바뀌었습니다. 같은 ZIP 파일을 다시 고르면 새 미리보기를 볼 수 있습니다.",
+        "settingsParse": "{{file}} 파일이 올바른 JSON/JSONC 가 아닙니다. 고친 뒤 다시 가져오세요."
+      }
+    },
+    "claudeMd": {
+      "error": {
+        "fileExists": "이 위치에 CLAUDE.md 가 이미 있습니다."
+      }
+    },
+    "snippets": {
+      "error": {
+        "fileExists": "대상 위치에 같은 이름의 스니펫이 이미 있습니다.",
+        "bundledReadOnly": "번들 스니펫은 읽기 전용입니다. 바꾸려면 프로젝트나 전역 범위로 복제하세요.",
+        "tooLarge": "스니펫은 100KB 까지 저장할 수 있습니다. 본문을 줄이거나 여러 스니펫으로 나누세요."
+      }
     }
   }
 }

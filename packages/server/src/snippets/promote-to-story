@@ -83,4 +83,6 @@ Draft
 ---
 *doc-out
 
-Save the story document to `docs/stories/` with the filename pattern `BS-{N}.{kebab-case-title}.story.md`, where {N} is one greater than the highest existing BS- number in that directory.
+Save the story document to the story folder named by `devStoryLocation` in `.bmad-core/core-config.yaml` (use `docs/stories/` only when that key is absent), with the filename pattern `BS-{N}.{kebab-case-title}.story.md`, where {N} is one greater than the highest existing BS- number in that folder.
+
+Then record the link in the issue file {arg1}: put the story ID (`BS-{N}`) as the only line under its `## Linked Story` heading, and change nothing else in that file.

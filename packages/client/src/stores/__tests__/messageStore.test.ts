@@ -234,13 +234,38 @@ describe('useMessageStore', () => {
     });
   });
 
+  describe('setMessages — no-op check (Story 57.2 AC 4)', () => {
+    const toolCall = {
+      id: 'tool-1',
+      type: 'tool_use' as const,
+      content: '',
+      timestamp: '2026-10-03T00:00:00.000Z',
+      toolName: 'Bash',
+    };
+
+    it('replaces a message whose id is unchanged but whose content changed (late-merged tool result)', () => {
+      useMessageStore.getState().setMessages([toolCall]);
+      // Same id, same length — only the merged tool output differs. The old
+      // "length + every id equal → skip" check dropped this update.
+      useMessageStore.getState().setMessages([{ ...toolCall, toolResult: { success: true, output: 'done' } }]);
+      expect(useMessageStore.getState().messages[0].toolResult).toEqual({ success: true, output: 'done' });
+    });
+
+    it('still skips a wire-equal replacement (keeps the current array reference)', () => {
+      useMessageStore.getState().setMessages([toolCall]);
+      const before = useMessageStore.getState().messages;
+      useMessageStore.getState().setMessages([JSON.parse(JSON.stringify(toolCall))]);
+      expect(useMessageStore.getState().messages).toBe(before);
+    });
+  });
+
   describe('clearMessages', () => {
     it('should clear messages and reset state', () => {
       useMessageStore.setState({
         messages: mockMessages,
         currentProjectSlug: 'my-project',
         currentSessionId: 'session-123',
-        error: 'Some error',
+        error: 'network',
       });
 
       useMessageStore.getState().clearMessages();
@@ -249,6 +274,39 @@ describe('useMessageStore', () => {
       expect(useMessageStore.getState().currentProjectSlug).toBeNull();
       expect(useMessageStore.getState().currentSessionId).toBeNull();
       expect(useMessageStore.getState().error).toBeNull();
+    });
+  });
+
+  describe('setLoadError', () => {
+    it('should set the error and clear loading for the current session', () => {
+      useMessageStore.setState({ currentSessionId: 'session-123', isLoading: true });
+
+      useMessageStore.getState().setLoadError('session-123', 'timeout');
+
+      const state = useMessageStore.getState();
+      expect(state.error).toBe('timeout');
+      expect(state.isLoading).toBe(false);
+    });
+
+    it('should ignore a stale call for a session that is no longer current', () => {
+      useMessageStore.setState({ currentSessionId: 'session-456', isLoading: true });
+
+      useMessageStore.getState().setLoadError('session-123', 'timeout');
+
+      const state = useMessageStore.getState();
+      expect(state.error).toBeNull();
+      expect(state.isLoading).toBe(true);
+    });
+
+    it('should be cleared by setMessages (late-arriving history recovers the view)', () => {
+      useMessageStore.setState({ currentSessionId: 'session-123', isLoading: true });
+      useMessageStore.getState().setLoadError('session-123', 'server');
+
+      useMessageStore.getState().setMessages(mockMessages);
+
+      const state = useMessageStore.getState();
+      expect(state.error).toBeNull();
+      expect(state.messages).toEqual(mockMessages);
     });
   });
 });

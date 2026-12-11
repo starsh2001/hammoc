@@ -1,11 +1,54 @@
 @import "tailwindcss";
 @config "../tailwind.config.js";
 
-/* Enable system theme detection (required for Android PWA prefers-color-scheme) */
+/* Surface tokens — 1:1 value→token map of the former arbitrary hex utilities; initial value = original hex, presets redefine them (Epic 56) */
+@theme {
+  --color-surface-page: #1c2129;
+  --color-surface-chrome: #171e24;
+  --color-surface-sunken: #1c2632;
+  --color-surface-subtle: #253040;
+  --color-surface-raised: #263240;
+  --color-surface-hover: #2d3a4a;
+  --color-surface-line-subtle: #2b3644;
+  --color-surface-line: #3a4d5e;
+  --color-surface-line-strong: #455568;
+  --color-surface-header: #243648;
+  --color-surface-emphasis: #31414f;
+  --color-surface-inset: #1e2a35;
+  --color-surface-line-card: #354050;
+  --color-surface-card: #2a3545;
+  --color-surface-line-card-hover: #405060;
+  --color-surface-line-hover: #4a5f73;
+  --color-surface-teal: #22333a;
+  --color-surface-well: #151b23;
+  --color-surface-hover-alt: #2d3a4d;
+  --color-surface-row-hover: #202a38;
+  --color-surface-field: #1a2533;
+  --color-surface-palette: #1a2530;
+  --color-surface-tray: #141c24;
+  --color-surface-deep: #101722;
+  --color-surface-code: #0d1117;
+  --color-surface-term: #1a1b26;
+  --color-surface-term-bar: #1e2030;
+  --color-surface-term-input: #282a3a;
+  --color-surface-term-key: #2a3040;
+
+  /* Accent glow/gradient stops (EmptyStateIcon) — initial = the former indigo-500 / violet-500 literals; presets redefine them */
+  --color-accent-mid: oklch(58.5% 0.233 277.117);
+  --color-accent-alt: oklch(60.6% 0.25 292.717);
+}
+
+/* Enable system theme detection (required for Android PWA prefers-color-scheme).
+   First-paint fallback only: themeStore pins the root color-scheme to the app's mode inline. */
 :root {
   color-scheme: dark light;
   --bg-page: #f8f6f1;
   --bg-footer: #f2efe8;
+  --scrollbar-thumb: rgba(168, 162, 152, 0.5); /* warm gray-400/50 */
+  --scrollbar-thumb-hover: rgba(168, 162, 152, 0.8); /* warm gray-400/80 */
+  --highlight-rgb: 59 130 246; /* accent channels for selection + scroll-highlight pulse */
+  --xterm-bg: #f5f5f5; /* xterm background/foreground — read by getXtermTheme (Epic 56) */
+  --xterm-fg: #343b58;
 
   /* Warm gray overrides — light mode only */
   --color-white: #fdfbf7;
@@ -23,8 +66,12 @@
 }
 
 .dark {
-  --bg-page: #1c2129;
-  --bg-footer: #171e24;
+  --bg-page: var(--color-surface-page);
+  --bg-footer: var(--color-surface-chrome);
+  --scrollbar-thumb: rgba(75, 85, 99, 0.6); /* gray-600/60 */
+  --scrollbar-thumb-hover: rgba(107, 114, 128, 0.8); /* gray-500/80 */
+  --xterm-bg: var(--color-surface-term);
+  --xterm-fg: #c0caf5;
 
   /* Restore Tailwind default cool grays for dark mode */
   --color-white: #ffffff;
@@ -41,6 +88,248 @@
   --color-gray-950: #030712;
 }
 
+/* ── Theme presets (Epic 56) ──────────────────────────────────────────────
+ * Specificity rule (the one place it is written down):
+ *  - A preset block is `:root[data-theme="<id>"]` (0,2,0) — it always beats
+ *    `:root` / `.dark` (0,1,0) regardless of source order. Dark-base presets
+ *    use the same form: slots are per mode, so the data-theme value alone
+ *    implies the mode — never mix `.dark` into a preset selector.
+ *  - Blocks stay UNLAYERED: Tailwind emits @theme variables in `@layer theme`,
+ *    and unlayered declarations beat layered ones (the :root warm-gray
+ *    overrides above already rely on this).
+ *  - Overridable: neutral surfaces (--color-gray-* · --color-white ·
+ *    --color-surface-* · --bg-page/--bg-footer), accent (--color-blue-* —
+ *    lightness/chroma only, hue stays in the blue band), graphic params
+ *    (--scrollbar-thumb/-hover · --highlight-rgb · --radius-md/lg/xl/2xl ·
+ *    --color-accent-mid/--color-accent-alt), --xterm-bg/--xterm-fg.
+ *    Status-color ramps (red/amber/green/…) must NOT be overridden.
+ *  - warm-paper (light) / navy (dark) = zero overrides — the values above ARE
+ *    the defaults, so they have no block here on purpose.
+ * Swatch vars: literal values only (a swatch previews a preset that may not be
+ * active, so it must not reference overridable vars), no --color-* prefix (no
+ * Tailwind utilities), names 1:1 with the registry's swatchVars.
+ */
+:root {
+  --swatch-warm-paper-page: #f8f6f1;
+  --swatch-warm-paper-surface: #fdfbf7;
+  --swatch-warm-paper-accent: oklch(62.3% 0.214 259.815);
+  --swatch-navy-page: #1c2129;
+  --swatch-navy-surface: #263240;
+  --swatch-navy-accent: oklch(62.3% 0.214 259.815);
+  --swatch-cool-minimal-page: #f5f7f9;
+  --swatch-cool-minimal-surface: #ffffff;
+  --swatch-cool-minimal-accent: oklch(62.3% 0.214 259.815);
+  --swatch-sage-page: #eff7f1;
+  --swatch-sage-surface: #f9fcfa;
+  --swatch-sage-accent: oklch(60.8% 0.154 259.815);
+  --swatch-oled-page: #000000;
+  --swatch-oled-surface: #151515;
+  --swatch-oled-accent: oklch(62.3% 0.214 259.815);
+  --swatch-charcoal-page: #24201d;
+  --swatch-charcoal-surface: #36302b;
+  --swatch-charcoal-accent: oklch(62.3% 0.175 259.815);
+}
+
+/* cool-minimal (light) — near-achromatic slate neutrals, white cards, dark slate header, tight radii; default accent */
+:root[data-theme="cool-minimal"] {
+  --bg-page: #f5f7f9;
+  --bg-footer: #eef1f5;
+  --color-surface-header: #242e3d;
+  --scrollbar-thumb: rgba(150, 161, 175, 0.5);
+  --scrollbar-thumb-hover: rgba(150, 161, 175, 0.8);
+  --xterm-bg: #f2f5f7;
+  --xterm-fg: #222935;
+  --color-accent-mid: oklch(60% 0.14 248);
+  --color-accent-alt: oklch(56% 0.07 262);
+  --radius-md: 0.25rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.75rem;
+
+  --color-white: #ffffff;
+  --color-gray-50: #f9fafb;
+  --color-gray-100: #f2f5f7;
+  --color-gray-200: #e4e8ed;
+  --color-gray-300: #ced5dd;
+  --color-gray-400: #96a1af;
+  --color-gray-500: #697483;
+  --color-gray-600: #4b5563;
+  --color-gray-700: #38414e;
+  --color-gray-800: #222935;
+  --color-gray-900: #121824;
+  --color-gray-950: #040711;
+}
+
+/* sage (light) — low-chroma green-gray neutrals (hue 155), deep sage header, soft radii; calmer blue accent (same hue, lower chroma) */
+:root[data-theme="sage"] {
+  --bg-page: #eff7f1;
+  --bg-footer: #e7f1ea;
+  --color-surface-header: #2b473a;
+  --scrollbar-thumb: rgba(155, 166, 158, 0.5);
+  --scrollbar-thumb-hover: rgba(155, 166, 158, 0.8);
+  --highlight-rgb: 72 128 221;
+  --xterm-bg: #f0f6f2;
+  --xterm-fg: #252926;
+  --color-accent-mid: oklch(64% 0.09 215);
+  --color-accent-alt: oklch(68% 0.08 172);
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
+  --color-white: #f9fcfa;
+  --color-gray-50: #f4faf6;
+  --color-gray-100: #e7f0ea;
+  --color-gray-200: #dbe6de;
+  --color-gray-300: #c9d4cc;
+  --color-gray-400: #9ba69e;
+  --color-gray-500: #68726b;
+  --color-gray-600: #525b55;
+  --color-gray-700: #363c38;
+  --color-gray-800: #252926;
+  --color-gray-900: #161917;
+  --color-gray-950: #0a0d0b;
+
+  --color-blue-50: oklch(95.5% 0.01 254.604);
+  --color-blue-100: oklch(91.7% 0.023 255.585);
+  --color-blue-200: oklch(86.7% 0.042 254.128);
+  --color-blue-300: oklch(79.4% 0.076 251.813);
+  --color-blue-400: oklch(69.2% 0.119 254.624);
+  --color-blue-500: oklch(60.8% 0.154 259.815);
+  --color-blue-600: oklch(53.1% 0.176 262.881);
+  --color-blue-700: oklch(47.3% 0.175 264.376);
+  --color-blue-800: oklch(40.9% 0.143 265.638);
+  --color-blue-900: oklch(36.4% 0.105 265.522);
+  --color-blue-950: oklch(26.7% 0.066 267.935);
+}
+
+/* oled (dark) — true-black page; achromatic surfaces derived from navy: tokens at/below the page collapse to #000,
+ * the rest keep their navy ΔL lifted 0.13 L above black (equal raw ΔL near L 0 renders as identical blacks); default accent */
+:root[data-theme="oled"] {
+  --scrollbar-thumb: rgba(82, 82, 82, 0.6);
+  --scrollbar-thumb-hover: rgba(115, 115, 115, 0.8);
+  --xterm-bg: #000000;
+  --xterm-fg: #d4d4d4;
+  --color-accent-mid: oklch(64% 0.19 250);
+  --color-accent-alt: oklch(62% 0.2 268);
+  --radius-md: 0.25rem;
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.5rem;
+  --radius-2xl: 0.75rem;
+
+  --color-white: #ffffff;
+  --color-gray-50: #fafafa;
+  --color-gray-100: #f5f5f5;
+  --color-gray-200: #e5e5e5;
+  --color-gray-300: #d4d4d4;
+  --color-gray-400: #a3a3a3;
+  --color-gray-500: #737373;
+  --color-gray-600: #525252;
+  --color-gray-700: #404040;
+  --color-gray-800: #262626;
+  --color-gray-900: #171717;
+  --color-gray-950: #0a0a0a;
+
+  --color-surface-page: #000000;
+  --color-surface-chrome: #000000;
+  --color-surface-sunken: #0b0b0b;
+  --color-surface-subtle: #141414;
+  --color-surface-raised: #151515;
+  --color-surface-hover: #1c1c1c;
+  --color-surface-line-subtle: #191919;
+  --color-surface-line: #2c2c2c;
+  --color-surface-line-strong: #353535;
+  --color-surface-emphasis: #222222;
+  --color-surface-inset: #0e0e0e;
+  --color-surface-line-card: #222222;
+  --color-surface-card: #181818;
+  --color-surface-line-card-hover: #303030;
+  --color-surface-line-hover: #3d3d3d;
+  --color-surface-teal: #07171d;
+  --color-surface-well: #000000;
+  --color-surface-hover-alt: #1d1d1d;
+  --color-surface-row-hover: #0e0e0e;
+  --color-surface-field: #0a0a0a;
+  --color-surface-palette: #0a0a0a;
+  --color-surface-tray: #000000;
+  --color-surface-deep: #000000;
+  --color-surface-code: #000000;
+  --color-surface-term: #000000;
+  --color-surface-term-bar: #080808;
+  --color-surface-term-input: #101010;
+  --color-surface-term-key: #151515;
+}
+
+/* charcoal (dark) — warm stone surfaces derived from navy (same L, hue 60, chroma 0.008–0.012; teal tint kept), soft radii;
+ * blue accent with lower chroma (same hue) */
+:root[data-theme="charcoal"] {
+  --scrollbar-thumb: rgba(87, 83, 78, 0.6);
+  --scrollbar-thumb-hover: rgba(120, 113, 108, 0.8);
+  --highlight-rgb: 66 131 239;
+  --xterm-bg: #1f1b18;
+  --xterm-fg: #d6d3d1;
+  --color-accent-mid: oklch(62% 0.13 268);
+  --color-accent-alt: oklch(66% 0.1 300);
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
+  --color-white: #ffffff;
+  --color-gray-50: #fafaf9;
+  --color-gray-100: #f5f5f4;
+  --color-gray-200: #e7e5e4;
+  --color-gray-300: #d6d3d1;
+  --color-gray-400: #a8a29e;
+  --color-gray-500: #78716c;
+  --color-gray-600: #57534e;
+  --color-gray-700: #44403c;
+  --color-gray-800: #292524;
+  --color-gray-900: #1c1917;
+  --color-gray-950: #0c0a09;
+
+  --color-blue-50: oklch(97% 0.011 254.604);
+  --color-blue-100: oklch(93.2% 0.026 255.585);
+  --color-blue-200: oklch(88.2% 0.048 254.128);
+  --color-blue-300: oklch(80.9% 0.086 251.813);
+  --color-blue-400: oklch(70.7% 0.135 254.624);
+  --color-blue-500: oklch(62.3% 0.175 259.815);
+  --color-blue-600: oklch(54.6% 0.201 262.881);
+  --color-blue-700: oklch(48.8% 0.199 264.376);
+  --color-blue-800: oklch(42.4% 0.163 265.638);
+  --color-blue-900: oklch(37.9% 0.12 265.522);
+  --color-blue-950: oklch(28.2% 0.075 267.935);
+
+  --color-surface-page: #24201d;
+  --color-surface-chrome: #201c19;
+  --color-surface-sunken: #292420;
+  --color-surface-subtle: #342e29;
+  --color-surface-raised: #36302b;
+  --color-surface-hover: #3e3833;
+  --color-surface-line-subtle: #3a342f;
+  --color-surface-line: #504944;
+  --color-surface-line-strong: #59524d;
+  --color-surface-emphasis: #443e39;
+  --color-surface-inset: #2d2724;
+  --color-surface-line-card: #443e39;
+  --color-surface-card: #39332e;
+  --color-surface-line-card-hover: #534d48;
+  --color-surface-line-hover: #625b56;
+  --color-surface-teal: #22333a;
+  --color-surface-well: #1d1a17;
+  --color-surface-hover-alt: #3e3833;
+  --color-surface-row-hover: #2e2824;
+  --color-surface-field: #29231e;
+  --color-surface-palette: #28231f;
+  --color-surface-tray: #1e1a17;
+  --color-surface-deep: #1a1612;
+  --color-surface-code: #13100d;
+  --color-surface-term: #1f1b18;
+  --color-surface-term-bar: #26201c;
+  --color-surface-term-input: #302a26;
+  --color-surface-term-key: #352f2a;
+}
+
 /* Prevent browser native pull-to-refresh and body scrolling on mobile */
 html, body {
   overscroll-behavior-y: none;
@@ -48,69 +337,92 @@ html, body {
   height: 100%;
 }
 
+/* A long unbreakable run (path, URL, identifier) breaks instead of widening its
+   box and the scroll container around it. Inherited everywhere; a flex item
+   still needs min-w-0 to shrink below its longest word. */
+body {
+  overflow-wrap: break-word;
+}
+
+/* Korean breaks lines between words, not syllables — the default splits a word
+   and can leave one syllable ("다.") alone on the last line. Korean only:
+   Japanese/Chinese have no spaces, so keep-all would leave them nowhere to break.
+   Set on the root and inherited, in @layer base so an element's own utility
+   (break-all on paths/hashes) still wins. A spaceless Korean run then sizes like
+   a long Latin word: overflow-wrap above breaks it in a fixed-width box, a flex
+   item still needs min-w-0. Code, terminal and editor text keep the default.
+   So break-all goes on token elements only (a path, hash, ID, e-mail): on an
+   element holding a sentence, label, spaced command or error message it beats
+   this rule and splits words. Such an element drops it, or — when it (or the
+   flex item around it) shrinks without min-w-0, or is itself an icon + text flex
+   row — uses [overflow-wrap:anywhere], which breaks only a run too long for the
+   line. A short fixed label drops it outright: anywhere lets it shrink to one
+   letter per line. */
+@layer base {
+  :root:lang(ko) {
+    word-break: keep-all;
+  }
+
+  :root:lang(ko) :is(pre, code, kbd, samp, .cm-content, .xterm) {
+    word-break: normal;
+  }
+}
+
 /* Queue editor textarea — theme-aware caret + selection */
 .queue-editor-textarea {
-  caret-color: #2a2724; /* warm gray-800 for light mode */
+  caret-color: var(--color-gray-800);
 }
 
 .dark .queue-editor-textarea {
-  caret-color: #e5e7eb; /* gray-200 for dark mode */
+  caret-color: var(--color-gray-200);
 }
 
 .queue-editor-textarea::selection {
   -webkit-text-fill-color: transparent;
-  background-color: rgba(59, 130, 246, 0.4);
+  background-color: rgb(var(--highlight-rgb) / 0.4);
   color: transparent;
 }
 
-/* Global custom scrollbar */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(168, 162, 152, 0.5) transparent; /* warm gray-400/50 */
-}
+/* Global custom scrollbar — in @layer base so an element's own utility
+ * (`[scrollbar-width:none]`, which Tailwind emits in @layer utilities) still
+ * wins; unlayered, these defaults would beat every layered declaration. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 
-*::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
 
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-*::-webkit-scrollbar-thumb {
-  background-color: rgba(168, 162, 152, 0.5); /* warm gray-400/50 */
-  border-radius: 9999px;
-}
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
 
-*::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(168, 162, 152, 0.8); /* warm gray-400/80 */
-}
-
-.dark * {
-  scrollbar-color: rgba(75, 85, 99, 0.6) transparent; /* gray-600/60 */
-}
-
-.dark *::-webkit-scrollbar-thumb {
-  background-color: rgba(75, 85, 99, 0.6); /* gray-600/60 */
-}
-
-.dark *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(107, 114, 128, 0.8); /* gray-500/80 */
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
 }
 
 /* Scroll-target highlight animation for PendingToolsIndicator click */
 @keyframes scroll-highlight-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.5); }
-  25% { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3); }
-  50% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
-  75% { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3); }
-  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+  0% { box-shadow: 0 0 0 0 rgb(var(--highlight-rgb) / 0.5); }
+  25% { box-shadow: 0 0 0 3px rgb(var(--highlight-rgb) / 0.3); }
+  50% { box-shadow: 0 0 0 0 rgb(var(--highlight-rgb) / 0); }
+  75% { box-shadow: 0 0 0 3px rgb(var(--highlight-rgb) / 0.3); }
+  100% { box-shadow: 0 0 0 0 rgb(var(--highlight-rgb) / 0); }
 }
 
 .scroll-highlight {
   animation: scroll-highlight-pulse 1.4s ease-out;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
 }
 
 /* Layout mode: narrow (1280px max-width) vs wide (full-width) */
@@ -189,5 +501,40 @@ html.narrow-layout .content-container.banner-full-mobile {
   .wizard-step-exit,
   .wizard-checkmark-enter {
     animation-duration: 0ms;
+  }
+}
+
+/* New-session welcome: staggered rise-in (delay via --welcome-rise-delay) */
+.welcome-rise {
+  animation: welcomeRise 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--welcome-rise-delay, 0ms);
+}
+
+@keyframes welcomeRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Idle breathing glow behind the welcome icon tile */
+.welcome-glow {
+  animation: welcomeGlow 5s ease-in-out infinite;
+}
+
+@keyframes welcomeGlow {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-rise,
+  .welcome-glow {
+    animation-duration: 0ms;
+    animation-iteration-count: 1;
   }
 }

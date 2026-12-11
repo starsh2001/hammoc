@@ -54,6 +54,7 @@ vi.mock('../../../../services/api/harnessSkillsApi', () => ({
   updateSkill: vi.fn(),
   readBundleFile: vi.fn(),
   writeBundleFile: vi.fn(),
+  toggleBundledSkill: vi.fn(),
 }));
 
 vi.mock('../../../../utils/harnessFixNavigation', async (orig) => {
@@ -73,7 +74,12 @@ vi.mock('../../../../stores/fileStore', async (orig) => {
   return { ...actual, useFileStore: store };
 });
 
-import { listSkills, copySkill, readSkill } from '../../../../services/api/harnessSkillsApi';
+import {
+  listSkills,
+  copySkill,
+  readSkill,
+  toggleBundledSkill,
+} from '../../../../services/api/harnessSkillsApi';
 import { navigateToFixSession } from '../../../../utils/harnessFixNavigation';
 import { useFileStore } from '../../../../stores/fileStore';
 import { SkillPanel } from '../SkillPanel';
@@ -82,6 +88,7 @@ import { useHarnessSkillStore } from '../../../../stores/harnessSkillStore';
 const mockedList = vi.mocked(listSkills);
 const mockedCopy = vi.mocked(copySkill);
 const mockedRead = vi.mocked(readSkill);
+const mockedToggle = vi.mocked(toggleBundledSkill);
 
 function sampleCard(overrides: Partial<HarnessSkillCard> = {}): HarnessSkillCard {
   return {
@@ -138,9 +145,10 @@ describe('SkillPanel', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('opens the copy menu and triggers the conflict dialog', async () => {
+  it('opens the conflict dialog when the target already has the skill', async () => {
     const user = userEvent.setup();
-    mockedList.mockResolvedValueOnce({ cards: [sampleCard()], malformed: [] });
+    mockedList.mockResolvedValue({ cards: [sampleCard()], malformed: [] });
+    mockedCopy.mockResolvedValueOnce({ success: true, copied: 0, skipped: true, finalName: 'foo' });
     await renderPanel();
 
     const menuButton = screen.getByLabelText(/copy actions/i);
@@ -148,18 +156,9 @@ describe('SkillPanel', () => {
     const menuItem = await screen.findByText(/harness\.skill\.copy\.toProject\.label/i);
     await user.click(menuItem);
 
-    // Conflict dialog should now be on screen.
-    expect(screen.getByRole('dialog', { name: /harness\.skill\.copy\.conflict\.title/i })).toBeInTheDocument();
-  });
-
-  it('does not call copySkill until the conflict dialog is submitted', async () => {
-    const user = userEvent.setup();
-    mockedList.mockResolvedValueOnce({ cards: [sampleCard()], malformed: [] });
-    await renderPanel();
-
-    await user.click(screen.getByLabelText(/copy actions/i));
-    await user.click(await screen.findByText(/harness\.skill\.copy\.toProject\.label/i));
-    expect(mockedCopy).not.toHaveBeenCalled();
+    // The first try skips on conflict; its skipped answer opens the dialog.
+    expect(mockedCopy.mock.calls[0][0]).toMatchObject({ onConflict: 'skip' });
+    expect(await screen.findByRole('dialog', { name: /harness\.skill\.copy\.conflict\.title/i })).toBeInTheDocument();
   });
 
   it('opens the SkillEditor when a card is clicked', async () => {
@@ -231,6 +230,96 @@ describe('SkillPanel', () => {
         'slug',
         '/tmp/broken/SKILL.md',
       );
+    });
+  });
+
+  // ----- Story 40.6: bundled badge + per-skill disable toggle ---------------
+
+  describe('bundled skills (Story 40.6)', () => {
+    const bundledCard = () => sampleCard({
+      name: 'bskill',
+      description: 'a bundled skill',
+      sources: [
+        {
+          scope: 'plugin',
+          absoluteRoot: '/tmp/plugins/hammoc/skills/bskill',
+          pluginKey: 'hammoc@hammoc',
+          frontmatter: { name: 'bskill', description: 'a bundled skill' },
+          skillMdMtime: '2026-07-15T00:00:00Z',
+        },
+      ],
+      activeScope: 'plugin' as const,
+    });
+
+    it('renders the Bundled badge (not the generic plugin badge) for hammoc cards', async () => {
+      mockedList.mockResolvedValue({
+        cards: [bundledCard()],
+        malformed: [],
+        bundledDisabled: [],
+        settingsMtime: 'MT1',
+      });
+      await renderPanel();
+      expect(screen.getByText('harness.skill.scopeBadge.bundled')).toBeInTheDocument();
+      expect(screen.queryByText(/harness\.skill\.scopeBadge\.pluginWithKey/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the generic plugin badge for non-hammoc plugin cards', async () => {
+      const card = bundledCard();
+      card.sources[0].pluginKey = 'other@market';
+      mockedList.mockResolvedValue({
+        cards: [card], malformed: [], bundledDisabled: [], settingsMtime: 'MT1',
+      });
+      await renderPanel();
+      expect(screen.queryByText('harness.skill.scopeBadge.bundled')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('bundled-toggle')).not.toBeInTheDocument();
+    });
+
+    it('disable toggle calls the API with expectedMtime and reloads', async () => {
+      const user = userEvent.setup();
+      mockedList.mockResolvedValue({
+        cards: [bundledCard()],
+        malformed: [],
+        bundledDisabled: [],
+        settingsMtime: 'MT1',
+      });
+      mockedToggle.mockResolvedValueOnce({ success: true, mtime: 'MT2' });
+      await renderPanel();
+
+      await user.click(screen.getByTestId('bundled-toggle'));
+
+      await waitFor(() => {
+        expect(mockedToggle).toHaveBeenCalledWith({
+          name: 'bskill',
+          disabled: true,
+          expectedMtime: 'MT1',
+        });
+      });
+    });
+
+    it('renders disabled bundled skills in the side section with an enable toggle', async () => {
+      const user = userEvent.setup();
+      mockedList.mockResolvedValue({
+        cards: [],
+        malformed: [],
+        bundledDisabled: [{ name: 'offskill', description: 'turned off' }],
+        settingsMtime: 'MT1',
+      });
+      mockedToggle.mockResolvedValueOnce({ success: true, mtime: 'MT2' });
+      await renderPanel();
+
+      const section = screen.getByTestId('bundled-disabled-section');
+      expect(section).toBeInTheDocument();
+      expect(screen.getByText('offskill')).toBeInTheDocument();
+      expect(screen.getByText('turned off')).toBeInTheDocument();
+
+      await user.click(screen.getByTestId('bundled-enable-toggle'));
+      await waitFor(() => {
+        expect(mockedToggle).toHaveBeenCalledWith({
+          name: 'offskill',
+          disabled: false,
+          expectedMtime: 'MT1',
+        });
+      });
     });
   });
 });

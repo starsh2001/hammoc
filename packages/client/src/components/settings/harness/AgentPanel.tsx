@@ -8,9 +8,12 @@
  * a creation modal asking for the 5 frontmatter fields.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
+import { useClickOutside } from '../../../hooks/useClickOutside';
 import { Lock, Plus } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   HarnessAgentCard,
   HarnessAgentColor,
@@ -23,27 +26,36 @@ import type {
 import { useHarnessAgentStore } from '../../../stores/harnessAgentStore';
 import { useFileStore } from '../../../stores/fileStore';
 import { ApiError } from '../../../services/api/client';
-import { createAgent } from '../../../services/api/harnessAgentsApi';
-import { getSocket } from '../../../services/socket';
+import { createAgent, readAgent } from '../../../services/api/harnessAgentsApi';
+import { useHarnessSubscription } from '../../../hooks/useHarnessSubscription';
 import { useNavigate } from 'react-router-dom';
 import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { AgentEditor } from './AgentEditor';
 import { AgentCopyConflictDialog } from './AgentCopyConflictDialog';
+import { CopySecretConfirmDialog, secretLinePreviews, type SecretLinePreview } from './CopySecretConfirmDialog';
 import { CardShareBadge } from './CardShareBadge';
 import { LintMarker } from './LintMarker';
 import { LintIssueList } from './LintIssueList';
 import { useCardLintIssues, useDomainLintIssues } from '../../../hooks/useCardLintIssues';
+import { issueMatchesCard } from '../../../stores/harnessLintStore';
 import type { LintIssue } from '@hammoc/shared';
+import { caseConflictName, isValidAgentName } from './agentName';
 
 /** Wrapper that calls the hook per card — necessary because hooks can't be called inside `.map`. */
 function AgentLintMarker({
   name,
+  scope,
+  pluginKey,
   onActivate,
 }: {
   name: string;
+  /** The card's scope — a same-name card of another scope has its own diagnostics (RU-11.3 v2 #20). */
+  scope: LintIssue['cardScope'];
+  /** A plugin card's plugin key — another plugin's same-name card has its own diagnostics (RU-10.2.1 v2 #20). */
+  pluginKey?: string;
   onActivate: (issue: LintIssue) => void;
 }) {
-  const issues = useCardLintIssues('agent', name);
+  const issues = useCardLintIssues('agent', name, scope, pluginKey);
   return <LintMarker issues={issues} onActivate={onActivate} />;
 }
 
@@ -56,17 +68,9 @@ interface Props {
 interface CopyAction {
   key: 'toUser' | 'toProject' | 'overrideToProject' | 'overrideToUser';
   request: Omit<HarnessAgentCopyRequest, 'onConflict' | 'acknowledgedSecret'>;
-  hasSecret: boolean;
+  /** The copied file — read for the secret dialog's line previews. */
+  source: HarnessAgentCard;
 }
-
-const ENV_REF_RE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/g;
-const SECRET_PATTERNS: RegExp[] = [
-  /Bearer\s+[A-Za-z0-9._-]{16,}/,
-  /sk-[A-Za-z0-9]{20,}/,
-  /AKIA[0-9A-Z]{16}/,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/,
-  /[A-Za-z0-9+/=]{32,}/,
-];
 
 const COLOR_HEX: Record<HarnessAgentColor, string> = {
   blue: '#3b82f6',
@@ -80,16 +84,9 @@ const COLOR_HEX: Record<HarnessAgentColor, string> = {
 const SCOPE_FILTERS = ['all', 'project', 'user', 'plugin'] as const;
 type ScopeFilter = (typeof SCOPE_FILTERS)[number];
 
-function detectSecretsInDescription(card: HarnessAgentCard): boolean {
-  const text = card.description ?? '';
-  if (!text) return false;
-  const stripped = text.replace(ENV_REF_RE, '');
-  return SECRET_PATTERNS.some((re) => re.test(stripped));
-}
-
-function buildCopyActions(card: HarnessAgentCard, projectSlug: string): CopyAction[] {
+export function buildCopyActions(card: HarnessAgentCard, projectSlug: string): CopyAction[] {
   const actions: CopyAction[] = [];
-  const hasSecret = detectSecretsInDescription(card);
+  const source = card;
   const baseRequest = { sourceName: card.name };
   if (card.scope === 'project') {
     actions.push({
@@ -100,7 +97,7 @@ function buildCopyActions(card: HarnessAgentCard, projectSlug: string): CopyActi
         ...baseRequest,
         targetScope: 'user',
       },
-      hasSecret,
+      source,
     });
   } else if (card.scope === 'user') {
     actions.push({
@@ -111,29 +108,35 @@ function buildCopyActions(card: HarnessAgentCard, projectSlug: string): CopyActi
         targetScope: 'project',
         targetProjectSlug: projectSlug,
       },
-      hasSecret,
+      source,
     });
   } else {
     actions.push({
       key: 'overrideToProject',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: card.projectSlug ?? projectSlug,
         sourcePluginKey: card.pluginKey,
         ...baseRequest,
         targetScope: 'project',
         targetProjectSlug: projectSlug,
       },
-      hasSecret,
+      source,
     });
     actions.push({
       key: 'overrideToUser',
       request: {
         sourceScope: 'plugin',
+        // The project whose loaded install the list showed this from — the copy reads that install,
+        // not the user one (RU-10.1.2 v2 verify20).
+        sourceProjectSlug: card.projectSlug ?? projectSlug,
         sourcePluginKey: card.pluginKey,
         ...baseRequest,
         targetScope: 'user',
       },
-      hasSecret,
+      source,
     });
   }
   return actions;
@@ -146,15 +149,24 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
   const cards = useHarnessAgentStore((s) => s.cards);
   const malformed = useHarnessAgentStore((s) => s.malformed);
   const isLoading = useHarnessAgentStore((s) => s.isLoading);
+  const loaded = useHarnessAgentStore((s) => s.loaded);
   const error = useHarnessAgentStore((s) => s.error);
   const load = useHarnessAgentStore((s) => s.load);
   const copy = useHarnessAgentStore((s) => s.copy);
+  const reportCopyFailure = useHarnessAgentStore((s) => s.reportCopyFailure);
   const handleExternalChange = useHarnessAgentStore((s) => s.handleExternalChange);
 
   const lintIssues = useDomainLintIssues('agent');
 
   const [openCard, setOpenCard] = useState<HarnessAgentCard | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  // The copy menu closes like the app's other menus: Escape (the shared overlay stack)
+  // and a press outside the open card's ⋮ wrapper (which holds the button, so pressing
+  // the same ⋮ again stays a toggle).
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+  useOverlayEscape(openMenu !== null, closeMenu);
+  useClickOutside(menuWrapRef, closeMenu);
 
   const findMalformedFile = (cardName: string): string | undefined => {
     const entry = malformed.find((m) => {
@@ -165,7 +177,9 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
   };
 
   const handleActivateLintIssue = (issue: LintIssue) => {
-    const target = cards.find((c) => c.name === issue.cardName);
+    // The issue's own card — same-name cards of another scope or another
+    // plugin are other files (RU-10.2.1 v2 #20).
+    const target = cards.find((c) => issueMatchesCard(issue, 'agent', c.name, c.scope, c.pluginKey));
     if (target) {
       setOpenCard(target);
       return;
@@ -196,8 +210,15 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
     navigateToFixSession(navigate, projectSlug, snippetName, [absFile, errorDetail]);
   };
 
+  const [pendingSecret, setPendingSecret] = useState<{
+    action: CopyAction;
+    lines: SecretLinePreview[];
+    errorMessage?: string;
+  } | null>(null);
   const [pendingConflict, setPendingConflict] = useState<{
     action: CopyAction;
+    /** The secret confirmation already given — the dialog's choice keeps it. */
+    acknowledgedSecret: boolean;
     errorMessage?: string;
   } | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -210,20 +231,8 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
     void load(projectSlug);
   }, [load, projectSlug]);
 
-  useEffect(() => {
-    const socket = getSocket();
-    socket.emit('harness:subscribe', { scope: 'user' });
-    socket.emit('harness:subscribe', { scope: 'project', projectSlug });
-    const handler = (payload: Parameters<typeof handleExternalChange>[0]) => {
-      handleExternalChange(payload);
-    };
-    socket.on('harness:external-change', handler);
-    return () => {
-      socket.off('harness:external-change', handler);
-      socket.emit('harness:unsubscribe', { scope: 'user' });
-      socket.emit('harness:unsubscribe', { scope: 'project', projectSlug });
-    };
-  }, [handleExternalChange, projectSlug]);
+  // A reconnect re-reads the list: a change made while the connection was down sent no event.
+  useHarnessSubscription(projectSlug, handleExternalChange, () => void load(projectSlug));
 
   const filteredCards = useMemo(
     () => (scopeFilter === 'all' ? cards : cards.filter((c) => c.scope === scopeFilter)),
@@ -242,13 +251,14 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
     return map;
   }, [cards]);
 
+  // The conflict dialog asks about a same-name agent at the target, so it opens only when
+  // the server finds one: the first try skips on conflict, and only a skipped answer opens
+  // it (Story 28.6 AC6(a), RU-11.1.1 v2 #5 · #23). Secrets the server reports are confirmed
+  // first, in their own dialog with the matched lines, and the confirmed retry is again a
+  // skipping first try (AC6(b), #23).
   const handleStartCopy = (action: CopyAction) => {
     setOpenMenu(null);
-    if (action.hasSecret) {
-      setPendingConflict({ action });
-      return;
-    }
-    void runCopy(action, 'overwrite', undefined, false);
+    void runCopy(action, 'skip', undefined, false, true, true);
   };
 
   const runCopy = async (
@@ -256,37 +266,67 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
     onConflict: 'overwrite' | 'skip' | 'rename',
     renameName: string | undefined,
     acknowledgedSecret: boolean,
+    probe = false,
+    /** The first try, from the card menu — no dialog asked for it. */
+    fromList = false,
   ) => {
     try {
-      await copy({
+      const res = await copy({
         ...action.request,
         ...(renameName ? { targetName: renameName } : {}),
         onConflict,
         acknowledgedSecret,
       } as HarnessAgentCopyRequest);
+      setPendingSecret(null);
+      if (probe && res.skipped) {
+        setPendingConflict({ action, acknowledgedSecret });
+        return;
+      }
       setPendingConflict(null);
+      if (res.skipped) return;
+      // Say the copy happened, and that a ${CLAUDE_PLUGIN_ROOT} reference may not work
+      // outside its plugin (B-11-04, RU-11.1.1 v2 #21).
+      const scope = t(`harness.agent.scopeBadge.${action.request.targetScope}`);
+      toast.success(t('harness.agent.copy.result.success', { name: res.target.name, scope }));
+      if (res.warnings?.includes('plugin-root-reference')) {
+        toast.warning(t('harness.agent.copy.result.pluginRootWarning', { scope }));
+      }
     } catch (err) {
+      const caseName = caseConflictName(err);
+      const message = caseName !== null
+        ? t('harness.agent.create.errors.nameCaseConflict', { name: caseName })
+        : err instanceof Error ? err.message : String(err);
       if (err instanceof ApiError) {
         if (
           err.code === 'HARNESS_FORBIDDEN' &&
           (err.details as { cause?: string })?.cause === 'secret-not-acknowledged'
         ) {
-          setPendingConflict({
-            action: { ...action, hasSecret: true },
-            errorMessage: t('harness.agent.copy.secret.intro', {
-              defaultValue:
-                'Sensitive content detected — click Continue to acknowledge.',
-            }),
-          });
+          const lines = (err.details as { secretLines?: number[] }).secretLines ?? [];
+          const raw = lines.length > 0 ? (await readAgent(action.source).catch(() => null))?.raw ?? null : null;
+          setPendingConflict(null);
+          setPendingSecret({ action, lines: secretLinePreviews(lines, raw) });
           return;
         }
         if (err.code === 'HARNESS_AGENT_NAME_CONFLICT') {
-          setPendingConflict({ action, errorMessage: err.message });
+          setPendingConflict({ action, acknowledgedSecret, errorMessage: message });
           return;
         }
-        setPendingConflict((s) => (s ? { ...s, errorMessage: err.message } : s));
       }
+      // A failed first try shows under the list; a refusal of a dialog's answer (the
+      // conflict choice, or the copy after the secret confirmation) shows only in that
+      // dialog, so closing it leaves nothing behind (RU-11.1.1 v2 verify21 new-B).
+      if (fromList) {
+        reportCopyFailure(err);
+        return;
+      }
+      setPendingSecret((s) => (s ? { ...s, errorMessage: message } : s));
+      setPendingConflict((s) => (s ? { ...s, errorMessage: message } : s));
     }
+  };
+
+  const handleSecretConfirm = () => {
+    if (!pendingSecret) return;
+    void runCopy(pendingSecret.action, 'skip', undefined, true, true);
   };
 
   const handleConflictSubmit = (
@@ -294,12 +334,12 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
     renameName?: string,
   ) => {
     if (!pendingConflict) return;
-    void runCopy(
-      pendingConflict.action,
-      choice,
-      renameName,
-      pendingConflict.action.hasSecret,
-    );
+    // "Skip" keeps what the target has — the first try already skipped, nothing to send.
+    if (choice === 'skip') {
+      setPendingConflict(null);
+      return;
+    }
+    void runCopy(pendingConflict.action, choice, renameName, pendingConflict.acknowledgedSecret);
   };
 
   const handleCreateSubmit = async (input: CreateAgentInput) => {
@@ -388,7 +428,8 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
         </div>
       )}
 
-      {!isLoading && filteredCards.length === 0 && (
+      {/* "None" only for a list that was read and is empty (RU-11.1.1 v2 verify33 new-A). */}
+      {loaded && filteredCards.length === 0 && (
         <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-6 text-sm text-gray-600 dark:text-gray-400">
           <p className="font-medium text-gray-800 dark:text-gray-200">
             {t('harness.agent.empty.title', {
@@ -407,7 +448,9 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
       {filteredCards.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredCards.map((card) => {
-            const cardKey = `${card.scope}#${card.pluginKey ?? ''}#${card.projectSlug ?? ''}#${card.name}`;
+            // The file path tells apart one plugin's two same-name agents (default `agents/` +
+            // manifest `agents` path) — the server dedupes by absolute path only (RU-11.1.1 v2 #45).
+            const cardKey = `${card.scope}#${card.pluginKey ?? ''}#${card.projectSlug ?? ''}#${card.name}#${card.absoluteFile}`;
             const actions = buildCopyActions(card, projectSlug);
             const occurrences = nameOccurrences.get(card.name) ?? [];
             const isShadowed = occurrences.length > 1 && occurrences[0] !== card.scope;
@@ -441,10 +484,8 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                   >
                     <span
                       className="inline-block w-3 h-3 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: COLOR_HEX[card.color] }}
-                      title={t(`harness.agent.color.${card.color}`, {
-                        defaultValue: card.color,
-                      })}
+                      style={{ backgroundColor: COLOR_HEX[card.color as HarnessAgentColor] ?? '#9ca3af' }}
+                      title={card.color ? t(`harness.agent.color.${card.color}`, { defaultValue: card.color }) : undefined}
                     />
                     {card.scope === 'plugin' && (
                       <Lock className="w-3 h-3 text-purple-600 dark:text-purple-400 flex-shrink-0" />
@@ -453,12 +494,13 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                       {card.name}
                     </span>
                   </button>
-                  <div className="relative">
+                  <div ref={openMenu === cardKey ? menuWrapRef : undefined} className="relative">
                     <button
                       type="button"
                       aria-label={t('harness.agent.copy.menuLabel', {
                         defaultValue: 'Copy actions',
                       })}
+                      aria-expanded={openMenu === cardKey}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenMenu(openMenu === cardKey ? null : cardKey);
@@ -469,7 +511,6 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                     </button>
                     {openMenu === cardKey && (
                       <ul
-                        role="menu"
                         className="absolute right-0 top-full mt-1 z-20 min-w-[200px] rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-md"
                       >
                         {actions.map((action) => (
@@ -504,8 +545,9 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                     projectSlug={projectSlug}
                     scope={card.scope}
                     relativePath={card.scope === 'project' ? `.claude/agents/${card.name}.md` : null}
+                    hasSecret={card.hasSecret}
                   />
-                  <AgentLintMarker name={card.name} onActivate={handleActivateLintIssue} />
+                  <AgentLintMarker name={card.name} scope={card.scope} pluginKey={card.pluginKey}onActivate={handleActivateLintIssue} />
                   <span
                     className={
                       'px-1.5 py-0.5 rounded text-xs font-medium ' +
@@ -518,7 +560,7 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
                             : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200')
                     }
                   >
-                    {card.model}
+                    {card.model ?? t('harness.agent.modelDefaultBadge', { defaultValue: 'Default' })}
                   </span>
                   <ToolsBadge state={card.toolsState} count={card.tools.length} />
                 </div>
@@ -540,6 +582,16 @@ export function AgentPanel({ projectSlug, onOpenLintPreferences }: Props) {
           card={openCard}
           projectSlug={projectSlug}
           onClose={() => setOpenCard(null)}
+        />
+      )}
+
+      {pendingSecret && (
+        <CopySecretConfirmDialog
+          domain="agent"
+          lines={pendingSecret.lines}
+          errorMessage={pendingSecret.errorMessage}
+          onConfirm={handleSecretConfirm}
+          onClose={() => setPendingSecret(null)}
         />
       )}
 
@@ -695,10 +747,10 @@ interface CreateDialogProps {
   onClose(): void;
 }
 
-const NAME_RE = /^[a-z][a-z0-9-]{1,48}[a-z0-9]$/;
-
 function CreateAgentDialog({ onSubmit, onClose }: CreateDialogProps) {
   const { t } = useTranslation('settings');
+  // Escape closes it like Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [scope, setScope] = useState<'project' | 'user'>('project');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -711,25 +763,25 @@ function CreateAgentDialog({ onSubmit, onClose }: CreateDialogProps) {
   const COLORS: HarnessAgentColor[] = ['blue', 'cyan', 'green', 'yellow', 'magenta', 'red'];
   const MODELS: HarnessAgentModel[] = ['inherit', 'sonnet', 'opus', 'haiku'];
 
+  // Checked as they are typed — an empty field once it was touched — and "Create" waits
+  // until both pass (Story 28.6 AC2(a) "real-time validation", RU-11.1.1 v2 #24).
+  const [touched, setTouched] = useState({ name: false, description: false });
+  const nameError = !name.trim()
+    ? t('harness.agent.create.errors.nameRequired', { defaultValue: 'Name is required.' })
+    : !isValidAgentName(name.trim())
+      ? t('harness.agent.create.errors.namePattern', {
+          defaultValue:
+            "Cannot start with '-'. No ':', '/', '\\' or other characters a file name cannot hold, and no trailing dot or space. Up to 256 characters.",
+        })
+      : null;
+  const descriptionError = !description.trim()
+    ? t('harness.agent.create.errors.descriptionRequired', { defaultValue: 'Description is required.' })
+    : null;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      setError(t('harness.agent.create.errors.nameRequired', {
-        defaultValue: 'Name is required.',
-      }));
-      return;
-    }
-    if (!NAME_RE.test(name.trim())) {
-      setError(t('harness.agent.create.errors.namePattern', {
-        defaultValue:
-          'Use 3–50 lowercase letters / digits / hyphens. Cannot start or end with hyphen.',
-      }));
-      return;
-    }
-    if (!description.trim()) {
-      setError(t('harness.agent.create.errors.descriptionRequired', {
-        defaultValue: 'Description is required.',
-      }));
+    if (nameError || descriptionError) {
+      setTouched({ name: true, description: true });
       return;
     }
     setIsSubmitting(true);
@@ -744,9 +796,11 @@ function CreateAgentDialog({ onSubmit, onClose }: CreateDialogProps) {
         toolsState,
       });
     } catch (err) {
-      if (err instanceof ApiError) setError(err.message);
+      const caseName = caseConflictName(err);
+      if (caseName !== null) setError(t('harness.agent.create.errors.nameCaseConflict', { name: caseName }));
+      else if (err instanceof ApiError) setError(err.message);
       else if (err instanceof Error) setError(err.message);
-      else setError('Unknown error');
+      else setError(t('common:error.unknownError'));
     } finally {
       setIsSubmitting(false);
     }
@@ -789,18 +843,27 @@ function CreateAgentDialog({ onSubmit, onClose }: CreateDialogProps) {
           <input
             type="text"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setTouched((prev) => ({ ...prev, name: true }));
+            }}
             placeholder={t('harness.agent.create.namePlaceholder', {
               defaultValue: 'e.g. code-reviewer',
             })}
             data-testid="agent-create-name"
+            aria-invalid={nameError && touched.name ? 'true' : 'false'}
             className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 bg-white dark:bg-gray-800 font-mono text-xs"
             required
           />
+          {nameError && touched.name && (
+            <span data-testid="agent-create-name-error" className="text-xs text-red-600 dark:text-red-400">
+              {nameError}
+            </span>
+          )}
           <span className="text-xs text-gray-500 dark:text-gray-400">
             {t('harness.agent.create.nameHelp', {
               defaultValue:
-                'Lowercase letters, digits, hyphens. 3–50 characters. Cannot start or end with a hyphen.',
+                "Up to 256 characters — upper case, a leading digit and non-English letters are fine. Cannot start with '-', hold ':', '/', '\\' or another character a file name cannot, or end with a dot or space.",
             })}
           </span>
         </label>
@@ -810,12 +873,21 @@ function CreateAgentDialog({ onSubmit, onClose }: CreateDialogProps) {
           </span>
           <textarea
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setTouched((prev) => ({ ...prev, description: true }));
+            }}
             data-testid="agent-create-description"
             rows={4}
+            aria-invalid={descriptionError && touched.description ? 'true' : 'false'}
             className="rounded border border-gray-300 dark:border-gray-700 px-2 py-1 bg-white dark:bg-gray-800 text-xs font-mono"
             required
           />
+          {descriptionError && touched.description && (
+            <span data-testid="agent-create-description-error" className="text-xs text-red-600 dark:text-red-400">
+              {descriptionError}
+            </span>
+          )}
           <span className="text-xs text-gray-500 dark:text-gray-400">
             {t('harness.agent.create.descriptionHelp', {
               defaultValue:
@@ -919,7 +991,7 @@ function CreateAgentDialog({ onSubmit, onClose }: CreateDialogProps) {
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || nameError !== null || descriptionError !== null}
             data-testid="agent-create-submit"
             className="px-3 py-1.5 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
           >

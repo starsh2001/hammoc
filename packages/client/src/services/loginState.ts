@@ -1,21 +1,26 @@
 /**
- * Tracks whether an in-app Claude Code login (the disposable OAuth PTY) is currently in flight,
- * shared across hooks via a module singleton.
+ * Tracks whether an in-app login (Claude's OAuth PTY or Codex's device-auth child) is currently
+ * in flight, shared across hooks via a module singleton.
  *
- * The login PTY is bound to the WebSocket on the server: ANY socket disconnect tears it down
- * (the CLI exits with code 129 and login fails). The OAuth flow REQUIRES the user to leave the
- * tab — open the auth page, copy the code, come back and paste it — which fires a
- * `visibilitychange` on return. `useAppResumeRecovery` would otherwise treat that as a possibly
- * stale connection and force a reconnect, disconnecting the socket and killing the PTY
- * mid-login. The resume-recovery hook consults this flag to suspend that reconnect while a login
- * is active; it resumes normally once the login settles (done / error / unmount).
+ * Both login processes are bound to the WebSocket on the server: ANY socket disconnect tears
+ * them down. The login REQUIRES the user to leave the tab — open the auth page, (for Claude)
+ * copy the code, come back — which fires a `visibilitychange` on return. `useAppResumeRecovery`
+ * would otherwise treat that as a possibly stale connection and force a reconnect, killing the
+ * login mid-flight. The resume-recovery hook consults this flag to suspend that reconnect while a
+ * login is active.
+ *
+ * The flag follows each engine's login store (RU-08 v2 #49), not a login screen: a screen
+ * re-mounting on a layout change does not clear it — only the login settling (done / error /
+ * cancelled) does. Per engine, so one engine's login settling never clears the other's.
  */
-let loginInProgress = false;
+export type LoginEngine = 'claude' | 'codex';
 
-export function setLoginInProgress(active: boolean): void {
-  loginInProgress = active;
+const inProgress: Record<LoginEngine, boolean> = { claude: false, codex: false };
+
+export function setLoginInProgress(engine: LoginEngine, active: boolean): void {
+  inProgress[engine] = active;
 }
 
 export function isLoginInProgress(): boolean {
-  return loginInProgress;
+  return inProgress.claude || inProgress.codex;
 }

@@ -23,6 +23,8 @@ router.get('/', snippetController.list);
 
 // Literal-segment endpoints first.
 router.post('/copy', smallBodyParser, snippetController.copy);
+// Story 55.2: expansion for the loop-card runner generators (resolveSnippet reuse).
+router.post('/resolve', smallBodyParser, snippetController.resolve);
 
 // Dynamic `:scope/:name` endpoints.
 router.get('/:scope/:name', snippetController.read);

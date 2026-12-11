@@ -9,11 +9,14 @@ import type {
   UpdateIssueRequest,
   IssueAttachment,
 } from '@hammoc/shared';
+import { BOARD_ISSUE_SEVERITIES, BOARD_ISSUE_TYPES } from '@hammoc/shared';
 import { bmadStatusService } from './bmadStatusService.js';
+import { createLogger } from '../utils/logger.js';
 
-const VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
-const VALID_ISSUE_TYPES = new Set(['bug', 'improvement']);
-const VALID_STATUSES = new Set(['Open', 'In Progress', 'InProgress', 'Ready for Review', 'Ready for Done', 'Done', 'Closed', 'Promoted']);
+const log = createLogger('issueService');
+
+const VALID_SEVERITIES = new Set<string>(BOARD_ISSUE_SEVERITIES);
+const VALID_ISSUE_TYPES = new Set<string>(BOARD_ISSUE_TYPES);
 
 const ATTACHMENT_ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const ATTACHMENT_MAX_SIZE = 10 * 1024 * 1024; // 10MB
@@ -34,27 +37,106 @@ function validateIssueId(issueId: string): boolean {
   return issueId.length > 0;
 }
 
+const GROVESPEC_LINK_SECTION = 'Linked GroveSpec Nodes';
+
+/** The sections the board writes, in file order — a description ends only at one of these. */
+const ISSUE_SECTIONS = ['Status', 'Description', 'Severity', 'Type', 'Linked Story', 'Linked Epic', GROVESPEC_LINK_SECTION, 'Attachments'];
+
 /**
- * Extract the content of a named markdown section.
- * Returns the text between `## Name` and the next `## ` header (or EOF), trimmed.
+ * The `## Name` header line — exactly that name, at a line start — so text that merely
+ * mentions it (`### TypeScript`, an inline `## Attachments`) is not taken for it.
+ */
+function findSectionHeader(content: string, name: string): { start: number; bodyStart: number } | undefined {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const header = new RegExp(`^## ${escaped}[ \\t]*\\r?$`, 'm').exec(content);
+  if (!header) return undefined;
+  const lineEnd = header.index + header[0].length;
+  return { start: header.index, bodyStart: Math.min(lineEnd + 1, content.length) };
+}
+
+/**
+ * Where a section's body ends: the next `## ` header line, or EOF. A description is free
+ * text that may carry its own `## ` headings, so it ends only at a board section's header.
+ */
+function sectionBodyEnd(content: string, name: string, bodyStart: number): number {
+  const header = /^## (.+?)[ \t]*\r?$/gm;
+  header.lastIndex = bodyStart;
+  let match: RegExpExecArray | null;
+  while ((match = header.exec(content)) !== null) {
+    if (name !== 'Description' || ISSUE_SECTIONS.includes(match[1])) return match.index;
+  }
+  return content.length;
+}
+
+/**
+ * Extract the content of a named markdown section, trimmed (undefined when absent or empty).
  */
 function extractSection(content: string, sectionName: string): string | undefined {
-  const headerPattern = `## ${sectionName}`;
-  const headerIndex = content.indexOf(headerPattern);
-  if (headerIndex === -1) return undefined;
-
-  // Start after the header line
-  const afterHeader = content.indexOf('\n', headerIndex);
-  if (afterHeader === -1) return undefined;
-
-  // Find the next ## header
-  const nextHeader = content.indexOf('\n## ', afterHeader);
-  const sectionContent = nextHeader === -1
-    ? content.slice(afterHeader + 1)
-    : content.slice(afterHeader + 1, nextHeader);
-
-  const value = sectionContent.trim();
+  const header = findSectionHeader(content, sectionName);
+  if (!header) return undefined;
+  const value = content.slice(header.bodyStart, sectionBodyEnd(content, sectionName, header.bodyStart)).trim();
   return value || undefined;
+}
+
+/**
+ * Set one section's value in place; everything outside that section stays as written —
+ * sections the board does not know, a description's own headings, line endings
+ * (RU-09.1.2 v2 #1). A missing section goes before the next board section present (else at
+ * the end); an empty value for a missing section writes nothing.
+ */
+function setSection(content: string, name: string, value: string): string {
+  const header = findSectionHeader(content, name);
+  if (header) {
+    const end = sectionBodyEnd(content, name, header.bodyStart);
+    const head = content.slice(0, header.bodyStart);
+    return `${head.endsWith('\n') ? head : `${head}\n`}\n${value}\n${end < content.length ? '\n' : ''}${content.slice(end)}`;
+  }
+  if (!value) return content;
+  const block = `## ${name}\n\n${value}\n`;
+  for (const later of ISSUE_SECTIONS.slice(ISSUE_SECTIONS.indexOf(name) + 1)) {
+    const next = findSectionHeader(content, later);
+    if (next) return `${content.slice(0, next.start)}${block}\n${content.slice(next.start)}`;
+  }
+  return `${content.trimEnd()}\n\n${block}`;
+}
+
+/** Replace the `# Title` line in place (or put one on top). */
+function setTitle(content: string, title: string): string {
+  const line = `# ${sanitizeLine(title)}`;
+  const current = /^#[ \t]+.*$/m.exec(content);
+  return current
+    ? content.slice(0, current.index) + line + content.slice(current.index + current[0].length)
+    : `${line}\n\n${content}`;
+}
+
+/**
+ * Locate the `## Linked GroveSpec Nodes` section as a whole raw block (header
+ * line through the line before the next `## ` header, or EOF), trailing
+ * whitespace trimmed. Anchored to a line start so a description that merely
+ * quotes the header inline (e.g. in backticks) is not mistaken for it.
+ */
+function extractGrovespecLinkBlock(content: string): string | undefined {
+  const header = new RegExp(`^## ${GROVESPEC_LINK_SECTION}[ \\t]*\\r?$`, 'm').exec(content);
+  if (!header) return undefined;
+  const nextHeader = content.indexOf('\n## ', header.index + header[0].length);
+  const block = nextHeader === -1 ? content.slice(header.index) : content.slice(header.index, nextHeader);
+  return block.trimEnd();
+}
+
+/**
+ * Node ids listed in the `## Linked GroveSpec Nodes` section — one per line,
+ * an optional `- ` list marker and surrounding whitespace ignored, blank lines
+ * skipped, duplicates dropped in first-seen order (Story BS-42).
+ */
+function extractGrovespecLinks(content: string): string[] {
+  const block = extractGrovespecLinkBlock(content);
+  if (!block) return [];
+  const ids: string[] = [];
+  for (const line of block.split('\n').slice(1)) {
+    const id = line.trim().replace(/^-\s+/, '').trim();
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }
 
 /**
@@ -96,32 +178,47 @@ async function scanIssueReviews(issuesDir: string): Promise<Map<string, string>>
     return gateResults; // reviews dir doesn't exist yet
   }
 
-  // Group by issueId, keep newest by mtime
-  const latestPerIssue = new Map<string, { file: string; mtime: number }>();
-  for (const f of files) {
-    const match = f.match(/^(.+)-review\.yml$/);
-    if (!match) continue;
-    const issueId = match[1];
-    try {
-      const stat = await fs.stat(path.join(reviewsDir, f));
-      const existing = latestPerIssue.get(issueId);
-      if (!existing || stat.mtimeMs > existing.mtime) {
-        latestPerIssue.set(issueId, { file: f, mtime: stat.mtimeMs });
+  // Stat all review files in parallel, then group by issueId keeping the newest
+  const statted = await Promise.all(
+    files.map(async (f) => {
+      const match = f.match(/^(.+)-review\.yml$/);
+      if (!match) return null;
+      try {
+        const stat = await fs.stat(path.join(reviewsDir, f));
+        return { issueId: match[1], file: f, mtime: stat.mtimeMs };
+      } catch {
+        return null; // skip unreadable files
       }
-    } catch { /* skip unreadable files */ }
+    })
+  );
+  const latestPerIssue = new Map<string, { file: string; mtime: number }>();
+  for (const entry of statted) {
+    if (!entry) continue;
+    const existing = latestPerIssue.get(entry.issueId);
+    if (!existing || entry.mtime > existing.mtime) {
+      latestPerIssue.set(entry.issueId, { file: entry.file, mtime: entry.mtime });
+    }
   }
 
-  // Parse each latest review file
-  for (const [issueId, { file }] of latestPerIssue) {
-    try {
-      const content = await fs.readFile(path.join(reviewsDir, file), 'utf-8');
-      const parsed = yaml.load(content) as Record<string, unknown> | null;
-      const gate = (typeof parsed?.gate === 'string') ? parsed.gate.trim().toUpperCase() : '';
-      if (gate) gateResults.set(issueId, gate);
-    } catch { /* skip unparseable files */ }
-  }
+  // Parse each latest review file in parallel
+  await Promise.all(
+    Array.from(latestPerIssue.entries()).map(async ([issueId, { file }]) => {
+      try {
+        const content = await fs.readFile(path.join(reviewsDir, file), 'utf-8');
+        const parsed = yaml.load(content) as Record<string, unknown> | null;
+        const gate = (typeof parsed?.gate === 'string') ? parsed.gate.trim().toUpperCase() : '';
+        if (gate) gateResults.set(issueId, gate);
+      } catch { /* skip unparseable files */ }
+    })
+  );
 
   return gateResults;
+}
+
+/** An issue status in the board's spelling: legacy 'Review' → 'Ready for Review', issues 'Ready for Review' → 'Ready for Done'. */
+function boardIssueStatus(raw: string): string {
+  const status = raw === 'Review' ? 'Ready for Review' : raw;
+  return status === 'Ready for Review' ? 'Ready for Done' : status;
 }
 
 /**
@@ -131,15 +228,13 @@ function parseIssueMarkdown(content: string, issueId: string): BoardItem {
   const titleMatch = content.match(/^#\s+(.+)/m);
   const title = titleMatch ? titleMatch[1].trim() : issueId;
 
-  const rawStatus = extractSection(content, 'Status') || 'Open';
-  // Normalize: legacy 'Review' → 'Ready for Review', issues 'Ready for Review' → 'Ready for Done'
-  let status = rawStatus === 'Review' ? 'Ready for Review' : rawStatus;
-  if (status === 'Ready for Review') status = 'Ready for Done';
+  const status = boardIssueStatus(extractSection(content, 'Status') || 'Open');
   const description = extractSection(content, 'Description');
   const severity = extractSection(content, 'Severity') as BoardItem['severity'];
   const issueType = extractSection(content, 'Type') as BoardItem['issueType'];
   const linkedStory = extractSection(content, 'Linked Story');
   const linkedEpic = extractSection(content, 'Linked Epic');
+  const linkedGrovespecNodes = extractGrovespecLinks(content);
   const attachments = extractAttachments(content);
 
   return {
@@ -152,6 +247,7 @@ function parseIssueMarkdown(content: string, issueId: string): BoardItem {
     ...(issueType && { issueType }),
     ...(linkedStory && { linkedStory }),
     ...(linkedEpic && { linkedEpic }),
+    ...(linkedGrovespecNodes.length > 0 && { linkedGrovespecNodes }),
     ...(attachments.length > 0 && { attachments }),
   };
 }
@@ -164,24 +260,21 @@ function sanitizeLine(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').replace(/^#+\s*/, '').trim();
 }
 
+/** A new issue's file (updates edit the existing file in place — setSection). */
 function generateIssueMarkdown(data: {
   title: string;
-  status?: string;
   description?: string;
   severity?: string;
   issueType?: string;
-  linkedStory?: string;
-  linkedEpic?: string;
 }): string {
   const safeTitle = sanitizeLine(data.title);
   const safeSeverity = data.severity && VALID_SEVERITIES.has(data.severity) ? data.severity : '';
   const safeType = data.issueType && VALID_ISSUE_TYPES.has(data.issueType) ? data.issueType : '';
-  const safeStatus = data.status && VALID_STATUSES.has(data.status) ? data.status : 'Open';
   return `# ${safeTitle}
 
 ## Status
 
-${safeStatus}
+Open
 
 ## Description
 
@@ -197,11 +290,11 @@ ${safeType}
 
 ## Linked Story
 
-${data.linkedStory || ''}
+
 
 ## Linked Epic
 
-${data.linkedEpic || ''}
+
 `;
 }
 
@@ -215,12 +308,14 @@ function withIssueLock<T>(issueId: string, fn: () => Promise<T>): Promise<T> {
   const prev = issueLocks.get(issueId) ?? Promise.resolve();
   const next = prev.then(fn, fn); // always run fn after previous settles
   issueLocks.set(issueId, next);
-  // Clean up after completion to avoid memory leak
-  next.then(() => {
+  // Clean up after completion to avoid memory leak — after a failure too: the caller handles
+  // the rejection, and this derived promise must not become an unhandled one (RU-09.1.2 v2 #28).
+  const cleanup = () => {
     if (issueLocks.get(issueId) === next) {
       issueLocks.delete(issueId);
     }
-  });
+  };
+  next.then(cleanup, cleanup);
   return next;
 }
 
@@ -350,22 +445,30 @@ class IssueService {
    * Renames files and their attachment directories. Returns count of migrated files.
    */
   async migrateIssues(projectPath: string): Promise<number> {
+    return (await this.migrateIssuesWithNames(projectPath)).length;
+  }
+
+  /**
+   * migrateIssues, reporting each renamed issue as old id → new id (Story 61.3 — the board
+   * tool says what it renamed).
+   */
+  async migrateIssuesWithNames(projectPath: string): Promise<Array<{ from: string; to: string }>> {
     const issuesDir = await this.resolveIssuesDir(projectPath);
     let files: string[];
     try {
       files = await fs.readdir(issuesDir);
     } catch {
-      return 0;
+      return [];
     }
 
     const legacyFiles = files
       .filter((f) => f.endsWith('.md') && !ISSUE_ID_RE.test(f.replace(/\.md$/, '')))
       .sort(); // deterministic order
 
-    if (legacyFiles.length === 0) return 0;
+    if (legacyFiles.length === 0) return [];
 
     let nextNum = await this.nextIssueNumber(issuesDir);
-    let migrated = 0;
+    const migrated: Array<{ from: string; to: string }> = [];
 
     for (const file of legacyFiles) {
       const oldId = file.replace(/\.md$/, '');
@@ -385,6 +488,15 @@ class IssueService {
         // No attachments directory — skip
       }
 
+      // The document's attachment links name that folder — follow it (RU-09.1.2 v2 #22).
+      const oldLinkPrefix = `${ATTACHMENTS_DIR_NAME}/${oldId}/`;
+      const content = await fs.readFile(newPath, 'utf-8');
+      if (content.includes(oldLinkPrefix)) {
+        const tmpPath = `${newPath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+        await fs.writeFile(tmpPath, content.split(oldLinkPrefix).join(`${ATTACHMENTS_DIR_NAME}/${newId}/`), 'utf-8');
+        await fs.rename(tmpPath, newPath);
+      }
+
       // Rename review file if it exists
       const oldReview = path.join(issuesDir, REVIEWS_DIR_NAME, `${oldId}-review.yml`);
       const newReview = path.join(issuesDir, REVIEWS_DIR_NAME, `${newId}-review.yml`);
@@ -396,7 +508,7 @@ class IssueService {
       }
 
       nextNum++;
-      migrated++;
+      migrated.push({ from: oldId, to: newId });
     }
 
     return migrated;
@@ -409,10 +521,6 @@ class IssueService {
     const issuesDir = await this.resolveIssuesDir(projectPath);
     await this.ensureIssuesDir(issuesDir);
 
-    const nextNum = await this.nextIssueNumber(issuesDir);
-    const issueId = `${ISSUE_ID_PREFIX}${nextNum}`;
-    const fileName = `${issueId}.md`;
-
     const markdown = generateIssueMarkdown({
       title: data.title,
       description: data.description,
@@ -420,9 +528,17 @@ class IssueService {
       issueType: data.issueType,
     });
 
-    await fs.writeFile(path.join(issuesDir, fileName), markdown, 'utf-8');
-
-    return parseIssueMarkdown(markdown, issueId);
+    // Exclusive create: two creates that read the same next number must not both write
+    // ISSUE-N — the one that loses takes the next free number (RU-09.1.2 v2 #3).
+    for (let num = await this.nextIssueNumber(issuesDir); ; num++) {
+      const issueId = `${ISSUE_ID_PREFIX}${num}`;
+      try {
+        await fs.writeFile(path.join(issuesDir, `${issueId}.md`), markdown, { encoding: 'utf-8', flag: 'wx' });
+        return parseIssueMarkdown(markdown, issueId);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+    }
   }
 
   /**
@@ -448,50 +564,69 @@ class IssueService {
    * Update an existing issue.
    * @throws Error with code 'ISSUE_NOT_FOUND' if issue doesn't exist
    * @throws Error with code 'INVALID_ISSUE_ID' if issueId contains path traversal
+   * @throws Error with code 'ISSUE_STATUS_CONFLICT' if `opts.expectedStatus` is given and the file says otherwise
    */
-  async updateIssue(projectPath: string, issueId: string, data: UpdateIssueRequest): Promise<BoardItem> {
+  async updateIssue(projectPath: string, issueId: string, data: UpdateIssueRequest, opts: { expectedStatus?: string } = {}): Promise<BoardItem> {
     if (!validateIssueId(issueId)) {
       const err = new Error('Invalid issue ID');
       (err as NodeJS.ErrnoException).code = 'INVALID_ISSUE_ID';
       throw err;
     }
 
-    const issuesDir = await this.resolveIssuesDir(projectPath);
-    const filePath = path.join(issuesDir, `${issueId}.md`);
+    // The attachment writers' lock: a read-modify-write that overlapped an attachment change
+    // (or another edit) would write back what it read before it (RU-09.1.2 v2 #5).
+    return withIssueLock(issueId, async () => {
+      const issuesDir = await this.resolveIssuesDir(projectPath);
+      const filePath = path.join(issuesDir, `${issueId}.md`);
 
-    let content: string;
-    try {
-      content = await fs.readFile(filePath, 'utf-8');
-    } catch {
-      const err = new Error(`Issue not found: ${issueId}`);
-      (err as NodeJS.ErrnoException).code = 'ISSUE_NOT_FOUND';
-      throw err;
-    }
+      let content: string;
+      try {
+        content = await fs.readFile(filePath, 'utf-8');
+      } catch {
+        const err = new Error(`Issue not found: ${issueId}`);
+        (err as NodeJS.ErrnoException).code = 'ISSUE_NOT_FOUND';
+        throw err;
+      }
 
-    const existing = parseIssueMarkdown(content, issueId);
+      const existing = parseIssueMarkdown(content, issueId);
+      // updateStoryStatus's expectedStatus for issues: a write meant to undo this caller's own
+      // change must not overwrite one somebody made since (RU-05.3 v2 #7).
+      if (opts.expectedStatus !== undefined && existing.status !== boardIssueStatus(opts.expectedStatus)) {
+        const err = new Error(`Issue ${issueId} is "${existing.status}", not "${opts.expectedStatus}"`);
+        (err as NodeJS.ErrnoException).code = 'ISSUE_STATUS_CONFLICT';
+        throw err;
+      }
 
-    let updated = generateIssueMarkdown({
-      title: data.title ?? existing.title,
-      status: data.status ?? existing.status,
-      description: data.description ?? existing.description ?? '',
-      severity: data.severity ?? existing.severity ?? '',
-      issueType: data.issueType ?? existing.issueType ?? '',
-      linkedStory: data.linkedStory ?? existing.linkedStory ?? '',
-      linkedEpic: data.linkedEpic ?? existing.linkedEpic ?? '',
+      // Only the fields the request names are rewritten, each in place: the rest of the file —
+      // sections the board does not know, a status outside the settable list (RU-09.1.2 v2 #6),
+      // the GroveSpec links, the attachments — stays as written.
+      let updated = content;
+      if (data.title !== undefined) updated = setTitle(updated, data.title);
+      if (data.status !== undefined) updated = setSection(updated, 'Status', sanitizeLine(data.status));
+      if (data.description !== undefined) updated = setSection(updated, 'Description', data.description);
+      if (data.severity !== undefined) updated = setSection(updated, 'Severity', VALID_SEVERITIES.has(data.severity) ? data.severity : '');
+      if (data.issueType !== undefined) updated = setSection(updated, 'Type', VALID_ISSUE_TYPES.has(data.issueType) ? data.issueType : '');
+      if (data.linkedStory !== undefined) updated = setSection(updated, 'Linked Story', data.linkedStory);
+      if (data.linkedEpic !== undefined) updated = setSection(updated, 'Linked Epic', data.linkedEpic);
+
+      // BS-42: the GroveSpec link block sits before Attachments — one an agent wrote after
+      // Attachments moves up, content intact.
+      const links = findSectionHeader(updated, GROVESPEC_LINK_SECTION);
+      const attachmentsHeader = findSectionHeader(updated, 'Attachments');
+      if (links && attachmentsHeader && links.start > attachmentsHeader.start) {
+        const end = sectionBodyEnd(updated, GROVESPEC_LINK_SECTION, links.bodyStart);
+        const block = updated.slice(links.start, end).trimEnd();
+        const rest = `${updated.slice(0, links.start).trimEnd()}\n${end < updated.length ? `\n${updated.slice(end)}` : ''}`;
+        updated = `${rest.slice(0, attachmentsHeader.start)}${block}\n\n${rest.slice(attachmentsHeader.start)}`;
+      }
+
+      // Atomic write: write to temp file then rename to prevent partial writes
+      const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      await fs.writeFile(tmpPath, updated, 'utf-8');
+      await fs.rename(tmpPath, filePath);
+
+      return parseIssueMarkdown(updated, issueId);
     });
-
-    // Preserve existing ## Attachments section
-    const existingAttachments = extractAttachments(content);
-    if (existingAttachments.length > 0) {
-      updated = updateAttachmentsSection(updated, existingAttachments, issueId);
-    }
-
-    // Atomic write: write to temp file then rename to prevent partial writes
-    const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    await fs.writeFile(tmpPath, updated, 'utf-8');
-    await fs.rename(tmpPath, filePath);
-
-    return parseIssueMarkdown(updated, issueId);
   }
 
   /**
@@ -499,61 +634,93 @@ class IssueService {
    * @param projectPath - absolute path to the project root
    * @param storyId - story ID (e.g. "story-1.1")
    * @param status - new status string
+   * @param expectedStatus - the status the caller acted on; when given and the
+   *   story no longer has it, nothing is written (a screen showing an old state
+   *   must not overwrite what another device or the CLI set meanwhile)
    * @throws Error with code 'STORY_NOT_FOUND' if story file doesn't exist
+   * @throws Error with code 'STORY_STATUS_CONFLICT' if the story moved off `expectedStatus`
    */
-  async updateStoryStatus(projectPath: string, storyId: string, status: string): Promise<void> {
+  async updateStoryStatus(projectPath: string, storyId: string, status: string, expectedStatus?: string): Promise<void> {
     // Get the board to find the story's filePath
     const board = await this.getBoard(projectPath);
     const story = board.items.find((item) => item.id === storyId && item.type === 'story');
     if (!story || !story.filePath) {
+      if (board.storyScanError) {
+        // The stories could not be read at all — report why, not "not found".
+        const err = new Error(`Story scan failed: ${board.storyScanError.code}`);
+        (err as NodeJS.ErrnoException).code = board.storyScanError.code;
+        throw err;
+      }
       const err = new Error(`Story not found: ${storyId}`);
       (err as NodeJS.ErrnoException).code = 'STORY_NOT_FOUND';
       throw err;
     }
-
     const filePath = path.join(projectPath, story.filePath);
-    let content: string;
-    try {
-      content = await fs.readFile(filePath, 'utf-8');
-    } catch {
-      const err = new Error(`Story file not found: ${story.filePath}`);
-      (err as NodeJS.ErrnoException).code = 'STORY_NOT_FOUND';
-      throw err;
-    }
-
-    // Replace status in the markdown content using the same formats extractStoryMeta recognizes
-    let updated = content;
-    const replacements: [RegExp, string][] = [
-      [/^(## Status\s*\n\s*\n\s*).+/m, `$1${status}`],        // format 1: heading + blank + value
-      [/^(## Status\s*\n\s*)([^\n#].+)/m, `$1${status}`],      // format 2: heading + value
-      [/^(## Status\s*:\s*).+/m, `$1${status}`],                // format 3: heading with inline
-      [/^(\*{0,2}Status\*{0,2}\s*:\s*).+/m, `$1${status}`],    // format 4 & 5: key-value
-    ];
-
-    let replaced = false;
-    for (const [pattern, replacement] of replacements) {
-      if (pattern.test(content)) {
-        updated = content.replace(pattern, replacement);
-        replaced = true;
-        break;
+    // SR-B v2 verify #18: the expected-status check and the write are one step per story
+    // file. Compared against the board scan, two overlapping writers (two MCP start-devs, an
+    // MCP call and a dashboard button) both saw the old status during the scan and both
+    // passed. Inside the lock the file itself is re-read and compared — the issue path's rule.
+    return withIssueLock(`story-file:${filePath}`, async () => {
+      let content: string;
+      try {
+        content = await fs.readFile(filePath, 'utf-8');
+      } catch {
+        const err = new Error(`Story file not found: ${story.filePath}`);
+        (err as NodeJS.ErrnoException).code = 'STORY_NOT_FOUND';
+        throw err;
       }
-    }
-
-    if (!replaced) {
-      // No status found — insert after the first heading
-      const headingMatch = content.match(/^#\s+.+$/m);
-      if (headingMatch) {
-        const insertPos = (headingMatch.index ?? 0) + headingMatch[0].length;
-        updated = content.slice(0, insertPos) + `\n\n## Status: ${status}` + content.slice(insertPos);
-      } else {
-        updated = `## Status: ${status}\n\n${content}`;
+      // The board spells a raw `Review` as `Ready for Review`; compare in its spelling.
+      const boardSpelling = (s: string) => (s === 'Review' ? 'Ready for Review' : s);
+      if (expectedStatus !== undefined) {
+        const current = boardSpelling(bmadStatusService.extractStoryMeta(content).status);
+        if (current !== boardSpelling(expectedStatus)) {
+          const err = new Error(`Story ${storyId} is "${current}", not "${expectedStatus}"`);
+          (err as NodeJS.ErrnoException).code = 'STORY_STATUS_CONFLICT';
+          throw err;
+        }
       }
-    }
 
-    // Atomic write
-    const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    await fs.writeFile(tmpPath, updated, 'utf-8');
-    await fs.rename(tmpPath, filePath);
+      // Replace status in the markdown content using the same formats extractStoryMeta recognizes.
+      // A value never runs past its own line or onto a heading: an empty status must not take the
+      // next `## ` line for its value (RU-09.1.2 v2 #27).
+      let updated = content;
+      const replacements: [RegExp, string][] = [
+        [/^(## Status[ \t]*\r?\n(?:[ \t]*\r?\n)+[ \t]*)[^\s#][^\r\n]*/m, `$1${status}`], // format 1: heading + blank + value
+        [/^(## Status\s*\n\s*)([^\n#].+)/m, `$1${status}`],      // format 2: heading + value
+        [/^(## Status[ \t]*:[ \t]*)\S[^\r\n]*/m, `$1${status}`],   // format 3: heading with inline
+        [/^(\*{0,2}Status\*{0,2}[ \t]*:[ \t]*)\S[^\r\n]*/m, `$1${status}`], // format 4 & 5: key-value
+      ];
+
+      let replaced = false;
+      for (const [pattern, replacement] of replacements) {
+        if (pattern.test(content)) {
+          updated = content.replace(pattern, replacement);
+          replaced = true;
+          break;
+        }
+      }
+
+      const emptyStatusHeading = replaced ? null : /^## Status[ \t]*$/m.exec(content);
+      if (emptyStatusHeading) {
+        // A `## Status` heading with no value — fill it in
+        const insertPos = emptyStatusHeading.index + emptyStatusHeading[0].length;
+        updated = content.slice(0, insertPos) + `\n\n${status}` + content.slice(insertPos);
+      } else if (!replaced) {
+        // No status found — insert after the first heading
+        const headingMatch = content.match(/^#\s+.+$/m);
+        if (headingMatch) {
+          const insertPos = (headingMatch.index ?? 0) + headingMatch[0].length;
+          updated = content.slice(0, insertPos) + `\n\n## Status: ${status}` + content.slice(insertPos);
+        } else {
+          updated = `## Status: ${status}\n\n${content}`;
+        }
+      }
+
+      // Atomic write
+      const tmpPath = `${filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      await fs.writeFile(tmpPath, updated, 'utf-8');
+      await fs.rename(tmpPath, filePath);
+    });
   }
 
   /**
@@ -604,13 +771,20 @@ class IssueService {
    * Get unified board data: issues + epics + stories from bmadStatusService.
    * Raw status strings are preserved as-is — no normalization layer.
    */
-  async getBoard(projectPath: string): Promise<Pick<BoardResponse, 'items'>> {
+  async getBoard(projectPath: string): Promise<Pick<BoardResponse, 'items' | 'storyScanError'>> {
     const issuesDir = await this.resolveIssuesDir(projectPath);
+    // The story side (BMad scan) and the issue side are separate failure units: an
+    // unreadable `.bmad-core` or a broken core-config.yaml empties the stories and is
+    // reported, but never takes the issues down with it (RU-09.1.2 v2 #32).
+    let storyScanError: BoardResponse['storyScanError'];
     const [issues, statusResponse, reviewResults] = await Promise.all([
       this.listIssues(projectPath),
       bmadStatusService.scanProject(projectPath).catch((err: NodeJS.ErrnoException) => {
         if (err.code === 'NOT_BMAD_PROJECT') return null;
-        throw err;
+        const code = err.code || 'SCAN_ERROR';
+        log.warn(`Board story scan failed (${code}) for ${projectPath} — showing issues only:`, err.message);
+        storyScanError = { code };
+        return null;
       }),
       scanIssueReviews(issuesDir),
     ]);
@@ -629,7 +803,7 @@ class IssueService {
     });
 
     if (!statusResponse) {
-      return { items };
+      return { items, ...(storyScanError && { storyScanError }) };
     }
 
     // Resolve story directory (project-relative) for filePath
@@ -835,8 +1009,10 @@ class IssueService {
       throw err;
     }
 
-    // Generate unique filename
-    const ext = path.extname(file.originalname) || mimeToExt(file.mimetype);
+    // Generate unique filename. The extension follows the accepted image type, never the
+    // client's file name — a declared image/png named x.html must not be stored (and served)
+    // as HTML (RU-09.1.2 v2 #2).
+    const ext = mimeToExt(file.mimetype);
     const baseName = path.basename(file.originalname, path.extname(file.originalname))
       .replace(/[^a-zA-Z0-9_-]/g, '_')
       .slice(0, 50);
@@ -850,7 +1026,10 @@ class IssueService {
 
     const attachment: IssueAttachment = {
       filename,
-      originalName: file.originalname,
+      // The Attachments section keeps one attachment per line, and a browser can send a
+      // name with a line break in it (multer decodes `%0A`/`%0D`) — one would split the
+      // entry and drop it from the list.
+      originalName: file.originalname.replace(/[\r\n]+/g, ' '),
       mimeType: file.mimetype,
       size: file.size,
     };
@@ -971,23 +1150,19 @@ function updateAttachmentsSection(content: string, attachments: IssueAttachment[
     ? `## Attachments\n\n${attachmentLines.join('\n')}\n`
     : '';
 
-  // Check if ## Attachments section already exists
-  const headerPattern = '## Attachments';
-  const headerIndex = content.indexOf(headerPattern);
+  // The section's own header line — a description that mentions `## Attachments` is not it
+  // (RU-09.1.2 v2 #26).
+  const header = findSectionHeader(content, 'Attachments');
 
-  if (headerIndex !== -1) {
-    // Find the end of the Attachments section (next ## or EOF)
-    const afterHeader = content.indexOf('\n', headerIndex);
-    if (afterHeader === -1) {
-      return newSection ? content.slice(0, headerIndex) + newSection : content.slice(0, headerIndex).trimEnd() + '\n';
-    }
-    const nextHeader = content.indexOf('\n## ', afterHeader);
-    if (nextHeader === -1) {
-      return newSection ? content.slice(0, headerIndex) + newSection : content.slice(0, headerIndex).trimEnd() + '\n';
+  if (header) {
+    // The section runs to the next ## header or EOF
+    const end = sectionBodyEnd(content, 'Attachments', header.bodyStart);
+    if (end === content.length) {
+      return newSection ? content.slice(0, header.start) + newSection : content.slice(0, header.start).trimEnd() + '\n';
     }
     return newSection
-      ? content.slice(0, headerIndex) + newSection + '\n' + content.slice(nextHeader + 1)
-      : content.slice(0, headerIndex) + content.slice(nextHeader + 1);
+      ? content.slice(0, header.start) + newSection + '\n' + content.slice(end)
+      : content.slice(0, header.start) + content.slice(end);
   }
 
   // No existing section — append at end

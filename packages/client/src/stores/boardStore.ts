@@ -7,11 +7,13 @@ import { create } from 'zustand';
 import type {
   BoardItem,
   BoardConfig,
+  BoardSortMode,
   CreateIssueRequest,
   UpdateIssueRequest,
 } from '@hammoc/shared';
-import { DEFAULT_BOARD_CONFIG } from '@hammoc/shared';
+import { DEFAULT_BOARD_CONFIG, BOARD_SORT_MODES } from '@hammoc/shared';
 import { boardApi } from '../services/api/board';
+import { projectsApi } from '../services/api/projects';
 import { ApiError } from '../services/api/client';
 import i18n from '../i18n';
 
@@ -21,21 +23,43 @@ interface BoardStore {
   boardConfig: BoardConfig;
   viewMode: 'kanban' | 'list';
   visibleColumns: number;
+  // Sort mode is a per-device display preference (localStorage, like viewMode);
+  // cardOrder is project data persisted server-side (.hammoc/settings.json).
+  sortMode: BoardSortMode;
+  cardOrder: Record<string, string[]>;
+  /** The BMad story scan failed (code) — the board shows its issues only. */
+  storyScanError: string | null;
+  /**
+   * The project whose board this (global) store represents — set by a load
+   * (`fetchBoard`). Follow-up refreshes and late responses for any other
+   * project are dropped, so leaving a board mid-request can never paint the
+   * previous project's cards onto the next one.
+   */
+  boardSlug: string | null;
+  /** The project the current `items` were loaded for (null = nothing loaded yet). */
+  loadedSlug: string | null;
   isLoading: boolean;
   error: string | null;
   // Actions
+  /** Load a project's board: it becomes the store's project. Same project → the cards stay while it reloads. */
   fetchBoard: (projectSlug: string) => Promise<void>;
+  /** Re-read the board after a change — a no-op once the store has moved to another project. */
+  refreshBoard: (projectSlug: string) => Promise<void>;
   createIssue: (projectSlug: string, data: CreateIssueRequest) => Promise<BoardItem>;
   updateIssue: (projectSlug: string, issueId: string, data: UpdateIssueRequest) => Promise<void>;
   deleteIssue: (projectSlug: string, issueId: string) => Promise<void>;
   setViewMode: (mode: 'kanban' | 'list') => void;
   setVisibleColumns: (count: number) => void;
+  setSortMode: (mode: BoardSortMode) => void;
+  updateCardOrder: (projectSlug: string, columnId: string, orderedIds: string[]) => Promise<void>;
   setBoardConfig: (config: BoardConfig) => void;
   clearError: () => void;
 }
 
 let _errorTimerId: ReturnType<typeof setTimeout> | null = null;
 let _fetchId = 0;
+// Card-order saves run one after another so they reach the server in drag order.
+let _cardOrderSave: Promise<void> = Promise.resolve();
 
 function clearErrorTimer() {
   if (_errorTimerId) {
@@ -75,89 +99,152 @@ function getInitialVisibleColumns(): number {
   return 4;
 }
 
-export const useBoardStore = create<BoardStore>((set, get) => ({
-  // State
-  items: [],
-  boardConfig: DEFAULT_BOARD_CONFIG,
-  viewMode: getInitialViewMode(),
-  visibleColumns: getInitialVisibleColumns(),
-  isLoading: false,
-  error: null,
+function getInitialSortMode(): BoardSortMode {
+  if (typeof window === 'undefined') return 'updated-desc';
+  const stored = localStorage.getItem('bmad-board-sortMode');
+  if (stored && (BOARD_SORT_MODES as readonly string[]).includes(stored)) {
+    return stored as BoardSortMode;
+  }
+  return 'updated-desc';
+}
 
-  // Actions
-  fetchBoard: async (projectSlug: string) => {
+export const useBoardStore = create<BoardStore>((set, get) => {
+  async function loadBoard(projectSlug: string) {
     const currentFetchId = ++_fetchId;
-    set({ isLoading: true, items: [], error: null });
+    // The cards on screen stay while reloading: a refresh after every card
+    // action must not unmount the board (column position, scroll, open dialogs).
+    set({ isLoading: true, error: null });
     try {
       const response = await boardApi.getBoard(projectSlug);
-      if (currentFetchId !== _fetchId) return;
+      if (currentFetchId !== _fetchId || get().boardSlug !== projectSlug) return;
       clearErrorTimer();
       set({
         items: response.items,
         boardConfig: response.config ?? DEFAULT_BOARD_CONFIG,
+        cardOrder: response.cardOrder ?? {},
+        storyScanError: response.storyScanError?.code ?? null,
+        loadedSlug: projectSlug,
         isLoading: false,
         error: null,
       });
     } catch (err) {
-      if (currentFetchId !== _fetchId) return;
+      if (currentFetchId !== _fetchId || get().boardSlug !== projectSlug) return;
       setErrorWithAutoClear(set, getErrorMessage(err));
     }
-  },
+  }
 
-  createIssue: async (projectSlug: string, data: CreateIssueRequest) => {
-    set({ isLoading: true });
-    try {
-      const item = await boardApi.createIssue(projectSlug, data);
-      await get().fetchBoard(projectSlug);
-      return item;
-    } catch (err) {
-      setErrorWithAutoClear(set, getErrorMessage(err));
-      throw err;
-    }
-  },
+  // A failure belongs on the board it happened on, not the one shown since.
+  function failFor(projectSlug: string, err: unknown) {
+    const { boardSlug } = get();
+    if (boardSlug === null || boardSlug === projectSlug) setErrorWithAutoClear(set, getErrorMessage(err));
+  }
 
-  updateIssue: async (projectSlug: string, issueId: string, data: UpdateIssueRequest) => {
-    set({ isLoading: true });
-    try {
-      await boardApi.updateIssue(projectSlug, issueId, data);
-      await get().fetchBoard(projectSlug);
-    } catch (err) {
-      setErrorWithAutoClear(set, getErrorMessage(err));
-      throw err;
-    }
-  },
+  return {
+    // State
+    items: [],
+    boardConfig: DEFAULT_BOARD_CONFIG,
+    viewMode: getInitialViewMode(),
+    visibleColumns: getInitialVisibleColumns(),
+    sortMode: getInitialSortMode(),
+    cardOrder: {},
+    storyScanError: null,
+    boardSlug: null,
+    loadedSlug: null,
+    isLoading: false,
+    error: null,
 
-  deleteIssue: async (projectSlug: string, issueId: string) => {
-    set({ isLoading: true });
-    try {
-      await boardApi.deleteIssue(projectSlug, issueId);
-      await get().fetchBoard(projectSlug);
-    } catch (err) {
-      setErrorWithAutoClear(set, getErrorMessage(err));
-      throw err;
-    }
-  },
+    // Actions
+    fetchBoard: async (projectSlug: string) => {
+      // Another project's cards never stay on screen under this one.
+      if (get().loadedSlug !== projectSlug) set({ items: [], cardOrder: {}, storyScanError: null, loadedSlug: null });
+      set({ boardSlug: projectSlug });
+      await loadBoard(projectSlug);
+    },
 
-  setViewMode: (mode: 'kanban' | 'list') => {
-    localStorage.setItem('bmad-board-viewMode', mode);
-    set({ viewMode: mode });
-  },
+    refreshBoard: async (projectSlug: string) => {
+      const { boardSlug } = get();
+      if (boardSlug !== null && boardSlug !== projectSlug) return;
+      if (boardSlug === null) set({ boardSlug: projectSlug });
+      await loadBoard(projectSlug);
+    },
 
-  setVisibleColumns: (count: number) => {
-    const clamped = Math.max(2, Math.min(10, count));
-    localStorage.setItem('bmad-board-visibleColumns', String(clamped));
-    set({ visibleColumns: clamped });
-  },
+    createIssue: async (projectSlug: string, data: CreateIssueRequest) => {
+      try {
+        const item = await boardApi.createIssue(projectSlug, data);
+        await get().refreshBoard(projectSlug);
+        return item;
+      } catch (err) {
+        failFor(projectSlug, err);
+        throw err;
+      }
+    },
 
-  setBoardConfig: (config: BoardConfig) => {
-    set({ boardConfig: config });
-  },
+    updateIssue: async (projectSlug: string, issueId: string, data: UpdateIssueRequest) => {
+      try {
+        await boardApi.updateIssue(projectSlug, issueId, data);
+        await get().refreshBoard(projectSlug);
+      } catch (err) {
+        failFor(projectSlug, err);
+        throw err;
+      }
+    },
 
-  clearError: () => {
-    if (_errorTimerId) {
-      clearTimeout(_errorTimerId);
-      _errorTimerId = null;
-    }
-    set({ error: null });
-  },
-}));
+    deleteIssue: async (projectSlug: string, issueId: string) => {
+      try {
+        await boardApi.deleteIssue(projectSlug, issueId);
+        await get().refreshBoard(projectSlug);
+      } catch (err) {
+        failFor(projectSlug, err);
+        throw err;
+      }
+    },
+
+    setViewMode: (mode: 'kanban' | 'list') => {
+      localStorage.setItem('bmad-board-viewMode', mode);
+      set({ viewMode: mode });
+    },
+
+    setVisibleColumns: (count: number) => {
+      const clamped = Math.max(2, Math.min(10, count));
+      localStorage.setItem('bmad-board-visibleColumns', String(clamped));
+      set({ visibleColumns: clamped });
+    },
+
+    setSortMode: (mode: BoardSortMode) => {
+      localStorage.setItem('bmad-board-sortMode', mode);
+      set({ sortMode: mode });
+    },
+
+    updateCardOrder: (projectSlug: string, columnId: string, orderedIds: string[]) => {
+      // Optimistic: the dragged card must land where it was dropped, instantly.
+      set({ cardOrder: { ...get().cardOrder, [columnId]: orderedIds } });
+      // Only the dragged column is sent — the server merges it per column, so
+      // another device's arrangement of the other columns is never overwritten
+      // with this screen's possibly older copy.
+      const save = _cardOrderSave.then(async () => {
+        try {
+          await projectsApi.updateSettings(projectSlug, { boardCardOrder: { [columnId]: orderedIds } });
+        } catch (err) {
+          // Resync first (a successful fetch clears the error field), then surface
+          // the persist failure so the notice survives the refresh.
+          await get().refreshBoard(projectSlug);
+          failFor(projectSlug, err);
+        }
+      });
+      _cardOrderSave = save;
+      return save;
+    },
+
+    setBoardConfig: (config: BoardConfig) => {
+      set({ boardConfig: config });
+    },
+
+    clearError: () => {
+      if (_errorTimerId) {
+        clearTimeout(_errorTimerId);
+        _errorTimerId = null;
+      }
+      set({ error: null });
+    },
+  };
+});

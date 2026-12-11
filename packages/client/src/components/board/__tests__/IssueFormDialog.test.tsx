@@ -154,3 +154,27 @@ describe('IssueFormDialog', () => {
     });
   });
 });
+
+// RU-09.2.2 v2 #12
+describe('IssueFormDialog — preview URLs', () => {
+  it('releases the preview URLs when the form unmounts with files still picked', () => {
+    const created: string[] = [];
+    const revoked: string[] = [];
+    URL.createObjectURL = vi.fn(() => {
+      const url = `blob:preview-${created.length}`;
+      created.push(url);
+      return url;
+    });
+    URL.revokeObjectURL = vi.fn((url: string) => {
+      revoked.push(url);
+    });
+    const { container, unmount } = render(<IssueFormDialog open onClose={vi.fn()} onSubmit={vi.fn()} />);
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['a'], 'a.png', { type: 'image/png' }), new File(['b'], 'b.png', { type: 'image/png' })] },
+    });
+    expect(created).toHaveLength(2);
+
+    unmount();
+    expect(revoked.sort()).toEqual([...created].sort());
+  });
+});

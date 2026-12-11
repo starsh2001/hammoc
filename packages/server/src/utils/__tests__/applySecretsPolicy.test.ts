@@ -65,7 +65,7 @@ describe('applyPolicyToValue — mcp config shape', () => {
     const value = r.value as typeof payload;
     expect(value.mcpServers.context7.env.API_KEY).toBe('${CONTEXT7_API_KEY}');
     expect(value.mcpServers.context7.headers.Authorization).toBe(
-      '${BEARER_TOKEN_CONTEXT7}',
+      'Bearer ${BEARER_TOKEN_CONTEXT7}',
     );
     expect(r.replacedCount).toBe(2);
     expect(r.removedCount).toBe(0);

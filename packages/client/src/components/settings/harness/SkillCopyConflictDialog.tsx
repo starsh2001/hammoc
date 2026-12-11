@@ -9,6 +9,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useOverlayEscape } from '../../../hooks/useOverlayEscape';
 import { X } from 'lucide-react';
 
 interface Props {
@@ -32,6 +33,8 @@ export function SkillCopyConflictDialog({
   onClose,
 }: Props) {
   const { t } = useTranslation('settings');
+  // Escape closes it like × and Cancel (RU-11.3 v2 #25).
+  useOverlayEscape(true, onClose);
   const [resolution, setResolution] = useState<'overwrite' | 'skip' | 'rename'>('overwrite');
   const [renameInput, setRenameInput] = useState(defaultName);
 
@@ -56,10 +59,10 @@ export function SkillCopyConflictDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="skill-copy-conflict-title"
-        className="bg-white dark:bg-[#263240] rounded-2xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col mx-4 ring-1 ring-gray-200 dark:ring-gray-700"
+        className="bg-white dark:bg-surface-raised rounded-2xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col mx-4 ring-1 ring-gray-200 dark:ring-gray-700"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-[#3a4d5e]/50">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-surface-line/50">
           <h2
             id="skill-copy-conflict-title"
             className="text-base font-semibold text-gray-900 dark:text-gray-100"
@@ -70,7 +73,7 @@ export function SkillCopyConflictDialog({
             type="button"
             aria-label={t('harness.skill.copy.conflict.close', { defaultValue: 'Close' })}
             onClick={onClose}
-            className="p-1.5 -mr-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#253040]"
+            className="p-1.5 -mr-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-surface-subtle"
           >
             <X className="w-4 h-4" />
           </button>
@@ -146,7 +149,7 @@ export function SkillCopyConflictDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-gray-100 dark:border-[#3a4d5e]/50">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-gray-100 dark:border-surface-line/50">
           <button
             type="button"
             onClick={onClose}
