@@ -85,6 +85,8 @@ export function rolloutWalkErrorProvesAbsence(code: string | undefined): boolean
 const INDEX_RENAME_TRANSIENT_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 /** How long a refused index rename keeps retrying before the write gives up. */
 const INDEX_RENAME_RETRY_MS = 3000;
+/** Stale entries one background backfill write carries (2.0.1 — one write per entry rewrote the whole index each time). */
+const INDEX_BACKFILL_BATCH = 50;
 
 /**
  * Replace a sessions-index.json atomically: temp file, then rename over it.
@@ -238,6 +240,10 @@ export class SessionService {
   // Track in-flight index backfill operations to prevent duplicate fire-and-forget calls
   private static pendingBackfills = new Set<string>();
 
+  // In-flight batched backfills per project (keyed by projectSlugKey) — settleIndexWrites waits
+  // them out, later batches included (a batch queued inside a relocation window writes nothing).
+  private static backfillRuns = new Map<string, Set<Promise<void>>>();
+
   /**
    * Codex records no index write has landed yet, keyed by `codexParkKey`.
    * A codex session has no JSONL to rebuild its row from — the index entry is
@@ -340,7 +346,8 @@ export class SessionService {
   static async settleIndexWrites(projectSlugs: string[]): Promise<void> {
     const keys = new Set(projectSlugs.map(projectSlugKey));
     const tails = [...SessionService.indexWriteLocks].filter(([key]) => keys.has(key)).map(([, tail]) => tail.catch(() => {}));
-    await Promise.all(tails);
+    const backfills = [...SessionService.backfillRuns].filter(([key]) => keys.has(key)).flatMap(([, runs]) => [...runs]);
+    await Promise.all([...tails, ...backfills]);
   }
 
   /**
@@ -952,17 +959,15 @@ export class SessionService {
         : { ms: recorded, created: e.created, modified: e.modified });
     });
 
-    // Deduplicated fire-and-forget writes. Story BS-35 (AC10): not while the project is being
-    // relocated — the write would land in a folder the tool is renaming (or overwrite the
-    // originalPath it fixed).
-    for (const sid of relocationGate.blocksSlug(projectSlug) ? [] : refresh) {
-      const key = `${projectSlug}:${sid}`;
-      if (!SessionService.pendingBackfills.has(key)) {
-        SessionService.pendingBackfills.add(key);
-        this.updateSessionIndex(projectSlug, sid)
-          .catch(() => {})
-          .finally(() => SessionService.pendingBackfills.delete(key));
-      }
+    // Deduplicated fire-and-forget writes, batched (backfillSessionIndex). Story BS-35 (AC10):
+    // not while the project is being relocated — the write would land in a folder the tool is
+    // renaming (or overwrite the originalPath it fixed).
+    const queued = relocationGate.blocksSlug(projectSlug)
+      ? []
+      : refresh.filter((sid) => !SessionService.pendingBackfills.has(`${projectSlug}:${sid}`));
+    if (queued.length > 0) {
+      for (const sid of queued) SessionService.pendingBackfills.add(`${projectSlug}:${sid}`);
+      this.backfillSessionIndex(projectSlug, queued);
     }
     return activity;
   }
@@ -1814,16 +1819,77 @@ export class SessionService {
    * future list queries avoid expensive JSONL re-parsing.
    */
   async updateSessionIndex(projectSlug: string, sessionId: string): Promise<void> {
-    await this.withIndexLock(projectSlug, async () => {
-      const projectDir = path.join(this.claudeProjectsDir, projectSlug);
-      const indexPath = path.join(projectDir, 'sessions-index.json');
+    await this.withIndexLock(projectSlug, () => this.rebuildIndexEntries(projectSlug, [sessionId]));
+  }
+
+  /**
+   * The list's background backfill (#52) of the entries it found stale. Entries go in
+   * batches of INDEX_BACKFILL_BATCH, one index read and one write per batch — one write per
+   * entry rewrote the whole index once per stale conversation (2.0.1: 2,919 stale entries
+   * of an 11.7MB index ≈ 34GB written over minutes on the first list read after an upgrade).
+   * The first batch queues on the index lock synchronously, as a single write did, so
+   * settleIndexWrites covers it; each later batch queues when the one before it ends, so
+   * turn-end writes interleave instead of waiting out the whole backlog. A batch queued
+   * while the project is being relocated writes nothing (BS-35 AC10) — the next list read
+   * finds those entries stale again.
+   */
+  private backfillSessionIndex(projectSlug: string, sessionIds: readonly string[]): void {
+    const runBatch = (start: number): Promise<void> => {
+      const batch = sessionIds.slice(start, start + INDEX_BACKFILL_BATCH);
+      return this.withIndexLock(projectSlug, async () => {
+        if (relocationGate.blocksSlug(projectSlug)) return;
+        await this.rebuildIndexEntries(projectSlug, batch);
+      })
+        .catch(() => {})
+        .then(() => {
+          for (const sid of batch) SessionService.pendingBackfills.delete(`${projectSlug}:${sid}`);
+          if (start + INDEX_BACKFILL_BATCH < sessionIds.length) return runBatch(start + INDEX_BACKFILL_BATCH);
+        });
+    };
+    const key = projectSlugKey(projectSlug);
+    const runs = SessionService.backfillRuns.get(key) ?? new Set<Promise<void>>();
+    SessionService.backfillRuns.set(key, runs);
+    const run = runBatch(0).finally(() => {
+      runs.delete(run);
+      if (runs.size === 0 && SessionService.backfillRuns.get(key) === runs) SessionService.backfillRuns.delete(key);
+    });
+    runs.add(run);
+  }
+
+  /**
+   * Rebuild the index entries of these Claude conversations from their transcripts and
+   * write the index once. Runs under the project's index lock (the caller holds it).
+   */
+  private async rebuildIndexEntries(projectSlug: string, sessionIds: readonly string[]): Promise<void> {
+    const projectDir = path.join(this.claudeProjectsDir, projectSlug);
+    const indexPath = path.join(projectDir, 'sessions-index.json');
+
+    const rebuilt: Array<{ sessionId: string; meta: NonNullable<Awaited<ReturnType<typeof parseJSONLSessionMeta>>>; stat: Stats }> = [];
+    for (const sessionId of sessionIds) {
       const sessionFile = path.join(projectDir, `${sessionId}.jsonl`);
-
       const meta = await parseJSONLSessionMeta(sessionFile);
-      if (!meta) return;
+      if (!meta) continue;
+      const stat = await statUnlessGone(sessionFile); // deleted since the parse: nothing to record
+      if (stat) rebuilt.push({ sessionId, meta, stat });
+    }
+    if (rebuilt.length === 0) return;
 
-      const stat = await fs.stat(sessionFile);
+    // Read existing index — skip update entirely if file exists but is unparseable
+    let index: SessionsIndex;
+    try {
+      const content = await fs.readFile(indexPath, 'utf-8');
+      index = JSON.parse(content);
+      if (!index.entries || !Array.isArray(index.entries)) {
+        index.entries = [];
+      }
+    } catch (_err: unknown) {
+      // If index file exists but is corrupt, skip to avoid overwriting valid data
+      if (existsSync(indexPath)) return;
+      index = { version: 1, entries: [] };
+    }
 
+    const parked: Array<{ sessionId: string; selection: NonNullable<ReturnType<typeof peekSessionSelection>> }> = [];
+    for (const { sessionId, meta, stat } of rebuilt) {
       const entry: SessionIndexEntry = {
         sessionId,
         firstPrompt: meta.firstPrompt,
@@ -1832,20 +1898,6 @@ export class SessionService {
         modified: stat.mtime.toISOString(),
         ...(meta.cwd ? { projectPath: meta.cwd } : {}),
       };
-
-      // Read existing index — skip update entirely if file exists but is unparseable
-      let index: SessionsIndex;
-      try {
-        const content = await fs.readFile(indexPath, 'utf-8');
-        index = JSON.parse(content);
-        if (!index.entries || !Array.isArray(index.entries)) {
-          index.entries = [];
-        }
-      } catch (_err: unknown) {
-        // If index file exists but is corrupt, skip to avoid overwriting valid data
-        if (existsSync(indexPath)) return;
-        index = { version: 1, entries: [] };
-      }
 
       // Upsert: replace existing entry or append
       // Preserve projectPath from the existing entry if present.
@@ -1869,13 +1921,14 @@ export class SessionService {
       } else {
         index.entries.push(entry);
       }
+      if (parkedSelection) parked.push({ sessionId, selection: parkedSelection });
+    }
 
-      await writeSessionsIndex(indexPath, index);
-      // Only now is the parked selection safely on disk (2026-08-21 EPERM
-      // rationale). Identity-guarded clear so a newer park that landed during
-      // the awaits above stays parked for the next write (ledger discipline).
-      if (parkedSelection) clearSessionSelection(projectSlug, sessionId, parkedSelection);
-    });
+    await writeSessionsIndex(indexPath, index);
+    // Only now is the parked selection safely on disk (2026-08-21 EPERM
+    // rationale). Identity-guarded clear so a newer park that landed during
+    // the awaits above stays parked for the next write (ledger discipline).
+    for (const { sessionId, selection } of parked) clearSessionSelection(projectSlug, sessionId, selection);
   }
 
   // ── Epic 41 (Story 41.3): provider discriminator + codex session records ──

@@ -331,9 +331,35 @@ ${assistantLine('more')}
   it('an entry the index just wrote is not backfilled again (sub-millisecond mtime digits)', async () => {
     writeSession('fresh', [userLine('fresh'), assistantLine('answer')]);
     await svc.updateSessionIndex(slug, 'fresh');
-    const write = vi.spyOn(svc, 'updateSessionIndex');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const write = vi.spyOn(svc as any, 'backfillSessionIndex');
     await svc.listSessionsBySlug(slug, { limit: 20 });
     await svc.listSessionsBySlug(slug, {});
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('many stale entries are backfilled in batches — one index write per 50, not one per entry (2.0.1)', async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `s${String(i).padStart(3, '0')}`);
+    settled(ids.map((id, i) => [id, ago(HOUR + i * 1000)]));
+    // The index holds every entry at another time than its file, as a closing engine's
+    // housekeeping left them before 2.0 kept the file's times.
+    const indexPath = path.join(projectDir(), 'sessions-index.json');
+    const stale = JSON.parse(readFileSync(indexPath, 'utf-8'));
+    for (const e of stale.entries) { e.modified = ago(10 * HOUR).toISOString(); e.messageCount = 1; }
+    writeFileSync(indexPath, JSON.stringify(stale));
+    const renames = vi.spyOn(fsp, 'rename');
+
+    await svc.listSessionsBySlug(slug, { limit: 20 });
+    await SessionService.settleIndexWrites([slug]);
+
+    expect(renames.mock.calls.filter(([, to]) => to === indexPath)).toHaveLength(3);
+    const after = JSON.parse(readFileSync(indexPath, 'utf-8')).entries as Array<{ sessionId: string; messageCount: number }>;
+    expect(after).toHaveLength(120);
+    expect(after.every((e) => e.messageCount === 2)).toBe(true);
+    // Settled: a second read finds nothing stale.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const write = vi.spyOn(svc as any, 'backfillSessionIndex');
+    await svc.listSessionsBySlug(slug, { limit: 20 });
     expect(write).not.toHaveBeenCalled();
   });
 
