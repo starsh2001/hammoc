@@ -28,6 +28,8 @@ Complete guide to every feature in Hammoc.
 
 ### 1.1 Installation
 
+On **Windows x64**, you can start and manage the server from the system tray with [Hammoc Launcher](#18-hammoc-launcher-for-windows). If you use Launcher, skip the terminal commands below. Both methods run the same Hammoc server and require Node.js and npm.
+
 **Option A: Run with npx (no global install)**
 
 ```bash
@@ -57,7 +59,7 @@ Build the shared package before the first development run. If you later edit `pa
 
 ### 1.2 System Requirements
 
-- **Node.js** >= 22.0.0 (latest Node.js 22 patch recommended; for source development, use a Node.js 22 patch at least 22.13.0)
+- **Node.js** >= 22.0.0 with **npm** (latest Node.js 22 patch recommended; for source development, use a Node.js 22 patch at least 22.13.0)
 - **At least one connected engine** — Claude, Codex, or both:
   - **Claude** — Connect a Claude account or an Anthropic API key during onboarding. Hammoc includes the Claude runtime; a separate Claude Code CLI installation is not required
   - **Codex** — Press **Install** during onboarding (or in Settings › Account) and Hammoc downloads its own pinned copy of Codex (a download of up to about 170 MB) on the machine running Hammoc, then sign in with your ChatGPT account. A separately installed Codex CLI is not required (§2.27)
@@ -69,10 +71,10 @@ Claude sessions currently use the SDK engine; the separate Claude CLI transmissi
 
 ### 1.3 First Launch
 
-Open http://localhost:3000 in your browser. A multi-step onboarding wizard walks you through initial setup. Steps that are already configured are automatically skipped — returning users go straight to the login screen.
+If you use Launcher, right-click its tray icon and choose **Open Hammoc**. If you started Hammoc from a terminal, open the setup link it prints or visit http://localhost:3000 with the default settings. Hammoc skips steps you've already completed. Returning users can sign in with their existing password.
 
 1. **Display Name** — Optionally set a name for the AI to use when addressing you (can also be changed later in Settings, see §13.12). Click **Next** or **Skip**
-2. **Password** — Set an admin password (minimum 12 characters) to protect your instance. Choosing the first password also asks for the **setup code** the server prints in the terminal where you started it (and in its log file) — opening the setup link printed next to it fills the code in. This keeps whoever reaches a fresh install over the network first from claiming it. On return visits this step becomes a login screen instead. After too many failed attempts, login is temporarily locked with a countdown timer; each repeat lockout lasts longer
+2. **Password** — Set an admin password of at least 12 characters. The first time, you also need the **setup code** to confirm you have access to the server. In Launcher, open **Status and Log** and look for **Setup code**. In a terminal, the setup link fills in the code for you. You can also find it in the server log. Keep both the link and code private. After too many failed sign-in attempts, Hammoc temporarily locks sign-in and shows a countdown. Each repeat lockout lasts longer.
 3. **Connect Engines** — Claude and Codex appear as **equal-rank connection cards**, each showing its live connected/not-connected state. Connect whichever you want — Claude only, Codex only, or both. **At least one connected engine** is required to proceed; with zero connected the Continue button stays disabled with a "connect at least one engine" hint. Connected cards remain clickable to re-check the account or sign in again
    - **Claude card** — opens the Claude connect step. Choose **Claude subscription** (sign in with a Pro, Max, Team, or Enterprise account — an OAuth flow opens the authorization page in a new tab; copy the authorization code back into the wizard) or **API key** (enter an Anthropic API key directly, format: `sk-ant-...`)
    - **Codex card** — opens the ChatGPT connect step (§2.27). If Codex is not installed yet, press **Install** — Hammoc downloads and manages its own copy (§2.27); if it's installed but signed out, an in-app device-auth flow shows a verification link and a one-time code — open the link **on any device** (your phone works) and enter the code there. Already connected? The step just shows your account
@@ -84,7 +86,18 @@ Use the **Back** button or `Escape` to return to a previous step at any time.
 
 ### 1.4 Mobile Access
 
-Hammoc is fully responsive. From any device on the same network:
+Set your password on the computer first (§1.3). Keep the server running and connect your phone or tablet to the same trusted network.
+
+**With Hammoc Launcher**, only the host PC can connect by default. To allow other devices on your network:
+
+1. Right-click the tray icon and open **Settings...**.
+2. Select **Allow access from other devices on the network** and click **Save**.
+3. When your current work has finished, choose **Restart Server** from the tray menu.
+4. Open **Status and Log** and enter the **From other devices** address in your phone's browser.
+
+To return to PC-only access, clear the same checkbox, save, and restart the server.
+
+**With the default terminal command**, replace `<your-computer-ip>` with the computer's local IP address and open this URL on your phone:
 
 ```
 http://<your-computer-ip>:3000
@@ -134,7 +147,7 @@ When the proxy runs on the same computer, add `--host 127.0.0.1` too, so the por
 - Session cookies are marked `Secure` whenever the connection is HTTPS — Hammoc's own TLS (§1.7) or a TLS proxy on the same computer
 - Pages from other origins — other sites, or another port on the same host such as a dev server — cannot act on Hammoc or open its WebSocket, even in a signed-in browser
 - Changing the password signs out every other session at once, including connections that are already open
-- The first password can only be chosen with the setup code from the server console (§1.3)
+- Setting the first password requires the setup code from the server terminal or Launcher's **Status and Log** window (§1.3)
 - Server management APIs (restart, update) restricted to the local network
 - Terminal access restricted to local network IPs
 - Login brute-force protection: 5 failed attempts lock that client out, and each repeat lockout doubles (30 seconds up to 15 minutes). At most 100 failed attempts per hour are accepted across all clients (sign-ins on the server computer itself are exempt, so you can always get in there); IPv6 clients count per /64
@@ -156,6 +169,24 @@ Hammoc automatically enables HTTPS when TLS certificates are found:
 If no certificates are found, the server runs over HTTP as usual. With TLS enabled, session cookies are marked `Secure` automatically.
 
 > **Tip:** For local development, you can generate self-signed certificates with `mkcert` or `openssl`. For production, use certificates from Let's Encrypt or your domain provider.
+
+### 1.8 Hammoc Launcher for Windows
+
+Hammoc Launcher is the official **Windows x64** tray app for running the Hammoc server. You work in your browser as usual. Launcher needs **Node.js 22 or later and npm**. It runs from a single executable without a separate installer or .NET installation.
+
+1. If Hammoc is already running in a terminal, finish any active work and stop that server before starting Launcher on the same port.
+2. [Download HammocLauncher.exe](https://github.com/starsh2001/hammoc-launcher/releases/latest/download/HammocLauncher.exe) from the official repository. Save it in a permanent folder and double-click it. Launcher starts the server automatically. The first start can take a little longer while npm downloads Hammoc.
+3. Find the Hammoc icon in the Windows system tray. If it's hidden, expand the arrow next to the clock. Double-click the icon to open **Status and Log**. On a fresh installation, look for **Setup code** in the startup log.
+4. Once the server is running, right-click the tray icon, select **Open Hammoc**, and complete [first-time setup](#13-first-launch). To connect a phone, follow [Mobile Access](#14-mobile-access).
+
+**Everyday controls**
+
+- **Start Server**, **Stop Server**, and **Restart Server** control the server while Launcher stays in the tray. Wait for active work to finish before stopping or restarting.
+- **Update Server** updates Hammoc. When a new Launcher version is available, **Get Launcher** opens its release page.
+- **Settings...** lets you change the port and network access. Select **Save**, then **Restart Server** to apply those changes. **Start Hammoc Launcher when I sign in to Windows** takes effect immediately.
+- Closing the browser or the log window leaves the server running. **Exit Hammoc Launcher** stops the server and closes Launcher.
+
+The executable is unsigned. The [latest release](https://github.com/starsh2001/hammoc-launcher/releases/latest) includes the SHA-256 checksum and verification instructions. If Windows blocks the executable, you can run [`npx hammoc`](#11-installation) instead.
 
 ---
 
@@ -2010,7 +2041,7 @@ In GroveSpec 1.0 a node of the tree records *what* is built — **planned**, **i
 
 ### 11.8 WeaveDoc Dashboard
 
-**WeaveDoc** is a methodology built around a *mine* — a store of atomic **truths**, each one current fact grounded on quoted lines of the collected materials. Documents are then written only from truths the mine already holds. As with GroveSpec, Hammoc bundles WeaveDoc, so you can install it from the methodology picker (§11.2); Hammoc **detects** a WeaveDoc project by its `.weavedoc/` marker folder and renders a read-only dashboard on the overview page.
+**WeaveDoc** helps you keep track of what your sources say and which facts you can use today. Its *mine* holds individual claims (**truth cards**), the passages that support them and a history of corrections and rulings. You can ask questions and check the evidence without creating a document. If you do write one, WeaveDoc uses only eligible facts from the mine. Install the bundled version from the methodology picker (§11.2). Hammoc **detects** the `.weavedoc/` folder and shows a read-only dashboard on the overview page.
 
 **Works on both engines** — the bundle is dual-harness (WeaveDoc 0.7.0+): the same ten skills install for Claude sessions (`.claude/skills/weavedoc-*`) and for Codex sessions (`.agents/skills/weavedoc-*`), byte-identical, and dashboard buttons start sessions on the project's **default engine** (§13.17) with plain-ask prompts both engines understand. A **Run engine** control at the top of the dashboard can pin every launch below it to Claude or Codex explicitly — **Default engine** follows the chain, an unavailable engine's option is disabled, and the pick is remembered per project **in this browser only**. One Codex-side requirement comes from WeaveDoc itself: its enforcement hooks run only in a **trusted project**, and Codex asks for a one-time `/hooks` review — run `weavedoc init` once in a Codex session and follow its instructions. You can trust the project and approve those hooks in Hammoc too, under Project settings › Harness workbench › Hooks, Codex side (§12.7).
 
@@ -2034,7 +2065,7 @@ Right after you install WeaveDoc there is no mine yet — `project.md` and `.wea
 
 For a detected WeaveDoc project, the overview page shows these cards above the standard project overview (see §5.5):
 
-**Current truths (WeaveDoc 0.12.0+).** In schema 4 an answer comes only from current facts — the truth cards. Whether a card may be used is judged by **the WeaveDoc runtime bundled with Hammoc** (never the copy inside the project) on four axes — verification, grounding, currentness and write state — and the dashboard shows that judgment as given, never re-deriving it: each card gets one category (*usable now*; *contested* — an open conflict names it; *awaiting re-judgment*; *unreadable*; *write in progress*; *blocked*; *needs cleanup*; and *unverified*, used only under strict authority) and, when it may not be used, the runtime's reasons in its own words (`V:failed`, `S:check` …). When the runtime cannot judge the mine — a ledger it needs is unreadable, say — the dashboard says so with the runtime's reason and shows no number: an unknown judgment is never a zero. Materials no longer answer from their own lines (there is no answer basis, fragment or displacement any more), and the quotes a card rests on are an audit view you open on request. The mine search, the evidence view and the propagation check come from the same bundled runtime, which never runs an embedding command the project configures.
+**Current truths (WeaveDoc 0.12.0+).** In schema 4 the dashboard's **Mine search** shows only usable truth cards as answers. A card can be usable before verification under `standard` or `delegated` authority. Under `strict` authority, only verified cards and cards whose verification carries over qualify. Whether a card may be used is judged by **the WeaveDoc runtime bundled with Hammoc** (never the copy inside the project) on four axes — verification, grounding, currentness and write state — and the dashboard shows that judgment as given, never re-deriving it: each card gets one category (*usable now*; *contested* — an open conflict names it; *awaiting re-judgment*; *unreadable*; *write in progress*; *blocked*; *needs cleanup*; and *unverified*, used only under strict authority) and, when it may not be used, the runtime's reasons in its own words (`V:failed`, `S:check` …). When the runtime cannot judge the mine — a ledger it needs is unreadable, say — the dashboard says so with the runtime's reason and shows no number: an unknown judgment is never a zero. Open a card's evidence to check the quoted lines against its claim. The mine search, the evidence view and the propagation check come from the same bundled runtime, which never runs an embedding command the project configures.
 
 **Summary:**
 - **Materials and truths** — the two counts side by side. Under them: the materials' conversion check with its states kept apart (*verified* · *unverified* · *verification failed* · *source changed* — the converted copy changed after it was verified · *legacy record*), and how many originals still wait in the inbox
@@ -2047,6 +2078,8 @@ For a detected WeaveDoc project, the overview page shows these cards above the s
 **Offers Card** — "what you can do now". These are suggestions, not instructions: a phase badge (not initialized → empty mine → materials in, truths not yet extracted → mine built → documenting) and the WeaveDoc skill commands that make sense at this point. Clicking one starts that command in a new session. While a conflict is open, ruling on it is the highlighted first offer (it launches `map`, whose flow lays the candidates before you) — an open conflict is the one thing that blocks shipping. The phase's own next step stays listed below it. Further offers appear only with work behind them: gathering the originals waiting in the inbox, `map` for materials the runtime still counts as extraction debt — or, titled **Propagate with map**, for an owed propagation — and **Truth verification**, which counts cards whose verification is not settled, cards awaiting re-judgment, and material conversions separately (and, when the runtime's judgment could not be read, says that it cannot count them rather than showing zero).
 
 **Mine search** — one search over the current facts. Facts usable now are the **answers**, each with its claim, citation, tags and labels, the runtime's category, and — for a full-text card — its adopted text; a fact judged together with another (a `record` or `bind` pair) brings the other side along beneath it. Cards that matched but may not answer are listed apart as **references only** — an id, the category and the runtime's reasons, never the claim: *contested or awaiting re-judgment*, and *blocked, unreadable, mid-write or needing cleanup*. Open conflicts the results touch, and matching conflicts that name no card, are listed too. It runs when you press Enter, is lexical only, shows no score (a rank is a position, not a confidence), and "nothing found" is said as what it is — this search found no current fact, which does not prove the mine lacks it. A refusal — an unreadable conflict or re-judgment ledger, relations in `truths/verify.md` it cannot read, a location outside the project — is shown with its reason, never as zero results.
+
+**Asking in a session (WeaveDoc 0.12.8+).** The `weavedoc-ask` skill looks for current facts first. If a thorough search leaves a point unanswered, or a card omits the full text or image detail you need, the skill can check the source. It labels what it found there separately, with the material ID, title and location. This cannot settle an open conflict or reinstate a superseded value. A detail found only in the source does not become a current fact just because it appears in the reply. You can ask to have it extracted and reviewed before using it in a document.
 
 **Materials** — one row per original with up to three chips: **lifecycle**, shown only when the material is not simply live (*unratified* — `status: collected`, not read by map yet; *retracted* — it grounds nothing; originals still in the inbox are listed as *awaiting conversion*), **truths curated** (full extraction · selected · exempted · *truths, no record* · *extraction owed* — the runtime counts it as map's work · *cited as evidence* — no card of its own, but another card's evidence cites it) and **conversion check**. Opening a row walks the material through the mine: the **original** (the `source.*` files, where it came from, its intake declaration), the **converted copy**, and the **truths grounded on it**, each with its category, plus the extraction record in map's own words. A file button opens the converted copy. A comparison against the generated index stays at the top of the card.
 
@@ -3527,7 +3560,7 @@ hammoc --reset-password
 
 It asks for the current password, then the new one twice (at least 12 characters). It works while the server is running; every existing sign-in is signed out on the server's next request.
 
-If you forgot the password, stop Hammoc, delete `~/.hammoc/config.json`, and start it again — the browser shows the first-time password setup, which asks for the setup code printed in the server terminal and log (§1.3). Deleting the file also removes an Anthropic API key saved during onboarding; enter it again.
+If you forgot the password, stop Hammoc, delete `~/.hammoc/config.json`, and start it again. The browser shows first-time password setup. Use the new setup code from **Status and Log** in Launcher or from the server terminal or log file (§1.3). Deleting the file also removes an Anthropic API key saved during onboarding. Enter it again.
 
 ### 16.8 Chat timeout
 

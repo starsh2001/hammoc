@@ -1,15 +1,16 @@
-![Hammoc showing the next GroveSpec task on desktop and a question in Hami on mobile, using the Aurora Notes sample project](docs/manual-site/assets/hammoc-workspace.webp)
+![Desktop and mobile previews of Hammoc with sample GroveSpec progress and a question in Hami](docs/manual-site/assets/hammoc-workspace.webp)
 
 <h1 align="center">Your projects. Your way. Anywhere.</h1>
 
 <p align="center">
-  Hammoc is an open-source workspace for building software with Claude, Codex, or both.<br>
-  Run it on your own machine. Pick up where you left off in any browser.
+  Run Claude, Codex, or both on your own machine. Coordinate their work from any browser.<br>
+  Hammoc brings conversations, scripts, code review, and approvals into one open-source workspace.
 </p>
 
 <p align="center">
   <a href="#quick-start"><strong>Quick&nbsp;Start</strong></a> ·
   <a href="docs/manual-site/assets/hammoc-intro-en.mp4">45s&nbsp;tour&nbsp;(MP4)</a> ·
+  <a href="#grovespec-weavedoc-and-bmad">Project&nbsp;workflows</a> ·
   <a href="#built-with-hammoc">90s&nbsp;demo</a> ·
   <a href="docs/MANUAL.md">Manual</a>
 </p>
@@ -22,22 +23,38 @@
 
 ## Why Hammoc?
 
-Your agent is adding search to a notes app. You've just left your desk when it asks, *“Should I search titles only, or the full text too?”*
+The image above pairs desktop and mobile previews of Aurora Notes, a sample project. Imagine your agent is adding search to that app. You've just left your desk when it asks, *“Should I search titles only, or the full text too?”*
 
 Answer from your phone and the agent continues on your computer. **[Hami](docs/MANUAL.md#58-hami--representative-agent)** brings questions, approval requests, and run results from all your projects into one inbox.
 
-Back at your desk, open the same conversation, inspect the Git diff, and run the tests. Want a second opinion? Ask another agent to review the change.
+Back at your desk, open the same conversation, inspect the Git diff, and run the tests. Ask another agent to review the change, or save the steps as a [script](#orchestrating-claude-and-codex) for the next feature.
 
 ## Quick Start
 
-You'll need **Node.js 22 or later**, a browser, and access to **Claude or Codex**. Hammoc handles the CLI setup for you.
+You'll need **Node.js 22 or later** with npm, a browser, and access to **Claude or Codex**. Choose one way to start the server.
+
+### Hammoc Launcher for Windows
+
+[Hammoc Launcher](https://github.com/starsh2001/hammoc-launcher) is the official tray app for **Windows x64**. It runs the server in the background while you work in your browser.
+
+1. **[Download HammocLauncher.exe](https://github.com/starsh2001/hammoc-launcher/releases/latest/download/HammocLauncher.exe)** and double-click it to start the server.
+2. Right-click the Hammoc icon in the Windows system tray. On your first run, open **Status and Log** to find the **Setup code**.
+3. Choose **Open Hammoc** from the tray menu. You can also [restart or update the server](docs/MANUAL.md#18-hammoc-launcher-for-windows) from this menu.
+
+The executable is unsigned. See the [release notes and checksum](https://github.com/starsh2001/hammoc-launcher/releases/latest). If Windows blocks it, use the terminal command below.
+
+### From the terminal
 
 ```bash
 npx hammoc
 ```
 
-1. Open the **setup link** in your terminal. It fills in the one-time code for you.
-2. Choose a display name or skip it. Set a password of at least 12 characters.
+Open the **setup link** printed in the terminal to fill in the one-time code automatically.
+
+### First-time setup
+
+1. Choose a display name or skip it.
+2. Set a password of at least 12 characters. If the setup code field is empty, enter the code from **Status and Log** or the terminal.
 3. Connect one engine. You can add the other later in **Settings → Account**.
    - **Claude** — Sign in with a supported Claude subscription or enter an Anthropic API key.
    - **Codex** — Select **Install** to download Hammoc's copy of Codex, then sign in with ChatGPT.
@@ -45,7 +62,7 @@ npx hammoc
 
    > Where does this app start, and which tests cover that code? Walk me through the files without changing anything.
 
-**To continue on your phone**, leave Hammoc running on your computer. On the same trusted network, open `http://<computer-ip>:3000` in your phone's browser. [Installing the mobile web app](docs/MANUAL.md#14-mobile-access) requires [HTTPS](docs/MANUAL.md#17-https--tls).
+**To continue on your phone**, keep the server running on the same trusted network. Launcher starts in PC-only mode, so [enable network access](docs/MANUAL.md#14-mobile-access) first. If you ran `npx hammoc` with the defaults, open `http://<computer-ip>:3000` on your phone. Installing the mobile web app requires [HTTPS](docs/MANUAL.md#17-https--tls).
 
 [Installation](docs/MANUAL.md#11-installation) · [CLI options](docs/MANUAL.md#15-cli-options) · [Troubleshooting](docs/MANUAL.md#16-troubleshooting)
 
@@ -81,11 +98,31 @@ Script Runner needs npm's optional dependencies. If the tab reports that the run
 
 ## GroveSpec, WeaveDoc, and BMad
 
-Hammoc includes three optional workflows. You can enable one per project and use it with either engine.
+Choose one optional methodology per project. All three work with Claude or Codex.
 
-- **[GroveSpec](docs/MANUAL.md#117-grovespec-dashboard)** breaks a software spec into work packages. See which requirements a change covers and how it was verified. Start the next task yourself or let the agent continue in a loop.
-- **[WeaveDoc](docs/MANUAL.md#118-weavedoc-dashboard)** connects claims in a document to passages in your source material. When sources disagree, resolve the conflict on the board and see which documents need another review.
-- <a id="bmad-method-v4-integration"></a>**[BMAD-METHOD V4](docs/MANUAL.md#111-what-is-bmad-method)** provides specialized agents for planning, development, and QA. Track each story on the project board as it moves through review.
+| What do you need to know? | Start with |
+| --- | --- |
+| Which features depend on the code I'm changing? | **[GroveSpec](https://github.com/starsh2001/grovespec)** keeps a tree of specs tied to your code. Open the [dashboard](docs/MANUAL.md#117-grovespec-dashboard) to see what a change touches, review its tests, or run the next work package. |
+| Which facts can my agents use today? | **[WeaveDoc](https://github.com/starsh2001/weavedoc)** keeps facts, sources, and decisions together. Inspect the [evidence](docs/MANUAL.md#118-weavedoc-dashboard), settle conflicts in a conversation, and let other projects consult the same knowledge base. |
+| Who plans, builds, and checks each story? | <a id="bmad-method-v4-integration"></a>**[BMAD-METHOD V4](docs/MANUAL.md#111-what-is-bmad-method)** gives you specialized agents for planning, development, and QA. Follow the stories on the project board. |
+
+Choose **New project → Methodology** when creating a project. For an existing project without a methodology, open the card's **⋮** menu and choose **Install methodology**. Open **Overview** to get started.
+
+### GroveSpec in Hammoc
+
+Suppose you want to change how an expense tracker stores amounts. Open the storage spec in the tree, then check which commands rely on it. In this example, Add, List, and Report all use the same record format.
+
+![The expense tracker in Hammoc with five built specs and links to the project brief, conventions, and spec files](docs/manual-site/assets/hammoc-grovespec.webp)
+
+*Hammoc 2.1 showing the five specs in GroveSpec’s [expense tracker example](https://github.com/starsh2001/grovespec/tree/v1.0.0/examples/expense-cli).*
+
+### WeaveDoc in Hammoc
+
+A contract promises delivery in seven business days. An email says fourteen. WeaveDoc puts both deadlines on hold. Expand **Evidence** to read the supplier's exact words, then open the conflict on the board to start a conversation and record your decision.
+
+![Hammoc showing two contested delivery deadlines and a 30-day payment term available for use](docs/manual-site/assets/hammoc-weavedoc.webp)
+
+*Hammoc 2.1 showing a sample contract and supplier email. The 30-day payment term remains usable under the standard setting, with its verification still pending.*
 
 ## Built with Hammoc
 

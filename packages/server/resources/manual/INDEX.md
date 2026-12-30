@@ -37,7 +37,7 @@ When the user mentions a Hammoc-specific concept (script runner, snippet, board,
 
 | # | Chapter | Audience | Read when the user mentions / asks about |
 |---|---|---|---|
-| 1 | Getting Started | `[user-setup]` | Hammoc install, CLI flags, HTTPS / TLS, mobile access, reverse proxy, first-run setup code, login password rules and lockout, remote-access security (`--trust-proxy`, `--cors-origin`). (Operator setup; rarely useful to an agent.) |
+| 1 | Getting Started | `[user-setup]` | Hammoc install, Hammoc Launcher for Windows (tray controls, setup code, network access), CLI flags, HTTPS / TLS, mobile access, reverse proxy, first-run setup code, login password rules and lockout, remote-access security (`--trust-proxy`, `--cors-origin`). (Operator setup; rarely useful to an agent.) |
 | 2 | Chat | `[agent]` | streaming, message edit, conversation fork / branching, summarize & continue, code rewind, prompt chaining, mid-turn steering, extended thinking, model selector, thinking effort, context usage, abort behaviour, how file / folder / media links in a reply open (§2.3) |
 | 3 | Sessions | `[agent]` | session list, session search, rename / delete, quick session panel (incl. the Hami tab), active streaming indicator, unread blue dot (when a conversation counts as viewed) |
 | 4 | Slash Commands & Favorites | `[agent]` **(important)** | `/` slash commands, `%` snippets, snippet arguments and context blocks, multi-prompt snippets, snippet hierarchy (project / global / bundled), star palette, favorites |

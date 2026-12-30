@@ -79,7 +79,7 @@ hammoc --reset-password
 
 It asks for the current password, then the new one twice (at least 12 characters). It works while the server is running; every existing sign-in is signed out on the server's next request.
 
-If you forgot the password, stop Hammoc, delete `~/.hammoc/config.json`, and start it again — the browser shows the first-time password setup, which asks for the setup code printed in the server terminal and log (§1.3). Deleting the file also removes an Anthropic API key saved during onboarding; enter it again.
+If you forgot the password, stop Hammoc, delete `~/.hammoc/config.json`, and start it again. The browser shows first-time password setup. Use the new setup code from **Status and Log** in Launcher or from the server terminal or log file (§1.3). Deleting the file also removes an Anthropic API key saved during onboarding. Enter it again.
 
 ### 16.8 Chat timeout
 
