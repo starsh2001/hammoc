@@ -11,11 +11,9 @@ import { useParams } from 'react-router-dom';
 import { ChevronRight, Search, X, Eye, EyeOff, File, Folder, FolderRoot, Loader2, List, LayoutGrid, Upload, ExternalLink } from 'lucide-react';
 
 import type { FileSearchResult } from '@hammoc/shared';
-import { useFileStore } from '../../stores/fileStore.js';
-import { usePdfViewerStore } from '../../stores/pdfViewerStore.js';
 import { usePreferencesStore } from '../../stores/preferencesStore.js';
-import { isImagePath, isPdfPath } from '../../utils/languageDetect.js';
-import { openImageWithSiblings } from '../../utils/fileOpenUtils.js';
+import { useFolderRevealStore, folderAndAncestors, isFreshFolderReveal } from '../../stores/folderRevealStore.js';
+import { openFileInViewer } from '../../utils/fileOpenUtils.js';
 
 const HIDDEN_PATTERNS = ['.env', '.git', 'node_modules', '.next', '.cache', '__pycache__', '.DS_Store', 'dist', '.turbo'];
 import { useToast } from '../../hooks/useToast.js';
@@ -60,6 +58,23 @@ export function FileExplorerTab() {
   // and the list view comes back with the folders it had open (RU-12.1.1 v2 #24).
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const { toasts, showToast, removeToast } = useToast();
+
+  // Story BS-48: a folder link of this project — the list view expands down to it and
+  // focuses its row, the grid view (and the breadcrumb) enter it; a search is cleared.
+  const revealRequest = useFolderRevealStore((s) => s.request);
+  const [reveal, setReveal] = useState<{ path: string } | undefined>(undefined);
+  useEffect(() => {
+    if (!revealRequest || revealRequest.projectSlug !== projectSlug || !isFreshFolderReveal(revealRequest)) return;
+    useFolderRevealStore.getState().takeFolderReveal(revealRequest);
+    setFilterText('');
+    setCurrentPath(revealRequest.path);
+    // A folder under a hidden name shows only with hidden items on.
+    if (revealRequest.path.split('/').some((part) => HIDDEN_PATTERNS.includes(part))) setShowHidden(true);
+    setExpandedDirs((prev) => new Set([...prev, ...folderAndAncestors(revealRequest.path)]));
+    // Read the listings afresh — a folder made since its parent was listed has no row yet.
+    setRefreshKey((k) => k + 1);
+    setReveal({ path: revealRequest.path });
+  }, [revealRequest, projectSlug]);
 
   // Clipboard state for copy/cut/paste
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
@@ -114,13 +129,7 @@ export function FileExplorerTab() {
 
   const handleFileSelect = useCallback(
     (path: string) => {
-      if (isImagePath(path)) {
-        void openImageWithSiblings(projectSlug!, path);
-      } else if (isPdfPath(path)) {
-        usePdfViewerStore.getState().openPdfViewer(projectSlug!, path);
-      } else {
-        useFileStore.getState().requestFileNavigation(projectSlug!, path);
-      }
+      openFileInViewer(projectSlug!, path, { imageSiblings: true });
     },
     [projectSlug],
   );
@@ -128,13 +137,7 @@ export function FileExplorerTab() {
   const handleSearchResultClick = useCallback(
     (result: FileSearchResult) => {
       if (result.type === 'file') {
-        if (isImagePath(result.path)) {
-          void openImageWithSiblings(projectSlug!, result.path);
-        } else if (isPdfPath(result.path)) {
-          usePdfViewerStore.getState().openPdfViewer(projectSlug!, result.path);
-        } else {
-          useFileStore.getState().requestFileNavigation(projectSlug!, result.path);
-        }
+        openFileInViewer(projectSlug!, result.path, { imageSiblings: true });
       }
       setFilterText('');
     },
@@ -614,6 +617,7 @@ export function FileExplorerTab() {
             refreshTrigger={refreshKey}
             expandedDirs={expandedDirs}
             onExpandedDirsChange={setExpandedDirs}
+            reveal={reveal}
           />
         )}
       </div>

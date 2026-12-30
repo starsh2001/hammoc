@@ -53,6 +53,37 @@ describe('BoardCard', () => {
     });
   });
 
+  describe('WeaveDoc card (Story BS-57)', () => {
+    it('badges the item kind, names the conflict, and opens on a click', () => {
+      const onCardClick = vi.fn();
+      const conflict: BoardItem = {
+        id: 'weavedoc-conflict:c-001', type: 'weavedoc', title: 'Ships in May | Ships in June', status: 'open',
+        weavedoc: { kind: 'conflict', file: '.weavedoc-state/conflicts.json', conflict: { id: 'c-001', targets: [], candidates: [] } as never },
+      };
+      render(<BoardCard item={conflict} onCardClick={onCardClick} />);
+
+      expect(screen.getByText('[C]')).toBeInTheDocument();
+      expect(screen.getByText('c-001')).toBeInTheDocument();
+      fireEvent.click(screen.getByText('Ships in May | Ships in June'));
+      expect(onCardClick).toHaveBeenCalledWith(conflict);
+    });
+
+    it('says the gap kind and a weak signal, and the queue ownership', () => {
+      const { rerender } = render(
+        <BoardCard item={{ id: 'g', type: 'weavedoc', title: 'Maybe a glossary', status: 'open', weavedoc: { kind: 'gap', file: 'gaps.md', gapKind: 'reference', gapConf: 'low' } }} />,
+      );
+      expect(screen.getByText('[G]')).toBeInTheDocument();
+      expect(screen.getByTestId('weavedoc-card-detail')).toHaveTextContent('reference');
+      expect(screen.getByTestId('weavedoc-card-detail')).toHaveTextContent('약한 신호');
+
+      rerender(
+        <BoardCard item={{ id: 'h', type: 'weavedoc', title: 'Pick the market', status: 'open', weavedoc: { kind: 'humanQueue', file: 'truths/verify.md', ownership: 'userOnly' } }} />,
+      );
+      expect(screen.getByText('[H]')).toBeInTheDocument();
+      expect(screen.getByTestId('weavedoc-card-detail')).toHaveTextContent('나만 판정 가능');
+    });
+  });
+
   describe('Issue card', () => {
     it('should render title and description preview', () => {
       render(<BoardCard item={issueItem} />);
@@ -221,5 +252,59 @@ describe('BoardCard — GroveSpec links', () => {
       <BoardCard item={{ ...linked, status: 'Open' }} getGrovespecLinks={() => ({ nodes: [], complete: true })} />,
     );
     expect(screen.queryByText('연결 작업 완료')).not.toBeInTheDocument();
+  });
+});
+
+// Story BS-55: GroveSpec 1.0 work packages and works — read-only cards
+describe('BoardCard — GroveSpec packages and works', () => {
+  const pkg: BoardItem = {
+    id: 'WP-3',
+    type: 'package',
+    title: 'the totals row',
+    status: 'fix',
+    filePath: 'docs/packages/WP-3.md',
+    storyProgress: { total: 4, done: 1 },
+    works: [{ id: 'W1', title: 'Sum', status: 'Done' }],
+  };
+  const work: BoardItem = { id: 'WP-3/W2', type: 'work', title: 'Round', status: 'In Progress', filePath: 'docs/packages/WP-3.md' };
+  const every = {
+    onQuickFix: vi.fn(), onPromote: vi.fn(), onEdit: vi.fn(), onClose: vi.fn(), onReopen: vi.fn(), onDelete: vi.fn(),
+    onWorkflowAction: vi.fn(), onValidateAndFixAction: vi.fn(), onValidateOnlyAction: vi.fn(), onViewEpicStories: vi.fn(),
+    onCreateNextStory: vi.fn(), onRequestQAReview: vi.fn(), onIssueStatusChange: vi.fn(), onCommitAndComplete: vi.fn(),
+    onGrovespecIssue: vi.fn(),
+  };
+
+  it('a package card shows [P], its id and title, its badge and how many works are done', () => {
+    render(<BoardCard item={pkg} />);
+    expect(screen.getByText('[P]')).toBeInTheDocument();
+    expect(screen.getByText('WP-3')).toBeInTheDocument();
+    expect(screen.getByText('the totals row')).toBeInTheDocument();
+    expect(screen.getByText('Fixing')).toBeInTheDocument();
+    expect(screen.getByText('1/4')).toBeInTheDocument();
+  });
+
+  it('a work card shows [W], its package-qualified id and its badge', () => {
+    render(<BoardCard item={work} />);
+    expect(screen.getByText('[W]')).toBeInTheDocument();
+    expect(screen.getByText('WP-3/W2')).toBeInTheDocument();
+    expect(screen.getByText('In Progress')).toBeInTheDocument();
+  });
+
+  it('neither has a card menu, whatever the board passes; both open on click', () => {
+    const onCardClick = vi.fn();
+    const { rerender } = render(<BoardCard item={pkg} {...every} onCardClick={onCardClick} />);
+    expect(screen.queryByLabelText('카드 메뉴')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('the totals row'));
+    expect(onCardClick).toHaveBeenLastCalledWith(pkg);
+    rerender(<BoardCard item={work} {...every} onCardClick={onCardClick} />);
+    expect(screen.queryByLabelText('카드 메뉴')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Round'));
+    expect(onCardClick).toHaveBeenLastCalledWith(work);
+    for (const fn of Object.values(every)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('a planned package reads To Do', () => {
+    render(<BoardCard item={{ ...pkg, status: 'planned' }} />);
+    expect(screen.getByText('To Do')).toBeInTheDocument();
   });
 });

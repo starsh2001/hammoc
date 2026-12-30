@@ -11,11 +11,10 @@ import type { FileSearchResult } from '@hammoc/shared';
 
 import { FileTree, HIDDEN_PATTERNS } from './FileTree.js';
 import { useFileStore } from '../../stores/fileStore.js';
-import { usePdfViewerStore } from '../../stores/pdfViewerStore.js';
-import { openImageWithSiblings } from '../../utils/fileOpenUtils.js';
+import { useFolderRevealStore, folderAndAncestors, isFreshFolderReveal } from '../../stores/folderRevealStore.js';
+import { openFileInViewer } from '../../utils/fileOpenUtils.js';
 import { fileSystemApi } from '../../services/api/fileSystem.js';
 import { projectsApi } from '../../services/api/projects.js';
-import { isImagePath, isPdfPath } from '../../utils/languageDetect.js';
 
 const EMPTY_RECENT_FILES: string[] = [];
 
@@ -53,6 +52,23 @@ export function QuickFileExplorer({
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
 
+  // Story BS-48: a folder link of this project — show it in the tree (search cleared,
+  // the folder and those above it expanded, its row focused and scrolled to).
+  const revealRequest = useFolderRevealStore((s) => s.request);
+  const [reveal, setReveal] = useState<{ path: string } | undefined>(undefined);
+  useEffect(() => {
+    if (!revealRequest || revealRequest.projectSlug !== projectSlug || !isFreshFolderReveal(revealRequest)) return;
+    useFolderRevealStore.getState().takeFolderReveal(revealRequest);
+    setSearchText('');
+    // A folder under a hidden name (`dist`, `.git`, `node_modules`) shows only with hidden items on.
+    if (revealRequest.path.split('/').some((part) => HIDDEN_PATTERNS.includes(part))) setShowHidden(true);
+    setExpandedDirs((prev) => new Set([...prev, ...folderAndAncestors(revealRequest.path)]));
+    // Read the listings afresh: a folder made since its parent was listed (an agent's new
+    // output, the usual reason for the link) would otherwise have no row to reveal.
+    setTreeRefresh((n) => n + 1);
+    setReveal({ path: revealRequest.path });
+  }, [revealRequest, projectSlug]);
+
   // Debounced search effect (300ms)
   useEffect(() => {
     if (!searchText.trim() || !projectSlug) {
@@ -88,13 +104,7 @@ export function QuickFileExplorer({
 
   const handleFileSelect = useCallback(
     (path: string) => {
-      if (isImagePath(path)) {
-        void openImageWithSiblings(projectSlug, path);
-      } else if (isPdfPath(path)) {
-        usePdfViewerStore.getState().openPdfViewer(projectSlug, path);
-      } else {
-        useFileStore.getState().requestFileNavigation(projectSlug, path);
-      }
+      openFileInViewer(projectSlug, path, { imageSiblings: true });
       if (sessionId) {
         useFileStore.getState().addRecentFile(sessionId, path);
       }
@@ -105,13 +115,7 @@ export function QuickFileExplorer({
   const handleSearchResultClick = useCallback(
     (result: FileSearchResult) => {
       if (result.type === 'file') {
-        if (isImagePath(result.path)) {
-          void openImageWithSiblings(projectSlug, result.path);
-        } else if (isPdfPath(result.path)) {
-          usePdfViewerStore.getState().openPdfViewer(projectSlug, result.path);
-        } else {
-          useFileStore.getState().requestFileNavigation(projectSlug, result.path);
-        }
+        openFileInViewer(projectSlug, result.path, { imageSiblings: true });
         if (sessionId) {
           useFileStore.getState().addRecentFile(sessionId, result.path);
         }
@@ -305,6 +309,7 @@ export function QuickFileExplorer({
               refreshTrigger={treeRefresh}
               expandedDirs={expandedDirs}
               onExpandedDirsChange={setExpandedDirs}
+              reveal={reveal}
             />
           </>
         )}

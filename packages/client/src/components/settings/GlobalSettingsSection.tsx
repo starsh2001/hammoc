@@ -30,7 +30,7 @@ import { DeviceLocalBadge } from '../DeviceLocalBadge';
 import { api } from '../../services/api/client';
 import type { CodexModelEntry, CodexModelsResponse, CodexServiceTierOption, EngineProvider, SupportedLanguage, ThemePresetMode } from '@hammoc/shared';
 import { SUPPORTED_LANGUAGES, CHAIN_MAX_ITEMS, CHAIN_MAX_ITEMS_MIN, CHAIN_MAX_ITEMS_MAX, THEME_PRESETS, DISK_SPACE_CRITICAL_GB, DISK_SPACE_GB_MAX, DISK_SPACE_WARN_GB, ASSISTANT_NAME_MAX_LENGTH, DEFAULT_ASSISTANT_NAME, resolveAssistantEnabled, resolveAssistantName } from '@hammoc/shared';
-import { isValidNumericPreference, resolveChainMaxItems, resolveDiskSpaceGb } from '@hammoc/shared';
+import { isValidNumericPreference, resolveChainMaxItems, resolveDiskSpaceGb, resolveLargeFileThresholdMb, LARGE_FILE_THRESHOLD_MB_DEFAULT, LARGE_FILE_THRESHOLD_MB_MAX } from '@hammoc/shared';
 
 /** The two disk-space thresholds (2026-10-11), in GB. */
 const DISK_SPACE_FIELDS = [
@@ -159,6 +159,8 @@ export function GlobalSettingsSection() {
   const { t, i18n } = useTranslation('settings');
   const { preferences, updatePreference, setLanguage } = usePreferencesStore();
   const assistantEnabled = resolveAssistantEnabled(preferences);
+  // BS-49: on unless turned off — each blocked opening asks on its own (owner 2026-12-23).
+  const securityOverride = preferences.securityOverrideEnabled !== false;
   const { theme, setTheme, resolvedTheme, presets, setPreset } = useTheme();
   // Which mode slot's preset cards are shown — starts on the mode currently on
   // screen; the other slot stays editable (applies when that mode is active).
@@ -683,6 +685,74 @@ export function GlobalSettingsSection() {
           {t('global.markdownDesc')}
         </p>
       </fieldset>
+
+      {/* Large-file prompt threshold (MB) — a text file over it opens only after the editor
+          asks; 0 = never ask. Empty clears back to the default; out of range reverts. The
+          server reads it on every file read. */}
+      <div>
+        <label htmlFor="large-file-threshold" className="block text-sm font-medium text-gray-900 dark:text-white mb-2">
+          {t('global.largeFileThreshold')}
+        </label>
+        <div className="flex items-center gap-2">
+          <CommittedNumberInput
+            id="large-file-threshold"
+            min={0}
+            max={LARGE_FILE_THRESHOLD_MB_MAX}
+            step={1}
+            value={typeof preferences.largeFileThresholdMb === 'number' ? resolveLargeFileThresholdMb(preferences.largeFileThresholdMb) : undefined}
+            onCommit={(n) => {
+              if (n !== undefined && !isValidNumericPreference('largeFileThresholdMb', n)) return false;
+              updatePreference('largeFileThresholdMb', n);
+              toast.success(t('toast.settingSaved'));
+              return true;
+            }}
+            placeholder={String(LARGE_FILE_THRESHOLD_MB_DEFAULT)}
+            className="w-32 px-3 py-2 rounded-lg border border-gray-300 dark:border-surface-line-strong
+                       bg-white dark:bg-surface-raised text-gray-900 dark:text-white
+                       placeholder:text-gray-400 dark:placeholder:text-gray-500
+                       focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <span className="text-sm text-gray-500 dark:text-gray-300">MB</span>
+        </div>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          {t('global.largeFileThresholdDesc', { default: LARGE_FILE_THRESHOLD_MB_DEFAULT })}
+        </p>
+      </div>
+
+      {/* BS-49: open past a security block after a warning — on by default (owner 2026-12-23:
+          block by default, let the warning open it). Off = blocked with no dialog. The server
+          reads the same switch before opening anything. */}
+      <div className="flex items-start gap-4">
+        <div className="flex-1 min-w-0">
+          <p id="security-override-label" className="text-sm font-medium text-gray-900 dark:text-white">
+            {t('global.securityOverride')}
+          </p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            {t('global.securityOverrideDesc')}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={securityOverride}
+          aria-labelledby="security-override-label"
+          onClick={() => {
+            // On is the default — store only the off switch (null clears it).
+            updatePreference('securityOverrideEnabled', securityOverride ? false : undefined);
+            toast.success(t('toast.settingSaved'));
+          }}
+          className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors ${
+            securityOverride ? 'bg-red-500' : 'bg-gray-300 dark:bg-gray-600'
+          }`}
+          data-testid="security-override-toggle"
+        >
+          <span
+            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+              securityOverride ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </div>
 
       {/* File Explorer Default View Mode */}
       <fieldset>

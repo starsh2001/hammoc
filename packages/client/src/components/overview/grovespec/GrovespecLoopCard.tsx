@@ -32,6 +32,13 @@
  * the same work; it is ended on its runner screen first to start a new one.
  * A start that waited on a dialog (auto confirm, run-level pick) judges that
  * again when it finally launches (SR-B v2 #25).
+ *
+ * Format 2 (GroveSpec 1.0): the branch comes from the runtime's own `next`
+ * answer (computeGrovespecLoopState dispatches). Two states are its own — every
+ * remaining package blocked (`blocked`: both runners off, the next-step card
+ * says by what) and a ruling only a person makes (a `ruling` waiting item,
+ * shown with the runtime's reason verbatim). It keeps no recheck ledger, so the
+ * auto dialog's "change impact is checked first" line is format 1's alone.
  */
 
 import { OverviewNotice } from '../OverviewNotice';
@@ -44,7 +51,7 @@ import {
   FastForward,
   Repeat,
 } from 'lucide-react';
-import type { EngineProvider, GrovespecStatusResponse } from '@hammoc/shared';
+import { isGrovespecV2, type EngineProvider, type GrovespecAnyStatusResponse } from '@hammoc/shared';
 
 import { loopEngineCopy, type LoopEngineState } from '../MethodologyEngineSelect';
 
@@ -159,7 +166,7 @@ function AutoLoopConfirmDialog({
 // ---------------------------------------------------------------------------
 
 interface GrovespecLoopCardProps {
-  data: GrovespecStatusResponse;
+  data: GrovespecAnyStatusResponse;
   projectSlug: string;
   isRefreshing?: boolean;
   isStale?: boolean;
@@ -197,8 +204,9 @@ export function GrovespecLoopCard({ data, projectSlug, loopEngine, isRefreshing,
 
   const { branch, planKind, waiting, machineTakeable, machineApprovedCount, backlogTotal } =
     computeGrovespecLoopState(data);
+  const v2 = isGrovespecV2(data);
   const executionBlocked = isRefreshing || isStale;
-  const schedulingBlocked = branch === 'recheck-error' || branch === 'recheck-wait';
+  const schedulingBlocked = branch === 'recheck-error' || branch === 'recheck-wait' || branch === 'blocked';
   const engineCopy = loopEngineCopy(loopEngine, t);
   const engine = loopEngine.engine;
 
@@ -234,14 +242,19 @@ export function GrovespecLoopCard({ data, projectSlug, loopEngine, isRefreshing,
     : isRefreshing
       ? t('nextSteps.refreshing')
       : branch === 'recheck-error'
-        ? t('nextSteps.grovespecRecheck.errorDesc')
+        ? // Format 2 reads no ledgers itself — it is the runtime that cannot decide (or answer).
+          v2 ? t('nextSteps.grovespecV2.loopUndecided') : t('nextSteps.grovespecRecheck.errorDesc')
         : branch === 'recheck-wait'
           ? t('nextSteps.grovespecRecheck.waitingDesc')
-          : undefined;
+          : branch === 'blocked'
+            ? t('nextSteps.grovespecV2.loopBlocked')
+            : undefined;
 
   const waitingLine = (item: GrovespecWaitingItem): string => {
     if (item.kind === 'tree-approval') return t('nextSteps.grovespecLoop.waitingTree');
     if (item.kind === 'spec-issues') return t('nextSteps.grovespecLoop.waitingSpec');
+    // The runtime's own reason, verbatim — it names the record to rule on.
+    if (item.kind === 'ruling') return item.text ?? '';
     return t('nextSteps.grovespecConfirmLine');
   };
 
@@ -289,7 +302,11 @@ export function GrovespecLoopCard({ data, projectSlug, loopEngine, isRefreshing,
             <p className="text-xs text-gray-600 dark:text-gray-300">
               {planKind === 'initial'
                 ? t('nextSteps.grovespecLoop.planInitialDesc')
-                : t('nextSteps.grovespecLoop.planFollowupDesc', { count: backlogTotal })}
+                : v2
+                  ? // Format 2's parked work is more than the backlog count (planned
+                    // nodes in no package, hand edits) — the runtime's own line names it.
+                    t('nextSteps.grovespecV2.loopPlanFollowup')
+                  : t('nextSteps.grovespecLoop.planFollowupDesc', { count: backlogTotal })}
             </p>
           </OverviewNotice>
         )}
@@ -391,7 +408,8 @@ export function GrovespecLoopCard({ data, projectSlug, loopEngine, isRefreshing,
       {dialogOpen && (
         <AutoLoopConfirmDialog
           machineTakeable={machineTakeable}
-          recheckFirst={computeGrovespecNextSteps(data).phase === 'recheck'}
+          // Format 2 keeps no recheck ledger — nothing runs ahead of the clean gates.
+          recheckFirst={!isGrovespecV2(data) && computeGrovespecNextSteps(data).phase === 'recheck'}
           disabled={runDisabled}
           blockedReason={blockedReason ?? engineCopy.blockedReason}
           engine={engine}

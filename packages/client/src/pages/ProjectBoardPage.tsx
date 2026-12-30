@@ -6,9 +6,9 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { LayoutList, Kanban, Plus, RefreshCw, AlertCircle, Settings, Minus, ArrowUpDown } from 'lucide-react';
-import type { BoardCardActionId, BoardItem, BoardSortMode, CreateIssueRequest, GrovespecStatusResponse, UpdateIssueRequest } from '@hammoc/shared';
-import { BOARD_SORT_MODES, boardCardActionPlan, boardCardActionsFor } from '@hammoc/shared';
+import { LayoutList, Kanban, Plus, RefreshCw, AlertCircle, Settings, Minus, ArrowUpDown, Columns3, Tags } from 'lucide-react';
+import type { BoardCardActionId, BoardItem, BoardSortMode, CreateIssueRequest, GrovespecAnyStatusResponse, UpdateIssueRequest } from '@hammoc/shared';
+import { BOARD_SORT_MODES, boardCardActionPlan, boardCardActionsFor, isGrovespecV2 } from '@hammoc/shared';
 import { useBoard } from '../hooks/useBoard';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useMethodologyStatus } from '../hooks/useMethodologyStatus';
@@ -21,6 +21,7 @@ import { IssueFormDialog } from '../components/board/IssueFormDialog';
 import { IssueEditDialog } from '../components/board/IssueEditDialog';
 import { EpicStoriesDialog } from '../components/board/EpicStoriesDialog';
 import { BoardConfigDialog } from '../components/board/BoardConfigDialog';
+import { WeavedocItemDialog } from '../components/board/WeavedocItemDialog';
 import { boardApi } from '../services/api/board.js';
 import { startSessionWithPrompt } from '../utils/startSessionWithPrompt';
 import { workflowCardAction } from '../components/board/constants';
@@ -57,32 +58,6 @@ function ProjectBoardView() {
   const { t } = useTranslation('board');
   const { projectSlug } = useParams<{ projectSlug: string }>();
   const navigate = useNavigate();
-  const {
-    viewMode,
-    visibleColumns,
-    sortMode,
-    isLoading,
-    hasBoard,
-    error,
-    storyScanError,
-    itemsByColumn,
-    boardConfig,
-    setViewMode,
-    setVisibleColumns,
-    setSortMode,
-    reorderCard,
-    createIssue,
-    updateBoardConfig,
-    resetBoardConfig,
-    refresh,
-  } = useBoard(projectSlug);
-  const isMobile = useIsMobile();
-  // Story BS-36: every session-starting card action dispatches with the run
-  // engine picked in the selector under the toolbar — the same per-project,
-  // device-local pick the overview dashboard uses. undefined = omit the
-  // provider so the server resolves its default-engine chain.
-  const engineState = useMethodologyEngineChoice(projectSlug ?? '');
-  const { engine } = engineState;
   // Promote targets (story/epic) are BMad artifacts — a methodology defines its
   // own promotion or has none, so non-BMad projects get no promote menu.
   const methodology = useProjectStore(
@@ -98,10 +73,52 @@ function ProjectBoardView() {
   const grovespecLinkIndex = useMemo(
     () =>
       isGrovespec && !grovespecStatus.error && grovespecStatus.methodology === 'grovespec'
-        ? buildGrovespecLinkIndex(grovespecStatus.status as GrovespecStatusResponse | null)
+        ? buildGrovespecLinkIndex(grovespecStatus.status as GrovespecAnyStatusResponse | null)
         : null,
     [isGrovespec, grovespecStatus.error, grovespecStatus.methodology, grovespecStatus.status],
   );
+  // Story BS-56: a GroveSpec 1.0 board has work packages — the category view gives them columns.
+  const grovespecV2 =
+    isGrovespec &&
+    !grovespecStatus.error &&
+    grovespecStatus.methodology === 'grovespec' &&
+    grovespecStatus.status !== null &&
+    grovespecStatus.status !== undefined &&
+    isGrovespecV2(grovespecStatus.status as GrovespecAnyStatusResponse);
+  const {
+    items,
+    viewMode,
+    grouping,
+    setGrouping,
+    viewConfig,
+    closedByColumn,
+    visibleColumns,
+    sortMode,
+    isLoading,
+    hasBoard,
+    error,
+    storyScanError,
+    packageScanFailed,
+    weavedocScanError,
+    weavedocConflictsUnknown,
+    itemsByColumn,
+    boardConfig,
+    setViewMode,
+    setVisibleColumns,
+    setSortMode,
+    reorderCard,
+    createIssue,
+    updateBoardConfig,
+    resetBoardConfig,
+    refresh,
+  } = useBoard(projectSlug, { methodology, grovespecV2 });
+  const isMobile = useIsMobile();
+  // Story BS-36: every session-starting card action dispatches with the run
+  // engine picked in the selector under the toolbar — the same per-project,
+  // device-local pick the overview dashboard uses. undefined = omit the
+  // provider so the server resolves its default-engine chain.
+  const engineState = useMethodologyEngineChoice(projectSlug ?? '');
+  const { engine } = engineState;
   const getGrovespecLinks = useCallback(
     (item: BoardItem) => resolveIssueLinks(item.linkedGrovespecNodes, grovespecLinkIndex),
     [grovespecLinkIndex],
@@ -110,6 +127,8 @@ function ProjectBoardView() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingIssue, setEditingIssue] = useState<BoardItem | null>(null);
   const [epicDialogData, setEpicDialogData] = useState<{ epic: BoardItem; stories: BoardItem[] } | null>(null);
+  // Story BS-57: the WeaveDoc card whose processing dialog is open.
+  const [weavedocItem, setWeavedocItem] = useState<BoardItem | null>(null);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [legacyCount, setLegacyCount] = useState(0);
   const [isMigrating, setIsMigrating] = useState(false);
@@ -267,22 +286,32 @@ function ProjectBoardView() {
     }
   }, [projectSlug, refresh, setActionErrorWithClear]);
 
-  // View epic stories
+  // View epic stories — or a GroveSpec work package's works, which its card carries (Story BS-55)
   const handleViewEpicStories = useCallback((item: BoardItem) => {
-    const allItems = Object.values(itemsByColumn).flat();
-    const epicStories = allItems.filter(
+    if (item.type === 'package') {
+      const works = (item.works ?? []).map((w): BoardItem => ({ id: w.id, type: 'work', title: w.title, status: w.status }));
+      setEpicDialogData({ epic: item, stories: works });
+      return;
+    }
+    // Every item, not the columns on screen: the category view folds done stories away (Story BS-56).
+    const epicStories = items.filter(
       (i) => i.type === 'story' && i.epicNumber === item.epicNumber,
     );
     setEpicDialogData({ epic: item, stories: epicStories });
-  }, [itemsByColumn]);
+  }, [items]);
 
-  // Card click: issues open edit dialog, stories/epics open file in editor
+  // Card click: issues open edit dialog, epics and packages their list, stories and works their file,
+  // a WeaveDoc item its processing dialog (Story BS-57)
   const handleCardClick = useCallback((item: BoardItem) => {
     if (item.type === 'issue') {
       setEditingIssue(item);
       return;
     }
-    if (item.type === 'epic') {
+    if (item.type === 'weavedoc') {
+      setWeavedocItem(item);
+      return;
+    }
+    if (item.type === 'epic' || item.type === 'package') {
       handleViewEpicStories(item);
       return;
     }
@@ -300,6 +329,9 @@ function ProjectBoardView() {
         : undefined,
     onGrovespecIssue: isGrovespec ? cardAction('grovespec-work') : undefined,
     getGrovespecLinks,
+    onOpenWeavedocLedger: (item: BoardItem) => {
+      if (projectSlug && item.weavedoc) void useFileStore.getState().openFileInEditor(projectSlug, item.weavedoc.file);
+    },
     onEdit: handleEditIssue,
     onClose: handleCloseIssue,
     onReopen: handleReopenIssue,
@@ -381,9 +413,9 @@ function ProjectBoardView() {
 
   return (
     <div className="p-4 h-full flex flex-col">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between mb-4 flex-shrink-0">
-        <div className="flex items-center gap-2">
+      {/* Toolbar — wraps on a narrow screen so the page never scrolls sideways */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 flex-shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <button
             onClick={() => setViewMode('kanban')}
             className={`p-2 rounded-lg transition-colors ${
@@ -409,6 +441,34 @@ function ProjectBoardView() {
             <LayoutList className="w-5 h-5" />
           </button>
 
+          {/* Grouping: status columns or category columns (Story BS-56) */}
+          <div
+            role="group"
+            aria-label={t('grouping.label')}
+            className="flex items-center gap-1 ml-2 border-l border-gray-300 dark:border-surface-line pl-2"
+          >
+            {(['status', 'category'] as const).map((g) => {
+              const Icon = g === 'status' ? Columns3 : Tags;
+              return (
+                <button
+                  key={g}
+                  onClick={() => setGrouping(g)}
+                  className={`p-2 rounded-lg transition-colors ${
+                    grouping === g
+                      ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+                      : 'text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-surface-subtle'
+                  }`}
+                  aria-label={t(`grouping.${g}`)}
+                  title={t(`grouping.${g}`)}
+                  aria-pressed={grouping === g}
+                  data-testid={`board-grouping-${g}`}
+                >
+                  <Icon className="w-5 h-5" />
+                </button>
+              );
+            })}
+          </div>
+
           {/* Visible columns stepper (kanban mode only) */}
           {viewMode === 'kanban' && !isMobile && (
             <div className="flex items-center gap-1 ml-2 border-l border-gray-300 dark:border-surface-line pl-2">
@@ -425,7 +485,7 @@ function ProjectBoardView() {
               </span>
               <button
                 onClick={() => setVisibleColumns(visibleColumns + 1)}
-                disabled={visibleColumns >= boardConfig.columns.length}
+                disabled={visibleColumns >= viewConfig.columns.length}
                 className="p-1 rounded text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-surface-subtle disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                 aria-label={t('view.moreColumns')}
               >
@@ -452,7 +512,7 @@ function ProjectBoardView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 ml-auto">
           <button
             onClick={() => setIsConfigOpen(true)}
             className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-surface-subtle transition-colors"
@@ -501,6 +561,39 @@ function ProjectBoardView() {
         </div>
       )}
 
+      {/* GroveSpec 1.0 work packages unreadable — the issues are still shown (Story BS-55) */}
+      {packageScanFailed && (
+        <div
+          data-testid="board-package-scan-error"
+          className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-700 dark:text-amber-400 text-sm flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span className="min-w-0 break-words">{t('packageScanError')}</span>
+        </div>
+      )}
+
+      {/* WeaveDoc items unreadable — the issues are still shown (Story BS-57) */}
+      {weavedocScanError && (
+        <div
+          data-testid="board-weavedoc-scan-error"
+          className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-700 dark:text-amber-400 text-sm flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span className="min-w-0 break-words">{t('weavedoc.scanError', { message: weavedocScanError })}</span>
+        </div>
+      )}
+
+      {/* conflicts.json unread — no conflict cards means UNKNOWN, not none (Epic 45 fail-closed) */}
+      {weavedocConflictsUnknown && (
+        <div
+          data-testid="board-weavedoc-conflicts-unknown"
+          className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-700 dark:text-amber-400 text-sm flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span className="min-w-0 break-words">{t('weavedoc.conflictsUnknown')}</span>
+        </div>
+      )}
+
       {/* Error banner (when items exist but refresh fails) */}
       {(error || actionError) && (
         <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-600 dark:text-red-400 text-sm flex items-center gap-2">
@@ -513,18 +606,30 @@ function ProjectBoardView() {
       <div className="flex-1 min-h-0">
         {viewMode === 'kanban' ? (
           isMobile ? (
-            <MobileKanbanBoard itemsByColumn={itemsByColumn} boardConfig={boardConfig} {...cardCallbacks} />
+            <MobileKanbanBoard
+              itemsByColumn={itemsByColumn}
+              boardConfig={viewConfig}
+              closedByColumn={closedByColumn}
+              {...cardCallbacks}
+            />
           ) : (
             <KanbanBoard
               itemsByColumn={itemsByColumn}
-              boardConfig={boardConfig}
+              boardConfig={viewConfig}
               visibleColumns={visibleColumns}
               onReorder={sortMode === 'custom' ? reorderCard : undefined}
+              closedByColumn={closedByColumn}
               {...cardCallbacks}
             />
           )
         ) : (
-          <BoardListView itemsByColumn={itemsByColumn} boardConfig={boardConfig} isMobile={isMobile} {...cardCallbacks} />
+          <BoardListView
+            itemsByColumn={itemsByColumn}
+            boardConfig={viewConfig}
+            isMobile={isMobile}
+            closedByColumn={closedByColumn}
+            {...cardCallbacks}
+          />
         )}
       </div>
 
@@ -549,6 +654,22 @@ function ProjectBoardView() {
         epic={epicDialogData?.epic ?? null}
         stories={epicDialogData?.stories ?? []}
         onClose={() => setEpicDialogData(null)}
+        onOpenFile={
+          projectSlug && epicDialogData?.epic.type === 'package' && epicDialogData.epic.filePath
+            ? () => {
+                const file = epicDialogData.epic.filePath!;
+                setEpicDialogData(null);
+                void useFileStore.getState().openFileInEditor(projectSlug, file);
+              }
+            : undefined
+        }
+      />
+
+      <WeavedocItemDialog
+        item={weavedocItem}
+        projectSlug={projectSlug}
+        engine={engine}
+        onClose={() => setWeavedocItem(null)}
       />
 
       <BoardConfigDialog

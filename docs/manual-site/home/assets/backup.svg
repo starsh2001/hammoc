@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="430" height="310" viewBox="0 0 430 310" fill="none">
+  <defs>
+    <linearGradient id="edge">
+      <stop stop-color="#41dcff"/><stop offset=".48" stop-color="#909fff"/><stop offset="1" stop-color="#d097ff"/>
+    </linearGradient>
+    <linearGradient id="body" x1=".25" y1="0" x2=".72" y2="1">
+      <stop stop-color="#1655a9" stop-opacity=".64"/><stop offset="1" stop-color="#211744" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="lock" x2="1" y2="1">
+      <stop stop-color="#224075"/><stop offset="1" stop-color="#271959"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#465bff" stop-opacity=".35"/><stop offset="1" stop-color="#2744df" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-75%" width="200%" height="250%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <path id="rim" d="M215 150 320 192Q336 200 320 208L225 247Q215 251 205 247L110 208Q94 200 110 192Z"/>
+    <path id="cloud" d="M254 184H148a45 45 0 0 1-4-90 68 68 0 0 1 132-2 46 46 0 0 1 1 92Z"/>
+  </defs>
+  <ellipse cx="215" cy="164" rx="213" ry="150" fill="url(#light)"/>
+  <g stroke="url(#edge)" stroke-linejoin="round">
+    <use href="#rim" y="28" opacity=".24"/>
+    <use href="#rim" y="14" fill="url(#body)" opacity=".5"/>
+    <use href="#rim" fill="url(#body)" opacity=".9"/>
+    <use href="#rim" filter="url(#glow)" stroke-width="4"/>
+    <g stroke-dasharray="2 5">
+      <path d="M130 210 48 177H0M300 210l82-33h48" opacity=".6"/>
+      <path d="M110 140H0M320 140h110M136 97 76 72H0M295 97l59-25h76" opacity=".5"/>
+    </g>
+    <use href="#cloud" filter="url(#glow)" stroke-width="6"/>
+    <use href="#cloud" stroke-width="2.4" fill="url(#body)"/>
+    <path d="M192 150v-16a23 23 0 0 1 46 0v16" stroke-width="5"/>
+    <rect x="177" y="147" width="76" height="64" rx="14" fill="url(#lock)" stroke-width="2.5"/>
+  </g>
+  <path d="M215 179v10" stroke="#d7efff" stroke-linecap="round" stroke-width="5"/>
+  <g fill="#b4f5ff">
+    <circle cx="215" cy="175" r="6"/><circle cx="48" cy="177" r="3"/><circle cx="76" cy="72" r="3"/><circle cx="32" cy="140" r="2"/>
+  </g>
+  <g fill="#debaff">
+    <circle cx="382" cy="177" r="3"/><circle cx="354" cy="72" r="3"/><circle cx="400" cy="140" r="2"/>
+  </g>
+</svg>

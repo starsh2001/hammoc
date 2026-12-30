@@ -87,3 +87,11 @@ describe('shouldRegisterOnCreate (Story 38.7)', () => {
     expect(shouldRegisterOnCreate({ engineMode: undefined, isFork: false })).toBe(false);
   });
 });
+
+describe('shouldReuseResidentEngine — restart (ISSUE-192)', () => {
+  it('a restart asked for while the engine was busy gives the next turn a fresh engine', () => {
+    const base = { hasLiveResident: true, engineMode: 'sdk', isFork: false, isBranchOrRewind: false, creationParamsChanged: false };
+    expect(shouldReuseResidentEngine(base)).toBe(true);
+    expect(shouldReuseResidentEngine({ ...base, restartRequested: true })).toBe(false);
+  });
+});

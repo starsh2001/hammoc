@@ -1,5 +1,9 @@
 Take the board issue {arg1} into this GroveSpec project's workflow.
 
+First read `.grovespec/config.yaml`: its top-level `version:` line is the project's format. `version: 2` is GroveSpec 1.0 — follow part B. No such line, or `version: 1`, is GroveSpec 0.x — follow part A.
+
+A. GroveSpec 0.x
+
 1. Read the issue file {arg1} and its attachments.
 
 2. If the issue file already has a `## Linked GroveSpec Nodes` section, this is a resume: summarize the current state of each linked node and continue with the next GroveSpec step that node needs. If the link itself looks wrong, propose the correction and change the section only after the user confirms. In this case skip steps 3–6.
@@ -19,3 +23,23 @@ Take the board issue {arg1} into this GroveSpec project's workflow.
    - On the GroveSpec side, mention the issue id where GroveSpec already records reasons: the Change Log line of the affected Task (revise or in-progress node), or the dated `ref/` intent record (plan). Follow the skill's own timing and method; never hand-edit sealed files outside the skill, and never add keys to GroveSpec frontmatter or schema.
 
 Do not change the issue's status — the user closes the issue once its linked nodes are done.
+
+B. GroveSpec 1.0 (format 2)
+
+In this format the issue file is GroveSpec's own backlog item (the installed `.grovespec/templates/FORMATS.md`, "Issues"): its `## Nodes` section lists the SPEC ids it touches, and its `## Linked Epic` names the work package (WP-N) that takes it.
+
+1. Read the issue file {arg1} and its attachments. If its `## Linked Epic` already names a work package, this is a resume: summarize that package's state (`node .grovespec/bin/grovespec.mjs status`) and continue with the step `grovespec next` names for it. In this case skip steps 2–4.
+
+2. Read the GroveSpec tree and the spec files and code related to the issue. Present the candidate nodes the issue touches, each with its evidence — which Contract clause, AC, or code the issue actually meets. Never settle a link because a title or name looks similar. If no node is related, say so.
+
+3. Recommend one route, following the entry conditions of the installed GroveSpec skills (read them; do not restate or override their rules):
+   - a change to behavior already built → grovespec-revise (it becomes a work package of one work);
+   - a fix that cannot wait → grovespec-revise's hotfix lane;
+   - work that belongs with other parked work → leave the issue parked; the next grovespec-plan promotes it into a package;
+   - none of these applies → say "no route applies right now", explain why, and change nothing.
+
+4. Stop and wait for the user's confirmation. Until the user confirms, change nothing — no GroveSpec state, code, or issue file.
+
+5. After confirmation, run the route through its GroveSpec skill. The skill records the link on the issue the way GroveSpec does — the `## Nodes` section, and `## Linked Epic` set to the WP-N that takes it. Never add a `## Linked GroveSpec Nodes` section to a format-2 issue.
+
+Change the issue's status only as the GroveSpec skill does — the user closes the issue once its work is done.

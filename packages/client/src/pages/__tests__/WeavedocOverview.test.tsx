@@ -10,10 +10,12 @@ import { WeavedocOverview } from '../WeavedocOverview';
 import { useMethodologyStatus } from '../../hooks/useMethodologyStatus';
 import { useProjectStore } from '../../stores/projectStore';
 import { startSessionWithPrompt } from '../../utils/startSessionWithPrompt';
+import { projectsApi } from '../../services/api/projects';
 import {
   makeGateBlockedWeavedocStatus,
-  makePre011WeavedocStatus,
+  makeOlderServerWeavedocStatus,
   makeWeavedocDocument,
+  makeWeavedocJudgment,
   makeWeavedocMaterial,
   makeWeavedocStatus,
   makeWeavedocTruth,
@@ -58,23 +60,8 @@ vi.mock('../../utils/startSessionWithPrompt', () => ({
   startSessionWithPrompt: vi.fn(() => 'mock-session-id'),
 }));
 
-// An opened material row cuts its fragments on mount — left pending here: the
-// tests below are about what the page renders around it, not the runtime answer.
-vi.mock('../../services/api/methodologyStatus.js', async () => {
-  const actual = await vi.importActual<typeof import('../../services/api/methodologyStatus.js')>(
-    '../../services/api/methodologyStatus.js',
-  );
-  return {
-    ...actual,
-    methodologyStatusApi: {
-      ...actual.methodologyStatusApi,
-      getWeavedocMaterialFragments: vi.fn(() => new Promise(() => {})),
-    },
-  };
-});
-
 const populated = makeWeavedocStatus({
-  counts: { truths: 263, tags: 35, materials: 37, fullText: 34, verifiedBound: 175 },
+  counts: { truths: 263, tags: 35, materials: 37, fullText: 34 },
   openItems: { conflicts: 1, unconfirmedDeltaBlocks: 40, staleDocuments: 1 },
   humanQueueOpen: { userOnly: 2 },
   truths: [
@@ -195,19 +182,16 @@ describe('WeavedocOverview', () => {
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
   });
 
-  it('opens the matching open-item section from a human-turn row', () => {
-    // Story 45.2 left these six rows as plain text because they had nowhere to
-    // go yet; this is the arrival.
+  it('sends a human-queue row to the board, where its items are ruled (Story BS-57)', () => {
+    // Story 45.2 left these rows as plain text because they had nowhere to go
+    // yet; Story 45.4 sent them to the open-item sections, Story BS-57 to the board.
     setupMocks({ project: makeProject('weavedoc'), data: populated });
 
     render(<WeavedocOverview />);
-    expect(screen.queryByTestId('weavedoc-open-body-humanQueue')).not.toBeInTheDocument();
-
     fireEvent.click(screen.getByTestId('weavedoc-human-notice').querySelector('summary')!);
     fireEvent.click(within(screen.getByTestId('weavedoc-human-hq')).getByRole('button'));
 
-    expect(screen.getByTestId('weavedoc-open-body-humanQueue')).toBeInTheDocument();
-    expect(screen.getByTestId('weavedoc-open-card')).toBeVisible();
+    expect(mockNavigate).toHaveBeenCalledWith('/project/test-slug/board');
   });
 
   it('scrolls to the documents card from the stale-document row', () => {
@@ -226,99 +210,47 @@ describe('WeavedocOverview', () => {
     scrollSpy.mockRestore();
   });
 
-  // RU-04.2.2 v2 verify6 신규-D: the two 0.11.0 effect rows were plain text on a
-  // card whose every other row is a jump. They land on the materials card and
-  // open exactly the rows they counted.
-  it('opens the materials a moved ruling holds back from the human-turn row', () => {
+  // Schema 4: the runtime's review work lands on the truth browser, opened on
+  // the category the row counted.
+  it("opens the truth browser on the runtime's review category from the human-turn row", () => {
     setupMocks({
       project: makeProject('weavedoc'),
       data: makeWeavedocStatus({
-        materials: [
-          makeWeavedocMaterial('m001', { title: '1차 회의록', status: 'converted', answerBasis: 'fragments' }),
-          makeWeavedocMaterial('m002', { title: '2차 회의록', status: 'converted', answerBasis: 'fragments' }),
+        counts: { truths: 3 },
+        truths: [
+          makeWeavedocTruth('t1'),
+          makeWeavedocTruth('t2', { judgment: makeWeavedocJudgment({ category: 'review' }) }),
+          makeWeavedocTruth('t3', { judgment: makeWeavedocJudgment({ category: 'uncurated' }) }),
         ],
-        counts: { materials: 2, fragmentsBasis: 2 },
-        openItems: { pendingDisplacements: 1, correctionsToCheck: 1 },
-        effects: {
-          state: 'ok',
-          displaced: [{ key: 'k1', state: 'pending', material: 'm001', sides: 'm001 §1', date: '2026-11-08' }],
-          corrections: [{ target: 'm002', by: 'm003', section: '§9', scope: 'needs-check' }],
-        },
       }),
     });
 
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
     render(<WeavedocOverview />);
     scrollSpy.mockClear();
-    expect(screen.queryByTestId('weavedoc-material-detail-m001')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('weavedoc-human-notice').querySelector('summary')!);
-    fireEvent.click(within(screen.getByTestId('weavedoc-human-displaced')).getByRole('button'));
+    fireEvent.click(within(screen.getByTestId('weavedoc-human-review')).getByRole('button'));
 
     expect(scrollSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('weavedoc-material-detail-m001')).toBeInTheDocument();
-    expect(screen.queryByTestId('weavedoc-material-detail-m002')).not.toBeInTheDocument();
+    expect(screen.getByTestId('weavedoc-truth-t2')).toBeInTheDocument();
+    expect(screen.queryByTestId('weavedoc-truth-t1')).not.toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByTestId('weavedoc-human-corrections')).getByRole('button'));
-    expect(scrollSpy).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId('weavedoc-material-detail-m002')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByTestId('weavedoc-human-uncurated')).getByRole('button'));
+    expect(screen.getByTestId('weavedoc-truth-t3')).toBeInTheDocument();
+    expect(screen.queryByTestId('weavedoc-truth-t2')).not.toBeInTheDocument();
     scrollSpy.mockRestore();
   });
 
-  // RU-04.2.2 v2 verify8 #20-나 (owner answer Q4 ⓐ): when the runtime could not
-  // say which rulings are in force, no material carries a flag, so the two
-  // "unknown" rows were plain text with nowhere to go. They land on the
-  // parse-error alert — opened — whose diagnostic sentence says why.
-  it.each([
-    {
-      row: 'weavedoc-human-displaced',
-      openItems: { pendingDisplacements: null, correctionsToCheck: null },
-      error: {
-        source: 'verify' as const,
-        file: 'truths/verify.md',
-        message: '## Adjudications holds [displaced]/[released] line(s) nobody can read (line 7)',
-        code: 'ADJ-EFFECT-MALFORMED',
-      },
-    },
-    {
-      row: 'weavedoc-human-corrections',
-      openItems: { pendingDisplacements: 0, correctionsToCheck: null },
-      error: {
-        source: 'material' as const,
-        file: 'materials/m002',
-        message: 'materials/m002 is a link — not read here (only real files and folders are listed)',
-      },
-    },
-  ])('sends the unknown row $row to the opened parse-error alert with its reason', ({ row, openItems, error }) => {
+  // RU-04.2.2 v2 verify6 신규-A: a client built after a contract change meets a
+  // status from the server build before it until that server restarts. The
+  // cards used to read the new fields bare and threw to the app's top-level
+  // error boundary — the whole app became an error screen. With no runtime
+  // account at all, the account reads as unknown, never as zero.
+  it('renders every card from an older server status that lacks the newer fields', () => {
     setupMocks({
       project: makeProject('weavedoc'),
-      data: makeWeavedocStatus({ openItems, parseErrors: [error] }),
-    });
-
-    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
-    render(<WeavedocOverview />);
-    scrollSpy.mockClear();
-    const details = screen.getByTestId('weavedoc-parse-errors').querySelector('details')!;
-    expect(details.open).toBe(false);
-
-    fireEvent.click(screen.getByTestId('weavedoc-human-notice').querySelector('summary')!);
-    fireEvent.click(within(screen.getByTestId(row)).getByRole('button'));
-
-    expect(details.open).toBe(true);
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
-    expect(scrollSpy.mock.contexts[0]).toBe(details);
-    expect(screen.getByTestId('weavedoc-parse-errors')).toHaveTextContent(error.message);
-    scrollSpy.mockRestore();
-  });
-
-  // RU-04.2.2 v2 verify6 신규-A: a client built after WeaveDoc 0.11.0 support
-  // meets a status from the server build before it until that server restarts.
-  // The cards used to read the new fields bare and threw to the app's top-level
-  // error boundary — the whole app became an error screen.
-  it('renders every card from an older server status that lacks the 0.11.0 fields', () => {
-    setupMocks({
-      project: makeProject('weavedoc'),
-      data: makePre011WeavedocStatus({
+      data: makeOlderServerWeavedocStatus({
         materials: [makeWeavedocMaterial('m001', { title: '1차 회의록', status: 'converted', sourcePath: 'inbox/회의록.md' })],
         truths: [makeWeavedocTruth('t1', { source: 'm001', claim: '계약 기간은 12개월' })],
         documents: [makeWeavedocDocument('d1', 'stale')],
@@ -330,14 +262,15 @@ describe('WeavedocOverview', () => {
     render(<WeavedocOverview />);
 
     expect(screen.getByTestId('weavedoc-stat-truths')).toBeInTheDocument();
+    expect(screen.getByTestId('weavedoc-current-unknown')).toBeInTheDocument();
+    expect(screen.queryByTestId('weavedoc-current-headline')).not.toBeInTheDocument();
     expect(screen.getByTestId('weavedoc-human-notice')).toBeInTheDocument();
-    expect(screen.queryByTestId('weavedoc-human-displaced')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('weavedoc-human-corrections')).not.toBeInTheDocument();
+    expect(screen.getByTestId('weavedoc-human-current')).toBeInTheDocument();
     expect(screen.getByTestId('weavedoc-documents-card')).toBeInTheDocument();
     expect(screen.queryByTestId('weavedoc-propagation-owed')).not.toBeInTheDocument();
     expect(screen.getByTestId('weavedoc-mine-browser')).toBeInTheDocument();
-    // An absent answer basis keeps the truths meaning, as a material written before the field does.
-    expect(screen.getByTestId('weavedoc-material-basis-m001')).toHaveTextContent('진실 전용');
+    // The card the runtime did not judge reads as not judged — never as usable.
+    expect(screen.getByTestId('weavedoc-truth-category-t1')).toHaveTextContent('판정 없음');
     // No originals listed reads as none — the row says what the detail says (RU-04.2.2 v2 verify12 신규-B).
     expect(screen.queryByTestId('weavedoc-material-original-m001')).not.toBeInTheDocument();
 
@@ -521,7 +454,97 @@ describe('WeavedocOverview', () => {
     // banners always appear together and the same VER-* code shows up twice.
     // Splitting this into "one banner" and "two banners" cases would test a
     // payload the server cannot produce.
-    it('shows the migration banner with the pinned v2→v3 bridge runtime for a v2 mine and suppresses all cards', () => {
+    // WeaveDoc 0.12.0 reads schema 4 only: a v3 mine is refused whole, and the
+    // banner walks the runtime's own `migrate v4` (handoff §4) — never an old
+    // bridge, and never an empty mine.
+    it('shows the migrate-v4 steps and both cautions for a v3 mine and suppresses all cards', () => {
+      setupMocks({
+        project: makeProject('weavedoc'),
+        data: makeGateBlockedWeavedocStatus('VER-V3-MIGRATE', { projectVersion: 3, configVersion: 3 }),
+      });
+
+      render(<WeavedocOverview />);
+
+      const banner = screen.getByTestId('weavedoc-version-banner-migration');
+      expect(banner).toHaveTextContent('이주 필요');
+      expect(banner).toHaveTextContent('VER-V3-MIGRATE');
+      expect(banner).toHaveTextContent('schema 4 만 읽어서');
+      expect(banner).toHaveTextContent('project.md 3 · config.yaml 3');
+      const steps = within(screen.getByTestId('weavedoc-migration-steps')).getAllByRole('listitem');
+      expect(steps.map((li) => li.querySelector('code')!.textContent)).toEqual([
+        '1. node .weavedoc/bin/weavedoc.mjs version',
+        '2. node .weavedoc/bin/weavedoc.mjs migrate v4 --check',
+        '3. node .weavedoc/bin/weavedoc.mjs migrate v4 --apply [--backup-to <dir>]',
+        '4. node .weavedoc/bin/weavedoc.mjs migrate v4 --worklist',
+      ]);
+      expect(steps[1]).toHaveTextContent('아무것도 쓰지 않습니다');
+      expect(steps[2]).toHaveTextContent('--rollback 으로 되돌립니다');
+      const cautions = screen.getByTestId('weavedoc-migration-cautions');
+      expect(cautions).toHaveTextContent('옛 번들로 먼저 끝내세요');
+      expect(cautions).toHaveTextContent('seal 이 의도대로 stale');
+      expect(banner).not.toHaveTextContent('bridge runtime');
+      expect(screen.getAllByRole('alert')).toHaveLength(2);
+      expectCardsAbsent();
+    });
+
+    // BS-54 — the bundled runtime moves a v3 mine: the offer sits above the
+    // banner, which points at it and keeps the steps for doing it by hand.
+    it('offers the move above a v3 banner, and the banner points at it', () => {
+      setupMocks({
+        project: makeProject('weavedoc'),
+        data: {
+          ...makeGateBlockedWeavedocStatus('VER-V3-MIGRATE', { projectVersion: 3, configVersion: 3 }),
+          upgrade: { from: '0.12.7', to: '1.0.0', migrates: true },
+        },
+      });
+      render(<WeavedocOverview />);
+      const offer = screen.getByTestId('weavedoc-upgrade-offer');
+      expect(offer).toHaveTextContent('WeaveDoc 1.0.0');
+      const banner = screen.getByTestId('weavedoc-version-banner-migration');
+      expect(banner).toHaveTextContent('WeaveDoc 으로 바로 옮길 수 있습니다');
+      expect(offer.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expectCardsAbsent();
+    });
+
+    it('offers a newer runtime on an open gate, and nothing without an offer', () => {
+      setupMocks({ project: makeProject('weavedoc'), data: { ...populated, upgrade: { from: '0.12.7', to: '1.0.0', migrates: false } } });
+      const { unmount } = render(<WeavedocOverview />);
+      expect(screen.getByTestId('weavedoc-upgrade-offer')).toHaveTextContent('0.12.7');
+      unmount();
+      setupMocks({ project: makeProject('weavedoc'), data: populated });
+      render(<WeavedocOverview />);
+      expect(screen.queryByTestId('weavedoc-upgrade-offer')).not.toBeInTheDocument();
+    });
+
+    it('keeps the outcome on screen when the move opens the gate', async () => {
+      const upgrade = vi.spyOn(projectsApi, 'upgradeWeavedoc').mockResolvedValueOnce({
+        upgraded: true,
+        from: '0.12.7',
+        to: '1.0.0',
+        migrated: true,
+        commits: [{ sha: 'aaaaaaa1111', subject: 'chore(weavedoc): upgrade WeaveDoc 0.12.7 -> 1.0.0 (runtime and skills)' }],
+      });
+      setupMocks({
+        project: makeProject('weavedoc'),
+        data: {
+          ...makeGateBlockedWeavedocStatus('VER-V3-MIGRATE', { projectVersion: 3, configVersion: 3 }),
+          upgrade: { from: '0.12.7', to: '1.0.0', migrates: true },
+        },
+      });
+      const { rerender } = render(<WeavedocOverview />);
+      fireEvent.click(screen.getByTestId('weavedoc-upgrade-button'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '올리기' }));
+      expect(await screen.findByTestId('weavedoc-upgrade-done')).toBeInTheDocument();
+      expect(mockRetry).toHaveBeenCalled();
+      // The next status read finds a schema-4 mine and no offer.
+      setupMocks({ project: makeProject('weavedoc'), data: populated });
+      rerender(<WeavedocOverview />);
+      expect(screen.queryByTestId(/^weavedoc-version-banner-/)).not.toBeInTheDocument();
+      expect(screen.getByTestId('weavedoc-upgrade-done')).toBeInTheDocument();
+      upgrade.mockRestore();
+    });
+
+    it('shows the migration banner with the pinned v2→v3 bridge runtime, then migrate v4, for a v2 mine', () => {
       // The in-place migrator retired upstream in 0.6.15 — the banner names the
       // pinned bridge runtime, never a runnable `upgrade` command.
       setupMocks({
@@ -536,10 +559,12 @@ describe('WeavedocOverview', () => {
 
       const alerts = screen.getAllByRole('alert');
       expect(alerts).toHaveLength(2);
-      expect(screen.getByTestId('weavedoc-version-banner-migration')).toHaveTextContent('이주 필요');
-      expect(
-        screen.getByText('weavedoc bridge runtime v0.6.14 (commit ccdd8f8) — v2 → v3'),
-      ).toBeInTheDocument();
+      const banner = screen.getByTestId('weavedoc-version-banner-migration');
+      expect(banner).toHaveTextContent('이주 필요');
+      expect(banner).toHaveTextContent('1. weavedoc bridge runtime v0.6.14 (commit ccdd8f8) — v2 → v3');
+      expect(banner).toHaveTextContent('2. node .weavedoc/bin/weavedoc.mjs version');
+      expect(banner).toHaveTextContent('5. node .weavedoc/bin/weavedoc.mjs migrate v4 --worklist');
+      expect(screen.getByTestId('weavedoc-migration-cautions')).toBeInTheDocument();
       expect(screen.queryByText(/weavedoc\.mjs upgrade/)).not.toBeInTheDocument();
       expect(screen.getByTestId('weavedoc-version-banner-migration')).toHaveTextContent(
         'project.md 2 · config.yaml 2',
@@ -567,6 +592,8 @@ describe('WeavedocOverview', () => {
       expect(banner).toHaveTextContent(
         '2. weavedoc bridge runtime v0.6.14 (commit ccdd8f8) — v2 → v3',
       );
+      expect(banner).toHaveTextContent('3. node .weavedoc/bin/weavedoc.mjs version');
+      expect(banner).toHaveTextContent('4. node .weavedoc/bin/weavedoc.mjs migrate v4 --check');
       expect(screen.getAllByRole('alert')).toHaveLength(2);
       expectCardsAbsent();
     });
@@ -593,6 +620,7 @@ describe('WeavedocOverview', () => {
       expect(alerts[1]).toHaveTextContent('VER-FUTURE');
       // No migration path — this one cannot be migrated forward.
       expect(screen.queryByText(/bridge runtime/)).not.toBeInTheDocument();
+      expect(screen.queryByTestId('weavedoc-migration-steps')).not.toBeInTheDocument();
       expectCardsAbsent();
     });
 
@@ -601,7 +629,7 @@ describe('WeavedocOverview', () => {
         project: makeProject('weavedoc'),
         data: makeGateBlockedWeavedocStatus('VER-NOT-INT', {
           projectVersion: null,
-          configVersion: 3,
+          configVersion: 4,
         }),
       });
 
@@ -614,7 +642,7 @@ describe('WeavedocOverview', () => {
       );
       // The measured values are what explain the block — including the absent one.
       expect(screen.getByTestId('weavedoc-version-banner-unreadable')).toHaveTextContent(
-        'project.md 없음 · config.yaml 3',
+        'project.md 없음 · config.yaml 4',
       );
       expect(alerts[1]).toHaveTextContent('VER-NOT-INT');
       expectCardsAbsent();

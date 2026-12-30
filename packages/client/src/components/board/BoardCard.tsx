@@ -6,7 +6,7 @@
 import { useTranslation } from 'react-i18next';
 import type { BoardItem } from '@hammoc/shared';
 import { CardContextMenu } from './CardContextMenu';
-import { resolveBadge } from './constants';
+import { WEAVEDOC_KIND_BADGE, resolveBadge } from './constants';
 import type { IssueLinkStatus } from '../../utils/grovespecIssueLink';
 
 /** Linked-node chips shown on a card before collapsing into "+N". */
@@ -31,6 +31,8 @@ export interface CardActionCallbacks {
   onGrovespecIssue?: (item: BoardItem) => void;
   /** Linked GroveSpec node state for an issue; undefined when it has no links. */
   getGrovespecLinks?: (item: BoardItem) => IssueLinkStatus | undefined;
+  /** A WeaveDoc card's menu — open the ledger file the item lives in (Story BS-57). */
+  onOpenWeavedocLedger?: (item: BoardItem) => void;
   onCardClick?: (item: BoardItem) => void;
 }
 
@@ -50,6 +52,15 @@ const TYPE_BADGE: Record<string, { label: string; className: string }> = {
   epic: {
     label: '[E]',
     className: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400',
+  },
+  // GroveSpec 1.0 work packages and their works (Story BS-55) — the epic and story colors.
+  package: {
+    label: '[P]',
+    className: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400',
+  },
+  work: {
+    label: '[W]',
+    className: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400',
   },
 };
 
@@ -79,14 +90,21 @@ export function BoardCard({
   onCommitAndComplete,
   onGrovespecIssue,
   getGrovespecLinks,
+  onOpenWeavedocLedger,
   onCardClick,
 }: BoardCardProps) {
   const { t } = useTranslation('board');
-  const typeBadge = TYPE_BADGE[item.type];
+  const weavedoc = item.type === 'weavedoc' ? item.weavedoc : undefined;
+  const typeBadge = weavedoc ? WEAVEDOC_KIND_BADGE[weavedoc.kind] : TYPE_BADGE[item.type];
   const badge = resolveBadge(item);
   const linkStatus = item.type === 'issue' ? getGrovespecLinks?.(item) : undefined;
   const linkIds = item.linkedGrovespecNodes ?? [];
-  const isClickable = item.type === 'issue' || item.type === 'epic' || (item.type === 'story' && !!item.filePath);
+  const isClickable =
+    item.type === 'issue' ||
+    item.type === 'epic' ||
+    item.type === 'package' ||
+    item.type === 'weavedoc' ||
+    ((item.type === 'story' || item.type === 'work') && !!item.filePath);
 
   return (
     <div
@@ -114,6 +132,12 @@ export function BoardCard({
                 : item.id.replace(/^story-/, '')}
             </span>
           )}
+          {(item.type === 'package' || item.type === 'work') && (
+            <span className="text-gray-500 dark:text-gray-300 mr-1.5 font-mono">{item.id}</span>
+          )}
+          {weavedoc?.conflict && (
+            <span className="text-gray-500 dark:text-gray-300 mr-1.5 font-mono">{weavedoc.conflict.id}</span>
+          )}
           {item.type === 'issue' && /^ISSUE-\d+$/.test(item.id) && (
             <span className="text-gray-500 dark:text-gray-300 mr-1.5 font-mono">
               #{item.id.replace(/^ISSUE-/, '')}
@@ -140,6 +164,8 @@ export function BoardCard({
           onIssueStatusChange={onIssueStatusChange}
           onCommitAndComplete={onCommitAndComplete}
           onGrovespecIssue={onGrovespecIssue}
+          onOpenWeavedocItem={onCardClick}
+          onOpenWeavedocLedger={onOpenWeavedocLedger}
           linkStatus={linkStatus}
         />
       </div>
@@ -186,6 +212,19 @@ export function BoardCard({
         </div>
       )}
 
+      {/* WeaveDoc: who may rule on a queue entry · a gap's kind, a weak signal marked (Story BS-57) */}
+      {weavedoc && (weavedoc.ownership || weavedoc.gapKind || weavedoc.gapConf === 'low') && (
+        <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-300" data-testid="weavedoc-card-detail">
+          {[
+            weavedoc.ownership && t(`weavedoc.ownership.${weavedoc.ownership}`),
+            weavedoc.gapKind,
+            weavedoc.gapConf === 'low' && t('weavedoc.weakSignal'),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
+
       {/* Story: epic number */}
       {item.type === 'story' && item.epicNumber != null && (
         <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-300">
@@ -193,8 +232,8 @@ export function BoardCard({
         </p>
       )}
 
-      {/* Epic: story progress bar */}
-      {item.type === 'epic' && item.storyProgress && (
+      {/* Epic: story progress bar · package: its works done */}
+      {(item.type === 'epic' || item.type === 'package') && item.storyProgress && (
         <div className="mt-2">
           <div className="flex items-center gap-2">
             <div className="flex-1 h-1.5 bg-gray-200 dark:bg-surface-subtle rounded-full overflow-hidden">

@@ -3,8 +3,10 @@
  *
  * Byte work, kept apart from the artifact parsing in `weavedocStatusService`
  * because the WeaveDoc contract itself keeps it apart: ONE parameterised reader
- * serves both append-only TSV ledgers (verify + intake), and the two digest
- * spellings decide every verification verdict downstream. Two copies of "how a
+ * serves both append-only TSV ledgers (verify + intake), and the material digest
+ * decides every conversion verdict downstream. A card's verification is not
+ * computed here: schema 4 binds it to the card AND its evidence file (the unit
+ * digest), and the bundled runtime judges it (`list --json`). Two copies of "how a
  * ledger row is read" is exactly the drift the upstream contract deleted, so the
  * split here mirrors its module boundary rather than inventing one.
  *
@@ -232,15 +234,6 @@ export const ledgerIsDead = (idx: LedgerIndex): boolean =>
   idx.state === 'unreadable' || idx.headless > 0;
 
 const sha256 = (buf: Buffer): string => createHash('sha256').update(buf).digest('hex');
-
-/**
- * THE spelling of "what was verified" for a truth card: its raw bytes,
- * untouched. Takes the bytes the reader already loaded, so a card is read once
- * per status call — the digest and the parse can never see different bytes.
- */
-export function truthDigest(bytes: Buffer): string {
-  return sha256(bytes);
-}
 
 /**
  * A material's digest: `converted.md` MINUS its frontmatter `status:` line.

@@ -3,7 +3,7 @@ import { BMAD_STATUS_ERRORS, type GrovespecReviewEvidence, type WeavedocRuntimeR
 import { projectService } from '../services/projectService.js';
 import { grovespecReviewEvidenceService } from '../services/grovespecReviewEvidenceService.js';
 import { weavedocStatusService } from '../services/weavedocStatusService.js';
-import { readWeavedocMaterialFragments, searchWeavedoc } from '../services/weavedocRuntimeReader.js';
+import { readWeavedocTruthEvidence, searchWeavedoc } from '../services/weavedocRuntimeReader.js';
 import { resolveMethodology } from '../services/methodologyRegistry.js';
 import { buildMethodologyStatus } from '../services/methodologyStatusProvider.js';
 // side-effect: registers the bmad methodology-status provider. In production the
@@ -116,10 +116,10 @@ export const methodologyStatusController = {
   },
 
   /**
-   * GET /api/projects/:projectSlug/weavedoc/search?q= (WeaveDoc 0.11.0)
+   * GET /api/projects/:projectSlug/weavedoc/search?q= (WeaveDoc 0.12.0)
    *
-   * One search over cards and the materials' own lines — the bundled runtime's
-   * protocol-1 packet, lexical only. On demand, never polled. As with review
+   * One search over the current facts — the bundled runtime's protocol-2
+   * packet, lexical only. On demand, never polled. As with review
    * evidence, only an unknown project is an HTTP error; every expected refusal
    * is 200 with a `reason` the card renders.
    */
@@ -130,15 +130,16 @@ export const methodologyStatusController = {
   },
 
   /**
-   * GET /api/projects/:projectSlug/weavedoc/materials/:materialId/fragments
+   * GET /api/projects/:projectSlug/weavedoc/truths/:truthId/evidence (WeaveDoc 0.12.0)
    *
-   * One material's fragments as the runtime cuts them now, each with its
-   * current effect — the drill-down's "search fragments" step. Fragments are
-   * computed, never stored, so this is the only place they exist.
+   * What grounds one fact — `truth evidence <tNNN> --json`, each entry with its
+   * state now. An audit read (a quote is a source line, not the fact), on
+   * demand, with the search endpoint's conventions: a malformed id is a 200
+   * `invalid-request`, every expected refusal a 200 with a `reason`.
    */
-  async getWeavedocMaterialFragments(req: Request, res: Response): Promise<void> {
+  async getWeavedocTruthEvidence(req: Request, res: Response): Promise<void> {
     await answerWeavedocRuntime(req, res, (projectRoot) =>
-      readWeavedocMaterialFragments(projectRoot, req.params.materialId ?? ''),
+      readWeavedocTruthEvidence(projectRoot, req.params.truthId ?? ''),
     );
   },
 };

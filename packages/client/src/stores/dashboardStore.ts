@@ -16,11 +16,19 @@ import { useProjectStore } from './projectStore';
 
 interface DashboardState {
   projectStatuses: Map<string, DashboardProjectStatus>;
+  /**
+   * Rows known to be current: read by a full status response or a live change since the
+   * project list last started listening. A row outside it was kept from an earlier visit
+   * (live changes only reach a mounted list) or from before a reconnect, and may be stale.
+   */
+  confirmedSlugs: ReadonlySet<string>;
   isLoading: boolean;
 }
 
 interface DashboardActions {
   fetchStatus: () => Promise<void>;
+  /** Every row may be stale from here until a full response or its own live change confirms it. */
+  markUnconfirmed: () => void;
   updateProjectStatus: (event: DashboardStatusChangeEvent) => void;
   removeProject: (projectSlug: string) => void;
   subscribe: () => void;
@@ -74,6 +82,7 @@ const removedSlugs = new Set<string>();
 
 export const useDashboardStore = create<DashboardStore>((set, get) => ({
   projectStatuses: new Map(),
+  confirmedSlugs: new Set(),
   isLoading: false,
 
   fetchStatus: async () => {
@@ -94,12 +103,14 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
         for (const [slug, status] of state.projectStatuses) {
           if ((rowChangedAt.get(slug) ?? 0) > since) next.set(slug, status);
         }
-        return { projectStatuses: next, isLoading: false };
+        return { projectStatuses: next, confirmedSlugs: new Set(next.keys()), isLoading: false };
       });
     } catch {
       if (fetchId === newestFetch) set({ isLoading: false });
     }
   },
+
+  markUnconfirmed: () => set({ confirmedSlugs: new Set() }),
 
   updateProjectStatus: (event: DashboardStatusChangeEvent) => {
     if (removedSlugs.has(event.projectSlug)) {
@@ -112,7 +123,9 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
     set((state) => {
       const updated = new Map(state.projectStatuses);
       updated.set(event.projectSlug, event.status);
-      return { projectStatuses: updated };
+      const confirmed = new Set(state.confirmedSlugs);
+      confirmed.add(event.projectSlug);
+      return { projectStatuses: updated, confirmedSlugs: confirmed };
     });
     // A change in the running-stream count is a conversation-turn boundary for the
     // project — refresh its card timestamp; a newly started stream also moves it to

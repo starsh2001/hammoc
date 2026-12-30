@@ -42,6 +42,8 @@ import backupRoutes from './routes/backup.js';
 import confirmationRoutes from './routes/confirmations.js';
 import promptScheduleRoutes from './routes/promptSchedule.js';
 import relocationRoutes from './routes/relocations.js';
+import projectArchiveRoutes from './routes/projectArchives.js';
+import g2Routes from './routes/g2.js';
 import htmlPreviewAssetRoutes from './routes/htmlPreviewAssets.js';
 import { createSessionMiddleware } from './middleware/session.js';
 import { authMiddlewareWithExclusions } from './middleware/auth.js';
@@ -311,6 +313,12 @@ export async function createApp(): Promise<Express> {
 
   // Project relocation journal routes (Story BS-35) — list / undo / delete backup.
   app.use('/api/relocations', relocationRoutes);
+
+  // Project archive routes (ISSUE-195) — list / restore / delete. Machine-scoped (~/.hammoc).
+  app.use('/api/project-archives', projectArchiveRoutes);
+
+  // G2 glasses accessory (ISSUE-193) — Settings › Accessories › G2. Machine-scoped.
+  app.use('/api/g2', g2Routes);
 
   // Server management routes (restart)
   app.use('/api/server', serverRoutes);

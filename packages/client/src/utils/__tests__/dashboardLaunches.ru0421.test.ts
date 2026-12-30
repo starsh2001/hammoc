@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BmadStatusResponse, GrovespecReviewCycle, GrovespecStatusResponse, SessionOriginEntry } from '@hammoc/shared';
 import { bmadLaunchRound, grovespecLaunchRound, launchedSessionsFor } from '../dashboardLaunches';
+import { grovespecStatusV2 } from '../../test-utils/grovespecV2Fixtures';
 
 const NOW = Date.parse('2026-10-22T12:00:00.000Z');
 const ended = (origin: string, round: string | undefined): SessionOriginEntry => ({
@@ -119,5 +120,49 @@ describe('steps offered again after a normal pass (verify3)', () => {
     expect(started).not.toBeNull();
     expect(launchedSessionsFor([ended(action, started!)], action, NOW, now)).toEqual([]);
     expect(launchedSessionsFor([ended(action, started!)], action, NOW, started)).toHaveLength(1);
+  });
+});
+
+describe('GroveSpec 1.0 (format 2): a package\'s review → fix → review', () => {
+  /** WP-1 at `status`, with its review record when given. */
+  const v2 = (status: string, cycle?: Partial<GrovespecReviewCycle>) => {
+    const data = grovespecStatusV2({
+      reviews: cycle ? [{ nodeId: 'WP-1', kind: 'review', openIssues: [], adjudications: [], ...cycle }] : [],
+    });
+    data.packages[0] = { ...data.packages[0], status };
+    return data;
+  };
+  const action = 'grovespec:review:WP-1';
+
+  it('the round is the package status and its review record\'s progress', () => {
+    expect(grovespecLaunchRound(v2('open'), action)).toBe('open|none');
+    expect(
+      grovespecLaunchRound(
+        v2('review', { round: 2, status: 'passed', consecutivePasses: 1, approvedBy: 'pending', reviewedCommit: 'abc1234' }),
+        action,
+      ),
+    ).toBe('review|2,passed,1,0,pending,abc1234');
+    expect(grovespecLaunchRound(v2('fix', { round: 1, status: 'in-progress', openIssues: [{ what: 'x' }] }), 'grovespec:fix:WP-1')).toBe(
+      'fix|1,in-progress,,1,,',
+    );
+  });
+
+  it('the first review, finished, is not the stalled work of the review after the fix', () => {
+    const started = grovespecLaunchRound(v2('review'), action)!;
+    const now = grovespecLaunchRound(v2('review', { round: 2, status: 'in-progress' }), action);
+
+    expect(launchedSessionsFor([ended(action, started)], action, NOW, now)).toEqual([]);
+    expect(launchedSessionsFor([ended(action, started)], action, NOW, started)).toHaveLength(1);
+  });
+
+  it('steps that do not repeat under one id carry no round', () => {
+    for (const step of ['start', 'build', 'approve']) {
+      expect(grovespecLaunchRound(v2('open'), `grovespec:${step}:WP-1`)).toBeNull();
+    }
+  });
+
+  it('a target that is no package of the project carries no round — format 2 reviews packages, not nodes', () => {
+    expect(grovespecLaunchRound(v2('open'), 'grovespec:review:WP-9')).toBeNull();
+    expect(grovespecLaunchRound(v2('open'), 'grovespec:review:TASK-2')).toBeNull();
   });
 });

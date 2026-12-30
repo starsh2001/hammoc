@@ -66,6 +66,22 @@ describe('applyPreferencesPatch (Story 61.9)', () => {
   // RU-01.2.1 v2 #29: the synchronous chain-push check (MCP, schedules, runner reports)
   // reads a cap snapshot — the save itself refreshes it, so the very next push already
   // judges against the cap just saved, not whatever the last chat send left there.
+  // Story BS-49 QA SEC-001: the security-override switch off takes back what it let through.
+  it('turning the security-override switch off revokes network share and elevated preview grants', async () => {
+    const shares = await import('../../utils/networkShareGrants.js');
+    const previews = await import('../htmlPreviewAssetService.js');
+    const revokeShares = vi.spyOn(shares, 'revokeNetworkShareGrants');
+    const revokePreviews = vi.spyOn(previews, 'revokeHtmlPreviewGrants');
+    // On is the default (owner 2026-12-23): clearing the key turns it back on — nothing revoked.
+    vi.mocked(preferencesService.writePreferences).mockResolvedValueOnce({} as UserPreferences);
+    await applyPreferencesPatch({ securityOverrideEnabled: null as unknown as undefined });
+    expect(revokeShares).not.toHaveBeenCalled();
+    vi.mocked(preferencesService.writePreferences).mockResolvedValueOnce({ securityOverrideEnabled: false } as UserPreferences);
+    await applyPreferencesPatch({ securityOverrideEnabled: false });
+    expect(revokeShares).toHaveBeenCalledTimes(1);
+    expect(revokePreviews).toHaveBeenCalledWith('elevated');
+  });
+
   it('a chain cap change refreshes the synchronous push cap snapshot at once', async () => {
     await applyPreferencesPatch({ chainMaxItems: 10 });
     expect(refreshChainCap).toHaveBeenCalledTimes(1);

@@ -131,4 +131,26 @@ describe('HeaderOverflowMenu', () => {
 
     expect(screen.queryByTestId('header-menu-hide-steps')).toBeNull();
   });
+
+  // ISSUE-192: apply MCP / harness changes to the conversation's engine
+  it('shows the engine items when given, calls each and closes the menu', () => {
+    const onReloadMcp = vi.fn();
+    const onRestartEngine = vi.fn();
+    render(<HeaderOverflowMenu onReloadMcp={onReloadMcp} onRestartEngine={onRestartEngine} />);
+    openMenu();
+    expect(screen.getByTestId('header-menu-reload-mcp')).toHaveTextContent('MCP 다시 붙이기');
+    fireEvent.click(screen.getByTestId('header-menu-reload-mcp'));
+    expect(onReloadMcp).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    openMenu();
+    fireEvent.click(screen.getByTestId('header-menu-restart-engine'));
+    expect(onRestartEngine).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show the engine items without their callbacks', () => {
+    render(<HeaderOverflowMenu />);
+    openMenu();
+    expect(screen.queryByTestId('header-menu-reload-mcp')).toBeNull();
+    expect(screen.queryByTestId('header-menu-restart-engine')).toBeNull();
+  });
 });

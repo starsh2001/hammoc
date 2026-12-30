@@ -126,6 +126,7 @@ const HOST_KEY_FINGERPRINT = fingerprintOf(HOST_KEY_RAW);
 import { backupSettingsService } from '../../services/backupSettingsService.js';
 import { resticService } from '../../services/resticService.js';
 import { BackupScheduleService } from '../../services/backupScheduleService.js';
+import { GdriveAuthError, googleDriveAuthService } from '../../services/googleDriveAuthService.js';
 
 const INSTALLED: BackupBinaryStatus = {
   installed: true,
@@ -202,6 +203,75 @@ describe('Backup routes (Story 49.1, supertest)', () => {
       expect(res.body).toMatchObject({ ok: false, reason: 'checksum-mismatch' });
       // A failed download is no reason to discard the owner's stored override.
       expect(res.body.settings.manualResticPath).toBe('C:/mine/restic.exe');
+    });
+  });
+
+  describe('Google Drive destination (Story BS-50)', () => {
+    const GDRIVE = { kind: 'gdrive', folderId: 'F1', folderName: 'Hammoc Backup', account: 'typed@by-client.example' };
+
+    beforeEach(() => {
+      vi.spyOn(googleDriveAuthService, 'isConfigured').mockReturnValue(true);
+    });
+
+    it('a build without a Google client refuses a Drive destination and saves nothing', async () => {
+      vi.mocked(googleDriveAuthService.isConfigured).mockReturnValue(false);
+      await request(app).put('/api/backup/destination').send({ destination: GDRIVE }).expect(400);
+      expect((await backupSettingsService.getSummary()).destination).toBeUndefined();
+      await request(app).post('/api/backup/reconnect').send({ destination: GDRIVE, password: 'pw' }).expect(400);
+    });
+
+    it('PUT /destination swaps the sign-in for its token, takes the account from the sign-in, and never echoes the token', async () => {
+      vi.spyOn(googleDriveAuthService, 'finishedLogin').mockReturnValue({ refreshToken: '1//refresh-secret', account: 'me@example.com' });
+      stub.binary = { ...INSTALLED, connectorInstalled: true };
+      stub.verify = { ok: true };
+      const res = await request(app).put('/api/backup/destination').send({ destination: GDRIVE, gdriveLogin: 'login-1' }).expect(200);
+      expect(res.body.settings.destination).toEqual({ kind: 'gdrive', folderId: 'F1', folderName: 'Hammoc Backup', account: 'me@example.com' });
+      expect(res.body.settings.hasCredentials).toBe(true);
+      expect(res.body.settings.repositoryPath).toMatch(/^rclone:hammocgdrive:hammoc\//);
+      expect(JSON.stringify(res.body)).not.toContain('refresh-secret');
+      expect((await backupSettingsService.readCredentials()).gdriveRefreshToken).toBe('1//refresh-secret');
+    });
+
+    it('an expired sign-in is refused and nothing is saved; a folder id outside Drive\'s alphabet is refused', async () => {
+      vi.spyOn(googleDriveAuthService, 'finishedLogin').mockReturnValue(null);
+      await request(app).put('/api/backup/destination').send({ destination: GDRIVE, gdriveLogin: 'gone' }).expect(400);
+      expect((await backupSettingsService.getSummary()).destination).toBeUndefined();
+      await request(app)
+        .put('/api/backup/destination')
+        .send({ destination: { ...GDRIVE, folderId: 'a b"c' } })
+        .expect(400);
+    });
+
+    it('moving to another kind erases the Google token', async () => {
+      await backupSettingsService.setDestination(GDRIVE as never, { gdriveRefreshToken: 'RT' });
+      await backupSettingsService.setDestination({ kind: 'local', path: tmpDest });
+      expect((await backupSettingsService.readCredentials()).gdriveRefreshToken).toBeUndefined();
+    });
+
+    it('a reconnect without a fresh sign-in runs on the stored one, which the form shows as usable', async () => {
+      await backupSettingsService.setDestination(GDRIVE as never, { gdriveRefreshToken: 'RT-stored' });
+      stub.reconnect = { ok: false, rejected: 'machine-id-required' };
+      vi.mocked(resticService.reconnectRepository).mockClear();
+      await request(app)
+        .post('/api/backup/reconnect')
+        .send({ destination: GDRIVE, password: 'pw-from-the-old-machine' })
+        .expect(200);
+      expect(vi.mocked(resticService.reconnectRepository).mock.calls[0][0]).toMatchObject({ gdriveRefreshToken: 'RT-stored' });
+    });
+
+    it('a saved sign-in is forgotten from memory once its token is stored', async () => {
+      vi.spyOn(googleDriveAuthService, 'finishedLogin').mockReturnValue({ refreshToken: '1//refresh-secret', account: 'me@example.com' });
+      const cancel = vi.spyOn(googleDriveAuthService, 'cancelLogin');
+      stub.binary = { ...INSTALLED, connectorInstalled: true };
+      stub.verify = { ok: true };
+      await request(app).put('/api/backup/destination').send({ destination: GDRIVE, gdriveLogin: 'login-1' }).expect(200);
+      expect(cancel).toHaveBeenCalledWith('login-1');
+    });
+
+    it('folder calls answer a refused stored sign-in gracefully', async () => {
+      vi.spyOn(googleDriveAuthService, 'listFolders').mockRejectedValue(new GdriveAuthError('signed-out', 'refused'));
+      const res = await request(app).post('/api/backup/gdrive/folders').send({}).expect(200);
+      expect(res.body).toEqual({ ok: false, reason: 'signed-out', errorMessage: 'refused' });
     });
   });
 

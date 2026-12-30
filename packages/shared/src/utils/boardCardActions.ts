@@ -7,7 +7,7 @@
  * badge's display (label, color) stays in the client.
  */
 
-import type { BoardItem } from '../types/board.js';
+import type { BoardItem, BoardItemType } from '../types/board.js';
 import { statusMatches } from './statusMatch.js';
 
 interface BoardBadgeCondition {
@@ -22,6 +22,7 @@ export interface BoardBadgeRule {
 
 const status = (value: string): BoardBadgeCondition => ({ field: 'status', value });
 const gate = (value: string): BoardBadgeCondition => ({ field: 'gateResult', value });
+const kind = (value: BoardItemType): BoardBadgeCondition => ({ field: 'type', value });
 
 /**
  * Ordered badge rules — first match wins. More specific conditions (more entries) come first.
@@ -52,6 +53,21 @@ export const BOARD_BADGE_RULES: readonly BoardBadgeRule[] = [
   { id: 'done', conditions: [status('Done')] },
   { id: 'closed', conditions: [status('Closed')] },
   { id: 'promoted', conditions: [status('Promoted')] },
+  // Story BS-55: GroveSpec 1.0 packages and works keep the statuses GroveSpec writes, matched by
+  // kind. Where the meaning is the board's own they take its badge; `todo` (not started) and
+  // `fixing` (fixing what the review found) are new. None of these spellings — a package's are
+  // lowercase, a work's `Todo` and bare `Review` — is one a rule above matches, so they sit last
+  // and the badge list keeps its order; a work's `In Progress` and `Done` take the rules above.
+  { id: 'todo', conditions: [kind('package'), status('planned')] },
+  { id: 'in-progress', conditions: [kind('package'), status('open')] },
+  { id: 'fixing', conditions: [kind('package'), status('fix')] },
+  { id: 'ready-for-review', conditions: [kind('package'), status('review')] },
+  { id: 'closed', conditions: [kind('package'), status('closed')] },
+  { id: 'todo', conditions: [kind('work'), status('Todo')] },
+  { id: 'ready-for-review', conditions: [kind('work'), status('Review')] },
+  // Story BS-57: a WeaveDoc item is waiting on a person until a WeaveDoc skill closes it — then the
+  // next read drops it. `open` is WeaveDoc's word; matched by kind, so no other card takes it.
+  { id: 'open', conditions: [kind('weavedoc'), status('open')] },
 ];
 
 /** The badge id of an item that matches no rule. */
@@ -169,6 +185,8 @@ export function boardCardActionsFor(item: BoardItem, ctx: BoardCardActionContext
   }
 
   if (item.type === 'epic') return badge !== 'done' ? [on('create-next-story')] : [];
+  // GroveSpec packages and works (Story BS-55) and WeaveDoc items (Story BS-57) are read-only cards —
+  // their methodology's own skills move them.
   return [];
 }
 

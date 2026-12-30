@@ -20,7 +20,7 @@ import type {
   BackupTargetsResponse,
 } from '@hammoc/shared';
 import path from 'node:path';
-import { backupSettingsService, isBackupReady } from './backupSettingsService.js';
+import { backupSettingsService, destinationNeedsConnector, isBackupReady } from './backupSettingsService.js';
 import { backupCapacityService } from './backupCapacityService.js';
 import { resticService, resticFailureReason, summarizeStderr } from './resticService.js';
 import { buildMaintenanceGuidance } from '../utils/backupMaintenanceGuidance.js';
@@ -116,7 +116,7 @@ export async function readMaintenanceGuidance(): Promise<BackupMaintenanceGuidan
       destination: settings.destination,
       machineId: settings.machineId,
       platform: process.platform,
-      ...(settings.destination.kind === 'nas' ? { nasConnectorDir: path.dirname(getManagedRclonePath()) } : {}),
+      ...(destinationNeedsConnector(settings.destination) ? { nasConnectorDir: path.dirname(getManagedRclonePath()) } : {}),
       ...(settings.destination.kind === 'nas' && settings.destination.protocol === 'sftp'
         ? { nasKnownHostsFile: await backupSettingsService.materializeNasKnownHosts(nasKnownHostsLine(settings.destination)) }
         : {}),

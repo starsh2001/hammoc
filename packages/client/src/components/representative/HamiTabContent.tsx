@@ -2,10 +2,11 @@
  * HamiTabContent (Story 63.5) — Hami's tab: the sidebar's fifth quick-panel tab on the
  * chat page and the Hami window on other screens hold this same piece (SM 결정 3).
  *
- * Top to bottom: the branches (to decide · unread · automation — the counts from the
- * summary, one number in one place; the automation branch, every project's runs, joined
- * on 2026-10-21), the chosen branch's list as the Hami pages show it (the same pieces —
- * answering, opening = reading, mark all read, open conversation / run),
+ * Top to bottom: the branches (notifications · runs — the counts from the summary, one
+ * number in one place; the runs branch, every project's runs, joined on 2026-10-21; to
+ * decide and unread became one notifications branch on 2026-12-23), the chosen branch's
+ * list as the Hami pages show it (the same pieces — a tap goes to the conversation,
+ * details open in place: answering, reading, mark all read),
  * a link to Hami's screen, and the input that hands Hami a new job (HamiJobInput,
  * shared with the project list's Hami card — Story 63.6). Sending starts a Hami
  * conversation in the background — the person stays where they are, and the answer
@@ -24,14 +25,14 @@ import { ArrowUpRight } from 'lucide-react';
 import type { RepresentativeStartConversationResponse } from '@hammoc/shared';
 import { useDashboardStore } from '../../stores/dashboardStore';
 import { useHamiTabStore, type HamiBranch } from '../../stores/hamiTabStore';
-import { useRepresentativeSummary } from '../../hooks/useRepresentativeSummary';
+import { useHamiWorking, useRepresentativeSummary } from '../../hooks/useRepresentativeSummary';
 import { useRepresentativeName } from '../../hooks/useRepresentativeName';
 import { useOpenHami } from '../../hooks/useOpenHami';
-import { HamiDecisionsList } from './HamiDecisionsList';
-import { HamiUnreadList, type HamiHandOffSeed } from './HamiUnreadList';
+import { HamiNotificationsList, type HamiHandOffSeed } from './HamiNotificationsList';
 import { HamiRunsList } from './HamiRunsList';
 import { hamiRunsCount } from './HamiNewsChips';
 import { HamiJobInput, goToStartedConversation, type HamiJobInputHandle } from './HamiJobInput';
+import { HamiWorkingDots } from './HamiAvatar';
 
 interface HamiTabContentProps {
   /** The frame covers the screen (phone) — no input focus on open (SM 결정 11). */
@@ -40,11 +41,10 @@ interface HamiTabContentProps {
   onNavigate?: () => void;
 }
 
-const BRANCHES: HamiBranch[] = ['decisions', 'unread', 'runs'];
+const BRANCHES: HamiBranch[] = ['notifications', 'runs'];
 
 const BRANCH_TITLE: Record<HamiBranch, string> = {
-  decisions: 'hami.decisions.title',
-  unread: 'hami.unread.title',
+  notifications: 'hami.notifications.title',
   runs: 'hami.runs.title',
 };
 
@@ -89,9 +89,9 @@ export function HamiTabContent({ overlay, onNavigate }: HamiTabContentProps) {
     onNavigate?.();
   };
 
+  const working = useHamiWorking(summary);
   const counts: Record<HamiBranch, number> = {
-    decisions: summary?.decisions ?? 0,
-    unread: summary?.unread ?? 0,
+    notifications: (summary?.decisions ?? 0) + (summary?.unread ?? 0),
     runs: hamiRunsCount(summary),
   };
 
@@ -119,21 +119,29 @@ export function HamiTabContent({ overlay, onNavigate }: HamiTabContentProps) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3" role="tabpanel" data-testid={`hami-tab-list-${branch}`}>
-        {branch === 'decisions'
-          ? <HamiDecisionsList onNavigate={onNavigate} />
-          : branch === 'unread'
-            ? <HamiUnreadList onNavigate={onNavigate} onHandOff={handOff} />
-            : <HamiRunsList onNavigate={onNavigate} />}
+        {branch === 'notifications'
+          ? <HamiNotificationsList onNavigate={onNavigate} onHandOff={handOff} />
+          : <HamiRunsList onNavigate={onNavigate} />}
       </div>
 
       <div className="border-t border-gray-200 px-3 pb-3 pt-2 dark:border-surface-line">
         <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
-          {sent ? (
-            <p className="flex min-w-0 items-center gap-2 text-xs text-sky-800 dark:text-sky-200" role="status" data-testid="hami-tab-sent">
-              <span className="min-w-0 truncate">{t('hami.tab.sent', { name })}</span>
-              <button type="button" onClick={() => void viewSent()} className="shrink-0 font-medium underline" data-testid="hami-tab-view-sent">
-                {t('hami.tab.viewSent')}
-              </button>
+          {sent || working ? (
+            <p className="flex min-w-0 items-center gap-2 text-xs text-sky-800 dark:text-sky-200" role="status" data-testid={sent ? 'hami-tab-sent' : undefined}>
+              {/* While Hami works, that is what the line says — the job just handed over included. */}
+              {working ? (
+                <span className="flex min-w-0 items-center gap-1.5" data-testid="hami-tab-working">
+                  <span className="min-w-0 truncate">{t('hami.working', { name })}</span>
+                  <HamiWorkingDots />
+                </span>
+              ) : (
+                <span className="min-w-0 truncate">{t('hami.tab.sent', { name })}</span>
+              )}
+              {sent && (
+                <button type="button" onClick={() => void viewSent()} className="shrink-0 font-medium underline" data-testid="hami-tab-view-sent">
+                  {t('hami.tab.viewSent')}
+                </button>
+              )}
             </p>
           ) : <span />}
           <button

@@ -20,6 +20,8 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type {
   BackgroundTaskOutputResponse,
+  SessionEngineRestartResponse,
+  SessionMcpReloadResponse,
   EngineProvider,
   KillBackgroundTaskResponse,
   PermissionMode,
@@ -59,8 +61,10 @@ import {
   getQueuedChainPermissionModes,
   getSessionPermissionMode,
   isSessionStreaming,
+  reloadSessionMcpServers,
   removeChainItem,
   reorderChainItems,
+  restartSessionEngine,
   type ApplySessionPermissionModeResult,
   type ClearChainResult,
   type RemoveChainItemResult,
@@ -82,6 +86,8 @@ export const HAMMOC_CHAIN_CLEAR_TOOL = 'hammoc_chain_clear';
 export const HAMMOC_SESSION_DELETE_TOOL = 'hammoc_session_delete';
 export const HAMMOC_SESSION_CLEANUP_PHANTOM_TOOL = 'hammoc_session_cleanup_phantom';
 export const HAMMOC_SESSION_PERMISSION_MODE_TOOL = 'hammoc_session_permission_mode';
+export const HAMMOC_SESSION_MCP_RELOAD_TOOL = 'hammoc_session_mcp_reload';
+export const HAMMOC_SESSION_ENGINE_RESTART_TOOL = 'hammoc_session_engine_restart';
 
 /** Bounds of what the session-tidy tools return or take at once (hard constraint 8). */
 export const SESSION_TIDY_TOOL_LIMITS = {
@@ -157,6 +163,10 @@ export interface SessionTidyToolDeps {
     opts: { projectSlug?: string; reason: string; stillJudged?: () => Promise<boolean> },
   ): Promise<ApplySessionPermissionModeResult>;
   broadcastPermissionMode(sessionId: string, mode: PermissionMode): void;
+  /** ISSUE-192: websocket reloadSessionMcpServers — attach newly configured MCP servers to the running engine. */
+  reloadMcp(sessionId: string): Promise<SessionMcpReloadResponse>;
+  /** ISSUE-192: websocket restartSessionEngine — close the engine now or once its turn ends. */
+  restartEngine(sessionId: string): Promise<SessionEngineRestartResponse>;
 }
 
 export function defaultSessionTidyToolDeps(): SessionTidyToolDeps {
@@ -195,6 +205,8 @@ export function defaultSessionTidyToolDeps(): SessionTidyToolDeps {
         .map((w) => w.permissionMode!),
     applyPermissionMode: (id, mode, opts) => applySessionPermissionMode(id, mode, opts),
     broadcastPermissionMode: (id, mode) => broadcastSessionPermissionMode(id, mode),
+    reloadMcp: (id) => reloadSessionMcpServers(id),
+    restartEngine: (id) => restartSessionEngine(id),
   };
 }
 
@@ -277,6 +289,14 @@ async function resolveSession(
   }
   return scope;
 }
+
+/** ISSUE-192: a conversation given by id, else the calling one — the engine tools act on your own by default. */
+function engineTargetOf(caller: McpSessionContext | undefined, args: { sessionId?: string; projectSlug?: string }): { sessionId: string; projectSlug?: string } | null {
+  const sessionId = args.sessionId ?? caller?.sessionId;
+  return sessionId ? { sessionId, projectSlug: args.projectSlug } : null;
+}
+
+const NO_ENGINE_TARGET = 'No conversation to act on: pass `sessionId` (this call does not come from a conversation).';
 
 /** For a gate `target`: the scope, or a defined refusal before the judgment. */
 async function requireScope(scope: Promise<TidyScope>): Promise<Extract<TidyScope, { ok: true }>> {
@@ -990,6 +1010,112 @@ export function registerSessionTidyTools(server: McpServer, deps: SessionTidyToo
           diverged: applied.diverged,
         },
       );
+    },
+    gateDeps,
+  );
+
+  const engineSessionArg = z
+    .string()
+    .optional()
+    .describe('Target conversation id (default: the calling conversation). See hammoc_session_list.');
+
+  // ── R2: hammoc_session_mcp_reload (ISSUE-192) ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_SESSION_MCP_RELOAD_TOOL,
+      grade: 'R2',
+      title: "Attach newly configured MCP servers to a conversation's engine",
+      description:
+        "Attach the MCP servers configured since a conversation's engine started to that running engine, without restarting it. " +
+        'An engine loads its MCP servers only when it starts, so one added after that (`claude mcp add`, the harness workbench, .mcp.json) ' +
+        'is missing from it; servers that had failed or needed a login (/mcp) are reconnected too. Called for your own conversation (the default), the new tools are usable ' +
+        'from your next step in this same turn — find them with ToolSearch. A Codex or CLI-engine conversation starts a fresh engine every turn ' +
+        'and reads the settings by itself. Plugins, hooks and CLAUDE.md are read only at start: use hammoc_session_engine_restart for those.',
+      inputSchema: { sessionId: engineSessionArg, projectSlug: projectSlugArg },
+      annotations: { openWorldHint: false },
+      target: async (input, caller) => {
+        const t = engineTargetOf(caller, input);
+        if (!t) throw new GradeTargetError(NO_ENGINE_TARGET);
+        await requireScope(resolveSession(caller, deps, t, 'reloading MCP servers'));
+        return {};
+      },
+    },
+    async (args, caller) => {
+      const t = engineTargetOf(caller, args);
+      if (!t) return mcpToolError(NO_ENGINE_TARGET);
+      const scope = await resolveSession(caller, deps, t, 'reloading MCP servers');
+      if (!scope.ok) return mcpToolError(scope.message);
+      let result: SessionMcpReloadResponse;
+      try {
+        result = await deps.reloadMcp(t.sessionId);
+      } catch (err) {
+        return mcpToolError(`Could not reload the MCP servers: ${errText(err)}`);
+      }
+      log.info(`MCP session_mcp_reload: project="${scope.projectSlug}", session=${t.sessionId}, outcome=${result.outcome}`);
+      if (result.outcome !== 'reloaded') {
+        return toolResult(
+          result.outcome === 'per-turn'
+            ? `Conversation ${t.sessionId} starts a fresh engine every turn, which reads the MCP settings by itself — they apply from its next message.`
+            : `No engine is running for conversation ${t.sessionId} — its next message starts one that reads the current MCP settings.`,
+          { sessionId: t.sessionId, projectSlug: scope.projectSlug, outcome: result.outcome },
+        );
+      }
+      const failed = Object.entries(result.errors).map(([name, why]) => `${name} (${why})`);
+      const parts = [
+        result.added.length > 0 ? `attached ${result.added.join(', ')}` : 'no new server to attach',
+        ...(result.removed.length > 0 ? [`detached ${result.removed.join(', ')} (no longer in the settings)`] : []),
+        ...(result.reconnected.length > 0 ? [`reconnected ${result.reconnected.join(', ')}`] : []),
+        ...(failed.length > 0 ? [`could not attach ${failed.join(', ')}`] : []),
+      ];
+      return toolResult(`MCP servers of conversation ${t.sessionId}: ${parts.join('; ')}.`, {
+        sessionId: t.sessionId,
+        projectSlug: scope.projectSlug,
+        ...result,
+      });
+    },
+    gateDeps,
+  );
+
+  // ── R2: hammoc_session_engine_restart (ISSUE-192) ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_SESSION_ENGINE_RESTART_TOOL,
+      grade: 'R2',
+      title: "Restart a conversation's engine",
+      description:
+        "Restart a conversation's engine so its next message continues on a new one that reads the current plugins, hooks, CLAUDE.md and MCP settings. " +
+        'An engine reads them only when it starts. A busy engine — a turn in progress, ' +
+        'including your own when you call this for your conversation (the default) — is closed only after that turn ends, so this never cuts ' +
+        'the turn; nothing after it runs on the old engine. For MCP servers alone prefer hammoc_session_mcp_reload, which needs no restart.',
+      inputSchema: { sessionId: engineSessionArg, projectSlug: projectSlugArg },
+      annotations: { openWorldHint: false },
+      target: async (input, caller) => {
+        const t = engineTargetOf(caller, input);
+        if (!t) throw new GradeTargetError(NO_ENGINE_TARGET);
+        await requireScope(resolveSession(caller, deps, t, 'restarting an engine'));
+        return {};
+      },
+    },
+    async (args, caller) => {
+      const t = engineTargetOf(caller, args);
+      if (!t) return mcpToolError(NO_ENGINE_TARGET);
+      const scope = await resolveSession(caller, deps, t, 'restarting an engine');
+      if (!scope.ok) return mcpToolError(scope.message);
+      let result: SessionEngineRestartResponse;
+      try {
+        result = await deps.restartEngine(t.sessionId);
+      } catch (err) {
+        return mcpToolError(`Could not restart the engine: ${errText(err)}`);
+      }
+      log.info(`MCP session_engine_restart: project="${scope.projectSlug}", session=${t.sessionId}, outcome=${result.outcome}`);
+      const text = result.outcome === 'closed'
+        ? `The engine of conversation ${t.sessionId} was closed — its next message continues on a new engine.`
+        : result.outcome === 'scheduled'
+          ? `The engine of conversation ${t.sessionId} is busy, so it closes once its current turn ends — the next message continues on a new engine.`
+          : `No engine is running for conversation ${t.sessionId} — its next message starts a fresh one anyway.`;
+      return toolResult(text, { sessionId: t.sessionId, projectSlug: scope.projectSlug, outcome: result.outcome });
     },
     gateDeps,
   );

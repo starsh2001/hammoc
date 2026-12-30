@@ -103,7 +103,7 @@ describe('useBmadStatus', () => {
 
     await waitFor(() => {
       expect(result.current.error).toBe(
-        'BMad 프로젝트 현황을 불러오는 중 오류가 발생했습니다.',
+        'BMad v4 프로젝트 현황을 불러오는 중 오류가 발생했습니다.',
       );
     });
   });

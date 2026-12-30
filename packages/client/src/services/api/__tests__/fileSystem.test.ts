@@ -65,7 +65,7 @@ describe('fileSystemApi', () => {
 
   describe('readFile', () => {
     it('calls api.get with correct URL', async () => {
-      const mockResponse = { content: 'hello', isBinary: false, isTruncated: false };
+      const mockResponse = { content: 'hello', isBinary: false, isLarge: false };
       vi.mocked(api.get).mockResolvedValue(mockResponse);
 
       const result = await fileSystemApi.readFile('my-project', 'src/index.ts');
@@ -103,7 +103,7 @@ describe('fileSystemApi', () => {
         { headers: { 'X-Hammoc-Socket-Id': 'socket-1' } },
       );
 
-      // A read without a version (older server, truncated file) keeps the mtime guard alone.
+      // A read without a version (older server) keeps the mtime guard alone.
       await fileSystemApi.writeFile('my-project', 'a.md', 'x', { mtime: 'm1', version: null });
       expect(api.put).toHaveBeenLastCalledWith(
         '/projects/my-project/fs/write?path=a.md',

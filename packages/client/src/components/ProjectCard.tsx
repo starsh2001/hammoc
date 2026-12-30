@@ -6,7 +6,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useOverlayEscape } from '../hooks/useOverlayEscape';
-import { MessageSquare, Clock, MoreVertical, Trash2, Wand2, ArrowLeftRight, EyeOff, Eye, AlertTriangle, Pin, PinOff, FolderInput } from 'lucide-react';
+import { MessageSquare, Clock, MoreVertical, Trash2, Wand2, ArrowLeftRight, EyeOff, Eye, AlertTriangle, Pin, PinOff, FolderInput, Archive } from 'lucide-react';
 import type { ProjectInfo, DashboardProjectStatus, Methodology, MethodologyBundle } from '@hammoc/shared';
 import { formatRelativeTime, formatProjectPath } from '../utils/formatters';
 import { getMethodologyBadge } from '../utils/methodologyPresentation';
@@ -45,13 +45,17 @@ interface ProjectCardProps {
   onUnpin?: (projectSlug: string) => void;
   /** Story BS-35: open the "Move location…" dialog for this project. */
   onRelocate?: (projectSlug: string) => void;
+  /** ISSUE-195: open the "Archive…" dialog for this project. */
+  onArchive?: (projectSlug: string) => void;
   methodologyBundles?: MethodologyBundle[];
   dashboardStatus?: DashboardProjectStatus;
+  /** The status row is being re-read and the held one may be stale — the card shows loading instead. */
+  dashboardStatusLoading?: boolean;
   /** RU-09.1.1 v2 #80: the delete closes an unfinished move of this project — the dialog says so. */
   closesUnfinishedRelocation?: boolean;
 }
 
-export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, onTransitionMethodology, onHide, onUnhide, isHidden, onPin, onUnpin, onRelocate, methodologyBundles = [], dashboardStatus, closesUnfinishedRelocation = false }: ProjectCardProps) {
+export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, onTransitionMethodology, onHide, onUnhide, isHidden, onPin, onUnpin, onRelocate, onArchive, methodologyBundles = [], dashboardStatus, dashboardStatusLoading = false, closesUnfinishedRelocation = false }: ProjectCardProps) {
   const { t } = useTranslation('common');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -69,7 +73,7 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
   // every session change, while the list is only refetched on mount/reconnect.
   // Read the live value so the card never lags the summary total; fall back to
   // the list value until the first status arrives.
-  const sessionCount = dashboardStatus?.totalSessionCount ?? project.sessionCount;
+  const sessionCount = (dashboardStatusLoading ? undefined : dashboardStatus?.totalSessionCount) ?? project.sessionCount;
 
   const handleClick = () => {
     if (!menuOpen) {
@@ -106,6 +110,12 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
     e.stopPropagation();
     setMenuOpen(false);
     onRelocate?.(project.projectSlug);
+  };
+
+  const handleArchiveClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setMenuOpen(false);
+    onArchive?.(project.projectSlug);
   };
 
   const handleDeleteClick = (e: React.MouseEvent) => {
@@ -240,7 +250,7 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
             this root: opacity < 1 makes the root a stacking context that traps
             the menu under the cards painted after it. The open card is lifted
             (z-20 above) so its menu also clears the neighbours' z-10 kebabs. */}
-        {(onDelete || onInstallMethodology || onTransitionMethodology || onHide || onUnhide || onPin || onUnpin || onRelocate) && (
+        {(onDelete || onInstallMethodology || onTransitionMethodology || onHide || onUnhide || onPin || onUnpin || onRelocate || onArchive) && (
           <div ref={menuRef} className="absolute top-2 right-2 z-10">
             <button
               ref={menuButtonRef}
@@ -334,6 +344,18 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
                     {t('project.relocate')}
                   </button>
                 )}
+                {onArchive && (
+                  <button
+                    type="button"
+                    onClick={handleArchiveClick}
+                    role="menuitem"
+                    data-testid="project-menu-archive"
+                    className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-surface-subtle transition-colors"
+                  >
+                    <Archive className="w-4 h-4" aria-hidden="true" />
+                    {t('project.archive.menu')}
+                  </button>
+                )}
                 {onDelete && (
                   <button
                     type="button"
@@ -400,7 +422,7 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
           </h3>
 
           {/* Dashboard Status Indicators */}
-          <ProjectStatusIndicators status={dashboardStatus} />
+          <ProjectStatusIndicators status={dashboardStatus} loading={dashboardStatusLoading} />
 
           {/* Meta Information */}
           <div className="flex items-center justify-between text-sm text-gray-500 dark:text-gray-300 mt-2">

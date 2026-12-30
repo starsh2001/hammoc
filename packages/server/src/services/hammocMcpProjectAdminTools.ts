@@ -28,9 +28,17 @@ import {
   THINKING_EFFORTS,
   type BrowseResponse,
   type CommandsResponse,
+  type GrovespecUpgradeRefused,
+  type GrovespecUpgradeResult,
+  type WeavedocUpgradeRefused,
+  type WeavedocUpgradeResult,
   type Methodology,
   type MethodologyBundle,
   type MethodologyTransitionPreview,
+  type ProjectArchiveListResponse,
+  type ProjectArchivePreview,
+  type ProjectArchiveResponse,
+  type ProjectArchiveRestoreResponse,
   type ProjectInfo,
   type ProjectSettingsApiResponse,
   type RelocationForgetResponse,
@@ -69,6 +77,16 @@ import { PATH_REJECTION_I18N_KEY } from '../utils/pathRejection.js';
 import { systemBrowseService } from './systemBrowseService.js';
 import { commandService } from './commandService.js';
 import { getProjectRelocationService } from './projectRelocationService.js';
+import { grovespecUpgradeService } from './grovespecUpgradeService.js';
+import { weavedocUpgradeService } from './weavedocUpgradeService.js';
+import {
+  archiveProject,
+  deleteArchive,
+  listArchives,
+  previewArchive,
+  ProjectArchiveError,
+  restoreArchive,
+} from './projectArchiveService.js';
 import i18next from '../i18n.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -83,11 +101,19 @@ export const HAMMOC_PROJECT_COMMANDS_LIST_TOOL = 'hammoc_project_commands_list';
 export const HAMMOC_PROJECT_TRANSITION_PREVIEW_TOOL = 'hammoc_project_methodology_transition_preview';
 export const HAMMOC_PROJECT_RELOCATION_LIST_TOOL = 'hammoc_project_relocation_list';
 export const HAMMOC_PROJECT_METHODOLOGY_INSTALL_TOOL = 'hammoc_project_methodology_install';
+export const HAMMOC_GROVESPEC_UPGRADE_TOOL = 'hammoc_grovespec_upgrade';
+export const HAMMOC_WEAVEDOC_UPGRADE_TOOL = 'hammoc_weavedoc_upgrade';
 export const HAMMOC_PROJECT_SETTINGS_UPDATE_TOOL = 'hammoc_project_settings_update';
 export const HAMMOC_PROJECT_PERMISSION_SETTINGS_UPDATE_TOOL = 'hammoc_project_permission_settings_update';
 export const HAMMOC_PROJECT_TRANSITION_TOOL = 'hammoc_project_methodology_transition';
 export const HAMMOC_PROJECT_DELETE_TOOL = 'hammoc_project_delete';
 export const HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL = 'hammoc_project_relocation_backup_delete';
+// ISSUE-195: project archive
+export const HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL = 'hammoc_project_archive_preview';
+export const HAMMOC_PROJECT_ARCHIVE_LIST_TOOL = 'hammoc_project_archive_list';
+export const HAMMOC_PROJECT_ARCHIVE_TOOL = 'hammoc_project_archive';
+export const HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL = 'hammoc_project_archive_restore';
+export const HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL = 'hammoc_project_archive_delete';
 
 /** Bounds of what the project-admin tools return (hard constraint 8). */
 export const PROJECT_ADMIN_TOOL_LIMITS = {
@@ -127,12 +153,22 @@ export interface ProjectAdminToolDeps {
     version: string | undefined,
     force: boolean,
   ): Promise<{ project: ProjectInfo; methodology: Methodology; installedVersion: string }>;
+  /** Story BS-52: move a GroveSpec project onto a newer bundled GroveSpec (a refusal is an answer). */
+  upgradeGrovespec(projectSlug: string, version: string | undefined): Promise<GrovespecUpgradeResult>;
+  /** Story BS-54: move a WeaveDoc project onto a newer bundled WeaveDoc, a schema-3 mine onto schema 4 (a refusal is an answer). */
+  upgradeWeavedoc(projectSlug: string, version: string | undefined): Promise<WeavedocUpgradeResult>;
   /** Multi-device sync after an install / transition (best-effort). */
   broadcastSettings(projectSlug: string): Promise<void>;
   deleteProject(projectSlug: string, deleteFiles: boolean): Promise<DeleteProjectResult>;
   listRelocations(query: { state?: 'unfinished'; projectSlug?: string }): Promise<RelocationRecord[]>;
   forgetRelocationBackup(journalId: string): Promise<RelocationForgetResponse | { rejected: RelocationRejection; details?: unknown }>;
   methodologyArchiveRoot(projectSlug: string): string;
+  /** ISSUE-195: project archive (projectArchiveService — refusals throw ProjectArchiveError). */
+  previewArchive(projectSlug: string): Promise<ProjectArchivePreview>;
+  archiveProject(projectSlug: string): Promise<ProjectArchiveResponse>;
+  listArchives(): Promise<ProjectArchiveListResponse>;
+  restoreArchive(archiveId: string): Promise<ProjectArchiveRestoreResponse>;
+  deleteArchive(archiveId: string): Promise<{ archiveId: string; freedBytes: number }>;
   /** The server's English text for an i18n key (the REST messages, in English). */
   englishText(key: string, params?: Record<string, unknown>): string;
 }
@@ -154,16 +190,73 @@ function defaultDeps(): ProjectAdminToolDeps {
     buildTransitionPreview: (slug, target) => projectService.buildTransitionPreview(slug, target),
     transitionMethodology: (slug, target, version, archivePaths) => projectService.transitionMethodology(slug, target, version, archivePaths),
     installMethodology: (slug, m, version, force) => projectService.installMethodologyForProject(slug, m, version, force),
+    upgradeGrovespec: (slug, version) => grovespecUpgradeService.upgrade(slug, version),
+    upgradeWeavedoc: (slug, version) => weavedocUpgradeService.upgrade(slug, version),
     broadcastSettings: (slug) => broadcastProjectSettings(slug),
     deleteProject: (slug, deleteFiles) => deleteProjectWithRecords(slug, deleteFiles),
     listRelocations: async (query) => (await getProjectRelocationService()).list(query),
     forgetRelocationBackup: async (journalId) => (await getProjectRelocationService()).forgetBackup(journalId),
     methodologyArchiveRoot: (slug) => resolveMethodologyArchiveRoot(slug),
+    previewArchive: (slug) => previewArchive(slug),
+    archiveProject: (slug) => archiveProject(slug),
+    listArchives: () => listArchives(),
+    restoreArchive: (id) => restoreArchive(id),
+    deleteArchive: (id) => deleteArchive(id),
     englishText: (key, params) => i18next.getFixedT('en')(key, params),
   };
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────────────────
+
+/** Why a GroveSpec upgrade changed nothing (or was undone), for an agent to act on. */
+const UPGRADE_REFUSAL: Record<GrovespecUpgradeRefused['reason'], string> = {
+  'not-installed': 'the project carries no readable .grovespec/VERSION',
+  'up-to-date': 'no newer GroveSpec is bundled with this server',
+  busy: 'something is live in the project — let it finish, then upgrade',
+  'not-a-repository': 'the project folder is not in a git repository (each upgrade step is a commit)',
+  'no-commit': 'the repository has no commit yet',
+  staged: 'the index holds staged changes, which would ride along in the upgrade commits — commit or unstage them first',
+  'dirty-runtime': 'the GroveSpec runtime or skills have uncommitted changes the upgrade would replace — commit or discard them first',
+  files: 'the new runtime could not be put in place',
+  migration: "GroveSpec's own migration refused — settle what it names with the installed runtime, then upgrade again",
+  'dirty-records':
+    "GroveSpec's own migration refused over uncommitted changes to files it moves — commit them or set them aside (git stash), then upgrade again",
+  git: 'a git step failed',
+};
+
+function upgradeRefusalText(projectSlug: string, r: GrovespecUpgradeRefused): string {
+  const at = r.step ? ` (grovespec migrate ${r.step})` : '';
+  const head =
+    r.rollback === 'failed'
+      ? `The GroveSpec upgrade of project "${projectSlug}" stopped${at}: ${UPGRADE_REFUSAL[r.reason]}. Undoing what it had done FAILED — the upgrade started at ${r.start}; check the branch before anything else.`
+      : `Nothing changed in project "${projectSlug}"${at}: ${UPGRADE_REFUSAL[r.reason]}.` +
+        (r.rollback === 'done' ? ` The commits made before it were undone — the branch is back at ${r.start}${r.from ? ` and the project on GroveSpec ${r.from}` : ''}.` : '');
+  return [head, ...r.lines.map((l) => `  ${l}`)].join('\n');
+}
+
+const WEAVEDOC_UPGRADE_REFUSAL: Record<WeavedocUpgradeRefused['reason'], string> = {
+  'not-installed': 'it carries no readable .weavedoc/VERSION',
+  'up-to-date': 'no newer WeaveDoc is bundled and the mine needs no move',
+  'needs-bridge': 'the mine is schema 1 or 2 — it reaches schema 3 only through the pinned bridge runtimes, which this server does not carry',
+  busy: 'something is live in it',
+  'not-a-repository': 'the project folder is not in a git repository',
+  'no-commit': 'the repository has no commit yet',
+  staged: 'the index holds staged changes (they would ride along in the upgrade commits)',
+  'dirty-runtime': 'the runtime or the skills it replaces have uncommitted changes',
+  'dirty-mine': 'mine files migrate v4 rewrites have uncommitted changes',
+  files: 'the new runtime could not be put in place (the old one was put back)',
+  migration: "WeaveDoc's own migrate v4 refused — settle what it names with the installed runtime, then upgrade again",
+  git: 'a git step failed',
+};
+
+function weavedocRefusalText(projectSlug: string, r: WeavedocUpgradeRefused): string {
+  const head =
+    r.rollback === 'failed'
+      ? `The WeaveDoc upgrade of project "${projectSlug}" stopped: ${WEAVEDOC_UPGRADE_REFUSAL[r.reason]}. Undoing what it had done FAILED — the upgrade started at ${r.start}; check the branch before anything else.`
+      : `Nothing changed in project "${projectSlug}": ${WEAVEDOC_UPGRADE_REFUSAL[r.reason]}.` +
+        (r.rollback === 'done' ? ` The commits made before it were undone — the branch is back at ${r.start}${r.from ? ` and the project on WeaveDoc ${r.from}` : ''}.` : '');
+  return [head, ...r.lines.map((l) => `  ${l}`)].join('\n');
+}
 
 function cut(text: string, max: number): { text: string; truncated: boolean } {
   return text.length <= max ? { text, truncated: false } : { text: `${text.slice(0, max)}…`, truncated: true };
@@ -730,6 +823,12 @@ export function registerProjectAdminTools(server: McpServer, deps: ProjectAdminT
               `on top (existing files are kept), or switch with ${HAMMOC_PROJECT_TRANSITION_TOOL}.`,
           );
         }
+        if (code === 'METHODOLOGY_VERSION_CONFLICT') {
+          return mcpToolError(
+            `Nothing was installed: project "${scope.projectSlug}" already carries another ${args.methodology === 'weavedoc' ? 'WeaveDoc' : 'GroveSpec'} version. Existing files are ` +
+              `never overwritten, so installing on top would leave a runtime made of two versions — upgrade it with ${args.methodology === 'weavedoc' ? HAMMOC_WEAVEDOC_UPGRADE_TOOL : HAMMOC_GROVESPEC_UPGRADE_TOOL} instead.`,
+          );
+        }
         if (code === 'NO_METHODOLOGY_VERSION') {
           return mcpToolError(
             `Nothing was installed: ${args.version ? `version "${args.version}" of ${args.methodology} is not available` : `no ${args.methodology} bundle is available on this server`} — see ${HAMMOC_PROJECT_METHODOLOGY_OPTIONS_TOOL}.`,
@@ -751,6 +850,109 @@ export function registerProjectAdminTools(server: McpServer, deps: ProjectAdminT
         installedVersion: result.installedVersion,
         projectMethodology: result.project.methodology,
       });
+    },
+    gateDeps,
+  );
+
+  // ── R2: hammoc_grovespec_upgrade (Story BS-52) ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_GROVESPEC_UPGRADE_TOOL,
+      grade: 'R2',
+      title: "Upgrade a project's GroveSpec",
+      description:
+        "Move a GroveSpec project onto a newer GroveSpec bundled with this server, as the dashboard's upgrade button does: " +
+        'the runtime and the skills are replaced in one commit, and when the move crosses a format (0.x to 1.0) the bundled ' +
+        "runtime's own `grovespec migrate changelog`, `issues`, `packages` and `specs` move the records, each in a commit of its own. " +
+        'Nothing changes while something is in the way (a turn, queued chain item or script runner live in the project; staged ' +
+        'changes; uncommitted edits to the runtime or skills), and a migration GroveSpec refuses (work of the old model still in ' +
+        'flight, or uncommitted edits to files it moves) takes the branch back to where it started — the answer says why and what ' +
+        'to settle first. ' +
+        `\`version\` defaults to the newest bundled GroveSpec (${HAMMOC_PROJECT_METHODOLOGY_OPTIONS_TOOL}).`,
+      inputSchema: {
+        version: z.string().optional().describe('A bundled GroveSpec version newer than the installed one.'),
+        projectSlug: projectSlugArg,
+      },
+      annotations: { openWorldHint: false },
+      target: async (input, caller) => ({
+        projectSlugs: [(await requireAdminProject(caller, deps, input.projectSlug, 'upgrading GroveSpec')).projectSlug],
+      }),
+      screen: 'grovespec-upgrade',
+    },
+    async (args, caller) => {
+      const scope = await resolveAdminProject(caller, deps, args.projectSlug, 'upgrading GroveSpec');
+      if (!scope.ok) return mcpToolError(scope.message);
+      let result: GrovespecUpgradeResult;
+      try {
+        result = await deps.upgradeGrovespec(scope.projectSlug, args.version);
+      } catch (err) {
+        const code = errCode(err);
+        if (code === 'NOT_GROVESPEC') return mcpToolError(`Nothing changed: project "${scope.projectSlug}" does not follow GroveSpec.`);
+        if (code === 'NO_METHODOLOGY_VERSION') {
+          return mcpToolError(`Nothing changed: GroveSpec ${args.version} is not bundled with this server — see ${HAMMOC_PROJECT_METHODOLOGY_OPTIONS_TOOL}.`);
+        }
+        if (isProjectNotFound(err)) return mcpToolError(NOT_FOUND_AFTER(scope.projectSlug));
+        return mcpToolError(`GroveSpec upgrade failed${code ? ` (${code})` : ''}: ${errText(err)}`);
+      }
+      if (!result.upgraded) return mcpToolError(upgradeRefusalText(scope.projectSlug, result));
+      log.info(`MCP grovespec_upgrade: project="${scope.projectSlug}", ${result.from} -> ${result.to}, ${result.commits.length} commit(s)`);
+      return toolResult(
+        `Upgraded GroveSpec ${result.from} -> ${result.to} in project "${scope.projectSlug}" — ${result.commits.length} commit(s), nothing pushed.`,
+        { projectSlug: scope.projectSlug, from: result.from, to: result.to, commits: result.commits },
+      );
+    },
+    gateDeps,
+  );
+
+  // ── R2: hammoc_weavedoc_upgrade (Story BS-54) ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_WEAVEDOC_UPGRADE_TOOL,
+      grade: 'R2',
+      title: "Upgrade a project's WeaveDoc",
+      description:
+        "Move a WeaveDoc project onto a newer WeaveDoc bundled with this server, as the dashboard's upgrade button does: " +
+        'the runtime and the skills are replaced in one commit (the mine\'s config and contents are not touched), and when the ' +
+        "mine is still schema 3 the bundled runtime's own `weavedoc migrate v4` moves it to schema 4 in a commit of its own " +
+        '(structure only — its clean-up worklist then waits for weavedoc map). Nothing changes while something is in the way ' +
+        '(a turn, queued chain item or script runner live in the project; staged changes; uncommitted edits to the runtime, the ' +
+        'skills or the mine files the move rewrites), a blocker migrate v4 names (an unfinished truth apply or consecration, an ' +
+        'open verify run) is answered before anything is written, and a move that fails after the swap takes the branch back ' +
+        'to where it started — the answer says why and what to settle first. A schema-1/2 mine is refused: it needs the pinned ' +
+        `bridge runtimes first. \`version\` defaults to the newest bundled WeaveDoc (${HAMMOC_PROJECT_METHODOLOGY_OPTIONS_TOOL}).`,
+      inputSchema: {
+        version: z.string().optional().describe('A bundled WeaveDoc version (newer than the installed one, or the same when the mine still needs migrate v4).'),
+        projectSlug: projectSlugArg,
+      },
+      annotations: { openWorldHint: false },
+      target: async (input, caller) => ({
+        projectSlugs: [(await requireAdminProject(caller, deps, input.projectSlug, 'upgrading WeaveDoc')).projectSlug],
+      }),
+      screen: 'weavedoc-upgrade',
+    },
+    async (args, caller) => {
+      const scope = await resolveAdminProject(caller, deps, args.projectSlug, 'upgrading WeaveDoc');
+      if (!scope.ok) return mcpToolError(scope.message);
+      let result: WeavedocUpgradeResult;
+      try {
+        result = await deps.upgradeWeavedoc(scope.projectSlug, args.version);
+      } catch (err) {
+        const code = errCode(err);
+        if (code === 'NOT_WEAVEDOC') return mcpToolError(`Nothing changed: project "${scope.projectSlug}" does not follow WeaveDoc.`);
+        if (code === 'NO_METHODOLOGY_VERSION') {
+          return mcpToolError(`Nothing changed: WeaveDoc ${args.version} is not bundled with this server — see ${HAMMOC_PROJECT_METHODOLOGY_OPTIONS_TOOL}.`);
+        }
+        if (isProjectNotFound(err)) return mcpToolError(NOT_FOUND_AFTER(scope.projectSlug));
+        return mcpToolError(`WeaveDoc upgrade failed${code ? ` (${code})` : ''}: ${errText(err)}`);
+      }
+      if (!result.upgraded) return mcpToolError(weavedocRefusalText(scope.projectSlug, result));
+      log.info(`MCP weavedoc_upgrade: project="${scope.projectSlug}", ${result.from} -> ${result.to}${result.migrated ? ' (migrated)' : ''}, ${result.commits.length} commit(s)`);
+      return toolResult(
+        `Upgraded WeaveDoc ${result.from} -> ${result.to} in project "${scope.projectSlug}"${result.migrated ? ' and moved the mine to schema 4 (its clean-up worklist waits for weavedoc map)' : ''} — ${result.commits.length} commit(s), nothing pushed.`,
+        { projectSlug: scope.projectSlug, from: result.from, to: result.to, migrated: result.migrated, commits: result.commits },
+      );
     },
     gateDeps,
   );
@@ -1092,6 +1294,195 @@ export function registerProjectAdminTools(server: McpServer, deps: ProjectAdminT
     },
     gateDeps,
   );
+  // ── ISSUE-195: project archive ──
+  const archiveErrorText = (err: unknown): string =>
+    err instanceof ProjectArchiveError ? deps.englishText(`projectArchive.error.${err.code}`, { path: err.path ?? '' }) : errText(err);
+  const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+
+  // ── R1: hammoc_project_archive_preview ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL,
+      grade: 'R1',
+      title: 'Preview archiving a Hammoc project',
+      description:
+        `What ${HAMMOC_PROJECT_ARCHIVE_TOOL} would take, as the project card's Archive dialog shows it: the bytes and files of the ` +
+        'project folder that go in, the rebuildable folders left out (dependency installs, build output, caches), the Claude / ' +
+        'Codex conversations and runner records that go in, the reservations that end, the conversations still answering ' +
+        '(stopped first), and why it cannot be archived now if so. Reads only.',
+      inputSchema: { projectSlug: projectSlugArg },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      target: () => ({}),
+    },
+    async (args, caller) => {
+      const scope = await resolveAdminProject(caller, deps, args.projectSlug, 'previewing an archive');
+      if (!scope.ok) return mcpToolError(scope.message);
+      let p: ProjectArchivePreview;
+      try {
+        p = await deps.previewArchive(scope.projectSlug);
+      } catch (err) {
+        return mcpToolError(`Could not check the project: ${archiveErrorText(err)}`);
+      }
+      const blocked = p.blocked ? ` It cannot be archived now: ${deps.englishText(`projectArchive.error.${p.blocked.code}`, { path: p.blocked.path ?? '' })}` : '';
+      return toolResult(
+        `Archiving "${p.projectSlug}" (${p.projectPath}) would pack ${p.projectFiles} file(s) of the folder (${mb(p.projectBytes)}), ` +
+          `${p.claudeSessions} Claude and ${p.codexSessions} Codex conversation(s) (${mb(p.recordBytes)}) and the runner records (${mb(p.runnerRecordBytes)}) ` +
+          `into one file in Hammoc's data folder, then remove the originals; left out (rebuildable): ${p.excluded.length} folder(s), ${mb(p.excludedBytes)}.` +
+          (p.activeSchedules > 0 ? ` ${p.activeSchedules} reservation(s) end with it.` : '') +
+          (p.answeringConversations > 0 ? ` ${p.answeringConversations} conversation(s) still answering are stopped first.` : '') +
+          blocked,
+        { ...p, excluded: p.excluded.slice(0, L.listRows) },
+      );
+    },
+    gateDeps,
+  );
+
+  // ── R1: hammoc_project_archive_list ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_PROJECT_ARCHIVE_LIST_TOOL,
+      grade: 'R1',
+      title: 'List archived Hammoc projects',
+      description:
+        "The archived projects, newest first, as the project list's Archived projects dialog shows them: archive id, name, the folder it " +
+        `goes back to, when it was archived, its compressed and original size and its conversations. Restore one with ${HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL}.`,
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      target: () => ({}),
+    },
+    async () => {
+      let r: ProjectArchiveListResponse;
+      try {
+        r = await deps.listArchives();
+      } catch (err) {
+        return mcpToolError(`Could not read the archive list: ${archiveErrorText(err)}`);
+      }
+      const shown = r.archives.slice(0, L.listRows);
+      return toolResult(
+        r.archives.length === 0 ? 'No archived projects.' : `${r.archives.length} archived project(s), newest first.`,
+        { archiveDir: r.archiveDir, archives: shown, ...(r.archives.length > shown.length ? { truncated: true, total: r.archives.length } : {}) },
+      );
+    },
+    gateDeps,
+  );
+
+  // ── R5 · working tree: hammoc_project_archive ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_PROJECT_ARCHIVE_TOOL,
+      grade: 'R5',
+      title: 'Archive a Hammoc project',
+      description:
+        "Archive a project as the project card's Archive does: its folder (minus rebuildable folders), its Claude and Codex " +
+        "conversation records and its runner records go into one compressed file in Hammoc's data folder; once that file has " +
+        'been read back and matches, the originals are removed and the project leaves the list. Its reservations end, its ' +
+        `terminals are closed and its conversations still answering are stopped. ${HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL} puts it back. ` +
+        `Check it first with ${HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL}. Refused for the calling session's own project (and a folder ` +
+        'containing it or inside it). While another conversation or a script run is working there, a confirmation card asks a ' +
+        'person — do not send it again while that card is open (a live script run must still be stopped first). `confirm` must ' +
+        'restate `projectSlug` exactly.',
+      inputSchema: {
+        projectSlug: z.string().describe('The project to archive (see hammoc_project_list).'),
+        confirm: z.string().describe('The project slug again, exactly — confirms the archive.'),
+      },
+      annotations: { destructiveHint: true, openWorldHint: false },
+      target: async (input, caller) => {
+        const scope = await requireAdminProject(caller, deps, input.projectSlug, 'archiving a project');
+        return { projectSlugs: [scope.projectSlug], projectPaths: [scope.projectPath], confirm: scope.projectSlug };
+      },
+      worktreeDestructive: true,
+      refusedWhileRunsLive: true,
+    },
+    async (args, caller) => {
+      const scope = await resolveAdminProject(caller, deps, args.projectSlug, 'archiving a project');
+      if (!scope.ok) return mcpToolError(scope.message);
+      let r: ProjectArchiveResponse;
+      try {
+        r = await deps.archiveProject(scope.projectSlug);
+      } catch (err) {
+        return mcpToolError(`The project was not archived: ${archiveErrorText(err)}`);
+      }
+      log.info(`MCP project_archive: project="${scope.projectSlug}", archive=${r.archive.archiveId}`);
+      const ended: string[] = [];
+      if (r.stoppedTurns > 0) ended.push(`stopped ${r.stoppedTurns} conversation turn(s) still answering`);
+      if (r.closedTerminals > 0) ended.push(`closed ${r.closedTerminals} open terminal(s)`);
+      if (r.cancelledSchedules > 0) ended.push(`ended ${r.cancelledSchedules} reservation(s)`);
+      return toolResult(
+        `Archived project "${scope.projectSlug}" as ${r.archive.archiveId} (${mb(r.archive.originalBytes)} → ${mb(r.archive.archiveBytes)}); ` +
+          'the originals were removed and the project left the list.' +
+          (ended.length > 0 ? ` First ${ended.join(', ')}.` : '') +
+          (r.left ? ` Left on disk (it is in the archive, removal failed): ${r.left.join('; ')}.` : ''),
+        { ...r },
+      );
+    },
+    gateDeps,
+  );
+
+  // ── R2: hammoc_project_archive_restore ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL,
+      grade: 'R2',
+      title: 'Restore an archived Hammoc project',
+      description:
+        "Restore an archived project as the Archived projects dialog's Restore does: every file goes back where it was (the project folder, " +
+        'its conversation records, its runner records), the project is on the list again and the archive file is removed. ' +
+        'Nothing is written over — refused when anything is already at one of those places. Writes into the engines\' ' +
+        `record folders, so a Codex session needs the danger-full-access sandbox. \`archiveId\` comes from ${HAMMOC_PROJECT_ARCHIVE_LIST_TOOL}.`,
+      inputSchema: { archiveId: z.string().describe(`Archive id (${HAMMOC_PROJECT_ARCHIVE_LIST_TOOL}).`) },
+      annotations: { destructiveHint: false, openWorldHint: false },
+      target: () => ({ global: true }),
+      screen: 'project-archives',
+    },
+    async (args) => {
+      let r: ProjectArchiveRestoreResponse;
+      try {
+        r = await deps.restoreArchive(args.archiveId);
+      } catch (err) {
+        return mcpToolError(`The archive was not restored: ${archiveErrorText(err)}`);
+      }
+      log.info(`MCP project_archive_restore: archive=${args.archiveId}, project="${r.projectSlug}"`);
+      return toolResult(`Restored project "${r.projectSlug}" to ${r.projectPath} (${r.restoredFiles} file(s)); the archive was removed.`, { ...r });
+    },
+    gateDeps,
+  );
+
+  // ── R5: hammoc_project_archive_delete ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL,
+      grade: 'R5',
+      title: 'Delete a Hammoc project archive',
+      description:
+        "Delete an archive for good, as the Archived projects dialog's Delete does, to free its space — the project it holds can no longer be " +
+        `restored. \`archiveId\` comes from ${HAMMOC_PROJECT_ARCHIVE_LIST_TOOL}. A Codex session needs the danger-full-access sandbox. ` +
+        '`confirm` must restate `archiveId` exactly.',
+      inputSchema: {
+        archiveId: z.string().describe(`Archive id (${HAMMOC_PROJECT_ARCHIVE_LIST_TOOL}).`),
+        confirm: z.string().describe('The archive id again, exactly — confirms the deletion.'),
+      },
+      annotations: { destructiveHint: true, openWorldHint: false },
+      target: (input) => ({ global: true, confirm: input.archiveId }),
+      screen: 'project-archives',
+    },
+    async (args) => {
+      let r: { archiveId: string; freedBytes: number };
+      try {
+        r = await deps.deleteArchive(args.archiveId);
+      } catch (err) {
+        return mcpToolError(`Nothing was deleted: ${archiveErrorText(err)}`);
+      }
+      log.info(`MCP project_archive_delete: archive=${r.archiveId}, freed=${r.freedBytes}`);
+      return toolResult(`Deleted archive ${r.archiveId} — freed ${mb(r.freedBytes)}; it can no longer be restored.`, { ...r });
+    },
+    gateDeps,
+  );
+
 }
 
 /** A methodology preview / transition service failure as a defined tool error. */

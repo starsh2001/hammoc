@@ -32,6 +32,7 @@ import {
 } from '../resticService.js';
 import { backupSettingsService } from '../backupSettingsService.js';
 import { getManagedResticPath, getManagedRclonePath } from '../resticInstallService.js';
+import { GdriveAuthError, googleDriveAuthService } from '../googleDriveAuthService.js';
 
 /**
  * Logger capture for the no-secret-in-logs assertion (AC3).
@@ -412,6 +413,74 @@ describe('resticService', () => {
         // The version probe is the only process — no snapshots/init leg was attempted.
         expect(observed.filter((argv) => argv[0] !== 'version')).toEqual([]);
         expect((await service.getBinaryStatus()).connectorInstalled).toBe(false);
+      });
+    });
+
+    describe('Google Drive destinations ride the rclone drive backend (Story BS-50)', () => {
+      const GDRIVE = { kind: 'gdrive', folderId: 'folder_ID-1', folderName: 'Hammoc Backup', account: 'me@example.com' } as const;
+      const TOKEN = { accessToken: 'ya29.fresh-access', refreshToken: '1//refresh-secret', expiresAt: Date.UTC(2030, 0, 1) };
+
+      beforeEach(() => {
+        process.env.HAMMOC_GOOGLE_CLIENT_ID = 'client-id.apps.googleusercontent.com';
+        process.env.HAMMOC_GOOGLE_CLIENT_SECRET = 'client-secret';
+      });
+      afterEach(() => {
+        delete process.env.HAMMOC_GOOGLE_CLIENT_ID;
+        delete process.env.HAMMOC_GOOGLE_CLIENT_SECRET;
+      });
+
+      it('defines the remote by env with a freshly refreshed token, and the version probe never refreshes', async () => {
+        const refresh = vi.spyOn(googleDriveAuthService, 'rcloneToken').mockResolvedValue(TOKEN);
+        await backupSettingsService.setDestination(GDRIVE, { gdriveRefreshToken: TOKEN.refreshToken });
+
+        await service.getBinaryStatus();
+        expect(refresh).not.toHaveBeenCalled();
+
+        await service.listSnapshots();
+        expect(refresh).toHaveBeenCalledWith(TOKEN.refreshToken);
+        const env = spawnSpy.mock.calls.find((call) => (call[1] as string[])[0] === 'snapshots')![2] as NodeJS.ProcessEnv;
+        expect(env.RESTIC_REPOSITORY).toBe('rclone:hammocgdrive:hammoc/' + (await backupSettingsService.getMachineId()));
+        expect(env.RCLONE_CONFIG_HAMMOCGDRIVE_TYPE).toBe('drive');
+        expect(env.RCLONE_CONFIG_HAMMOCGDRIVE_SCOPE).toBe('drive.file');
+        expect(env.RCLONE_CONFIG_HAMMOCGDRIVE_ROOT_FOLDER_ID).toBe('folder_ID-1');
+        expect(env.RCLONE_CONFIG_HAMMOCGDRIVE_CLIENT_ID).toBe('client-id.apps.googleusercontent.com');
+        expect(JSON.parse(env.RCLONE_CONFIG_HAMMOCGDRIVE_TOKEN!)).toEqual({
+          access_token: TOKEN.accessToken,
+          token_type: 'Bearer',
+          refresh_token: TOKEN.refreshToken,
+          expiry: '2030-01-01T00:00:00.000Z',
+        });
+        expect(env.RCLONE_CONFIG).toBe(process.platform === 'win32' ? 'NUL' : '/dev/null');
+        expect(observed.flat().join(' ')).not.toMatch(/rclone|folder_ID|ya29/);
+      });
+
+      it('scrubs both tokens from output', async () => {
+        vi.spyOn(googleDriveAuthService, 'rcloneToken').mockResolvedValue(TOKEN);
+        await backupSettingsService.setDestination(GDRIVE, { gdriveRefreshToken: TOKEN.refreshToken });
+        spawnSpy.mockImplementation(async (_b: string, argv: readonly string[]) =>
+          argv[0] === 'version' ? okResult : { code: 1, stdout: '', stderr: `token ${TOKEN.accessToken} ${TOKEN.refreshToken}\nFatal: x` },
+        );
+        const listed = await service.listSnapshots();
+        expect(listed.raw.stderr).not.toContain('ya29');
+        expect(listed.raw.stderr).not.toContain('refresh-secret');
+      });
+
+      it('a refused sign-in ends as gdrive-signed-out before any restic process starts', async () => {
+        vi.spyOn(googleDriveAuthService, 'rcloneToken').mockRejectedValue(new GdriveAuthError('signed-out', 'Google refused the stored sign-in (invalid_grant)'));
+        await backupSettingsService.setDestination(GDRIVE, { gdriveRefreshToken: TOKEN.refreshToken });
+        spawnSpy.mockClear();
+        observed.length = 0;
+        const listed = await service.listSnapshots();
+        expect(listed.ok).toBe(false);
+        expect(listed.ok ? undefined : listed.reason).toBe('gdrive-signed-out');
+        expect(observed.filter((argv) => argv[0] !== 'version')).toEqual([]);
+      });
+
+      it('an unreachable Google token server is a network failure', async () => {
+        vi.spyOn(googleDriveAuthService, 'rcloneToken').mockRejectedValue(new GdriveAuthError('network', 'fetch failed'));
+        await backupSettingsService.setDestination(GDRIVE, { gdriveRefreshToken: TOKEN.refreshToken });
+        const listed = await service.listSnapshots();
+        expect(listed.ok ? undefined : listed.reason).toBe('network');
       });
     });
   });

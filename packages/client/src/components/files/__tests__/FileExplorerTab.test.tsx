@@ -45,6 +45,7 @@ vi.mock('../../../stores/preferencesStore.js', () => ({
 }));
 
 import { fileSystemApi } from '../../../services/api/fileSystem.js';
+import { useFolderRevealStore } from '../../../stores/folderRevealStore.js';
 
 const mockRootEntries: DirectoryEntry[] = [
   { name: 'src', type: 'directory', size: 0, modifiedAt: '2026-02-20T10:00:00Z' },
@@ -187,7 +188,7 @@ describe('FileExplorerTab', () => {
 
     fireEvent.click(screen.getByText('package.json'));
 
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'package.json');
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'package.json', undefined);
   });
 
   // TC-FET-7: Clear button resets search text and shows FileTree (AC4)
@@ -382,6 +383,45 @@ describe('FileExplorerTab', () => {
     expect(screen.getByText('README.md')).toBeInTheDocument();
   });
 
+  // Story BS-48 AC 14: in the list view the folder and those above it expand and its row is focused.
+  it('expands down to a folder a link reveals, in the list view', async () => {
+    vi.mocked(fileSystemApi.listDirectory).mockImplementation(async (_slug, p) =>
+      p === 'src'
+        ? { path: 'src', entries: [{ name: 'lib', type: 'directory', size: 0, modifiedAt: '2026-02-20T10:00:00Z' }] }
+        : p === 'src/lib'
+          ? { path: 'src/lib', entries: [{ name: 'util.ts', type: 'file', size: 10, modifiedAt: '2026-02-20T10:00:00Z' }] }
+          : { path: '.', entries: mockRootEntries });
+    renderWithRouter();
+    await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+
+    act(() => useFolderRevealStore.getState().requestFolderReveal('test-project', 'src/lib'));
+
+    await waitFor(() => expect(screen.getByText('util.ts')).toBeInTheDocument());
+    const libRow = screen.getAllByText('lib').map((el) => el.closest('[role="treeitem"]')).find(Boolean)!;
+    expect(libRow).toHaveAttribute('aria-expanded', 'true');
+    expect(libRow.className).toContain('ring-2');
+    expect(screen.getAllByText('src').map((el) => el.closest('[role="treeitem"]')).find(Boolean)).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  // Story BS-48: a folder link enters the folder in the grid view (and the breadcrumb).
+  it('enters a folder a link reveals, in the grid view', async () => {
+    vi.mocked(fileSystemApi.listDirectory).mockImplementation(async (_slug, p) =>
+      p === 'src'
+        ? { path: 'src', entries: [{ name: 'App.tsx', type: 'file', size: 2048, modifiedAt: '2026-02-20T10:00:00Z' }] }
+        : { path: '.', entries: mockRootEntries });
+    renderWithRouter();
+    await waitFor(() => expect(screen.getByText('src')).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('그리드 뷰'));
+    await waitFor(() => expect(screen.queryByRole('tree')).not.toBeInTheDocument());
+
+    act(() => useFolderRevealStore.getState().requestFolderReveal('test-project', 'src'));
+
+    await waitFor(() => expect(screen.getByText('App.tsx')).toBeInTheDocument());
+    const currentPage = screen.getByRole('navigation', { name: '경로' }).querySelector('[aria-current="page"]');
+    expect(currentPage?.textContent).toBe('src');
+    expect(useFolderRevealStore.getState().request).toBeNull();
+  });
+
   // TC-FET-13: Grid view folder click updates breadcrumb
   it('updates breadcrumb when folder is clicked in grid view', async () => {
     vi.mocked(fileSystemApi.listDirectory)
@@ -569,7 +609,7 @@ describe('FileExplorerTab', () => {
       await search();
       fireEvent.click(screen.getByText('guide.md'));
 
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'docs/guide.md');
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'docs/guide.md', undefined);
       await waitFor(() => expect(screen.getByRole('tree')).toBeInTheDocument());
       await waitFor(() => expect(row('src')).toHaveAttribute('aria-expanded', 'true'));
     });

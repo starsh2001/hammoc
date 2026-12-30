@@ -1,6 +1,6 @@
 /**
  * Story 63.6: the Hami card — the name (opens Hami's screen, making the residence on
- * that click), the Hami news chips (or the introduction before a residence) and the
+ * that click; its avatar badges Hami's unread replies — 2026-12-23), the Hami news chips (or the introduction before a residence) and the
  * shared Hami input whose send starts a conversation on the server and moves to it.
  * Rendering creates and reads nothing.
  *
@@ -39,7 +39,9 @@ vi.mock('../../../services/api/representative', () => ({ representativeApi: api 
 vi.mock('../../../services/socket', () => ({
   getSocket: () => ({ connected: true, on: vi.fn(), off: vi.fn(), emit: emitMock }),
 }));
-vi.mock('../../../hooks/useRepresentativeSummary', () => ({
+// The real Hami-at-work helper; only the summary is the test's (2026-12-24).
+vi.mock('../../../hooks/useRepresentativeSummary', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../hooks/useRepresentativeSummary')>()),
   useRepresentativeSummary: () => summaryState.value,
 }));
 
@@ -99,14 +101,17 @@ describe('HamiCard', () => {
       expect(document.activeElement).not.toBe(input());
     });
 
-    it('#2 with a residence: the two news chips, a zero one dimmed, and the dashboard room joined', () => {
+    it('#2 with a residence: the notifications and runs chips, a zero one dimmed, and the dashboard room joined', () => {
       useProjectStore.setState({ projects: [billing, residence] });
-      summaryState.value = { decisions: 0, inProgress: 4, unread: 3 };
+      summaryState.value = { decisions: 1, inProgress: 4, unread: 3 };
       renderCard();
       const news = screen.getByTestId('hami-card-news');
-      expect(within(news).getByTestId('hami-news-decisions')).toHaveTextContent('dashboard.representativeDecisions:0');
-      expect(within(news).getByTestId('hami-news-decisions')).toHaveAttribute('data-zero', 'true');
-      expect(within(news).getByTestId('hami-news-unread')).toHaveTextContent('dashboard.representativeUnread:3');
+      expect(within(news).getByTestId('hami-news-notifications')).toHaveTextContent('dashboard.representativeNotifications:4');
+      expect(within(news).getByTestId('hami-news-notifications')).not.toHaveAttribute('data-zero');
+      expect(within(news).getByTestId('hami-news-runs')).toHaveTextContent('dashboard.representativeRuns:0');
+      expect(within(news).getByTestId('hami-news-runs')).toHaveAttribute('data-zero', 'true');
+      expect(within(news).queryByTestId('hami-news-decisions')).not.toBeInTheDocument();
+      expect(within(news).queryByTestId('hami-news-unread')).not.toBeInTheDocument();
       expect(news).not.toHaveTextContent('representativeInProgress');
       expect(screen.queryByTestId('hami-card-intro')).not.toBeInTheDocument();
       expect(emitMock).toHaveBeenCalledWith('dashboard:subscribe');
@@ -118,12 +123,56 @@ describe('HamiCard', () => {
     it('#3 a chip opens its page in the residence and reads nothing', () => {
       useProjectStore.setState({ projects: [billing, residence] });
       renderCard();
-      fireEvent.click(screen.getByTestId('hami-news-decisions'));
-      expect(mockNavigate).toHaveBeenCalledWith('/project/res-slug/decisions');
-      fireEvent.click(screen.getByTestId('hami-news-unread'));
-      expect(mockNavigate).toHaveBeenCalledWith('/project/res-slug/unread');
+      fireEvent.click(screen.getByTestId('hami-news-notifications'));
+      expect(mockNavigate).toHaveBeenCalledWith('/project/res-slug/notifications');
+      fireEvent.click(screen.getByTestId('hami-news-runs'));
+      expect(mockNavigate).toHaveBeenCalledWith('/project/res-slug/runs');
       expect(api.newsRead).not.toHaveBeenCalled();
       expect(api.open).not.toHaveBeenCalled();
+    });
+
+    it('#3b the avatar badges unread Hami replies apart — only while there are some', () => {
+      useProjectStore.setState({ projects: [billing, residence] });
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 3, hamiReplies: 0 };
+      const view = renderCard();
+      expect(screen.queryByTestId('hami-card-replies')).not.toBeInTheDocument();
+      view.unmount();
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 3, hamiReplies: 2 };
+      renderCard();
+      const badge = within(nameButton()).getByTestId('hami-card-replies');
+      expect(badge).toHaveTextContent('2');
+      expect(badge).toHaveAccessibleName('hami.repliesBadge:2');
+      // The replies still count among the notifications.
+      expect(screen.getByTestId('hami-news-notifications')).toHaveTextContent('dashboard.representativeNotifications:3');
+    });
+
+    it('#3d while Hami is replying, a light runs round its avatar and "replying" replaces the tagline', () => {
+      useProjectStore.setState({ projects: [billing, residence] });
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 0 };
+      const view = renderCard();
+      expect(screen.queryByTestId('hami-working-ring')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('hami-card-working')).not.toBeInTheDocument();
+      view.unmount();
+      // Only another project's conversation running: Hami is not working.
+      summaryState.value = { decisions: 0, inProgress: 1, unread: 0, conversationsByProject: { 'p-other': 1 } };
+      const other = renderCard();
+      expect(screen.queryByTestId('hami-working-ring')).not.toBeInTheDocument();
+      other.unmount();
+      summaryState.value = { decisions: 0, inProgress: 2, unread: 0, conversationsByProject: { 'p-other': 1, 'res-slug': 1 } };
+      renderCard();
+      expect(within(nameButton()).getByTestId('hami-working-ring')).toBeInTheDocument();
+      expect(within(nameButton()).getByTestId('hami-card-working')).toHaveTextContent('hami.workingShort');
+    });
+
+    it('#3c an older server without the reply count shows no badge; many replies cap at 99+', () => {
+      useProjectStore.setState({ projects: [billing, residence] });
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 3 };
+      const view = renderCard();
+      expect(screen.queryByTestId('hami-card-replies')).not.toBeInTheDocument();
+      view.unmount();
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 150, hamiReplies: 120 };
+      renderCard();
+      expect(screen.getByTestId('hami-card-replies')).toHaveTextContent('99+');
     });
 
     it('#9 the input takes text and `@` only — no attachments, voice, `/` or `%` lists', () => {

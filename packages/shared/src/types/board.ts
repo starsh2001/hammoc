@@ -1,6 +1,42 @@
 // Epic 21: Project Board types (Story 21.1)
 
-export type BoardItemType = 'issue' | 'story' | 'epic';
+import type { WeavedocConflict, WeavedocGap } from './weavedocStatus.js';
+
+/**
+ * `package` · `work` (Story BS-55): a GroveSpec 1.0 work package and a work of a live one —
+ * read-only cards. They are kinds of their own, not epics and stories, so the story and epic
+ * paths that write a file's Status line (status change, card actions) never find them.
+ * `weavedoc` (Story BS-57): an item a person rules on in a WeaveDoc mine — read-only for the
+ * same reason; WeaveDoc's own skills close it, and the next read drops it from the board.
+ */
+export type BoardItemType = 'issue' | 'story' | 'epic' | 'package' | 'work' | 'weavedoc';
+
+/** The four WeaveDoc items a person rules on (Story BS-57). */
+export const WEAVEDOC_BOARD_KINDS = ['conflict', 'question', 'gap', 'humanQueue'] as const;
+export type WeavedocBoardKind = (typeof WEAVEDOC_BOARD_KINDS)[number];
+
+/**
+ * What a WeaveDoc card carries for its processing dialog (Story BS-57) — the same mine read the
+ * dashboard draws, so the dialog composes the same sentences without a second read.
+ */
+export interface WeavedocBoardDetail {
+  kind: WeavedocBoardKind;
+  /** The ledger file the item lives in, project-relative (conflicts.json, questions.md, …). */
+  file: string;
+  /** The question, gap or queue entry, verbatim. Absent on a conflict. */
+  text?: string;
+  conflict?: WeavedocConflict;
+  /** A conflict's candidate materials' titles, by material id (absent when the material has none). */
+  materialTitles?: Record<string, string>;
+  /** A conflict's target cards' files, by truth id. */
+  targetFiles?: Record<string, string>;
+  gapKind?: WeavedocGap['kind'];
+  gapConf?: WeavedocGap['conf'];
+  /** The queue entry's ownership group — who may rule. */
+  ownership?: 'userOnly' | 'recommended' | 'machine' | 'untagged';
+  /** The queue entry's state bracket holds a word outside open/ruled. */
+  undeclaredState?: true;
+}
 
 // Column definition for dynamic board configuration
 export interface BoardColumnConfig {
@@ -56,6 +92,10 @@ const DEFAULT_BADGE_TO_COLUMN: Record<string, string> = {
   'done': 'Close',
   'closed': 'Close',
   'promoted': 'Close',
+  // Story BS-55: GroveSpec packages and works (a planned package, a work not started; a package
+  // fixing what its review found).
+  'todo': 'ToDo',
+  'fixing': 'Doing',
 };
 
 export const DEFAULT_BOARD_CONFIG: BoardConfig = {
@@ -164,8 +204,15 @@ export interface BoardItem {
    * undefined (no matching marker → show both actions). Marker-based, not mtime.
    */
   gateFixState?: 'needed' | 'applied';
-  /** Project-relative path to the source file (story/epic markdown) */
+  /** Project-relative path to the source file (story/epic markdown, a GroveSpec package file) */
   filePath?: string;
+  /**
+   * A GroveSpec package's works in file order, done or not (Story BS-55) — its works dialog
+   * lists them, a closed package's too (only a live package's works are cards of their own).
+   */
+  works?: Array<{ id: string; title: string; status: string }>;
+  /** A WeaveDoc item's kind and what its processing dialog shows (Story BS-57). */
+  weavedoc?: WeavedocBoardDetail;
   attachments?: IssueAttachment[];
   /** File modification time (epoch ms) — used for sorting recently updated items */
   updatedAt?: number;
@@ -182,6 +229,23 @@ export interface BoardResponse {
    * returned; the epics/stories are missing. `code` is the scan error's code.
    */
   storyScanError?: { code: string };
+  /**
+   * Set when a GroveSpec 1.0 project's work packages could not be read — the runtime did not
+   * answer (Story BS-55). The issues are still returned; the package and work cards are missing.
+   * `message` is why, in the runtime's words.
+   */
+  packageScanError?: { message: string };
+  /**
+   * Set when a WeaveDoc project's items could not be read — the mine did not answer, or its
+   * version gate is closed (Story BS-57). The issues are still returned; the WeaveDoc cards are
+   * missing. `message` says why.
+   */
+  weavedocScanError?: { message: string };
+  /**
+   * A WeaveDoc mine whose conflicts.json could not be read: the open-conflict count is UNKNOWN,
+   * not zero, so the board says so instead of an empty conflicts column (Epic 45 fail-closed).
+   */
+  weavedocConflictsUnknown?: true;
 }
 
 // Column sort modes. 'custom' renders the saved manual arrangement (boardCardOrder);

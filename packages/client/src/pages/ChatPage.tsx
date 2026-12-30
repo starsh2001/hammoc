@@ -89,6 +89,7 @@ import { BackupSetupInputCard } from '../components/BackupSetupInputCard';
 import { HumanConfirmationCards } from '../components/HumanConfirmationCard';
 import { SessionPermissionExternalChangeNotice } from '../components/SessionPermissionExternalChangeNotice';
 import { DiskSpaceBanner } from '../components/DiskSpaceBanner';
+import { SafeRestartBanner } from '../components/SafeRestartBanner';
 import { WeakPasswordBanner } from '../components/WeakPasswordBanner';
 import { HamiNewsBar } from '../components/representative/HamiNewsBar';
 import { HamiWelcome } from '../components/representative/HamiWelcome';
@@ -348,6 +349,40 @@ function ChatConversation() {
       setIsExporting(false);
     }
   }, [projectSlug, sessionId, sessionName, isExporting, t]);
+
+  // ISSUE-192: apply MCP / harness changes to this conversation's running engine. Reload attaches
+  // newly configured MCP servers without a restart; restart closes the engine (after the turn when
+  // busy) so the next message continues on a new one. The server's answer becomes one toast.
+  const handleReloadMcp = useCallback(async () => {
+    if (!projectSlug || !sessionId) return;
+    try {
+      const r = await sessionsApi.reloadMcp(projectSlug, sessionId);
+      if (r.outcome !== 'reloaded') {
+        toast.info(t(r.outcome === 'per-turn' ? 'engineControl.mcpPerTurn' : 'engineControl.noEngine'));
+        return;
+      }
+      const failed = Object.keys(r.errors);
+      const parts = [
+        r.added.length > 0 ? t('engineControl.mcpAdded', { names: r.added.join(', ') }) : t('engineControl.mcpNothingNew'),
+        ...(r.reconnected.length > 0 ? [t('engineControl.mcpReconnected', { names: r.reconnected.join(', ') })] : []),
+        ...(r.removed.length > 0 ? [t('engineControl.mcpRemoved', { names: r.removed.join(', ') })] : []),
+        ...(failed.length > 0 ? [t('engineControl.mcpFailed', { names: failed.join(', ') })] : []),
+      ];
+      (failed.length > 0 ? toast.warning : toast.success)(parts.join(' · '));
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : t('engineControl.requestFailed'));
+    }
+  }, [projectSlug, sessionId, t]);
+  const handleRestartEngine = useCallback(async () => {
+    if (!projectSlug || !sessionId) return;
+    try {
+      const r = await sessionsApi.restartEngine(projectSlug, sessionId);
+      if (r.outcome === 'no-engine') toast.info(t('engineControl.noEngine'));
+      else toast.success(t(r.outcome === 'closed' ? 'engineControl.restartClosed' : 'engineControl.restartScheduled'));
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : t('engineControl.requestFailed'));
+    }
+  }, [projectSlug, sessionId, t]);
 
   // BS-21: session-scoped schedule entry — the page owns the dialog's open
   // state (same idiom as the fork dialog) and injects the current route as the
@@ -1324,7 +1359,7 @@ function ChatConversation() {
     if (!prefsLoaded) return;
     applyPanelDefaults({ panelDefaultOpen, panelDefaultSide });
   }, [applyPanelDefaults, panelDefaultOpen, panelDefaultSide, prefsLoaded]);
-  usePanelShortcuts();
+  usePanelShortcuts(asShownPanel);
   const isMobile = useIsMobile();
 
   // ── Story 44.2: default-provider chain seed for the UNBORN session ──
@@ -2011,6 +2046,7 @@ function ChatConversation() {
         {promptChainBannerElement}
         <BudgetWarningBanner />
         <SessionExpiryBanner sessionExpiresAt={cliStatus?.sessionExpiresAt} accessTokenExpiresAt={cliStatus?.accessTokenExpiresAt} />
+        <SafeRestartBanner />
         <DiskSpaceBanner />
         <WeakPasswordBanner />
         <main
@@ -2192,6 +2228,10 @@ function ChatConversation() {
         // (codex mints the real threadId at first send) — withholding the
         // callback is the whole gate; the header renders no entry without it.
         onSchedulePrompt={isEmpty ? undefined : handleSchedulePrompt}
+        // ISSUE-192: only a born Claude conversation keeps an engine across turns — Codex (and an
+        // unborn conversation) start a fresh engine with the next message anyway.
+        onReloadMcp={isEmpty || isCodexSession ? undefined : handleReloadMcp}
+        onRestartEngine={isEmpty || isCodexSession ? undefined : handleRestartEngine}
         onOpenNote={openNote}
         assistantName={assistantName}
       />
@@ -2199,6 +2239,7 @@ function ChatConversation() {
       {promptChainBannerElement}
       <BudgetWarningBanner />
       <SessionExpiryBanner sessionExpiresAt={cliStatus?.sessionExpiresAt} accessTokenExpiresAt={cliStatus?.accessTokenExpiresAt} />
+      <SafeRestartBanner />
       {/* A disk Hammoc works on is nearly full (app-wide feed). */}
       <DiskSpaceBanner />
       <WeakPasswordBanner />
@@ -2287,7 +2328,7 @@ function ChatConversation() {
       <BackgroundTasksBar />
       {/* Story BS-39: the backup setup assistant's secret-input card, pinned above the input */}
       {/* Story 64.2: an AI's request a person confirms (pinned like the backup card) */}
-      <HumanConfirmationCards sessionId={sessionId} />
+      <HumanConfirmationCards sessionId={sessionId} isStreaming={isStreaming} />
       <BackupSetupInputCard sessionId={sessionId} isStreaming={isStreaming} onSend={handleSendMessage} />
       {/* Story 62.2: the remembered permission mode was edited outside Hammoc — next to the picker */}
       <SessionPermissionExternalChangeNotice projectSlug={projectSlug} sessionId={sessionId} onAccepted={setPermissionMode} />

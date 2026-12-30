@@ -189,21 +189,21 @@ describe('ProjectService Settings', () => {
       return (projectService as any)._buildEffectiveResponse('/tmp/test-project');
     };
 
-    it('no value anywhere → standard, not an override; the catalog counts the 36 tools + 61.3 board 9 + 61.4 project-admin 14 + 61.5 session-tidy 12 / conversation-flow 1 + 61.6 conversation-flow 7 + 61.12 fork 1 + 61.7 git-read 3 + 61.8 runner 12 / snippet 4 / schedule 2 + 61.9 settings 16 / backup 9 + 61.10 harness 28 + 61.13 methodology-read 5 + 61.14 harness 14 + 61.15 harness 2 + 61.11 status-read 1 + RU-05.1 v2 #13 status-read 1', async () => {
+    it('no value anywhere → standard, not an override; the catalog counts the 36 tools + 61.3 board 9 + 61.4 project-admin 14 + BS-52 project-admin 1 + BS-54 project-admin 1 + ISSUE-195 project-admin 5 + 61.5 session-tidy 12 / conversation-flow 1 + 61.6 conversation-flow 7 + 61.12 fork 1 + 61.7 git-read 3 + 61.8 runner 12 / snippet 4 / schedule 2 + 61.9 settings 16 / backup 9 + ISSUE-196 settings 3 + 61.10 harness 28 + 61.13 methodology-read 5 + 61.14 harness 14 + 61.15 harness 2 + 61.11 status-read 1 + RU-05.1 v2 #13 status-read 1', async () => {
       const r = await build({});
       expect(r.effectiveHammocTools).toMatchObject({ preset: 'standard', allowIrreversible: false, source: 'default' });
       expect(r._overrides).not.toContain('hammocToolsOverride');
-      expect(r.hammocToolCatalog.totalTools).toBe(178);
+      expect(r.hammocToolCatalog.totalTools).toBe(190);
       expect(r.hammocToolCatalog.bundles.board).toEqual({ toolCount: 9, irreversibleCount: 3 });
-      expect(r.hammocToolCatalog.bundles['project-admin']).toEqual({ toolCount: 14, irreversibleCount: 3 });
-      expect(r.hammocToolCatalog.bundles['session-tidy']).toEqual({ toolCount: 12, irreversibleCount: 4 });
+      expect(r.hammocToolCatalog.bundles['project-admin']).toEqual({ toolCount: 21, irreversibleCount: 5 });
+      expect(r.hammocToolCatalog.bundles['session-tidy']).toEqual({ toolCount: 14, irreversibleCount: 4 });
       expect(r.hammocToolCatalog.bundles['conversation-flow']).toEqual({ toolCount: 9, irreversibleCount: 1 });
       expect(r.hammocToolCatalog.bundles['git-read']).toEqual({ toolCount: 3, irreversibleCount: 0 });
       expect(r.hammocToolCatalog.bundles.runner).toEqual({ toolCount: 18, irreversibleCount: 2 });
       expect(r.hammocToolCatalog.bundles.snippet).toEqual({ toolCount: 8, irreversibleCount: 1 });
       expect(r.hammocToolCatalog.bundles.schedule).toEqual({ toolCount: 5, irreversibleCount: 1 });
       expect(r.hammocToolCatalog.bundles.backup).toEqual({ toolCount: 17, irreversibleCount: 1 });
-      expect(r.hammocToolCatalog.bundles.settings).toEqual({ toolCount: 16, irreversibleCount: 1 });
+      expect(r.hammocToolCatalog.bundles.settings).toEqual({ toolCount: 19, irreversibleCount: 2 });
       expect(r.hammocToolCatalog.bundles.harness).toEqual({ toolCount: 44, irreversibleCount: 4 });
       expect(r.hammocToolCatalog.bundles['methodology-read']).toEqual({ toolCount: 5, irreversibleCount: 0 });
     });

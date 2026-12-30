@@ -16,6 +16,18 @@
     "schedulePrompt": "Programar para esta sesión",
     "sessionIdPending": "ID asignado al primer envío"
   },
+  "engineControl": {
+    "mcpAdded": "Servidores MCP conectados: {{names}}",
+    "mcpNothingNew": "No hay servidores MCP nuevos que conectar",
+    "mcpReconnected": "reconectados {{names}}",
+    "mcpRemoved": "desconectados {{names}} (ya no están en la configuración)",
+    "mcpFailed": "no se pudieron conectar {{names}}",
+    "mcpPerTurn": "Esta conversación inicia un motor nuevo con cada mensaje, así que los cambios de MCP se aplican desde el próximo mensaje.",
+    "noEngine": "No hay ningún motor en ejecución para esta conversación. El próximo mensaje inicia uno nuevo con la configuración actual.",
+    "restartClosed": "Motor cerrado. El próximo mensaje continúa en un motor nuevo.",
+    "restartScheduled": "El motor se reiniciará cuando termine el turno actual.",
+    "requestFailed": "La solicitud falló. Inténtalo de nuevo."
+  },
   "schedule": {
     "createSuccess": "Programación creada"
   },
@@ -319,7 +331,11 @@
     "imageAttached": "Archivo adjunto",
     "imageLoadFailed": "No se pudo cargar la imagen",
     "imageUnreadableByCodex": "Codex no pudo procesar esta imagen",
-    "taskNotificationTitle": "Respuesta a un mensaje <task-notification> insertado por el SDK (p. ej., el resultado de Bash run_in_background)"
+    "taskNotificationTitle": "Respuesta a un mensaje <task-notification> insertado por el SDK (p. ej., el resultado de Bash run_in_background)",
+    "runnerWatchReport": "Informe de vigilancia del ejecutor",
+    "runnerWatchReportComplete": "{{total}} terminados",
+    "runnerWatchReportPartial": "vigilancia vencida · {{settled}} de {{total}} terminados",
+    "runnerWatchReportTitle": "Informe que el servidor envía automáticamente cuando las ejecuciones vigiladas se detienen — haz clic para verlo completo"
   },
   "streamingMessage": {
     "ariaLabel": "{{assistantName}} está respondiendo",
@@ -478,7 +494,10 @@
     }
   },
   "markdown": {
-    "openFile": "Abrir archivo: {{href}}"
+    "openFile": "Abrir archivo: {{href}}",
+    "folderOutsideProjects": "Esta carpeta está fuera de todos los proyectos, así que ningún explorador de archivos puede mostrarla: {{path}}",
+    "networkPathNotOpened": "Las rutas de recursos compartidos de red no se abren, por seguridad: {{path}}",
+    "showExternalImage": "Mostrar imagen externa"
   },
   "effort": {
     "label": "Esfuerzo",
@@ -747,7 +766,13 @@
       "credentialsSaved": "[Configuración de copia] Introduje el acceso al almacenamiento en la tarjeta y la comprobación de conexión fue correcta. Continúa, por favor.",
       "credentialsFailed": "[Configuración de copia] Introduje el acceso al almacenamiento en la tarjeta, pero la comprobación de conexión falló (motivo: {{reason}}). Revísalo, por favor.",
       "passwordStored": "[Configuración de copia] Guardé la contraseña del repositorio en un lugar seguro y lo confirmé en la tarjeta. Continúa, por favor.",
-      "skipped": "[Configuración de copia] Omití la tarjeta de entrada."
+      "skipped": "[Configuración de copia] Omití la tarjeta de entrada.",
+      "googleDriveSaved": "[Configuración de respaldo] Inicié sesión en Google Drive en la tarjeta y guardé la carpeta de respaldo; la comprobación de conexión fue correcta. Continúa con el siguiente paso."
+    },
+    "gdrive": {
+      "title": "Configuración de respaldo — Google Drive",
+      "why": "Inicia sesión en Google y luego elige o crea la carpeta de los respaldos. Hammoc solo ve esa carpeta y el inicio de sesión nunca llega a la IA.",
+      "connectorMissing": "El conector de almacenamiento aún no está instalado: la IA lo instala a continuación, o usa Ajustes › Respaldo."
     }
   },
   "engineNotice": {
@@ -755,6 +780,9 @@
     "modelFallback": "Respuesta rechazada — cambio de modelo {{from}} → {{to}}",
     "modelRefusal": "El modelo rechazó responder · {{model}}",
     "modelSwitch": "Modelo cambiado a {{model}}",
+    "answerHidden": "Codex ocultó esta respuesta según la política de seguridad de OpenAI. Si estás pasando por un momento difícil, contacta con una línea de ayuda en crisis local o con alguien de confianza.",
+    "answerBlocked": "Codex bloqueó esta respuesta según la política de seguridad de OpenAI",
+    "answerBlockedCyber": "Codex bloqueó esta respuesta según la política de ciberseguridad de OpenAI",
     "handoff": "Este mensaje pasó a una nueva conversación de {{to}}",
     "handoffOpen": "Abrir",
     "autoReview": "Revisión automática {{status}} — {{target}}",
@@ -866,17 +894,24 @@
       "hammoc_board_attachment_delete": "Eliminar un adjunto de una incidencia del tablero",
       "hammoc_board_issues_migrate": "Migrar archivos antiguos de incidencias del tablero",
       "hammoc_project_methodology_install": "Instalar una metodología en un proyecto",
+      "hammoc_grovespec_upgrade": "Actualizar el GroveSpec de un proyecto",
+      "hammoc_weavedoc_upgrade": "Actualizar el WeaveDoc de un proyecto",
       "hammoc_project_settings_update": "Cambiar la configuración general de un proyecto",
       "hammoc_project_permission_settings_update": "Cambiar la configuración de permisos de un proyecto",
       "hammoc_project_methodology_transition": "Cambiar la metodología de un proyecto",
       "hammoc_project_delete": "Eliminar un proyecto",
       "hammoc_project_relocation_backup_delete": "Eliminar la copia para deshacer el traslado de un proyecto",
+      "hammoc_project_archive": "Archivar un proyecto de Hammoc",
+      "hammoc_project_archive_restore": "Restaurar un proyecto archivado de Hammoc",
+      "hammoc_project_archive_delete": "Eliminar el archivo de un proyecto de Hammoc",
       "hammoc_session_rename": "Renombrar una conversación",
       "hammoc_session_pin": "Fijar o desfijar una conversación",
       "hammoc_session_mark_all_read": "Marcar como leídas las conversaciones de un proyecto",
       "hammoc_task_kill": "Detener una tarea en segundo plano",
       "hammoc_chain_reorder": "Reordenar los prompts en espera de una conversación",
       "hammoc_session_permission_mode": "Cambiar el modo de permisos de una conversación",
+      "hammoc_session_mcp_reload": "Conectar los servidores MCP nuevos al motor de una conversación",
+      "hammoc_session_engine_restart": "Reiniciar el motor de una conversación",
       "hammoc_chain_remove": "Quitar un elemento de la cola de prompts de una conversación",
       "hammoc_chain_clear": "Vaciar la cola de prompts de una conversación",
       "hammoc_session_delete": "Eliminar conversaciones",
@@ -921,7 +956,7 @@
       "hammoc_harness_output_style_apply": "Aplicar un estilo de salida",
       "hammoc_harness_output_styles_list": "Ver los estilos de salida y cuál está aplicado",
       "hammoc_harness_gitignore_local_pattern": "Dejar fuera de git los archivos locales del harness de un proyecto",
-      "hammoc_harness_bmad_config_update": "Cambiar el core-config.yaml de un proyecto BMad",
+      "hammoc_harness_bmad_config_update": "Cambiar el core-config.yaml de un proyecto BMad v4",
       "hammoc_harness_tokenizer_set": "Fijar el tokenizador aproximado de observabilidad",
       "hammoc_harness_lint_rules_update": "Activar o desactivar reglas de lint del harness",
       "hammoc_harness_permissions_update": "Cambiar las reglas de permisos de un archivo de configuración de Claude Code",
@@ -941,7 +976,9 @@
       "hammoc_harness_mcp_server_delete": "Eliminar un servidor MCP",
       "hammoc_harness_transcript_retention_set": "Cambiar cuánto tiempo se conservan las conversaciones de Claude",
       "hammoc_methodology_action_run": "Ejecutar una acción del panel de metodología",
-      "hammoc_schedule_create": "Crear una programación de prompt"
+      "hammoc_schedule_create": "Crear una programación de prompt",
+      "hammoc_codex_image_cleanup": "Eliminar imágenes antiguas de los registros de conversaciones de Codex terminadas",
+      "hammoc_codex_image_cleanup_cancel": "Detener la limpieza de imágenes de Codex en curso"
     },
     "screens": {
       "account": "Configuración — Configuración de cuenta",
@@ -954,14 +991,18 @@
       "snippets": "Configuración — Banco de trabajo del Harness — Fragmentos",
       "project-settings": "Configuración del proyecto",
       "methodology-install": "Lista de proyectos — Instalar metodología",
+      "grovespec-upgrade": "Panel de GroveSpec — aviso de actualización",
+      "weavedoc-upgrade": "Panel de WeaveDoc — aviso de actualización",
       "relocation-backup": "Lista de proyectos — el diálogo ⋮ Mover ubicación… de la tarjeta del proyecto (Eliminar copia)",
+      "project-archives": "Lista de proyectos — el diálogo Proyectos archivados (Eliminar)",
       "settings-file": "el propio archivo de configuración (ninguna pantalla de Hammoc edita las reglas de permisos)",
       "schedules": "Configuración — Programación",
       "permission-mode-selector": "Pantalla de conversación — el selector de modo de permisos de la conversación",
       "global-settings": "Configuración — Configuración global",
       "global-permissions": "Configuración — Configuración global (permisos y seguridad)",
       "cli-path": "Configuración — Configuración avanzada — ruta de Claude CLI",
-      "notifications": "Configuración — Notificaciones"
+      "notifications": "Configuración — Notificaciones",
+      "codex-image-cleanup": "Configuración — Configuración global de Codex — Limpieza de imágenes"
     },
     "runLevel": {
       "title": "Elige el nivel con que trabaja esta ejecución",
@@ -980,10 +1021,8 @@
     "answerInConversationValues": "Incluye un valor largo: respóndela en su conversación, donde puedes leerlo."
   },
   "decisions": {
-    "openConversation": "Ir a la conversación",
     "untitled": "Conversación sin título",
     "runnerOwned": "En manos de un ejecutor",
-    "askedAt": "Solicitado {{time}}",
     "omitted": "{{count}} más sin mostrar",
     "answerInConversation": "Responde a esta solicitud en su conversación.",
     "precedingTruncated": "Solo se muestra el comienzo; abre la conversación para ver el resto."

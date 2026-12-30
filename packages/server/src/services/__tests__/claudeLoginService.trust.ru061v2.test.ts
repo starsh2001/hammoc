@@ -125,6 +125,26 @@ describe('ClaudeLoginSession — folder trust prompt (RU-06.1 v2 verify9 new-1)'
     expect(cb.onError).not.toHaveBeenCalled();
   });
 
+  it('the 2.1.357 trust screen ("Trust this folder?") is answered the same way, never with /login', async () => {
+    // Layout measured 2026-12-25 on the bundled claude 2.1.357 in an untrusted folder.
+    const paint = (cursorOnYes: boolean) =>
+      '\x1b[2J\x1b[H Trust this folder?\r\n D:\\some\\folder\r\n Files here can run code without asking.\r\n Learn more\r\n\r\n' +
+      (cursorOnYes ? '   No, exit\r\n ❯ Yes, I trust this folder\r\n' : ' ❯ No, exit\r\n   Yes, I trust this folder\r\n') +
+      '\r\n enter to confirm · esc to cancel\r\n';
+    const cb = callbacks();
+    session = new ClaudeLoginSession(cb, 60_000);
+    session.start();
+
+    h.onData!(paint(false));
+    await vi.waitFor(() => expect(h.writes.length).toBeGreaterThan(0), { timeout: 3_000 });
+    expect(h.writes).toEqual([DOWN]);
+
+    h.onData!(paint(true));
+    await vi.waitFor(() => expect(h.writes).toEqual([DOWN, '\r']), { timeout: 3_000 });
+    expect(h.writes).not.toContain('/login');
+    expect(cb.onError).not.toHaveBeenCalled();
+  });
+
   it('a trust prompt without a "Yes, I trust this folder" row fails the login without pressing Enter', async () => {
     const cb = callbacks();
     session = new ClaudeLoginSession(cb, 60_000);

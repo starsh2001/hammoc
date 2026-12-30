@@ -427,3 +427,49 @@ export interface SessionOriginEntry {
 export interface SessionOriginListResponse {
   sessions: SessionOriginEntry[];
 }
+
+/**
+ * ISSUE-192: one MCP server as the conversation's running engine reports it after a reload.
+ * `status` is the engine's own word (connected · failed · needs-auth · pending · disabled).
+ */
+export interface SessionMcpServerState {
+  name: string;
+  status: string;
+  /** Tools the server offers (connected servers only). */
+  tools?: number;
+  error?: string;
+}
+
+/**
+ * ISSUE-192: what "reload MCP" did to a conversation's running engine.
+ *  - `reloaded`     — servers configured since the engine started were attached (`added`), ones the
+ *                     reload had attached and the settings no longer list were detached (`removed`),
+ *                     and servers that had failed or needed a login were reconnected (`reconnected`).
+ *  - `no-engine`    — no engine is running for the conversation; the next message starts one that
+ *                     reads the current settings anyway.
+ *  - `per-turn`     — the conversation's engine starts afresh every turn (Codex, the CLI engine), so
+ *                     the next message reads the current settings anyway.
+ */
+export type SessionMcpReloadResponse =
+  | {
+      outcome: 'reloaded';
+      added: string[];
+      removed: string[];
+      /** Server name → why it could not be attached or reconnected. */
+      errors: Record<string, string>;
+      reconnected: string[];
+      servers: SessionMcpServerState[];
+    }
+  | { outcome: 'no-engine' | 'per-turn' };
+
+/**
+ * ISSUE-192: what "restart engine" did.
+ *  - `closed`    — the engine was closed; the next message continues the conversation on a new one.
+ *  - `scheduled` — the engine was busy (a turn in progress, a card awaiting a person, a background
+ *                  follow-up), so it is closed once that ends; no later message runs on it.
+ *  - `no-engine` — no engine is running for the conversation (Codex and the CLI engine start one
+ *                  every turn); the next message starts a fresh one anyway.
+ */
+export interface SessionEngineRestartResponse {
+  outcome: 'closed' | 'scheduled' | 'no-engine';
+}

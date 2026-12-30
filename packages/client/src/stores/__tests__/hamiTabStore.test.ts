@@ -1,6 +1,6 @@
 /**
- * Story 63.5 — opening Hami's tab: the branch from the counts (decisions > unread >
- * the last pick, with the input asked for when both are 0), on the panel or the window,
+ * Story 63.5 — opening Hami's tab: the branch from the counts (notifications when any
+ * wait > the last pick, with the input asked for when none do), on the panel or the window,
  * and a press while open closes it.
  */
 
@@ -9,23 +9,23 @@ import { usePanelStore } from '../panelStore';
 import { useHamiTabStore, pickHamiBranch, openHami, toggleHami } from '../hamiTabStore';
 
 describe('pickHamiBranch', () => {
-  it('decisions waiting → decisions; unread only → unread; neither → the last pick and the input', () => {
-    expect(pickHamiBranch({ decisions: 2, unread: 5 }, 'unread')).toEqual({ branch: 'decisions', focusInput: false });
-    expect(pickHamiBranch({ decisions: 0, unread: 1 }, 'decisions')).toEqual({ branch: 'unread', focusInput: false });
-    expect(pickHamiBranch({ decisions: 0, unread: 0 }, 'unread')).toEqual({ branch: 'unread', focusInput: true });
+  it('decisions or unread waiting → notifications; neither → the last pick and the input', () => {
+    expect(pickHamiBranch({ decisions: 2, unread: 5 }, 'runs')).toEqual({ branch: 'notifications', focusInput: false });
+    expect(pickHamiBranch({ decisions: 0, unread: 1 }, 'runs')).toEqual({ branch: 'notifications', focusInput: false });
+    expect(pickHamiBranch({ decisions: 0, unread: 0 }, 'runs')).toEqual({ branch: 'runs', focusInput: true });
   });
 });
 
 describe('openHami / toggleHami', () => {
   beforeEach(() => {
     usePanelStore.setState({ activePanel: null, lastActivePanel: 'sessions', hamiWindowOpen: false });
-    useHamiTabStore.setState({ branch: 'decisions', focusPending: false, raised: false });
+    useHamiTabStore.setState({ branch: 'runs', focusPending: false, raised: false });
   });
 
   it("the panel surface opens the quick panel's Hami tab with the picked branch, and closes it on the next press", () => {
     toggleHami('panel', { decisions: 0, unread: 3 });
     expect(usePanelStore.getState().activePanel).toBe('hami');
-    expect(useHamiTabStore.getState()).toMatchObject({ branch: 'unread', focusPending: false });
+    expect(useHamiTabStore.getState()).toMatchObject({ branch: 'notifications', focusPending: false });
     toggleHami('panel', { decisions: 0, unread: 3 });
     expect(usePanelStore.getState().activePanel).toBeNull();
     expect(usePanelStore.getState().hamiWindowOpen).toBe(false);
@@ -34,7 +34,7 @@ describe('openHami / toggleHami', () => {
   it('the window surface opens the Hami window, never the panel tab', () => {
     toggleHami('window', { decisions: 0, unread: 0 });
     expect(usePanelStore.getState()).toMatchObject({ hamiWindowOpen: true, activePanel: null });
-    expect(useHamiTabStore.getState()).toMatchObject({ branch: 'decisions', focusPending: true });
+    expect(useHamiTabStore.getState()).toMatchObject({ branch: 'runs', focusPending: true });
     toggleHami('window', { decisions: 0, unread: 0 });
     expect(usePanelStore.getState().hamiWindowOpen).toBe(false);
   });

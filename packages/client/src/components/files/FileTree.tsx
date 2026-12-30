@@ -411,6 +411,8 @@ interface FileTreeProps {
    */
   expandedDirs?: Set<string>;
   onExpandedDirsChange?: Dispatch<SetStateAction<Set<string>>>;
+  /** A folder to focus and scroll to (Story BS-48); a new object re-reveals the same path. */
+  reveal?: { path: string };
 }
 
 export function FileTree({
@@ -432,6 +434,7 @@ export function FileTree({
   refreshTrigger,
   expandedDirs: ownerExpandedDirs,
   onExpandedDirsChange,
+  reveal,
 }: FileTreeProps) {
   const { t } = useTranslation('common');
   const [ownExpandedDirs, setOwnExpandedDirs] = useState<Set<string>>(new Set());
@@ -476,10 +479,24 @@ export function FileTree({
   }, [basePath, loadDirectory]);
 
   // Folders the owner kept expanded while this tree was unmounted are read afresh on
-  // mount; one that is gone by now shows its error on its own row only.
+  // mount; one that is gone by now shows its error on its own row only. So are folders
+  // the owner expands from outside (a folder link revealing a nested folder, BS-48) —
+  // any expanded folder without a listing, a read under way or an error.
   useEffect(() => {
-    expandedDirs.forEach((dir) => { if (dir !== basePath) loadDirectory(dir); });
-  }, []);
+    expandedDirs.forEach((dir) => {
+      if (dir !== basePath && !dirCache.has(dir) && !loadingDirs.has(dir) && !dirErrors.has(dir)) loadDirectory(dir);
+    });
+  }, [expandedDirs]);
+
+  // A folder the owner reveals is focused, which scrolls its row into view once shown. A row
+  // already focused (the same folder revealed again) is scrolled here — its focus does not change.
+  const treeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    setFocusedPath(reveal.path);
+    const selector = `[data-path="${reveal.path.replace(/["\\]/g, '\\$&')}"]`;
+    treeRef.current?.querySelector(selector)?.scrollIntoView?.({ block: 'nearest' });
+  }, [reveal]);
 
   // Reload all cached directories when refreshTrigger changes (e.g. after upload).
   // A collapsed folder's cached listing is just as stale (an upload can land in it —
@@ -748,6 +765,7 @@ export function FileTree({
 
   return (
     <div
+      ref={treeRef}
       role="tree"
       aria-label={t('files.fileTree')}
       tabIndex={0}
@@ -899,6 +917,12 @@ function FileTreeNode({
     return showHidden ? sorted : sorted.filter((e) => !HIDDEN_PATTERNS.includes(e.name));
   }, [childEntries, showHidden]);
 
+  // A focused row is kept in view — a revealed folder (BS-48) or a keyboard step past the edge.
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isFocused) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [isFocused]);
+
   const handleClick = () => {
     if (isDirectory) {
       onToggleDir(path);
@@ -964,6 +988,8 @@ function FileTreeNode({
   return (
     <div>
       <div
+        ref={rowRef}
+        data-path={path}
         role="treeitem"
         aria-expanded={isDirectory ? isExpanded : undefined}
         aria-selected={!isDirectory ? isCurrentOpen : undefined}

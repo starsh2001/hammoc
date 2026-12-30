@@ -32,6 +32,7 @@ function ListStandIn() {
 
 const BUTTON = '최신 메시지로 스크롤';
 
+// The bottom is the reachable end, scrollHeight - clientHeight (jsdom does not clamp scrollTop).
 function setHeights(el: HTMLElement, scrollHeight: number, clientHeight = 500) {
   Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight });
   Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight });
@@ -61,7 +62,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('a turn nobody sent is followed after the layout clipped the position', async () => {
@@ -78,7 +79,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     // The next turn's chunk (a task-done notice turn — nobody sent it).
     setHeights(el, 2400);
     rerender(<MessageArea scrollDependencies={[2]} isStreaming>Content</MessageArea>);
-    expect(el.scrollTop).toBe(2400);
+    expect(el.scrollTop).toBe(1900);
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
   });
 
@@ -111,6 +112,65 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     await frame();
     expect(screen.getByLabelText(BUTTON)).toBeInTheDocument();
     expect(el.scrollTop).toBe(1450);
+  });
+
+  // Samsung Internet cancels a touch when it takes it over for a pan: the finger is still on
+  // the list and no touchend follows. Taken for the finger lifting, the rest of a slow drag
+  // up read as the layout's small moves and every chunk put the view back on the bottom
+  // under the finger.
+  const touchAt = (y: number) => ({ touches: [{ clientX: 100, clientY: y }] });
+
+  it('a touch cancelled for a pan stays the reader\'s: a slow drag up mid-stream is not pulled back', async () => {
+    const { el, rerender } = await mountAtBottom({ deps: [1], streaming: true });
+    fireEvent.touchStart(el, touchAt(300));
+    fireEvent.touchMove(el, touchAt(320));
+    fireEvent.touchCancel(el);
+    // The drag goes on with no touch events: small moves up, chunks arriving between them.
+    el.scrollTop = 1485;
+    fireEvent.scroll(el);
+    expect(el.scrollTop).toBe(1485);
+    setHeights(el, 2020);
+    rerender(<MessageArea scrollDependencies={[2]} isStreaming>Content</MessageArea>);
+    await frame();
+    expect(el.scrollTop).toBe(1485);
+    el.scrollTop = 1470;
+    fireEvent.scroll(el);
+    setHeights(el, 2040);
+    rerender(<MessageArea scrollDependencies={[3]} isStreaming>Content</MessageArea>);
+    await frame();
+    expect(el.scrollTop).toBe(1470);
+    expect(screen.getByLabelText(BUTTON)).toBeInTheDocument();
+
+    // The pan's scroll ended (finger lifted, momentum over): the next touch starts afresh.
+    act(() => { el.dispatchEvent(new Event('scrollend')); });
+    el.scrollTop = 1700; // back to the bottom by the reader's hand
+    fireEvent.touchStart(el, touchAt(300));
+    fireEvent.scroll(el);
+    fireEvent.touchEnd(el);
+    expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
+    setHeights(el, 2400);
+    rerender(<MessageArea scrollDependencies={[4]} isStreaming>Content</MessageArea>);
+    expect(el.scrollTop).toBe(1900);
+  });
+
+  it('a pan held past a cancel ends with its scroll: the bottom is followed again', async () => {
+    const { el, rerender } = await mountAtBottom({ deps: [1], streaming: true });
+    fireEvent.touchStart(el, touchAt(300));
+    fireEvent.touchMove(el, touchAt(280)); // finger up: toward the bottom, which the list can't go
+    fireEvent.touchCancel(el);
+    setHeights(el, 2400);
+    rerender(<MessageArea scrollDependencies={[2]} isStreaming>Content</MessageArea>);
+    expect(el.scrollTop).toBe(1900);
+  });
+
+  it('a touch cancelled without moving (a long press) is over at once: the bottom is followed', async () => {
+    const { el, rerender } = await mountAtBottom({ deps: [1], streaming: true });
+    fireEvent.touchStart(el, touchAt(300));
+    fireEvent.touchMove(el, touchAt(303));
+    fireEvent.touchCancel(el);
+    setHeights(el, 2400);
+    rerender(<MessageArea scrollDependencies={[2]} isStreaming>Content</MessageArea>);
+    expect(el.scrollTop).toBe(1900);
   });
 
   it('an unmarked move down to near the bottom pins (as before)', async () => {
@@ -171,7 +231,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
 
     el.scrollTop = 1500;
     fireEvent.scroll(el);
@@ -220,7 +280,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('a sticky autoscroll ended by the bottom button mid-stream: the smooth scroll is the app\'s, the next chunk is followed', async () => {
@@ -231,7 +291,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     setHeights(el, 2400);
     rerender(<MessageArea scrollDependencies={[2]} isStreaming>Content</MessageArea>);
-    expect(el.scrollTop).toBe(2400);
+    expect(el.scrollTop).toBe(1900);
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
   });
 
@@ -249,7 +309,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('a held autoscroll dragged without the list moving (down at the bottom) ends at its release', async () => {
@@ -261,7 +321,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('a middle press on a link starts no autoscroll and marks nothing', async () => {
@@ -300,7 +360,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     const { el } = await mountAtBottom();
     await pressReleaseThenLayoutMove(el);
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('Windows Firefox starts one, as Chromium does: the sticky autoscroll moves up and lets go', async () => {
@@ -324,7 +384,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('a middle press over a scrollable box inside the list autoscrolls that box, not the list', async () => {
@@ -342,7 +402,7 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     fireEvent.scroll(el);
     await pressReleaseThenLayoutMove(el, screen.getByText('output'));
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(2000);
+    expect(el.scrollTop).toBe(1500);
   });
 
   it('the list re-reading its position mid-commit (a short list, 140px from the bottom) does not let go', async () => {
@@ -361,6 +421,6 @@ describe('MessageArea — unmarked scroll (RU-03.2.1 v2 verify19 #24)', () => {
     act(() => { rereadNow?.(); });
     await frame();
     expect(screen.queryByLabelText(BUTTON)).not.toBeInTheDocument();
-    expect(el.scrollTop).toBe(1065);
+    expect(el.scrollTop).toBe(648);
   });
 });

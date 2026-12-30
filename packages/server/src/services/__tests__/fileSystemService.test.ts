@@ -10,6 +10,9 @@ import fs from 'fs/promises';
 import os from 'os';
 import { fileSystemService, isValidEntryName } from '../fileSystemService.js';
 
+// A small large-file threshold for the large-file cases (the real one is a user setting)
+const LARGE_AT = 1024;
+
 let tmpDir: string;
 
 beforeEach(async () => {
@@ -32,7 +35,7 @@ describe('fileSystemService.readFile', () => {
 
     expect(result.content).toBe('console.log("hello");');
     expect(result.isBinary).toBe(false);
-    expect(result.isTruncated).toBe(false);
+    expect(result.isLarge).toBe(false);
     expect(result.size).toBeGreaterThan(0);
     expect(result.mimeType).toBe('text/typescript');
   });
@@ -47,25 +50,31 @@ describe('fileSystemService.readFile', () => {
 
     expect(result.content).toBeNull();
     expect(result.isBinary).toBe(true);
-    expect(result.isTruncated).toBe(false);
+    expect(result.isLarge).toBe(false);
     expect(result.size).toBe(buffer.length);
     expect(result.mimeType).toBe('image/png');
   });
 
-  // TC-FS3: Large file (> 1MB) is truncated
-  it('truncates files larger than 1MB', async () => {
+  // TC-FS3: a large text file is never cut — metadata only until asked for in full
+  it('answers a large text file with metadata only, and the whole text when asked in full', async () => {
     const largePath = path.join(tmpDir, 'large.txt');
-    // Create a file slightly over 1MB
-    const content = 'A'.repeat(1024 * 1024 + 100);
+    const content = 'A'.repeat(LARGE_AT) + 'TAIL';
     await fs.writeFile(largePath, content);
 
-    const result = await fileSystemService.readFile(tmpDir, 'large.txt');
+    const result = await fileSystemService.readFile(tmpDir, 'large.txt', { largeAtBytes: LARGE_AT });
+    expect(result).toMatchObject({ isBinary: false, isLarge: true, content: null, size: content.length });
+    expect(result.version).toBeUndefined();
 
-    expect(result.isBinary).toBe(false);
-    expect(result.isTruncated).toBe(true);
-    expect(result.content).not.toBeNull();
-    expect(result.content!.length).toBeLessThanOrEqual(1024 * 1024);
-    expect(result.size).toBe(content.length);
+    const full = await fileSystemService.readFile(tmpDir, 'large.txt', { largeAtBytes: LARGE_AT, full: true });
+    expect(full).toMatchObject({ isBinary: false, isLarge: false, content, version: expect.any(String) });
+  });
+
+  it('reads a text file over the old 1MB cut whole, and never calls a file large without a threshold', async () => {
+    const content = 'B'.repeat(1024 * 1024 + 100) + 'TAIL';
+    await fs.writeFile(path.join(tmpDir, 'mid.txt'), content);
+    expect(await fileSystemService.readFile(tmpDir, 'mid.txt', { largeAtBytes: 5 * 1024 * 1024 })).toMatchObject({ isLarge: false, content });
+    expect(await fileSystemService.readFile(tmpDir, 'mid.txt', { largeAtBytes: 0 })).toMatchObject({ isLarge: false, content });
+    expect(await fileSystemService.readFile(tmpDir, 'mid.txt')).toMatchObject({ isLarge: false, content });
   });
 
   // TC-FS8: Empty file (0 bytes) reads successfully with empty content
@@ -77,7 +86,7 @@ describe('fileSystemService.readFile', () => {
 
     expect(result.content).toBe('');
     expect(result.isBinary).toBe(false);
-    expect(result.isTruncated).toBe(false);
+    expect(result.isLarge).toBe(false);
     expect(result.size).toBe(0);
     expect(result.mimeType).toBe('text/plain');
   });
@@ -100,6 +109,8 @@ describe('fileSystemService.readFile', () => {
 
       const result = await fileSystemService.readFile(tmpDir, outsidePath);
       expect(result.content).toBe('outside content');
+      // Readable, not saveable (writes take only the project's own files): said up front.
+      expect(result.readOnly).toBe(true);
     } finally {
       await fs.rm(outsideDir, { recursive: true, force: true });
     }
@@ -782,15 +793,15 @@ describe('fileSystemService — RU-15.1 v2 #3 content version guard', () => {
     await expect(fileSystemService.writeFile(tmpDir, 'readme.md', 'older client', { expectedMtime: read.mtime })).rejects.toMatchObject({ code: 'STALE_WRITE' });
   });
 
-  it('RU-15.1 v2 #3 a file deleted since the read is stale, and binary or truncated reads carry no version', async () => {
+  it('RU-15.1 v2 #3 a file deleted since the read is stale, and binary or large reads carry no version', async () => {
     const read = await fileSystemService.readFile(tmpDir, 'readme.md');
     await fs.rm(path.join(tmpDir, 'readme.md'));
     await expect(
       fileSystemService.writeFile(tmpDir, 'readme.md', 'x', { expectedVersion: read.version }),
     ).rejects.toMatchObject({ code: 'STALE_WRITE', currentMtime: '' });
 
-    await fs.writeFile(path.join(tmpDir, 'large.txt'), 'A'.repeat(1024 * 1024 + 100));
-    expect((await fileSystemService.readFile(tmpDir, 'large.txt')).version).toBeUndefined();
+    await fs.writeFile(path.join(tmpDir, 'large.txt'), 'A'.repeat(LARGE_AT + 100));
+    expect((await fileSystemService.readFile(tmpDir, 'large.txt', { largeAtBytes: LARGE_AT })).version).toBeUndefined();
     await fs.writeFile(path.join(tmpDir, 'image.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d]));
     expect((await fileSystemService.readFile(tmpDir, 'image.png')).version).toBeUndefined();
   });
@@ -887,7 +898,7 @@ describe('fileSystemService — RU-12.1.1 v2 #28 UTF-16 text with a byte-order m
     await fs.writeFile(target, encode(original));
 
     const read = await fileSystemService.readFile(tmpDir, `${name}.txt`);
-    expect(read).toMatchObject({ isBinary: false, isTruncated: false, content: original, version: expect.any(String) });
+    expect(read).toMatchObject({ isBinary: false, isLarge: false, content: original, version: expect.any(String) });
 
     await fileSystemService.writeFile(tmpDir, `${name}.txt`, read.content!, { expectedMtime: read.mtime, expectedVersion: read.version });
     expect(await fs.readFile(target)).toEqual(encode(original));
@@ -946,11 +957,11 @@ describe('fileSystemService — RU-12.1.1 v2 #28 UTF-16 text with a byte-order m
     expect(await fs.readFile(path.join(tmpDir, 'be.txt'))).toEqual(be('in place'));
   });
 
-  it('#28 a UTF-16 file over 1MB opens its decoded beginning', async () => {
-    await fs.writeFile(path.join(tmpDir, 'large.txt'), le('가'.repeat(600 * 1024)));
-    const read = await fileSystemService.readFile(tmpDir, 'large.txt');
-    expect(read).toMatchObject({ isBinary: false, isTruncated: true });
-    expect(read.content).toBe('가'.repeat(512 * 1024 - 1));
+  it('#28 a large UTF-16 file opened in full decodes its whole text', async () => {
+    const text = '가'.repeat(LARGE_AT / 2 + 10);
+    await fs.writeFile(path.join(tmpDir, 'large.txt'), le(text));
+    expect(await fileSystemService.readFile(tmpDir, 'large.txt', { largeAtBytes: LARGE_AT })).toMatchObject({ isBinary: false, isLarge: true, content: null });
+    expect(await fileSystemService.readFile(tmpDir, 'large.txt', { largeAtBytes: LARGE_AT, full: true })).toMatchObject({ isLarge: false, content: text });
   });
 
   it('#28 a broken UTF-16 file or NULs without a mark stay binary', async () => {
@@ -972,7 +983,7 @@ describe('fileSystemService — RU-12.1.1 v2 #28 UTF-8 text with a byte-order ma
     const target = path.join(tmpDir, 'bom.txt');
     await fs.writeFile(target, bom('hi\n'));
     const read = await fileSystemService.readFile(tmpDir, 'bom.txt');
-    expect(read).toMatchObject({ isBinary: false, isTruncated: false, content: 'hi\n' });
+    expect(read).toMatchObject({ isBinary: false, isLarge: false, content: 'hi\n' });
 
     await fileSystemService.writeFile(tmpDir, 'bom.txt', read.content!, { expectedMtime: read.mtime, expectedVersion: read.version });
     expect(await fs.readFile(target)).toEqual(bom('hi\n'));
@@ -1001,11 +1012,10 @@ describe('fileSystemService — RU-12.1.1 v2 #28 UTF-8 text with a byte-order ma
     expect(await fileSystemService.readFile(tmpDir, 'bom.txt')).toMatchObject({ content: 'old tab', version: written.version });
   });
 
-  it('#28 a UTF-8 file over 1MB opens its beginning without the mark', async () => {
-    await fs.writeFile(path.join(tmpDir, 'large.txt'), bom('a'.repeat(1024 * 1024 + 10)));
-    const read = await fileSystemService.readFile(tmpDir, 'large.txt');
-    expect(read).toMatchObject({ isBinary: false, isTruncated: true });
-    expect(read.content).toBe('a'.repeat(1024 * 1024 - 3));
+  it('#28 a large UTF-8 file opened in full has its whole text without the mark', async () => {
+    const text = 'a'.repeat(LARGE_AT + 10);
+    await fs.writeFile(path.join(tmpDir, 'large.txt'), bom(text));
+    expect(await fileSystemService.readFile(tmpDir, 'large.txt', { largeAtBytes: LARGE_AT, full: true })).toMatchObject({ isBinary: false, isLarge: false, content: text });
   });
 
   it('#28 UTF-8 without a mark reads and saves as before', async () => {

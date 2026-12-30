@@ -655,4 +655,61 @@ describe('Story BS-19: direct-dispatch result survives the turn-end reload', () 
     });
     expect(stoppedTurnStore.remember).not.toHaveBeenCalled();
   });
+
+  // ------------- an auto-compaction inside the turn (the reload shows only the epoch after it)
+
+  /** The record after a mid-turn auto-compaction: the boundary, the summary, then the rest of the turn. */
+  function postCompactEpoch(stream: { startedAt: number }, rest: Array<Omit<HistoryMessage, 'timestamp'>>): HistoryMessage[] {
+    return thisTurn(stream, [
+      { id: 'boundary', type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' },
+      { id: 'summary', type: 'user', content: 'This session is being continued from a previous conversation' },
+      ...rest,
+    ]);
+  }
+
+  it('⑲ text streamed before a mid-turn auto-compaction is not put back after the turn\'s answer', async () => {
+    let before = 0;
+    const messages = await runTurn([], (stream, emit) => {
+      // Before: the pre-compact blocks are in the epoch before the boundary, which the
+      // reload does not show — each read as missing and went after the final answer.
+      emit('message:chunk', { messageId: 'blk-1', content: 'progress before compaction' });
+      emit('system:compact', { trigger: 'auto', preTokens: 0, phase: 'start' });
+      emit('system:compact', { trigger: 'auto', preTokens: 180000 });
+      emit('message:chunk', { messageId: 'blk-2', content: 'final answer' });
+      emit('message:complete', { id: 'r1', content: 'final answer' });
+      const reload = postCompactEpoch(stream, [{ id: 'a-final', type: 'assistant', content: 'final answer' }]);
+      vi.mocked(sessionBufferManager.reloadFromJSONL).mockResolvedValue(reload);
+      before = reload.length;
+    });
+    expect(messages).toHaveLength(before);
+    expect(messages.at(-1)?.content).toBe('final answer');
+  });
+
+  it('⑳ a direct-dispatch result after a mid-turn auto-compaction is still kept', async () => {
+    let before = 0;
+    const messages = await runTurn([], (stream, emit) => {
+      emit('message:chunk', { messageId: 'blk-1', content: 'progress before compaction' });
+      emit('system:compact', { trigger: 'auto', preTokens: 180000 });
+      emit('message:chunk', { messageId: 'blk-2', content: 'Session recap: three files touched.' });
+      emit('message:complete', { id: 'r1', content: 'Session recap: three files touched.' });
+      const reload = postCompactEpoch(stream, []);
+      vi.mocked(sessionBufferManager.reloadFromJSONL).mockResolvedValue(reload);
+      before = reload.length;
+    });
+    expect(messages).toHaveLength(before + 1);
+    expect(assistantsWith(messages, 'Session recap: three files touched.')).toHaveLength(1);
+    expect(assistantsWith(messages, 'progress before compaction')).toHaveLength(0);
+  });
+
+  it('㉑ a stopped turn keeps only the text after its mid-turn auto-compaction', async () => {
+    await runTurn(priorConversation(), (stream, emit) => {
+      emit('message:chunk', { messageId: 'blk-1', content: 'progress before compaction' });
+      emit('system:compact', { trigger: 'auto', preTokens: 180000 });
+      emit('message:chunk', { messageId: 'blk-2', content: 'half-written answer' });
+      stream.userInterrupted = true;
+    });
+    expect(stoppedTurnStore.remember).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      texts: ['half-written answer'],
+    }));
+  });
 });

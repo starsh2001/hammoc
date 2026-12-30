@@ -25,10 +25,12 @@ import { useAuthStore } from './stores/authStore';
 import { useProjectStore } from './stores/projectStore';
 import { useTerminalStore } from './stores/terminalStore';
 import { useDiskSpaceStore } from './stores/diskSpaceStore';
+import { useSafeRestartStore } from './stores/safeRestartStore';
 import { TextEditor } from './components/editor/TextEditor';
 import { ExpandedTextEditor } from './components/editor/ExpandedTextEditor';
 import { ImageViewer } from './components/viewer/ImageViewer';
 import { LazyViewers } from './components/viewer/LazyViewers';
+import { SecurityOverrideDialog } from './components/SecurityOverrideDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useAppResumeRecovery } from './hooks/useAppResumeRecovery';
 import { useScreenPresence } from './hooks/useScreenPresence';
@@ -37,6 +39,7 @@ import { usePanelStore } from './stores/panelStore';
 import { resolveAssistantEnabled } from '@hammoc/shared';
 import { useProjectRelocationRedirect } from './hooks/useProjectRelocationRedirect';
 import { useProjectDeletedRedirect } from './hooks/useProjectDeletedRedirect';
+import { useFolderRevealRouting } from './hooks/useFolderRevealRouting';
 import { LoadingSpinner } from './components/LoadingSpinner';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { lazyChunk } from './utils/chunkReload';
@@ -79,11 +82,9 @@ const ProjectSettingsPage = lazyChunk('page:project-settings', () =>
   import('./pages/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })),
 );
 // Story 63.3: the residence's news pages (other projects are sent to their overview).
-const HamiDecisionsPage = lazyChunk('page:hami-decisions', () =>
-  import('./pages/HamiPages').then((m) => ({ default: m.HamiDecisionsPage })),
-);
-const HamiUnreadPage = lazyChunk('page:hami-unread', () =>
-  import('./pages/HamiPages').then((m) => ({ default: m.HamiUnreadPage })),
+// 2026-12-23: the decisions and unread pages became one notifications page.
+const HamiNotificationsPage = lazyChunk('page:hami-notifications', () =>
+  import('./pages/HamiPages').then((m) => ({ default: m.HamiNotificationsPage })),
 );
 // 2026-10-21: every project's runs, beside the news pages.
 const HamiRunsPage = lazyChunk('page:hami-runs', () =>
@@ -163,6 +164,8 @@ function AppContent() {
   useProjectRelocationRedirect();
   // RU-09.1.1 v2 #29: a screen under a project deleted elsewhere goes back to the list.
   useProjectDeletedRedirect();
+  // Story BS-48: a folder link opens the file explorer that can show it.
+  useFolderRevealRouting();
 
   // Terminal availability decides whether the project tab row and the quick panel show a
   // terminal tab, so it is heard app-wide — not only while a terminal screen is mounted
@@ -178,6 +181,13 @@ function AppContent() {
   useEffect(() => {
     if (!isAuthenticated) return;
     return useDiskSpaceStore.getState().subscribe();
+  }, [isAuthenticated]);
+
+  // Story BS-53: the safe-restart banner's feed — app-wide for the same reason, and so every
+  // tab reloads into the new build once the restart is through.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return useSafeRestartStore.getState().subscribe();
   }, [isAuthenticated]);
 
   // Recover socket + auth state when browser resumes from background
@@ -237,8 +247,10 @@ function AppContent() {
           <Route path="terminal" element={<ProjectTerminalPage />} />
           <Route path="board" element={<ProjectBoardPage />} />
           <Route path="settings" element={<ProjectSettingsPage />} />
-          <Route path="decisions" element={<HamiDecisionsPage />} />
-          <Route path="unread" element={<HamiUnreadPage />} />
+          <Route path="notifications" element={<HamiNotificationsPage />} />
+          {/* The two pages it replaced — an old link or bookmark lands on the notifications. */}
+          <Route path="decisions" element={<Navigate to="../notifications" relative="path" replace />} />
+          <Route path="unread" element={<Navigate to="../notifications" relative="path" replace />} />
           <Route path="runs" element={<HamiRunsPage />} />
         </Route>
         <Route
@@ -297,6 +309,7 @@ function App() {
         <ExpandedTextEditor />
         <ImageViewer />
         <LazyViewers />
+        <SecurityOverrideDialog />
         <AppContent />
         <AppUpdateBanner />
       </BrowserRouter>

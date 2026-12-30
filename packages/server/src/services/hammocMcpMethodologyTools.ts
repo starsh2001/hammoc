@@ -26,7 +26,10 @@ import {
   methodologyDashboardActions,
   type BmadStatusResponse,
   type GrovespecReviewEvidence,
+  isGrovespecV2,
+  type GrovespecAnyStatusResponse,
   type GrovespecStatusResponse,
+  type GrovespecStatusResponseV2,
   type Methodology,
   type MethodologyActionArgs,
   type MethodologyDashboardAction,
@@ -259,6 +262,56 @@ function grovespecDetail(status: GrovespecStatusResponse, b: Bounder): SectionRo
   };
 }
 
+/**
+ * GroveSpec 1.0 (format 2) detail: every gate record with its open items (the
+ * package result cycles and the tree verify), the package files' works, and each
+ * node's dependency. Scheduling itself is the runtime's answer, in the summary.
+ */
+function grovespecDetailV2(status: GrovespecStatusResponseV2, b: Bounder): SectionRows {
+  const nested = METHODOLOGY_TOOL_LIMITS.nestedRows;
+  return {
+    reviews: b.list(status.reviews, (r) =>
+      compact({
+        target: r.nodeId,
+        kind: r.kind,
+        round: r.round,
+        maxRounds: r.maxRounds,
+        status: r.status,
+        approvedBy: r.approvedBy,
+        openIssues: b.list(
+          r.openIssues,
+          (i) => compact({ category: i.category, severity: i.severity, where: b.text(i.where), what: b.text(i.what) }),
+          nested,
+        ),
+        adjudications: b.list(
+          r.adjudications,
+          (a) => compact({ issue: b.text(a.issue), verdict: a.verdict, reason: b.text(a.reason) }),
+          nested,
+        ),
+        reviewedCommit: r.reviewedCommit,
+        lastTest: r.lastTest,
+        recordPath: r.recordPath,
+        testLogPath: r.testLogPath,
+      }),
+    ),
+    packages: b.list(status.packages, (p) =>
+      compact({
+        id: p.id,
+        stage: p.stage,
+        works: b.list(p.works, (w) => ({ id: w.id, title: b.text(w.title), status: w.status }), nested),
+      }),
+    ),
+    next: status.next === null ? null : { lines: b.list(status.next.lines, (l) => b.text(l), nested) },
+    step: status.step,
+    packageProblems: b.list(status.packageProblems, (p) => b.text(p), nested),
+    driftProblem: b.text(status.driftProblem ?? undefined) ?? null,
+    nodes: b.list(
+      flattenNodes(status.tree).filter((n) => n.blockedBy.length > 0 || n.tdd !== undefined),
+      (n) => compact({ id: n.id, blockedBy: n.blockedBy.length > 0 ? n.blockedBy : undefined, tdd: n.tdd, tddSkipReason: b.text(n.tddSkipReason) }),
+    ),
+  };
+}
+
 function weavedocDetail(status: WeavedocStatus, b: Bounder): SectionRows {
   const nested = METHODOLOGY_TOOL_LIMITS.nestedRows;
   return {
@@ -318,8 +371,10 @@ function detailOf(envelope: MethodologyStatusEnvelope, b: Bounder): SectionRows 
   switch (envelope.methodology) {
     case 'bmad':
       return bmadDetail(envelope.status as BmadStatusResponse, b);
-    case 'grovespec':
-      return grovespecDetail(envelope.status as GrovespecStatusResponse, b);
+    case 'grovespec': {
+      const status = envelope.status as GrovespecAnyStatusResponse;
+      return isGrovespecV2(status) ? grovespecDetailV2(status, b) : grovespecDetail(status, b);
+    }
     case 'weavedoc':
       return weavedocDetail(envelope.status as WeavedocStatus, b);
     default:
@@ -506,15 +561,22 @@ export function registerMethodologyTools(
     {
       name: HAMMOC_GROVESPEC_REVIEW_EVIDENCE_TOOL,
       grade: 'R1',
-      title: "Read a GroveSpec node's review evidence",
+      title: 'Read GroveSpec review evidence',
       description:
-        "Read one GroveSpec node's code-review evidence as the node detail shows it: the reviewed commit and " +
-        'whether it is still the target, the TASK commits and files in scope, what changed since, the current ' +
-        'HEAD and the last test run against both. Expected failures come back as `reason` (invalid-node, ' +
-        'not-grovespec, no-record, no-reviewed-commit, not-canonical, not-found, not-ancestor, not-repo, ' +
-        `shallow, git-unavailable, runtime-unavailable). Commit and file lists are capped at ${METHODOLOGY_TOOL_LIMITS.rows}.`,
+        "Read the code-review evidence of one GroveSpec node — or, on a GroveSpec 1.0 project, one work package — " +
+        'as the dashboard shows it: the reviewed commit and whether it is still the target, the commits and files ' +
+        'in scope (a work package: from its start commit, its members\' SPEC commits and the hotfixes aligned in that ' +
+        'window), what changed since, the current HEAD and the last test run against both. Expected failures come ' +
+        'back as `reason` (invalid-node, not-grovespec, no-record, no-start, no-reviewed-commit, not-canonical, ' +
+        'not-found, not-ancestor, not-repo, shallow, git-unavailable, runtime-unavailable). Commit and file lists ' +
+        `are capped at ${METHODOLOGY_TOOL_LIMITS.rows}.`,
       inputSchema: {
-        nodeId: z.string().describe('GroveSpec node id (TASK-<n>), as hammoc_methodology_status / hammoc_project_asset_list show it.'),
+        nodeId: z
+          .string()
+          .describe(
+            'GroveSpec node id (TASK-<n>); on a GroveSpec 1.0 project the work package id (WP-<n>) instead — as ' +
+              'hammoc_methodology_status / hammoc_project_asset_list show it.',
+          ),
         projectSlug: projectSlugArg,
       },
       annotations: { readOnlyHint: true, openWorldHint: false },

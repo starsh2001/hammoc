@@ -80,6 +80,11 @@
     "viewSubStories": "View Sub-Stories",
     "createNextStory": "Create Next Story"
   },
+  "package": {
+    "works": "Package works",
+    "noWorks": "No works",
+    "openFile": "Open package file"
+  },
   "story": {},
   "workflow": {
     "validateStoryOnly": "Validate Story",
@@ -121,6 +126,7 @@
     "migrationFailed": "Failed to migrate issues."
   },
   "storyScanError": "Stories could not be read ({{code}}) — showing issues only. Check the project overview for the cause.",
+  "packageScanError": "Work packages could not be read — showing issues only. Check the project overview for the cause.",
   "migration": {
     "legacyIssues": "{{count}} issues use the legacy format. Migrate to the new ISSUE-N format?",
     "legacyIssues_one": "{{count}} issue uses the legacy format. Migrate it to the new ISSUE-N format?",
@@ -136,6 +142,39 @@
     "list": "List view",
     "lessColumns": "Show fewer columns",
     "moreColumns": "Show more columns"
+  },
+  "grouping": {
+    "label": "Group columns by",
+    "status": "Columns by status",
+    "category": "Columns by category"
+  },
+  "category": {
+    "epic": "Epics",
+    "story": "Stories",
+    "package": "Work packages",
+    "work": "Works",
+    "conflict": "Conflicts",
+    "question": "Questions",
+    "gap": "Gaps",
+    "humanQueue": "Human queue",
+    "bug": "Bugs",
+    "improvement": "Improvements",
+    "issue": "Unclassified issues",
+    "other": "Other"
+  },
+  "closedFold": "Closed {{count}}",
+  "weavedoc": {
+    "openDialog": "Rule on it",
+    "openLedger": "Open ledger file",
+    "scanError": "WeaveDoc items could not be read — only the other cards are shown. ({{message}})",
+    "conflictsUnknown": ".weavedoc-state/conflicts.json could not be read, so open conflicts cannot be established — no conflict card does not mean no conflict.",
+    "weakSignal": "weak signal",
+    "ownership": {
+      "userOnly": "You only",
+      "recommended": "Human recommended",
+      "machine": "Machine can rule",
+      "untagged": "No ownership tag"
+    }
   },
   "sort": {
     "label": "Sort mode",

@@ -6,7 +6,7 @@
  * the server's board tools; this module only attaches the badge's display.
  */
 
-import type { BoardCardAction, BoardCardActionId, BoardItem } from '@hammoc/shared';
+import type { BoardCardAction, BoardCardActionId, BoardItem, WeavedocBoardKind } from '@hammoc/shared';
 import { BOARD_BADGE_IDS, resolveBoardBadgeId, statusName } from '@hammoc/shared';
 
 export interface BadgeDefinition {
@@ -33,6 +33,9 @@ const BADGE_DISPLAY: Record<string, Omit<BadgeDefinition, 'id'>> = {
   'done': { label: 'Done', colorClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' },
   'closed': { label: 'Closed', colorClass: 'bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-400' },
   'promoted': { label: 'Promoted', colorClass: 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400' },
+  // GroveSpec 1.0 (Story BS-55): a planned package or a work not started · a package being fixed.
+  'todo': { label: 'To Do', colorClass: 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300' },
+  'fixing': { label: 'Fixing', colorClass: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400' },
 };
 
 // Fallback badge for items that don't match any rule
@@ -82,3 +85,14 @@ const WORKFLOW_CALLBACK_ACTIONS: ReadonlySet<BoardCardActionId> = new Set([
 export function workflowCardAction(actions: readonly BoardCardAction[]): BoardCardActionId | undefined {
   return actions.find((a) => WORKFLOW_CALLBACK_ACTIONS.has(a.id))?.id;
 }
+
+/**
+ * A WeaveDoc card's kind badge (Story BS-57) — `[C]` conflict (red: it blocks shipping), `[Q]`
+ * question, `[G]` gap, `[H]` human queue. Shared by the card and its processing dialog.
+ */
+export const WEAVEDOC_KIND_BADGE: Record<WeavedocBoardKind, { label: string; className: string }> = {
+  conflict: { label: '[C]', className: 'bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300' },
+  question: { label: '[Q]', className: 'bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300' },
+  gap: { label: '[G]', className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+  humanQueue: { label: '[H]', className: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300' },
+};

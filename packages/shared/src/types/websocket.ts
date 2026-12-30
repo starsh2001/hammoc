@@ -49,6 +49,7 @@ import type { CodexRateLimitSnapshot, CodexStatusResponse } from './cli.js';
 import type { BackupRunState, BackupSetupInputState } from './backup.js';
 import type { RunnerInterjectionCause, RunnerRunLevel } from './scriptRunner.js';
 import type { DiskSpaceStatus } from './diskSpace.js';
+import type { SafeRestartStatus } from './safeRestart.js';
 import type { PromptScheduleRecurrence } from './promptSchedule.js';
 
 // ===== Prompt Chain =====
@@ -226,7 +227,11 @@ export type HammocScreenPlace =
   | 'snippets'
   | 'project-settings'
   | 'methodology-install'
+  | 'grovespec-upgrade'
+  | 'weavedoc-upgrade'
   | 'relocation-backup'
+  | 'project-archives'
+  | 'codex-image-cleanup'
   | 'settings-file'
   | 'schedules'
   | 'permission-mode-selector'
@@ -898,6 +903,8 @@ export interface ServerToClientEvents {
   // changed. Every socket, like backup:progress — a disk is machine-wide.
   // The payload is the whole status; a reconnect refetches it over REST.
   'disk:space-change': (data: DiskSpaceStatus) => void;
+  // Story BS-53: the safe-restart plan changed (started, progressed, ended) — every tab.
+  'server:safe-restart': (data: SafeRestartStatus) => void;
   'rateLimit:update': (data: SubscriptionRateLimit) => void;
   // Usage-API Retry-After stand-down window (epoch ms). Pushed the moment the server learns of
   // one — the update event above only carries successes, so without this a client parked on the

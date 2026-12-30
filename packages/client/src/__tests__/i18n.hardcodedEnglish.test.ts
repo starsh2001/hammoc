@@ -85,6 +85,7 @@ const EXCEPTIONS = new Map<string, string>([
   ['components/terminal/TerminalEmulator.tsx :: Shift', 'key name'],
   ['components/settings/AdvancedSettingsSection.tsx :: DEBUG', 'log level name'],
   ['components/settings/GlobalSettingsSection.tsx :: GB', 'unit'],
+  ['components/settings/GlobalSettingsSection.tsx :: MB', 'unit'],
   ['hooks/useSpeechRecognition.ts :: not-supported', 'error code — ChatInput turns it into a translated toast'],
   ['hooks/useSpeechRecognition.ts :: start-failed', 'error code — ChatInput turns it into a translated toast'],
 ]);

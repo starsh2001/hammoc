@@ -14,7 +14,7 @@
  *
  * Each button records its action with the conversation it starts. While that
  * action has a conversation going the button opens it instead of starting the
- * step again (LaunchedWork); a grovespec loop run that has not ended shows above
+ * step again (LaunchedWork); a grovespec loop run that has not ended shows below
  * the buttons and a step started meanwhile asks first.
  */
 
@@ -26,8 +26,10 @@ import {
   AlertTriangle,
   CheckCircle,
   Code,
+  GitMerge,
   History,
   Loader2,
+  Package,
   PartyPopper,
   Play,
   Repeat,
@@ -45,6 +47,7 @@ import {
 
 import {
   computeGrovespecNextSteps,
+  getGrovespecAlignPackageProblem,
   getGrovespecSchedulingProblem,
   type GrovespecRecommendation,
 } from '../../../utils/grovespecRecommendations.js';
@@ -73,6 +76,10 @@ const STEP_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
   retro: History,
   'retro-error': AlertTriangle,
   'tree-error': AlertTriangle,
+  align: GitMerge,
+  'align-error': AlertTriangle,
+  package: Package,
+  'package-error': AlertTriangle,
 };
 
 /**
@@ -116,6 +123,12 @@ function RecommendationButton({
   const title =
     rec.kind === 'node'
       ? `grovespec ${rec.step} → ${rec.nodeId} · ${rec.name}`
+      : rec.kind === 'package'
+        ? `grovespec package → ${rec.packageId}`
+      : rec.kind === 'align'
+        ? t('nextSteps.grovespecAlign.actionTitle')
+      : rec.kind === 'align-error' || rec.kind === 'package-error'
+        ? t('nextSteps.grovespecRecheck.errorActionTitle')
       : rec.kind === 'init'
         ? t('nextSteps.grovespecInitTitle')
         : rec.kind === 'plan'
@@ -134,6 +147,12 @@ function RecommendationButton({
   const subline =
     rec.kind === 'node'
       ? rec.breadcrumb
+      : rec.kind === 'package'
+        ? t('nextSteps.grovespecPackage.actionDesc', { nodes: rec.nodeIds.join(' · '), model: rec.model })
+      : rec.kind === 'align'
+        ? t('nextSteps.grovespecAlign.actionDesc', { count: rec.hotfixes?.length ?? 0 })
+      : rec.kind === 'align-error' || rec.kind === 'package-error'
+        ? t('nextSteps.grovespecRecheck.errorActionDesc')
       : rec.kind === 'init'
         ? t('nextSteps.grovespecInitDesc')
         : rec.kind === 'plan'
@@ -176,7 +195,7 @@ function RecommendationButton({
       <div className="min-w-0 flex-1">
         <span className="text-sm font-medium block">{title}</span>
         <span
-          className={`text-xs block break-words ${rec.kind === 'node' ? 'font-mono' : ''} ${
+          className={`text-xs block break-words ${rec.kind === 'node' || rec.kind === 'package' ? 'font-mono' : ''} ${
             isPrimary
               ? 'text-emerald-600/70 dark:text-emerald-400/70'
               : 'text-gray-500 dark:text-gray-300'
@@ -222,7 +241,9 @@ export function GrovespecNextStepCard({
   const loopWork = launchedRuns(launches ? activeLoopRuns(launches.runs, GROVESPEC_LOOP_LABEL_LIST) : []);
   const { phase, recommendations, blocked, stuckGates, escalated, treeAwaitingHuman } =
     computeGrovespecNextSteps(data);
-  const schedulingProblem = getGrovespecSchedulingProblem(data);
+  // The ledgers `next` reads first, else what it stops on after the recheck
+  // (an unreadable hotfix history, a work-package ledger problem).
+  const schedulingProblem = getGrovespecSchedulingProblem(data) ?? getGrovespecAlignPackageProblem(data);
   const executionBlocked = isRefreshing || isStale;
   // Confirming the overlap dialog starts what this card offers then (a failed
   // refresh meanwhile blocks it), not what it offered when asked.
@@ -260,7 +281,13 @@ export function GrovespecNextStepCard({
     retro: 'nextSteps.grovespecRetro.phase',
     'retro-error': 'nextSteps.grovespecRetro.phaseError',
     'tree-error': 'nextSteps.grovespecPhase.treeError',
+    align: 'nextSteps.grovespecAlign.phase',
+    'align-error': 'nextSteps.grovespecRecheck.phaseError',
+    'package-error': 'nextSteps.grovespecRecheck.phaseError',
   };
+  const isDiagnosis =
+    phase === 'recheck-error' || phase === 'retro-error' || phase === 'tree-error' ||
+    phase === 'align-error' || phase === 'package-error';
   const attentionCount = blocked.length + stuckGates.length + escalated.length + (treeAwaitingHuman ? 1 : 0);
   const hasAttention = attentionCount > 0;
 
@@ -280,7 +307,7 @@ export function GrovespecNextStepCard({
           {isCompleted && <PartyPopper className="w-3 h-3 inline-block mr-1 -mt-0.5" />}
           <span>
             {t(phaseLabelKey[phase]) +
-              (!isCompleted && phase !== 'recheck-error' && phase !== 'retro-error' && phase !== 'tree-error'
+              (!isCompleted && !isDiagnosis
                 ? ` · ${t('nextSteps.grovespecReadyCount', { count: recommendations.length })}`
                 : '')}
           </span>
@@ -290,9 +317,25 @@ export function GrovespecNextStepCard({
         {schedulingProblem && (
           <OverviewNotice role="alert" title={t('nextSteps.grovespecRecheck.errorDesc')} testId="grovespec-scheduling-problem">
             <p className="whitespace-pre-wrap">{schedulingProblem.message}</p>
-            <button type="button" className="font-mono break-all underline cursor-pointer" onClick={() => openFile(projectSlug, schedulingProblem.filePath)}>
-              {schedulingProblem.filePath}
-            </button>
+            {schedulingProblem.filePath !== undefined && (
+              <button type="button" className="font-mono break-all underline cursor-pointer" onClick={() => openFile(projectSlug, schedulingProblem.filePath!)}>
+                {schedulingProblem.filePath}
+              </button>
+            )}
+          </OverviewNotice>
+        )}
+        {/* Hotfixes owing their alignment (GroveSpec 0.29.0) — which commits, on demand. */}
+        {(data.hotfixes?.owed.length ?? 0) > 0 && (
+          <OverviewNotice title={t('nextSteps.grovespecAlign.hotfixesTitle')} count={data.hotfixes!.owed.length} testId="grovespec-hotfixes-owed">
+            <p>{t('nextSteps.grovespecAlign.hotfixesDesc')}</p>
+            <ul className="space-y-1 text-gray-700 dark:text-gray-200">
+              {data.hotfixes!.owed.map((h) => (
+                <li key={h.commit} className="break-words">
+                  <span className="font-mono font-semibold">{h.commit.slice(0, 7)}</span>
+                  {' · '}{h.subject.replace(/^hotfix: /, '')}
+                </li>
+              ))}
+            </ul>
           </OverviewNotice>
         )}
         {phase === 'retro-error' && (
@@ -381,19 +424,13 @@ export function GrovespecNextStepCard({
           </div>
         )}
         {isStale && <p role="status" className="px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{t('nextSteps.grovespecRecheck.stale')}</p>}
-        {loopWork && loopWork.length > 0 && (
-          <div data-testid="grovespec-next-loop-active">
-            <p className="px-1 text-xs text-amber-800 dark:text-amber-200">{t('overview.launched.loopActive')}</p>
-            <LaunchedWorkNotes projectSlug={projectSlug} work={loopWork} />
-          </div>
-        )}
         {recommendations.map((rec, i) => {
           const actionId = grovespecRecommendationActionId(rec);
           const sessionWork = launchedSessions(
             launches ? launchedSessionsFor(launches.sessions, actionId, Date.now(), grovespecLaunchRound(data, actionId)) : []
           );
           return (
-            <div key={rec.kind === 'node' ? `${rec.step}-${rec.nodeId}` : rec.kind}>
+            <div key={rec.kind === 'node' ? `${rec.step}-${rec.nodeId}` : rec.kind === 'package' ? `package-${rec.packageId}` : rec.kind}>
               <RecommendationButton
                 rec={rec}
                 isPrimary={i === 0}
@@ -404,6 +441,12 @@ export function GrovespecNextStepCard({
             </div>
           );
         })}
+        {/* A loop going sits under the buttons it may overlap, like every launch box. */}
+        {loopWork && loopWork.length > 0 && (
+          <div data-testid="grovespec-next-loop-active">
+            <LaunchedWorkNotes projectSlug={projectSlug} work={loopWork} overlap />
+          </div>
+        )}
       </div>
       {launchedDialog}
     </div>

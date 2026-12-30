@@ -5,6 +5,7 @@ import { precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkFirst, NetworkOnly } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
+import { isCachedApiRequest } from './utils/swApiCacheRule';
 
 // The injectManifest strategy does NOT auto-inject these — a custom SW must claim them itself. Without it a freshly built SW sits in 'waiting' behind the old
 // one, which keeps serving the previous bundle, so a rebuild never reaches the user on refresh.
@@ -63,8 +64,11 @@ registerRoute(
 );
 
 // Runtime caching: other API requests use NetworkFirst (network when online, cache as offline fallback).
+// Media and byte-range reads are left to the browser (Story BS-48): a whole video must not land in
+// this cache, and a player's range requests replayed through a worker break playback in Safari.
 registerRoute(
-  ({ url }) => url.pathname.startsWith('/api/'),
+  ({ url, request }) =>
+    isCachedApiRequest(url, request),
   new NetworkFirst({
     cacheName: API_CACHE,
     plugins: [

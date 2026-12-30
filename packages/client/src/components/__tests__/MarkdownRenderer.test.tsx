@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { useImageViewerStore } from '../../stores/imageViewerStore';
 
@@ -27,6 +27,13 @@ vi.mock('../../stores/fileStore', () => ({
   },
 }));
 
+// Story BS-48: links that need the server's `locate` (absolute, folder-like) — unreachable
+// by default, so the link opens as named; a test that needs an answer sets one.
+const mockLocate = vi.fn();
+vi.mock('../../services/api/fileSystem', () => ({
+  fileSystemApi: { locate: (...args: unknown[]) => mockLocate(...args) },
+}));
+
 // messageStore mock
 const mockGetMessageState = vi.fn().mockReturnValue({
   currentProjectSlug: 'test-project',
@@ -41,6 +48,7 @@ describe('MarkdownRenderer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetMessageState.mockReturnValue({ currentProjectSlug: 'test-project' });
+    mockLocate.mockRejectedValue(new Error('offline'));
   });
 
   describe('basic markdown', () => {
@@ -481,11 +489,11 @@ describe('MarkdownRenderer', () => {
       expect(link).toHaveAttribute('target', '_blank');
     });
 
-    it('TC-MR-FL7: should detect ./ relative paths as file links', () => {
+    it('TC-MR-FL7: should detect ./ relative paths as file links (opened without the ./ step)', () => {
       render(<MarkdownRenderer content="[readme](./README.md)" />);
       const link = screen.getByRole('link', { name: 'readme' });
       fireEvent.click(link);
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', './README.md', undefined);
+      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'README.md', undefined);
     });
 
     it('TC-MR-FL8: should not call requestFileNavigation when projectSlug is null', () => {
@@ -519,11 +527,11 @@ describe('MarkdownRenderer', () => {
     });
 
     // Codex writes URI-style Windows links (/D:/repo/...) with a colon line suffix
-    it('TC-MR-FL12: should strip the leading slash before a Windows drive letter', () => {
+    it('TC-MR-FL12: should strip the leading slash before a Windows drive letter', async () => {
       render(<MarkdownRenderer content="[main.ts](/D:/repo/app/src/main.ts)" />);
       const link = screen.getByRole('link', { name: 'main.ts' });
       fireEvent.click(link);
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/src/main.ts', undefined);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/src/main.ts', undefined));
     });
 
     it('TC-MR-FL13: should parse a trailing colon line suffix as the target line', () => {
@@ -533,31 +541,32 @@ describe('MarkdownRenderer', () => {
       expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'src/app.ts', 42);
     });
 
-    it('TC-MR-FL14: should handle drive slash + line:column suffix together', () => {
+    it('TC-MR-FL14: should handle drive slash + line:column suffix together', async () => {
       render(<MarkdownRenderer content="[turn.ts](/D:/repo/app/turn.ts:300:5)" />);
       const link = screen.getByRole('link', { name: 'turn.ts' });
       fireEvent.click(link);
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/turn.ts', 300);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/turn.ts', 300));
     });
 
-    it('TC-MR-FL15: should leave Unix absolute paths untouched', () => {
+    it('TC-MR-FL15: should leave Unix absolute paths untouched', async () => {
       render(<MarkdownRenderer content="[log](/tmp/out.log)" />);
       const link = screen.getByRole('link', { name: 'log' });
       fireEvent.click(link);
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', '/tmp/out.log', undefined);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', '/tmp/out.log', undefined));
     });
 
     // Codex also writes bare drive paths, sometimes in the <...> destination form
-    it('TC-MR-FL16: should open a bare Windows drive path link', () => {
+    it('TC-MR-FL16: should open a bare Windows drive path link', async () => {
       render(<MarkdownRenderer content="[main.ts](D:/repo/app/src/main.ts:12)" />);
       const link = screen.getByRole('link', { name: 'main.ts' });
       fireEvent.click(link);
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/src/main.ts', 12);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'D:/repo/app/src/main.ts', 12));
     });
 
-    it('TC-MR-FL17: should open a bare drive path image link in the image viewer', () => {
+    it('TC-MR-FL17: should open a bare drive path image link in the image viewer', async () => {
       render(<MarkdownRenderer content="[비교](<D:/repo/out/before after.jpg>)" />);
       fireEvent.click(screen.getByRole('link', { name: '비교' }));
+      await waitFor(() => expect(useImageViewerStore.getState().openImage).not.toBeNull());
       expect(useImageViewerStore.getState().openImage).toEqual({
         type: 'file',
         projectSlug: 'test-project',
@@ -580,6 +589,22 @@ describe('MarkdownRenderer', () => {
       expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', 'docs/code-review/guide.md', undefined);
       fireEvent.click(screen.getByRole('link', { name: 'up' }));
       expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', 'packages/a.ts', 3);
+    });
+
+    // Story BS-48: a folder link keeps its trailing slash through the base-folder resolve,
+    // so it is looked up as a folder and revealed in a file explorer.
+    it('TC-MR-FL19b: should reveal a folder link resolved against the base folder', async () => {
+      const { useFolderRevealStore } = await import('../../stores/folderRevealStore');
+      const { useProjectStore } = await import('../../stores/projectStore');
+      useProjectStore.setState({ projects: [{ projectSlug: 'test-project', originalPath: '/root/proj' } as never] });
+      mockLocate.mockResolvedValue({ kind: 'directory', path: '/root/proj/docs/guides' });
+      render(<MarkdownRenderer content="[guides](./guides/)" basePath="docs" />);
+      fireEvent.click(screen.getByRole('link', { name: 'guides' }));
+      await waitFor(() => expect(useFolderRevealStore.getState().request).toMatchObject({ projectSlug: 'test-project', path: 'docs/guides' }));
+      expect(mockLocate).toHaveBeenCalledWith('test-project', 'docs/guides');
+      expect(mockRequestFileNavigation).not.toHaveBeenCalled();
+      useFolderRevealStore.setState({ request: null });
+      useProjectStore.setState({ projects: [] });
     });
 
     it('TC-MR-FL20: should resolve the same link the same way on a second click', () => {
@@ -627,23 +652,33 @@ describe('MarkdownRenderer', () => {
     it.each([
       ['/home/u/proj/docs', '/home/u/proj/docs/guide.md', '/home/u/proj/a.md', '/home/u/proj/docs/pic.png'],
       ['D:\\repo\\proj\\docs', 'D:/repo/proj/docs/guide.md', 'D:/repo/proj/a.md', 'D:/repo/proj/docs/pic.png'],
-      ['\\\\nas\\share\\docs', '//nas/share/docs/guide.md', '//nas/share/a.md', '//nas/share/docs/pic.png'],
-    ])('TC-MR-FL25: should resolve links and images under the absolute base folder %s to absolute paths', (base, guide, up, pic) => {
+    ])('TC-MR-FL25: should resolve links and images under the absolute base folder %s to absolute paths', async (base, guide, up, pic) => {
       render(<MarkdownRenderer content="[guide](./guide.md) [up](../a.md) ![pic](./pic.png)" basePath={base} />);
       fireEvent.click(screen.getByRole('link', { name: 'guide' }));
-      expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', guide, undefined);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', guide, undefined));
       fireEvent.click(screen.getByRole('link', { name: 'up' }));
-      expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', up, undefined);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenLastCalledWith('test-project', up, undefined));
       expect(screen.getByRole('img', { name: 'pic' })).toHaveAttribute(
         'src',
         `/api/projects/test-project/fs/raw?path=${encodeURIComponent(pic)}`,
       );
     });
 
-    it('TC-MR-FL26: should not climb above the root of an absolute base folder', () => {
+    it('TC-MR-FL25b: should refuse links under a network-share base folder, keeping its image path whole', () => {
+      render(<MarkdownRenderer content="[guide](./guide.md) ![pic](./pic.png)" basePath={'\\\\nas\\share\\docs'} />);
+      fireEvent.click(screen.getByRole('link', { name: 'guide' }));
+      expect(mockRequestFileNavigation).not.toHaveBeenCalled();
+      expect(mockLocate).not.toHaveBeenCalled();
+      expect(screen.getByRole('img', { name: 'pic' })).toHaveAttribute(
+        'src',
+        `/api/projects/test-project/fs/raw?path=${encodeURIComponent('//nas/share/docs/pic.png')}`,
+      );
+    });
+
+    it('TC-MR-FL26: should not climb above the root of an absolute base folder', async () => {
       render(<MarkdownRenderer content="[x](../../../x.md)" basePath="/home/u" />);
       fireEvent.click(screen.getByRole('link', { name: 'x' }));
-      expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', '/x.md', undefined);
+      await waitFor(() => expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', '/x.md', undefined));
     });
   });
 

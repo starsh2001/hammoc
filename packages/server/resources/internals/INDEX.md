@@ -12,6 +12,7 @@ Read individual entries **on demand** when the user's request involves the under
 - [Session Storage](./session-storage.md) — Where Claude transcripts and Codex rollouts live, the project-path slug rule, the session index Hammoc keeps, the JSONL message tree (branches, compaction), and how to search past conversations safely
 - [Harness File Layout](./harness-files.md) — Where `.claude/` items (skills, commands, agents, output styles, permissions, hooks, MCP servers, `CLAUDE.md`) and the Codex-side hooks live on disk, precedence between scopes, when changes take effect, the Context Builder's Hammoc-managed SessionStart files, protected values, plugin install state, and how the Secret-on-Shared guard relates to direct file writes
 - [Observability Storage](./observability-storage.md) — Where the MCP call log and exact-token-count cache live, their JSONL/JSON format, body-stripping, and 90-day retention (the panel's longest time window)
+- [G2 Glasses Accessory Storage](./g2-accessory.md) — Where the G2 accessory keeps its settings (`g2.json`, backed up) and secrets (`g2-credentials.json` — Soniox key and relay identity, never backed up, never to be echoed), and when the relay identity is re-minted
 - [BMad QA-Fix Marker](./bmad-qa-fix-marker.md) — The `<!-- hammoc:qa-fix -->` story-file convention that drives QA re-review recommendations and the board's "QA Fixed" badge
 
 ## Maintenance

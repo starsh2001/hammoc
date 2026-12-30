@@ -123,6 +123,7 @@ describe('serverController — launcher-managed mode', () => {
     vi.doUnmock('fs');
     vi.doUnmock('child_process');
     vi.doUnmock('../../handlers/websocket.js');
+    vi.doUnmock('../../services/updateStaging.js');
     vi.resetModules();
   });
 
@@ -140,6 +141,8 @@ describe('serverController — launcher-managed mode', () => {
     });
     // The exit closes the resident engines first (RU-02 v2 verify10 #10).
     vi.doMock('../../handlers/websocket.js', () => ({ shutdownEngineResidency: vi.fn(async () => {}) }));
+    // The update installs into a staging folder first (Story BS-53) — stood in for here.
+    vi.doMock('../../services/updateStaging.js', () => ({ stageUpdate: vi.fn(async () => {}), createNpmRunner: vi.fn() }));
     const { serverController } = await import('../serverController.js');
     return serverController;
   }
@@ -151,7 +154,7 @@ describe('serverController — launcher-managed mode', () => {
     const req = {
       socket: { remoteAddress },
       headers: {},
-      body: {},
+      body: { version: '9.9.9' },
       t: (key: string) => key,
     } as unknown as Request;
     return { req, res, status, json };

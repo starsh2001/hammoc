@@ -1,10 +1,10 @@
 /**
  * Story 53.2, Task 3.2 — project-card runner axis (runnerRunningCount).
  *
- * Sibling of dashboardService.test.ts. Aggregation is per instance TREE under
- * its root identity (SM Decision 5): any running/awaiting-children member
- * marks the whole tree as one "running"; paused-only trees count zero; with
- * zero instances the field is ABSENT (hard constraint 2 — today's shape).
+ * Sibling of dashboardService.test.ts. Every runner INSTANCE is counted under
+ * its own state (running / paused / error-paused); an awaiting-children parent
+ * is not counted (its children are). A zero field is ABSENT (hard constraint 2
+ * — today's shape).
  * The registry is mocked at the module seam (the memory list is the only
  * surface consumed — no restore scan, no disk).
  */
@@ -73,42 +73,39 @@ describe('dashboardService — runner axis (Story 53.2)', () => {
     expect(result.runnerRunningCount).toBe(1);
   });
 
-  it('counts one TREE for parent awaiting-children + running child (root identity groups them)', async () => {
+  it('counts every running INSTANCE, children included — an awaiting-children parent is not counted', async () => {
     mockRegistryList.mockReturnValue([
       desc('root-a', 'awaiting-children'),
       desc('child-a1', 'running', 'root-a'),
+      desc('child-a2', 'running', 'root-a'),
+      desc('root-b', 'running'),
     ]);
     const result = await dashboardService.getProjectStatus('proj');
-    expect(result.runnerRunningCount).toBe(1);
+    expect(result.runnerRunningCount).toBe(3);
   });
 
-  it('counts a paused root whose CHILD alone resumed running as 1 (root state alone would lie zero)', async () => {
+  it('counts each instance under its own state — running, paused and error-paused members of one tree all show', async () => {
     mockRegistryList.mockReturnValue([
       desc('root-a', 'paused'),
       desc('child-a1', 'running', 'root-a'),
+      desc('child-a2', 'error-paused', 'root-a'),
+      desc('root-b', 'paused'),
+      desc('root-c', 'error-paused'),
+      desc('root-d', 'completed'),
+      desc('root-e', 'aborted'),
     ]);
     const result = await dashboardService.getProjectStatus('proj');
     expect(result.runnerRunningCount).toBe(1);
+    expect(result.runnerPausedCount).toBe(2);
+    expect(result.runnerErrorPausedCount).toBe(2);
   });
 
-  it('counts separate running trees independently', async () => {
-    mockRegistryList.mockReturnValue([
-      desc('root-a', 'running'),
-      desc('child-a1', 'running', 'root-a'),
-      desc('root-b', 'awaiting-children'),
-    ]);
-    const result = await dashboardService.getProjectStatus('proj');
-    expect(result.runnerRunningCount).toBe(2);
-  });
-
-  it('omits the field for paused-only trees (0 is never emitted)', async () => {
-    mockRegistryList.mockReturnValue([
-      desc('root-a', 'paused'),
-      desc('child-a1', 'error-paused', 'root-a'),
-      desc('root-b', 'completed'),
-    ]);
+  it('omits a zero field (0 is never emitted)', async () => {
+    mockRegistryList.mockReturnValue([desc('root-a', 'paused'), desc('root-b', 'completed')]);
     const result = await dashboardService.getProjectStatus('proj');
     expect('runnerRunningCount' in result).toBe(false);
+    expect(result.runnerPausedCount).toBe(1);
+    expect('runnerErrorPausedCount' in result).toBe(false);
   });
 
   it('omits the field with zero instances — getStatus keeps today’s exact shape (hard constraint 2)', async () => {

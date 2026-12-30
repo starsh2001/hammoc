@@ -20,10 +20,12 @@ import type {
   BackupPasswordResponse,
   BackupSetupInputRequest,
   BackupSetupInputState,
+  BackupVerifyFailureReason,
 } from '@hammoc/shared';
-import { backupApi } from '../services/api/backupApi';
+import { backupApi, type BackupStatusPayload } from '../services/api/backupApi';
 import { getSocket } from '../services/socket';
 import { VERIFY_REASON_KEY } from './settings/BackupSettingsSection';
+import { GoogleDriveDestinationForm, useGoogleDriveDraft } from './settings/GoogleDriveDestinationForm';
 
 interface BackupSetupInputCardProps {
   sessionId: string | undefined;
@@ -128,6 +130,9 @@ export function BackupSetupInputCard({ sessionId, isStreaming, onSend }: BackupS
 
   if (!sessionId || !request) return null;
 
+  // Story BS-50: a Google Drive destination's "storage credential" is a sign-in — the same
+  // sign-in body as the google-drive card.
+  const isGdriveCard = request.kind === 'google-drive' || (request.kind === 'storage-credentials' && destination?.kind === 'gdrive');
   const isNas = destination?.kind === 'nas';
   const isS3 = destination?.kind === 's3';
   const credentialsComplete = isNas ? nasPassword.length > 0 : isS3 ? accessKeyId.length > 0 && secretAccessKey.length > 0 : false;
@@ -199,7 +204,11 @@ export function BackupSetupInputCard({ sessionId, isStreaming, onSend }: BackupS
         <div className="flex items-start gap-2">
           <KeyRound className="w-4 h-4 mt-0.5 text-purple-600 dark:text-purple-400 shrink-0" />
           <p className="flex-1 min-w-0 text-sm font-medium text-gray-900 dark:text-white">
-            {request.kind === 'storage-credentials' ? t('backupSetupCard.storage.title') : t('backupSetupCard.password.title')}
+            {isGdriveCard
+              ? t('backupSetupCard.gdrive.title')
+              : request.kind === 'storage-credentials'
+                ? t('backupSetupCard.storage.title')
+                : t('backupSetupCard.password.title')}
           </p>
           <button
             type="button"
@@ -214,7 +223,20 @@ export function BackupSetupInputCard({ sessionId, isStreaming, onSend }: BackupS
           </button>
         </div>
 
-        {request.kind === 'storage-credentials' ? (
+        {isGdriveCard ? (
+          <GoogleDriveCardBody
+            sessionId={sessionId}
+            requestId={request.id}
+            failure={failure}
+            actionsDisabled={actionsDisabled}
+            busy={busy}
+            run={run}
+            finish={finish}
+            onFailure={(lastFailure) =>
+              setRequest((current) => (current?.id === request.id ? { ...current, lastFailure } : current))
+            }
+          />
+        ) : request.kind === 'storage-credentials' ? (
           <div className="space-y-2">
             {destination && (
               <p className="text-xs text-gray-700 dark:text-gray-300 break-words">
@@ -364,6 +386,96 @@ export function BackupSetupInputCard({ sessionId, isStreaming, onSend }: BackupS
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+interface GoogleDriveCardBodyProps {
+  sessionId: string;
+  requestId: string;
+  failure: BackupVerifyFailureReason | undefined;
+  actionsDisabled: boolean;
+  busy: boolean;
+  run: (action: () => Promise<void>) => Promise<void>;
+  finish: (message: string) => Promise<void>;
+  onFailure: (reason: BackupVerifyFailureReason) => void;
+}
+
+/**
+ * Story BS-50: sign in to Google, pick or create the folder, save — the settings screen's
+ * Google Drive form, saved through the same REST save with this card as its origin (so a
+ * failed check is pinned on the card for every viewer).
+ */
+function GoogleDriveCardBody({ sessionId, requestId, failure, actionsDisabled, busy, run, finish, onFailure }: GoogleDriveCardBodyProps) {
+  const { t } = useTranslation('chat');
+  const [status, setStatus] = useState<BackupStatusPayload | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    backupApi
+      .status()
+      .then((payload) => {
+        if (!cancelled) setStatus(payload);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [requestId]);
+  const saved = status?.settings.destination?.kind === 'gdrive' ? status.settings.destination : undefined;
+  const draft = useGoogleDriveDraft(saved, Boolean(saved && status?.settings.hasCredentials));
+  const available = status?.binary.gdriveAvailable === true;
+
+  const save = () =>
+    run(async () => {
+      const resolved = await draft.resolve();
+      if (!resolved) return;
+      const payload = await backupApi.setDestination(resolved.destination, resolved.secrets, undefined, { sessionId, requestId });
+      draft.afterSave();
+      setStatus(payload);
+      if (payload.verify?.ok) await finish(t('backupSetupCard.message.googleDriveSaved'));
+      else onFailure(payload.verify?.reason ?? 'unknown');
+    });
+
+  const primaryClass =
+    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-blue-600 hover:bg-blue-700 ' +
+    'text-white disabled:opacity-50 disabled:cursor-not-allowed';
+  const secondaryClass =
+    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border border-gray-300 dark:border-surface-line-strong ' +
+    'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle disabled:opacity-50 disabled:cursor-not-allowed';
+
+  return (
+    <div className="space-y-2" data-testid="backup-setup-input-gdrive">
+      <p className="text-xs text-gray-700 dark:text-gray-300">{t('backupSetupCard.gdrive.why')}</p>
+      {status && <GoogleDriveDestinationForm draft={draft} available={available} />}
+      {status?.binary.connectorInstalled === false && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">{t('backupSetupCard.gdrive.connectorMissing')}</p>
+      )}
+      {failure && (
+        <div className="text-xs text-red-700 dark:text-red-300 space-y-1.5" data-testid="backup-setup-input-failure">
+          <p>{t('backupSetupCard.storage.failed', { reason: t(VERIFY_REASON_KEY[failure], { ns: 'settings' }) })}</p>
+          <button
+            type="button"
+            className={secondaryClass}
+            disabled={actionsDisabled}
+            onClick={() => void run(() => finish(t('backupSetupCard.message.credentialsFailed', { reason: failure })))}
+            data-testid="backup-setup-input-notify"
+          >
+            {t('backupSetupCard.storage.notifyAi')}
+          </button>
+        </div>
+      )}
+      {available && (
+        <button
+          type="button"
+          className={primaryClass}
+          disabled={actionsDisabled || !draft.ready}
+          onClick={() => void save()}
+          data-testid="backup-setup-input-save"
+        >
+          {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          <span>{busy ? t('backupSetupCard.storage.saving') : t('backupSetupCard.storage.save')}</span>
+        </button>
+      )}
     </div>
   );
 }

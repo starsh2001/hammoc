@@ -1,5 +1,5 @@
-import type { CanUseTool, RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
-import type { StreamCallbacks, ChatOptions, ChatResponse, PermissionMode, EngineCapabilities } from '@hammoc/shared';
+import type { CanUseTool, McpServerConfig, RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
+import type { StreamCallbacks, ChatOptions, ChatResponse, PermissionMode, EngineCapabilities, SessionMcpReloadResponse } from '@hammoc/shared';
 import type { BackgroundTaskTracker } from '../utils/backgroundTaskTracker.js';
 import type { StopGuardEvaluator } from '../handlers/hookBridge.js';
 
@@ -317,6 +317,14 @@ export interface ChatEngine {
    * OPTIONAL.
    */
   getWorkingDirectory?(): string | undefined;
+
+  /**
+   * ISSUE-192 — bring the LIVE engine's MCP servers in line with the settings without restarting
+   * it: attach the `configured` servers it did not load at its start, and reconnect the ones that
+   * had failed or needed a login. Resolves null when no query is live. OPTIONAL, SDK-engine-only:
+   * an engine that starts afresh every turn reads the settings on its own.
+   */
+  reloadMcpServers?(configured: Record<string, McpServerConfig>): Promise<Extract<SessionMcpReloadResponse, { outcome: 'reloaded' }> | null>;
 
   /**
    * Standalone file rewind (no message send): rewind project files to the

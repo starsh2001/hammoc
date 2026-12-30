@@ -15,6 +15,10 @@ import type {
   BackupBinaryStatus,
   BackupCapacityRefreshResponse,
   BackupCapacityThresholdResponse,
+  BackupGdriveCreateFolderResponse,
+  BackupGdriveFoldersResponse,
+  BackupGdriveLoginPollResponse,
+  BackupGdriveLoginStartResponse,
   BackupLossAlertAckResponse,
   BackupLossDetectionFailureDismissResponse,
   BackupMaintenanceGuidanceResponse,
@@ -74,9 +78,22 @@ export interface BackupDestinationSecrets {
   s3AccessKeyId?: string;
   s3SecretAccessKey?: string;
   nasPassword?: string;
+  /** Story BS-50: a finished Google sign-in — the server holds its token. */
+  gdriveLogin?: string;
 }
 
 export const backupApi = {
+  // ── Story BS-50: Google Drive sign-in and folders ──
+  startGdriveLogin: () => api.post<BackupGdriveLoginStartResponse>('/backup/gdrive/login', {}),
+  pollGdriveLogin: (loginId: string) =>
+    api.post<BackupGdriveLoginPollResponse>(`/backup/gdrive/login/${encodeURIComponent(loginId)}/poll`, {}),
+  cancelGdriveLogin: (loginId: string) =>
+    api.delete<{ ok: true }>(`/backup/gdrive/login/${encodeURIComponent(loginId)}`),
+  listGdriveFolders: (loginId?: string) =>
+    api.post<BackupGdriveFoldersResponse>('/backup/gdrive/folders', loginId ? { loginId } : {}),
+  createGdriveFolder: (name: string, loginId?: string) =>
+    api.post<BackupGdriveCreateFolderResponse>('/backup/gdrive/folder', { name, ...(loginId ? { loginId } : {}) }),
+
   status: () => api.get<BackupStatusPayload>('/backup/status'),
 
   /** Save (or clear, with `null`) the manual restic path, then re-resolve. */

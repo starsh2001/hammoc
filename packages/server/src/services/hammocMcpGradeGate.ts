@@ -228,6 +228,8 @@ export const CONFIRMATION_STATUS_TOOLS: Readonly<Record<string, string>> = {
   hammoc_session_rewind_files: 'hammoc_session_history',
   // Story 64.4: the working-tree changes a card can stand for while other work runs.
   hammoc_project_delete: 'hammoc_project_list',
+  hammoc_project_archive: 'hammoc_project_archive_list',
+  hammoc_codex_image_cleanup: 'hammoc_codex_image_cleanup_preview',
   hammoc_project_methodology_transition: 'hammoc_methodology_status',
   hammoc_session_cleanup_phantom: 'hammoc_session_list',
   hammoc_board_issues_migrate: 'hammoc_board_list',

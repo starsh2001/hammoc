@@ -116,13 +116,13 @@ const copy = {
       start: 'Hammoc에서 시작하기', guide: '사용 가이드',
       guideHref: 'guide.html#weavedoc으로-근거가-연결된-문서-만들기',
       tags: ['자료 · 근거 · 문서 연결', 'Claude · Codex 지원', '작성 이후에도 관리'],
-      heroImage: 'weavedoc-evidence.png', heroAlt: '자료, 출처와 연결된 근거 항목, 문서 상태를 함께 보여주는 Hammoc의 WeaveDoc 화면',
+      heroImage: 'weavedoc-evidence.png', heroAlt: '자료, 출처와 연결된 사실, 문서 상태를 함께 보여주는 Hammoc의 WeaveDoc 화면',
       heroCaption: '문서에 쓰인 내용이 어디에서 왔는지 확인하세요.',
       flowLabel: '흩어진 자료에서 읽을 수 있는 문서까지', flowTitle: '출처를 따라갈 수 있는 흐름.',
       flowIntro: '자료를 모으고, 근거를 정리하고, 문서를 작성합니다. 서로 다른 주장과 빠진 정보도 함께 확인하세요.',
       flow: [
         ['자료 모으기', '파일이나 자료의 위치를 전달하세요. 원문을 보관하고, 문서에 필요한 내용을 찾을 수 있도록 정리합니다.'],
-        ['근거 연결하기', '문서에 쓸 사실을 근거 항목으로 뽑아 출처 원문과 연결합니다. 원문으로 바로 답할 수 있는 자료는 모든 내용을 항목으로 만들 필요가 없고, 자료끼리 다르면 충돌로 표시합니다.'],
+        ['근거 연결하기', '문서에 쓸 사실을 뽑아 출처 원문과 연결합니다. 자료 전체를 뽑을 수도, 문서에 필요한 사실만 고를 수도 있고, 자료끼리 다르면 충돌로 표시합니다.'],
         ['계획하고 작성하기', '누가 읽고 무엇을 알아야 하는지 정하세요. 구성과 근거를 바탕으로 초안을 만들고, 필요한 질문을 남깁니다.'],
         ['리뷰하고 보완하기', '근거와 맞지 않는 내용, 빠진 필수 내용을 확인하고 수정합니다. 필요한 판단을 거쳐 최종 문서를 만듭니다.'],
       ],
@@ -130,8 +130,8 @@ const copy = {
       features: [
         {
           title: '주장에서 출처 원문까지',
-          text: '근거 항목을 펼쳐 출처 원문을 읽고 검증 상태를 확인하세요. 자료와 태그로 범위를 좁히거나, 본문을 검색할 수 있습니다. 근거 항목과 자료 원문을 한 번에 검색하고, 자료에 질문해 출처가 달린 답을 받을 수도 있습니다.',
-          image: 'weavedoc-evidence.png', alt: '자료와 태그 필터, 근거 항목 검색과 검증 상태를 보여주는 WeaveDoc 데이터 마인',
+          text: '사실마다 지금 쓸 수 있는지, 아니라면 왜인지 확인하고, 필요할 때 출처 원문을 펼쳐 읽으세요. 자료와 태그로 범위를 좁히거나 주장과 태그를 검색할 수 있습니다. 원천 검색은 지금 쓸 수 있는 사실만 출처와 함께 답으로 보여 줍니다.',
+          image: 'weavedoc-evidence.png', alt: '자료와 태그 필터, 사실 검색과 검증 상태를 보여주는 WeaveDoc 원천',
           caption: '근거를 읽고, 출처와 맞는지 확인하세요.',
         },
         {
@@ -146,7 +146,7 @@ const copy = {
         { name: '리뷰', title: '근거와 맞는지 확인', text: '근거를 왜곡한 문장, 뒷받침되지 않는 주장, 빠진 필수 내용(필수로 정한 경우)을 구분합니다. 이런 문제가 남아 있으면 최종 문서로 확정할 수 없습니다.' },
         { name: '사용자 판단', title: '선택이 필요한 부분을 확인', text: '상충하는 자료와 추가 질문, 부족한 근거를 보여줍니다. 내용을 읽고 답하거나, 어떤 자료를 채택할지 판단하세요.' },
       ],
-      controlNote: '근거 항목은 자료와의 연결을 기록합니다. 검증 상태와 원문을 함께 확인하며 문서를 다듬으세요.',
+      controlNote: '사실은 자료와의 연결을 기록합니다. 검증 상태와 원문을 함께 확인하며 문서를 다듬으세요.',
       onwardLabel: '문서가 완성된 뒤에도', onwardTitle: '바뀐 근거를,\n다음 버전에 반영하세요.',
       onward: [
         ['다시 볼 문서 찾기', '인용한 근거가 바뀌면 관련 문서를 재검토 대상으로 표시합니다. 새로 추가된 근거도 문서의 범위에 따라 영향을 확인합니다.'],
@@ -170,7 +170,7 @@ const copy = {
       flowIntro: 'Gather materials, organize evidence, and write the document. Keep conflicting claims and missing information visible along the way.',
       flow: [
         ['Gather materials', 'Provide files or the location of your materials. Preserve the originals and organize their content for the work ahead.'],
-        ['Connect the evidence', 'Extract the facts a document needs as evidence linked to the original passage. Materials that can answer from their own text need not be fully extracted; disagreements are recorded as conflicts.'],
+        ['Connect the evidence', 'Extract facts as evidence linked to the original passage — a whole material, or only the facts a document needs. Disagreements are recorded as conflicts.'],
         ['Plan and write', 'Define the audience and purpose. Build a draft from the outline and evidence, with questions for information that is still needed.'],
         ['Review and refine', 'Check for claims that conflict with the evidence and required content that is missing. Fix issues and resolve necessary decisions before finalizing.'],
       ],
@@ -178,7 +178,7 @@ const copy = {
       features: [
         {
           title: 'From a claim to the original passage',
-          text: 'Expand an evidence item to read its source and check its verification status. Filter by material or tag, or search the full text. Search evidence and the materials\' own text together, or ask the materials a question and get a cited answer.',
+          text: 'See whether each evidence item can be used now — and if not, why — and open its source passage when you need it. Filter by material or tag, or search claims and tags. Mine search answers only with facts usable now, each with its source.',
           image: 'weavedoc-evidence.png', alt: 'The WeaveDoc data mine showing material and tag filters, evidence search, and verification status',
           caption: 'Read the evidence and check it against its source.',
         },

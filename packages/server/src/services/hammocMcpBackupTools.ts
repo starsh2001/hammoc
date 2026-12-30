@@ -91,6 +91,7 @@ const VERIFY_HINT: Record<BackupVerifyFailureReason, string> = {
   'repo-locked': 'another backup process holds the repository lock — wait a few minutes and verify again',
   'host-key-mismatch': 'the server answering at this address is not the one confirmed — save the destination again to re-confirm its fingerprint',
   'repository-missing': 'the backup repository that was here is not there now — ask the user to check the disk or network share is connected, then verify again (nothing new is created in its place)',
+  'gdrive-signed-out': `the Google sign-in is no longer valid (revoked, expired or missing) — ${HAMMOC_BACKUP_REQUEST_INPUT_TOOL} { kind: "google-drive" } so the user signs in again`,
   unknown: 'an unexpected error — relay the summary below to the user',
 };
 
@@ -159,6 +160,7 @@ function credentialIdentity(destination: BackupDestination | undefined): string 
     const port = destination.protocol === 'webdav' ? null : (destination.port ?? null);
     return JSON.stringify(['nas', destination.protocol, destination.address, port, destination.user]);
   }
+  if (destination.kind === 'gdrive') return JSON.stringify(['gdrive', destination.account ?? null]);
   return JSON.stringify(['local']);
 }
 
@@ -214,10 +216,10 @@ export function registerBackupTools(server: McpServer, deps: BackupToolDeps = de
       title: 'Install the backup engine or the network-storage connector',
       description:
         'Download and install a pinned, checksum-verified copy into Hammoc\'s own folder (~/.hammoc/bin). ' +
-        '`restic` is the backup engine every destination needs; `connector` (rclone) is needed only for ' +
-        'a NAS destination.',
+        '`restic` is the backup engine every destination needs; `connector` (rclone) is needed for ' +
+        'a NAS or Google Drive destination.',
       inputSchema: {
-        component: z.enum(['restic', 'connector']).describe('restic = backup engine; connector = NAS connector.'),
+        component: z.enum(['restic', 'connector']).describe('restic = backup engine; connector = NAS / Google Drive connector.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
@@ -245,6 +247,9 @@ export function registerBackupTools(server: McpServer, deps: BackupToolDeps = de
         'kind "s3": `endpoint`, `bucket`, optional `region`/`prefix`. ' +
         'kind "nas": `protocol` (sftp · ftp · webdav), `address` (host; a full URL for webdav), `user`, ' +
         'optional `port` and `path`. ' +
+        'kind "gdrive" (Google Drive): saves NOTHING here — only the user can sign in to their Google account, ' +
+        `so this call tells you to show the google-drive card (${HAMMOC_BACKUP_REQUEST_INPUT_TOOL} { kind: "google-drive" }), ` +
+        'where the user signs in, picks or creates the backup folder and saves. ' +
         'SFTP: the first call reads the server\'s fingerprint and saves NOTHING — show the fingerprint to ' +
         'the user, have them compare it with what their NAS shows, and only after they confirm call again ' +
         'with `confirmHostKeyFingerprint`. The server re-reads it then and saves only if it still matches. ' +
@@ -290,6 +295,20 @@ export function registerBackupTools(server: McpServer, deps: BackupToolDeps = de
       confirmHostKeyFingerprint?: string;
       confirmNewIdentity?: boolean;
     }) => {
+      // Story BS-50: a Google Drive destination is chosen by the person signing in — there is
+      // nothing non-secret the AI could save on their behalf.
+      if (args.kind === 'gdrive') {
+        const { binary } = await readState();
+        if (binary.gdriveAvailable !== true) {
+          return mcpToolError('This Hammoc build cannot connect Google Drive yet (no Google sign-in client is configured). Nothing was saved — choose another destination kind.');
+        }
+        return toolResult(
+          `Nothing was saved: Google Drive is connected by the user signing in. Call ${HAMMOC_BACKUP_REQUEST_INPUT_TOOL} ` +
+            '{ kind: "google-drive" } — the card shows a short code the user enters at google.com/device on any device, ' +
+            'then lets them pick or create the backup folder and saves the destination with its connection check.',
+          { saved: false, next: { tool: HAMMOC_BACKUP_REQUEST_INPUT_TOOL, kind: 'google-drive' } },
+        );
+      }
       const draft =
         args.kind === 'local'
           ? { kind: 'local', path: args.path?.trim() }
@@ -450,7 +469,9 @@ export function registerBackupTools(server: McpServer, deps: BackupToolDeps = de
         'Show a card above the chat input of THIS conversation. `storage-credentials`: the user types the NAS ' +
         'password or the S3 key pair for the saved destination; the card saves it and runs the connection ' +
         'check itself. `repository-password`: the card shows the repository password so the user stores it ' +
-        'somewhere safe and confirms. The secret never enters the conversation — the card sends a fixed ' +
+        'somewhere safe and confirms. `google-drive`: the user signs in to Google (a code entered at ' +
+        'google.com/device), picks or creates the backup folder and saves the destination — use it to choose ' +
+        'Google Drive, and when a saved Google Drive destination lost its sign-in. The secret never enters the conversation — the card sends a fixed ' +
         'progress message when done. After calling this, END YOUR TURN and wait for that message.',
       inputSchema: { kind: z.enum(BACKUP_SETUP_INPUT_KINDS) },
       annotations: { readOnlyHint: true, openWorldHint: false },
@@ -463,9 +484,14 @@ export function registerBackupTools(server: McpServer, deps: BackupToolDeps = de
             'call it from a Hammoc conversation, or the user enters it in Settings › Backup.',
         );
       }
-      const { summary } = await readState();
-      if (!summary.destination) return mcpToolError(`No destination is saved yet — ${HAMMOC_BACKUP_SET_DESTINATION_TOOL} first.`);
-      if (args.kind === 'storage-credentials' && summary.destination.kind === 'local') {
+      const { summary, binary } = await readState();
+      if (args.kind === 'google-drive' && binary.gdriveAvailable !== true) {
+        return mcpToolError('This Hammoc build cannot connect Google Drive yet (no Google sign-in client is configured).');
+      }
+      if (args.kind !== 'google-drive' && !summary.destination) {
+        return mcpToolError(`No destination is saved yet — ${HAMMOC_BACKUP_SET_DESTINATION_TOOL} first.`);
+      }
+      if (args.kind === 'storage-credentials' && summary.destination?.kind === 'local') {
         return mcpToolError('A local folder needs no storage password — continue with the connection check.');
       }
       if (args.kind === 'repository-password' && !(await deps.hasRepositoryPassword())) {

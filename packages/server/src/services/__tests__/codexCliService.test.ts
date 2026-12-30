@@ -639,6 +639,50 @@ describe('CodexCliService', () => {
       ]);
     });
 
+    // Without `windows.sandbox` Codex on Windows runs a write sandbox read-only, silently
+    // ([observed] 0.164.0 / 0.177.4) — Hammoc names `unelevated` on the spawn, never over
+    // a choice the user's config makes, and never on a guess.
+    describe('windowsSandboxOverride', () => {
+      const configClient = (config: unknown) => ({
+        start: vi.fn(async () => {}),
+        request: vi.fn(async (method: string) => {
+          if (method !== 'config/read') return { data: [] };
+          if (config instanceof Error) throw config;
+          return { config };
+        }),
+        shutdown: vi.fn(async () => {}),
+      });
+
+      it('names unelevated when the effective config has no Windows sandbox, read for the project', async () => {
+        const client = configClient({ model: 'gpt-6.3-astra', windows: null });
+        const svc = new CodexCliService({ appServerClientFactory: () => client as never });
+        expect(await svc.windowsSandboxOverride('D:\\proj')).toBe('windows.sandbox="unelevated"');
+        expect(client.request).toHaveBeenCalledWith('config/read', { cwd: 'D:\\proj' });
+        expect(client.shutdown).toHaveBeenCalled();
+      });
+
+      it('leaves a sandbox the config names alone — elevated is never downgraded', async () => {
+        for (const sandbox of ['elevated', 'unelevated']) {
+          const svc = new CodexCliService({ appServerClientFactory: () => configClient({ windows: { sandbox } }) as never });
+          expect(await svc.windowsSandboxOverride('D:\\proj')).toBeUndefined();
+        }
+      });
+
+      it('names none when the config cannot be read', async () => {
+        const svc = new CodexCliService({ appServerClientFactory: () => configClient(new Error('boom')) as never });
+        expect(await svc.windowsSandboxOverride('D:\\proj')).toBeUndefined();
+      });
+
+      it('reads the config once while its files are unchanged, shared with the model list', async () => {
+        const client = configClient({ windows: null });
+        const factory = vi.fn(() => client as never);
+        const svc = new CodexCliService({ appServerClientFactory: factory });
+        await svc.windowsSandboxOverride('D:\\proj');
+        await svc.windowsSandboxOverride('D:\\proj');
+        expect(factory).toHaveBeenCalledTimes(1);
+      });
+    });
+
     // RU-08 v2 verify20 신규-A: the engine judges a turn's tier against the catalog WITH
     // hidden models, so the response carries them apart from the menu list.
     it('carries hidden models apart from the menu list, with their tiers and the config-default mark', async () => {
@@ -1653,6 +1697,28 @@ describe('CodexCliService.deleteThreads (RU-09.1.2 v2 #43)', () => {
     const after = await svc.deleteThreads(['fork', 'src']);
     expect([...after.deleted]).toEqual(['fork', 'src']);
     expect(after.stillReferenced.size).toBe(0);
+  });
+
+  // 0.177.4: a thread an attached side chat (the Codex app's attachToSource) hangs off is refused
+  // too — kept like a fork source, so the caller's fallback never unlinks the rollout it reads.
+  it('reports a thread an attached side chat still depends on apart from the failures', async () => {
+    const threads: Record<string, FakeThread> = { src: { cwd: '/p' } };
+    const client = makeStoreClient(threads);
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'thread/delete' && params.threadId === 'src') {
+        throw new CodexRpcError('thread/delete', {
+          code: -32600,
+          message: 'cannot delete thread while attached thread (side-1) exists; delete the attached thread first',
+        });
+      }
+      return request(method, params);
+    });
+    const svc = new CodexCliService({ appServerClientFactory: () => client as never });
+
+    const result = await svc.deleteThreads(['src']);
+    expect(result.deleted.size).toBe(0);
+    expect([...result.stillReferenced]).toEqual(['src']);
   });
 
   it('deletes nothing — and starts nothing — when the engine is not installed', async () => {

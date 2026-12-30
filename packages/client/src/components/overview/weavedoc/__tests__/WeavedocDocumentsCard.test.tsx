@@ -85,7 +85,7 @@ describe('WeavedocDocumentsCard', () => {
     const row = screen.getByTestId('weavedoc-document-character-bible');
     expect(row).toHaveTextContent('bible');
     expect(row).toHaveTextContent('final.md');
-    expect(row).toHaveTextContent('인용 진실 3 · scope 1');
+    expect(row).toHaveTextContent('인용 사실 3 · 필수 0 · scope 1');
   });
 
   it('renders the three output shapes as they exist on disk', () => {
@@ -103,7 +103,7 @@ describe('WeavedocDocumentsCard', () => {
     // The badge is the whole message. The sentence that used to explain what
     // stale MEANS repeated under every stale document, which on a mine with
     // several of them was the same paragraph over and over.
-    expect(row).not.toHaveTextContent('인용한 진실이 바뀌면');
+    expect(row).not.toHaveTextContent('인용한 사실이 바뀌면');
 
     // Server order is kept — a client-side lift would be a second source of truth.
     const ids = screen

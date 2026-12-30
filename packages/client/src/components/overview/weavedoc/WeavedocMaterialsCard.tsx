@@ -1,28 +1,25 @@
 /**
  * WeavedocMaterialsCard - the materials table (Epic 45, Story 45.4; WeaveDoc
- * 0.11.0 material-centric rework)
+ * 0.11.0 material-centric rework; 0.12.0 schema 4)
  *
- * One row per original the mine holds, with the four things a person asks of
- * it, each its own column-chip:
+ * One row per original the mine holds, with what a person asks of it, each its
+ * own chip:
  *
- *  1. search — can a search find its lines now? Fragments are cut from
- *     `converted.md` at search time, so a readable copy IS readiness; there is
- *     no "fragmented" step and none is shown. A file still in the inbox has no
- *     copy yet ("waiting for conversion"); a retracted material is withheld.
- *  2. answer basis — `fragments` (its own lines may ground an answer) or
- *     `truths` (only its cards answer). A material written before the field
- *     has none and keeps the truths meaning.
- *  3. truths curated from it — and how: a full extraction, a selected one
- *     (only what a document or a correction asked for), or none. A material
- *     that answers from its own lines with no cards is complete, not behind:
- *     only a truths-basis material with no record and no card is owed work.
- *  4. conversion verification — verified, not yet verified, verification
+ *  1. lifecycle — only when it is not simply live: `collected` (not ratified
+ *     yet, map does not read it) or retracted (it grounds nothing). A file still
+ *     in the inbox has no copy yet ("waiting for conversion").
+ *  2. truths curated from it — and how: a full extraction, a selected one
+ *     (only what a document or a correction asked for), cards with no record,
+ *     or owed — the runtime's material-debt list names it.
+ *  3. conversion verification — verified, not yet verified, verification
  *     failed, and changed since verified are four different states and stay
  *     four different chips.
  *
- * A row opens the drill-down (WeavedocMaterialDetail): original → converted
- * copy → fragments → linked truths. Observe / navigate only — nothing here
- * writes a WeaveDoc artifact.
+ * Schema 4 has no material that answers from its own lines (no answer basis,
+ * no fragment answers, no displacement — handoff §1), so none of those is
+ * shown. A row opens the drill-down (WeavedocMaterialDetail): original →
+ * converted copy → the truths grounded on it. Observe / navigate only — nothing
+ * here writes a WeaveDoc artifact.
  *
  * Kept from the catalog card it replaces: `materials[]` frontmatter is the
  * render source and catalog.md is compared on the id set alone (SM Decision
@@ -32,7 +29,7 @@
  * nobody made); server order is kept.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Boxes, ChevronRight, FileText, Inbox } from 'lucide-react';
 import {
@@ -45,22 +42,19 @@ import {
 
 import { useFileStore } from '../../../stores/fileStore.js';
 import { sourceColor } from '../../../utils/weavedocMine.js';
-import { weavedocArtifactPath, type WeavedocMaterialsFocus } from '../../../utils/weavedocArtifacts.js';
+import { weavedocArtifactPath } from '../../../utils/weavedocArtifacts.js';
 import {
   curationOf,
+  materialLifecycle,
   originalName,
-  searchReadiness,
   truthsByMaterial,
   type WeavedocCurationKind,
-  type WeavedocSearchReadiness,
 } from '../../../utils/weavedocMaterials.js';
 import { WeavedocMaterialDetail } from './WeavedocMaterialDetail.js';
 
 interface WeavedocMaterialsCardProps {
   data: WeavedocStatus;
   projectSlug: string;
-  /** A human-turn jump: open the rows carrying that attention chip and scroll here. */
-  focus?: WeavedocMaterialsFocus | null;
 }
 
 /** Display order for the intake distribution — the five values partition the live materials. */
@@ -78,18 +72,15 @@ const GREEN = 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-
 const AMBER = 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300';
 const RED = 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300';
 const VIOLET = 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300';
-const BLUE = 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
-
-const SEARCH_TONE: Record<WeavedocSearchReadiness, string> = { searchable: BLUE, unratified: GRAY, withheld: RED };
 
 const CURATION_TONE: Record<WeavedocCurationKind, string> = {
   full: GREEN,
   selected: VIOLET,
   legacy: GRAY,
   carded: GRAY,
-  'not-needed': GREEN,
   owed: AMBER,
   unratified: GRAY,
+  cited: GRAY,
   withdrawn: GRAY,
 };
 
@@ -101,69 +92,19 @@ const CONVERSION_TONE: Record<WeavedocVerification, string> = {
   'legacy-unbound': VIOLET,
 };
 
-export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMaterialsCardProps) {
+export function WeavedocMaterialsCard({ data, projectSlug }: WeavedocMaterialsCardProps) {
   const { t } = useTranslation('common');
   const openFile = useFileStore((s) => s.requestFileNavigation);
-  const { materials, catalog, config, derived, effects } = data;
-  // Absent from an older (pre-0.11.0) server: no inbox list, no effects read.
+  const { materials, catalog, config, derived } = data;
+  // Absent from an older (pre-0.11.0) server: no inbox list.
   const inbox = data.inbox ?? [];
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const cardRef = useRef<HTMLDivElement>(null);
-  const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
   const intakeParts = INTAKE_ORDER.filter((kind) => derived.intake[kind] > 0).map(
     (kind) => `${kind} ${derived.intake[kind]}`,
   );
 
   const linkedByMaterial = useMemo(() => truthsByMaterial(data.truths), [data.truths]);
-
-  // A ruling or correction the runtime could not resolve keeps a material's
-  // section (or all of it) from answering — the row says so; the detail says where.
-  // An unclear correction is flagged only where it changes an answer — on a
-  // material that answers from its own lines — the set the server counts for
-  // the human-turn row.
-  // A material can be both; the chip names the ruling first, while a jump opens
-  // every material its row counted — so the two sets stay separate.
-  const attention = useMemo(() => {
-    const answering = new Set(
-      materials
-        .filter((m) => m.status !== 'retracted' && m.answerBasis === 'fragments')
-        .map((m) => weavedocCanonId(m.id) ?? m.id),
-    );
-    const pending = new Set(
-      (effects?.displaced ?? []).filter((d) => d.state === 'pending').map((d) => d.material),
-    );
-    const unclear = new Set(
-      (effects?.corrections ?? [])
-        .filter((c) => c.scope === 'needs-check' && answering.has(c.target))
-        .map((c) => c.target),
-    );
-    return { pending, unclear };
-  }, [effects, materials]);
-  const flagOf = (canonId: string): 'pending' | 'unclear' | undefined =>
-    attention.pending.has(canonId) ? 'pending' : attention.unclear.has(canonId) ? 'unclear' : undefined;
-
-  // Seeded with the signal present at MOUNT, as the documents card does: the
-  // signal lives in page state, so a card remounted by the gate (or a project
-  // switch) must not read an old jump as a new one.
-  const lastNonce = useRef<number | null>(focus?.nonce ?? null);
-  useEffect(() => {
-    if (!focus || focus.nonce === lastNonce.current) return;
-    lastNonce.current = focus.nonce;
-    const ids = attention[focus.attention];
-    const targets = materials.filter((m) => ids.has(weavedocCanonId(m.id) ?? m.id));
-    setOpen((prev) => {
-      const next = new Set(prev);
-      for (const m of targets) next.add(m.id);
-      return next;
-    });
-    // The list is its own height-limited scroll box: scrolling the card only
-    // brings its head into view, leaving a row far down a long list hidden
-    // inside the box. Scrolling the first named row moves the box and the page
-    // together. Its top does not depend on its own (or any later) expansion.
-    const row = targets.length > 0 ? rowRefs.current.get(targets[0].id) : undefined;
-    (row ?? cardRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [focus, attention, materials]);
 
   // Id sets only (SM Decision 5) — the generated index is a cross-check, not a
   // second source of truth for what a material says about itself. Compared in
@@ -195,21 +136,14 @@ export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMate
     const retracted = material.status === 'retracted';
     const expanded = open.has(material.id);
     const linked = linkedByMaterial.get(weavedocCanonId(material.id) ?? material.id);
-    const readiness = searchReadiness(material);
+    const lifecycle = materialLifecycle(material);
     const curation = curationOf(material, data, linked);
-    const cards = (linked?.extracted.length ?? 0) + (linked?.corroborating.length ?? 0);
+    const cards = linked?.length ?? 0;
     const original = originalName(material);
-    const flag = flagOf(weavedocCanonId(material.id) ?? material.id);
-    // Absent from an older (pre-0.11.0) server — the truths meaning, as an absent field has.
-    const basis = material.answerBasis ?? 'truths';
     const meta = [material.role, material.origin].filter((part): part is string => part !== undefined);
     return (
       <div
         key={material.id}
-        ref={(el) => {
-          if (el) rowRefs.current.set(material.id, el);
-          else rowRefs.current.delete(material.id);
-        }}
         data-testid={`weavedoc-material-${material.id}`}
         className={`py-1 px-2 -mx-2 rounded-md ${retracted ? 'bg-red-50 dark:bg-red-900/20' : ''}`}
       >
@@ -249,20 +183,13 @@ export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMate
               </span>
             )}
             <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
-              <span
-                data-testid={retracted ? `weavedoc-material-retracted-${material.id}` : `weavedoc-material-search-${material.id}`}
-                title={t(`overview.weavedocMaterials.searchHint.${readiness}`)}
-                className={`${CHIP} ${SEARCH_TONE[readiness]}`}
-              >
-                {t(`overview.weavedocMaterials.search.${readiness}`)}
-              </span>
-              {!retracted && (
+              {lifecycle !== 'live' && (
                 <span
-                  data-testid={`weavedoc-material-basis-${material.id}`}
-                  title={t(`overview.weavedocMaterials.basisHint.${basis}`)}
-                  className={`${CHIP} ${basis === 'fragments' ? VIOLET : GRAY}`}
+                  data-testid={retracted ? `weavedoc-material-retracted-${material.id}` : `weavedoc-material-lifecycle-${material.id}`}
+                  title={t(`overview.weavedocMaterials.lifecycleHint.${lifecycle}`)}
+                  className={`${CHIP} ${lifecycle === 'withdrawn' ? RED : GRAY}`}
                 >
-                  {t(`overview.weavedocMaterials.basis.${basis}`)}
+                  {t(`overview.weavedocMaterials.lifecycle.${lifecycle}`)}
                 </span>
               )}
               {curation !== 'withdrawn' && (
@@ -283,11 +210,6 @@ export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMate
                   {t(`overview.weavedocMaterials.conversion.${material.verification}`)}
                 </span>
               )}
-              {flag !== undefined && !retracted && (
-                <span data-testid={`weavedoc-material-attention-${material.id}`} className={`${CHIP} ${AMBER}`}>
-                  {t(`overview.weavedocMaterials.attention.${flag}`)}
-                </span>
-              )}
             </span>
           </button>
           <button
@@ -306,7 +228,6 @@ export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMate
 
   return (
     <div
-      ref={cardRef}
       data-testid="weavedoc-materials-card"
       className="bg-gray-50 dark:bg-surface-raised rounded-xl border border-gray-300 dark:border-surface-line p-5"
     >
@@ -398,7 +319,7 @@ export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMate
         <div data-testid="weavedoc-materials-list" className="space-y-0.5 max-h-[70vh] overflow-y-auto -mx-2 pl-2 pr-3">
           {materials.map(renderMaterial)}
           {/* Originals gather has not converted yet — no material, no copy, so
-              nothing to search or curate. Listed so a file put in the inbox is
+              nothing to curate. Listed so a file put in the inbox is
               never invisible. */}
           {inbox.map((name) => (
             <div
@@ -411,8 +332,8 @@ export function WeavedocMaterialsCard({ data, projectSlug, focus }: WeavedocMate
                 {name}
               </span>
               <span className="ml-auto" />
-              <span title={t('overview.weavedocMaterials.searchHint.pending')} className={`${CHIP} ${AMBER}`}>
-                {t('overview.weavedocMaterials.search.pending')}
+              <span title={t('overview.weavedocMaterials.lifecycleHint.inbox')} className={`${CHIP} ${AMBER}`}>
+                {t('overview.weavedocMaterials.lifecycle.inbox')}
               </span>
             </div>
           ))}

@@ -16,6 +16,18 @@
     "schedulePrompt": "Schedule for this session",
     "sessionIdPending": "ID assigned on first send"
   },
+  "engineControl": {
+    "mcpAdded": "Attached MCP servers: {{names}}",
+    "mcpNothingNew": "No new MCP server to attach",
+    "mcpReconnected": "reconnected {{names}}",
+    "mcpRemoved": "detached {{names}} (no longer in the settings)",
+    "mcpFailed": "could not attach {{names}}",
+    "mcpPerTurn": "This conversation starts a fresh engine with every message, so changed MCP settings apply from the next message.",
+    "noEngine": "No engine is running for this conversation. The next message starts a new one with the current settings.",
+    "restartClosed": "Engine closed. The next message continues on a new engine.",
+    "restartScheduled": "The engine restarts once the current turn ends.",
+    "requestFailed": "The request failed. Please try again."
+  },
   "schedule": {
     "createSuccess": "Schedule created"
   },
@@ -317,7 +329,11 @@
     "imageAttached": "File attached",
     "imageLoadFailed": "Image failed to load",
     "imageUnreadableByCodex": "Codex could not process this image",
-    "taskNotificationTitle": "Reply to an SDK-injected <task-notification> message (e.g. Bash run_in_background result)"
+    "taskNotificationTitle": "Reply to an SDK-injected <task-notification> message (e.g. Bash run_in_background result)",
+    "runnerWatchReport": "Runner watch report",
+    "runnerWatchReportComplete": "all {{total}} settled",
+    "runnerWatchReportPartial": "watch expired · {{settled}} of {{total}} settled",
+    "runnerWatchReportTitle": "Report the server sent automatically when the watched runs settled — click to show it in full"
   },
   "streamingMessage": {
     "ariaLabel": "{{assistantName}} is responding",
@@ -475,7 +491,10 @@
     }
   },
   "markdown": {
-    "openFile": "Open file: {{href}}"
+    "openFile": "Open file: {{href}}",
+    "folderOutsideProjects": "This folder is outside every project, so no file explorer can show it: {{path}}",
+    "networkPathNotOpened": "Network share paths are not opened, for security: {{path}}",
+    "showExternalImage": "Show external image"
   },
   "effort": {
     "label": "Effort",
@@ -744,7 +763,13 @@
       "credentialsSaved": "[Backup setup] I entered the storage sign-in on the card and the connection check succeeded. Please continue.",
       "credentialsFailed": "[Backup setup] I entered the storage sign-in on the card, but the connection check failed (reason: {{reason}}). Please look into it.",
       "passwordStored": "[Backup setup] I stored the repository password somewhere safe and confirmed it on the card. Please continue.",
-      "skipped": "[Backup setup] I skipped the input card."
+      "skipped": "[Backup setup] I skipped the input card.",
+      "googleDriveSaved": "[Backup setup] I signed in to Google Drive on the card and saved the backup folder; the connection check succeeded. Please continue with the next step."
+    },
+    "gdrive": {
+      "title": "Backup setup — Google Drive",
+      "why": "Sign in to Google, then pick or create the folder backups go to. Hammoc sees only that folder, and the sign-in never reaches the AI.",
+      "connectorMissing": "The storage connector is not installed yet — the AI installs it next, or use Settings › Backup."
     }
   },
   "engineNotice": {
@@ -752,6 +777,9 @@
     "modelFallback": "Response refused — switched {{from}} → {{to}}",
     "modelRefusal": "{{model}} refused to respond",
     "modelSwitch": "Model switched to {{model}}",
+    "answerHidden": "Codex withheld this answer under OpenAI's safety policy. If you're going through something hard, please reach out to a local crisis line or someone you trust.",
+    "answerBlocked": "Codex blocked this answer under OpenAI's safety policy",
+    "answerBlockedCyber": "Codex blocked this answer under OpenAI's cybersecurity policy",
     "handoff": "This message moved to a new {{to}} conversation",
     "handoffOpen": "Open",
     "autoReview": "Auto-review {{status}} — {{target}}",
@@ -863,17 +891,24 @@
       "hammoc_board_attachment_delete": "Delete a Hammoc board issue's attachment",
       "hammoc_board_issues_migrate": "Migrate legacy Hammoc board issue files",
       "hammoc_project_methodology_install": "Install a methodology into a Hammoc project",
+      "hammoc_grovespec_upgrade": "Upgrade a Hammoc project's GroveSpec",
+      "hammoc_weavedoc_upgrade": "Upgrade a Hammoc project's WeaveDoc",
       "hammoc_project_settings_update": "Change a Hammoc project's general settings",
       "hammoc_project_permission_settings_update": "Change a Hammoc project's permission settings",
       "hammoc_project_methodology_transition": "Switch a Hammoc project's methodology",
       "hammoc_project_delete": "Delete a Hammoc project",
       "hammoc_project_relocation_backup_delete": "Delete a Hammoc project relocation's undo backup",
+      "hammoc_project_archive": "Archive a Hammoc project",
+      "hammoc_project_archive_restore": "Restore an archived Hammoc project",
+      "hammoc_project_archive_delete": "Delete a Hammoc project archive",
       "hammoc_session_rename": "Rename a Hammoc conversation",
       "hammoc_session_pin": "Pin or unpin a Hammoc conversation",
       "hammoc_session_mark_all_read": "Mark a Hammoc project's conversations read",
       "hammoc_task_kill": "Stop a Hammoc background task",
       "hammoc_chain_reorder": "Reorder a Hammoc conversation's waiting prompts",
       "hammoc_session_permission_mode": "Change a Hammoc conversation's permission mode",
+      "hammoc_session_mcp_reload": "Attach newly configured MCP servers to a conversation's engine",
+      "hammoc_session_engine_restart": "Restart a conversation's engine",
       "hammoc_chain_remove": "Remove an item from a Hammoc conversation's prompt queue",
       "hammoc_chain_clear": "Clear a Hammoc conversation's prompt queue",
       "hammoc_session_delete": "Delete Hammoc conversations",
@@ -918,7 +953,7 @@
       "hammoc_harness_output_style_apply": "Apply an output style",
       "hammoc_harness_output_styles_list": "List the output styles and which one is applied",
       "hammoc_harness_gitignore_local_pattern": "Keep a project's local harness files out of git",
-      "hammoc_harness_bmad_config_update": "Change a BMad project's core-config.yaml",
+      "hammoc_harness_bmad_config_update": "Change a BMad v4 project's core-config.yaml",
       "hammoc_harness_tokenizer_set": "Set the observability approximation tokenizer",
       "hammoc_harness_lint_rules_update": "Turn harness lint rules on or off",
       "hammoc_harness_permissions_update": "Change the permission rules of a Claude Code settings file",
@@ -938,7 +973,9 @@
       "hammoc_harness_mcp_server_delete": "Delete an MCP server",
       "hammoc_harness_transcript_retention_set": "Change how long Claude conversation transcripts are kept",
       "hammoc_methodology_action_run": "Run a methodology dashboard action",
-      "hammoc_schedule_create": "Create a prompt reservation"
+      "hammoc_schedule_create": "Create a prompt reservation",
+      "hammoc_codex_image_cleanup": "Remove old pictures from finished Codex conversation records",
+      "hammoc_codex_image_cleanup_cancel": "Stop the running Codex image cleanup"
     },
     "screens": {
       "account": "Settings — Account Settings",
@@ -951,14 +988,18 @@
       "snippets": "Settings — Harness Workbench — Snippets",
       "project-settings": "Project Settings",
       "methodology-install": "Project list — Install methodology",
+      "grovespec-upgrade": "GroveSpec dashboard — upgrade banner",
+      "weavedoc-upgrade": "WeaveDoc dashboard — upgrade banner",
       "relocation-backup": "Project list — the project card's ⋮ Move location… dialog (Delete backup)",
+      "project-archives": "Project list — the Archived projects dialog (Delete)",
       "settings-file": "the settings file itself (no Hammoc screen edits permission rules)",
       "schedules": "Settings — Schedules",
       "permission-mode-selector": "Chat screen — the conversation's permission mode selector",
       "global-settings": "Settings — Global Settings",
       "global-permissions": "Settings — Global Settings (permission and safety)",
       "cli-path": "Settings — Advanced Settings — Claude CLI path",
-      "notifications": "Settings — Notifications"
+      "notifications": "Settings — Notifications",
+      "codex-image-cleanup": "Settings — Codex Global Settings — Image cleanup"
     },
     "runLevel": {
       "title": "Pick the level this run works at",
@@ -977,10 +1018,8 @@
     "answerInConversationValues": "It carries a long value — answer it in its conversation, where you can read it."
   },
   "decisions": {
-    "openConversation": "Open conversation",
     "untitled": "Untitled conversation",
     "runnerOwned": "Held by a runner",
-    "askedAt": "Asked {{time}}",
     "omitted": "{{count}} more not shown",
     "answerInConversation": "Answer this one in its conversation.",
     "precedingTruncated": "Showing the beginning only — open the conversation for the rest."

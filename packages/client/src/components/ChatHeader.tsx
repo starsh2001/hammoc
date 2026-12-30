@@ -94,6 +94,12 @@ interface ChatHeaderProps {
    */
   onOpenNote?: () => void;
   /**
+   * ISSUE-192: apply MCP / harness changes to the conversation's running engine — absent = no entry.
+   * Both live in the ⋮ menu (the wide header gets one holding just these when it has no other).
+   */
+  onReloadMcp?: () => void;
+  onRestartEngine?: () => void;
+  /**
    * BS-45: the conversation is the representative's — show it as the assistant
    * (avatar, its name in place of the folder name, its tagline in place of the
    * session id) and offer only the sessions panel in the mobile menu.
@@ -131,6 +137,8 @@ export function ChatHeader({
   onExport,
   onSchedulePrompt,
   onOpenNote,
+  onReloadMcp,
+  onRestartEngine,
   assistantName,
 }: ChatHeaderProps) {
   const { t } = useTranslation('chat');
@@ -481,6 +489,8 @@ export function ChatHeader({
                   isBranchViewerDisabled={isStreaming}
                   onToggleLayout={toggleLayoutMode}
                   layoutWide={layoutMode === 'wide'}
+                  onReloadMcp={onReloadMcp}
+                  onRestartEngine={onRestartEngine}
                 />
               </div>
             </>
@@ -498,6 +508,11 @@ export function ChatHeader({
                 <LayoutToggleButton />
               </div>
               {settingsButton}
+              {(onReloadMcp || onRestartEngine) && (
+                <div className="hidden @3xl:block!" data-testid="header-desktop-engine-menu">
+                  <HeaderOverflowMenu onReloadMcp={onReloadMcp} onRestartEngine={onRestartEngine} />
+                </div>
+              )}
             </>
           )}
 
@@ -522,6 +537,8 @@ export function ChatHeader({
               isBranchViewerDisabled={isStreaming}
               onToggleIntermediateSteps={onToggleIntermediateSteps}
               intermediateStepsHidden={intermediateStepsHidden}
+              onReloadMcp={onReloadMcp}
+              onRestartEngine={onRestartEngine}
             />
           </div>
         </div>

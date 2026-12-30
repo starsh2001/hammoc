@@ -170,7 +170,7 @@ describe('MethodologyOverview', () => {
     const banner = screen.getByRole('alert');
     expect(banner).toHaveTextContent('방법론 마커가 여러 개 감지되었습니다');
     // Brand labels, not raw enum values.
-    expect(banner).toHaveTextContent('BMad, GroveSpec');
+    expect(banner).toHaveTextContent('BMad v4, GroveSpec');
     // The file clean-up route is still named (the picker changes DISPLAY only).
     expect(banner).toHaveTextContent('방법론 전환');
     // One pill per detected marker; the routed one is the checked radio.

@@ -74,9 +74,9 @@ describe('HelpSection', () => {
   it('TC-4: renders BMad Method guide', () => {
     render(<HelpSection />);
 
-    expect(screen.getByText('BMad Method 연동')).toBeInTheDocument();
+    expect(screen.getByText('BMad Method v4 연동')).toBeInTheDocument();
     expect(screen.getByText(/AI 기반 개발 워크플로우/)).toBeInTheDocument();
-    expect(screen.getByText(/BMad Core를 설치/)).toBeInTheDocument();
+    expect(screen.getByText(/BMad v4 Core를 설치/)).toBeInTheDocument();
   });
 
   it('TC-5: renders keyboard shortcuts table', () => {

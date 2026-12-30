@@ -100,7 +100,13 @@
       "alreadyExists": "Project already exists.",
       "methodologyBundlesFailed": "Error fetching methodology bundles.",
       "alreadyInstalled": "A methodology is already installed on this project.",
+      "methodologyVersionConflict": "Another GroveSpec version is installed in this project, so nothing was installed over it: files are never overwritten, and the runtime would be a mix of two versions. Upgrade it instead: the upgrade button on the GroveSpec dashboard or in project settings.",
+      "weavedocVersionConflict": "Another WeaveDoc version is installed in this project, so nothing was installed over it: files are never overwritten, and the runtime would be a mix of two versions. Upgrade it instead: the upgrade button on the WeaveDoc dashboard.",
       "noMethodologyVersion": "No methodology version available.",
+      "notGrovespec": "This project does not follow GroveSpec.",
+      "grovespecUpgradeFailed": "The GroveSpec upgrade failed.",
+      "notWeavedoc": "This project does not follow WeaveDoc.",
+      "weavedocUpgradeFailed": "The WeaveDoc upgrade failed.",
       "methodologySetupFailed": "Error during methodology setup.",
       "methodologyHomeRefused": "The project folder is your home folder, so no methodology is installed: its commands and skills would apply to every project.",
       "methodologyTransitionFailed": "Error during methodology transition.",
@@ -154,6 +160,8 @@
     "error": {
       "saveNameFailed": "Error saving session name.",
       "savePinFailed": "Error saving session pin state.",
+      "mcpReloadFailed": "Could not reload the MCP servers: {{reason}}",
+      "engineRestartFailed": "Could not restart the engine: {{reason}}",
       "invalidOrigin": "The dashboard action name is invalid.",
       "saveOriginFailed": "Error saving which dashboard action started the session.",
       "markAllReadFailed": "Error marking sessions as read.",
@@ -186,6 +194,10 @@
     "error": {
       "pathTraversal": "Path traversal detected.",
       "fileNotFound": "File not found.",
+      "securityOverrideOff": "Opening past a security block is off. Turn it on in Settings › General first.",
+      "notNetworkPath": "Not a network share path.",
+      "networkPathUnsupported": "Network share paths can be opened only when the Hammoc server runs on Windows.",
+      "externalImageFailed": "Could not show the external image (not an image, too large, or unreachable).",
       "directoryNotFound": "Directory not found.",
       "notADirectory": "Not a directory.",
       "readError": "File read error.",
@@ -442,6 +454,7 @@
         "credentials-rejected": "Cause: the repository password or access keys were rejected.",
         "bucket-missing": "Cause: the destination bucket does not exist.",
         "network": "Cause: the destination could not be reached.",
+        "gdrive-signed-out": "Cause: the Google sign-in is no longer valid (it was revoked or expired). Sign in to Google again in Settings › Backup.",
         "permission-denied": "Cause: write permission to the destination was denied.",
         "repo-locked": "Cause: the repository is locked. Hammoc never removes locks — release it at the destination yourself.",
         "redaction-leak": "Cause: a secret was still present after redaction, so the backup was not started.",
@@ -663,11 +676,22 @@
       "updateCheckDevOnly": "Update check is not available in development mode.",
       "npmCheckFailed": "Failed to check npm registry.",
       "useRebuildInDev": "Use rebuild & restart in development mode.",
-      "operationInProgress": "An operation is already in progress."
+      "operationInProgress": "An operation is already in progress.",
+      "safeRestart": {
+        "PLAN_ACTIVE": "A restart is already being prepared.",
+        "NO_PLAN": "No restart is being prepared.",
+        "NOT_WAITING": "The restart is not waiting (it is already under way, or there is none).",
+        "UNKNOWN_TURN": "That conversation has no running turn."
+      }
     },
     "info": {
       "buildStarted": "Build started. Poll /api/server/build-status for progress.",
       "updateStarted": "Update started. Poll /api/server/build-status for progress."
+    },
+    "safeRestart": {
+      "stopRequest": "[Hammoc] The server is about to restart. Stop at the next safe point: finish or undo any half-done edit so nothing is left broken, then reply briefly with what you have done and what is left. Do not start new work. After the restart you will be told to continue.",
+      "continuePrompt": "[Hammoc] The server has restarted. Continue the work you stopped for the restart, from where you left off.",
+      "cancelledPrompt": "[Hammoc] The restart was called off. Continue the work you stopped, from where you left off."
     }
   },
   "bmadStatus": {
@@ -681,6 +705,7 @@
     "readError": "Failed to read preferences.",
     "writeError": "Failed to save preferences.",
     "invalidAssistantEnabled": "The assistant switch must be on or off.",
+    "invalidSecurityOverride": "The security-block switch must be on or off.",
     "invalidHamiBubbles": "Bubbles must map each kind of Hami news to on or off.",
     "invalidServerLogLevel": "The server log level must be one of ERROR, WARN, INFO, DEBUG or VERBOSE.",
     "invalidClaudeTurnLimit": "{{key}} must be a number from {{min}} to {{max}}, or null.",
@@ -762,6 +787,34 @@
       "bmadConfigNotFound": "BMad configuration (.bmad-core/core-config.yaml) not found",
       "configUnreadable": "Could not read the BMad configuration (.bmad-core/core-config.yaml): {{reason}}",
       "prdNotFound": "No PRD content found to extract stories from"
+    }
+  },
+  "projectArchive": {
+    "error": {
+      "not-found": "The project or archive was not found.",
+      "runner-active": "A script run is still live in this project. Stop it or wait for it to finish, then archive again.",
+      "self-protected": "This project's folder holds Hammoc itself or its data ({{path}}), so it cannot be archived.",
+      "nested-project": "Another registered project is inside this folder ({{path}}). Archive or remove that project first.",
+      "relocation": "This project is being moved, or a move of it is unfinished. Finish the move first.",
+      "busy": "This project or archive is already being archived or restored.",
+      "changed": "A file changed while the archive was being made. Nothing was removed — try again.",
+      "target-exists": "Something is already at {{path}}. Move or remove it, then restore again. Nothing was written.",
+      "verify-failed": "The archive did not match the files when read back. Nothing was removed.",
+      "corrupt": "The archive could not be read or does not match its contents. Nothing was restored.",
+      "previewFailed": "Error checking the project for archiving.",
+      "archiveFailed": "Error archiving the project.",
+      "listFailed": "Error loading the archive list.",
+      "restoreFailed": "Error restoring the archive.",
+      "deleteFailed": "Error deleting the archive."
+    }
+  },
+  "codexImageCleanup": {
+    "error": {
+      "previewFailed": "Could not check the Codex records.",
+      "startFailed": "Could not start the Codex image cleanup.",
+      "backup-running": "A backup or restore is running. Start the cleanup after it finishes.",
+      "already-running": "A Codex image cleanup is already running.",
+      "sqlite-unsupported": "This server's Node.js cannot open the Codex history index (Node.js 22.5 or later is needed)."
     }
   }
 }

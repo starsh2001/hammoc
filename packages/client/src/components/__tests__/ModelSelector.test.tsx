@@ -390,22 +390,25 @@ describe('ModelSelector', () => {
 
     // Supporting XHigh is not the same as defaulting to it. Measured on the 0.3.322 engine
     // (the effort each turn ran at with none sent): only Opus 4.7 defaults to XHigh; Opus 5.5,
-    // Sonnet 5.5, Haiku 5.5 and Fable 5.2 start at Medium; the rest at High. The hint must say
-    // what actually happens when no effort is sent.
+    // Sonnet 5.5, Haiku 5.5 and Fable 5.2 start at Medium; the rest at High. Opus 5.6 and
+    // Sonnet 5.6 (0.3.357 engine) start at Medium too. The hint must say what actually
+    // happens when no effort is sent.
     it.each([
       ['claude-opus-4-7', 'Default (XHigh)'],
       ['claude-opus-4-8', 'Default (High)'],
       ['claude-fable-5', 'Default (High)'],
       ['claude-fable-5-1', 'Default (High)'],
       ['claude-fable-5-2', 'Default (Medium)'],
+      ['claude-opus-5-6', 'Default (Medium)'],
       ['claude-opus-5-5', 'Default (Medium)'],
       ['claude-opus-5', 'Default (High)'],
+      ['claude-sonnet-5-6', 'Default (Medium)'],
       ['claude-sonnet-5-5', 'Default (Medium)'],
       ['claude-sonnet-5', 'Default (High)'],
       ['claude-sonnet-4-6', 'Default (High)'],
       ['claude-haiku-5-5', 'Default (Medium)'],
-      // The pinned 0.3.322 binary maps the bare aliases to the latest generation
-      // (opus -> claude-opus-5-5, sonnet -> claude-sonnet-5-5, haiku -> claude-haiku-5-5,
+      // The pinned 0.3.357 binary maps the bare aliases to the latest generation
+      // (opus -> claude-opus-5-6, sonnet -> claude-sonnet-5-6, haiku -> claude-haiku-5-5,
       // fable -> claude-fable-5-2), so they inherit those defaults.
       ['opus', 'Default (Medium)'],
       ['sonnet', 'Default (Medium)'],
@@ -455,10 +458,10 @@ describe('ModelSelector', () => {
       expect(onModelChange).not.toHaveBeenCalled(); // locked → no-op
     });
 
-    // The pinned engine binary maps `sonnet` to claude-sonnet-5-5, whose 1M is
+    // The pinned engine binary maps `sonnet` to claude-sonnet-5-6, whose 1M is
     // subscription-included — so the alias auto-upgrades like the named id instead of
     // quietly running at 200K with a "requires usage credits" hint that no longer applies.
-    it('is ON and locked for the bare Sonnet alias (resolves to Sonnet 5.5)', () => {
+    it('is ON and locked for the bare Sonnet alias (resolves to Sonnet 5.6)', () => {
       const onModelChange = renderOpen('sonnet');
       const sw = screen.getByRole('switch');
       expect(sw).toHaveAttribute('aria-checked', 'true');

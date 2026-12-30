@@ -12,6 +12,12 @@
  * tree metadata (depth / ancestors / unresolved blocked_by) comes exclusively
  * from grovespecTree (single source, this story). Observe/navigate only —
  * the card never writes GroveSpec artifacts (Epic 42 hard constraint 1).
+ *
+ * Format 2 (GroveSpec 1.0) draws the same tree: only the status vocabulary
+ * changes (the record — `built` is the finished state, the one that resolves
+ * a blocker), a node whose code moved outside a step carries a drift mark, and
+ * the focus view's detail shows the node's record facts in place of the
+ * per-node gates format 2 no longer has.
  */
 
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -22,17 +28,19 @@ import {
   FileText,
   Folder,
   GitBranch,
+  GitCompareArrows,
   Indent,
   Leaf,
   Target,
 } from 'lucide-react';
-import type { GrovespecStatusResponse, GrovespecTreeNode } from '@hammoc/shared';
+import { isGrovespecV2, type GrovespecAnyStatusResponse, type GrovespecFormat, type GrovespecTreeNode } from '@hammoc/shared';
 
 import { useFileStore } from '../../../stores/fileStore.js';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { buildGrovespecTreeMeta } from '../../../utils/grovespecTree.js';
-import { getGrovespecStatusPresentation } from '../../../utils/grovespecPresentation.js';
+import { getGrovespecStatusPresentation, GROVESPEC_FINISHED_STATUS } from '../../../utils/grovespecPresentation.js';
 import { GrovespecNodeDetail } from './GrovespecNodeDetail.js';
+import { GrovespecNodeFactsV2 } from './GrovespecNodeFactsV2.js';
 
 type TreeCardView = 'tree' | 'focus';
 
@@ -47,34 +55,36 @@ const ROW_FOCUS_RING =
  * pill off a narrow row; the full ids stay in the title) → spacer → 7-state
  * pill. Done nodes and unresolved-blocked nodes render the name muted (AC5).
  *
- * `indentedRow` (tree view): the depth indent must not push the name down to
- * zero width. The name keeps its natural width but never shrinks below a
- * readable floor (6rem, or its own width when shorter), and the name and the
+ * Both views put their rows in a horizontally scrolling list, so the depth
+ * indent, the marks and the focus header's depth badge never push the name
+ * down to zero width. The name keeps its natural width but never shrinks below
+ * a readable floor (6rem, or its own width when shorter), and the name and the
  * desktop ⛓ id list contribute only that floor / nothing to the row's
- * min-content — so a deep row (`min-w-min`) grows past the card instead and
- * the card's existing horizontal scroll reaches its badge, while shallow rows
- * still truncate to the card width. The focus view has no indent and keeps the
- * plain truncation. The mobile ⛓ count is already bounded, so it never shrinks
- * (in either view): it adds its own width to the row's min-content and a
- * widened row keeps the blocked marker visible instead of squeezing it to zero.
+ * min-content — so a crowded row (`min-w-min`) grows past the card instead and
+ * the list's horizontal scroll reaches its badge, while roomy rows still
+ * truncate to the card width. The focus view scrolls the same way as the tree
+ * view (owner decision 2026-12-28 — its header had squeezed the name to a
+ * letter). The mobile ⛓ count is already bounded, so it never shrinks: it adds
+ * its own width to the row's min-content and a widened row keeps the blocked
+ * marker visible instead of squeezing it to zero.
  */
 function NodeRowInner({
   node,
   unresolvedIds,
   projectSlug,
   isMobile,
-  indentedRow = false,
+  format = '1',
 }: {
   node: GrovespecTreeNode;
   unresolvedIds: string[];
   projectSlug: string;
   isMobile: boolean;
-  indentedRow?: boolean;
+  format?: GrovespecFormat;
 }) {
   const { t } = useTranslation('common');
   const openFile = useFileStore((s) => s.requestFileNavigation);
-  const presentation = getGrovespecStatusPresentation(node.status);
-  const muted = node.status === 'done' || unresolvedIds.length > 0;
+  const presentation = getGrovespecStatusPresentation(node.status, format);
+  const muted = node.status === GROVESPEC_FINISHED_STATUS[format] || unresolvedIds.length > 0;
   const RoleIcon = node.role === 'skeleton' ? Folder : node.role === 'feature' ? Leaf : null;
   const { filePath } = node;
 
@@ -86,21 +96,13 @@ function NodeRowInner({
       ) : (
         <span className="w-4 flex-shrink-0" />
       )}
-      {indentedRow ? (
-        <span data-testid="grovespec-tree-row-name" className="w-24 max-w-max basis-[content]">
-          <span
-            className={`block truncate ${muted ? 'text-gray-500 dark:text-gray-400' : 'text-gray-800 dark:text-gray-100'}`}
-          >
-            {node.name}
-          </span>
-        </span>
-      ) : (
+      <span data-testid="grovespec-tree-row-name" className="w-24 max-w-max basis-[content]">
         <span
-          className={`truncate ${muted ? 'text-gray-500 dark:text-gray-400' : 'text-gray-800 dark:text-gray-100'}`}
+          className={`block truncate ${muted ? 'text-gray-500 dark:text-gray-400' : 'text-gray-800 dark:text-gray-100'}`}
         >
           {node.name}
         </span>
-      )}
+      </span>
       <span className="text-[11px] font-mono text-gray-400 dark:text-gray-500 flex-shrink-0">
         {node.id}
       </span>
@@ -120,13 +122,21 @@ function NodeRowInner({
       {unresolvedIds.length > 0 && (
         <span
           className={`text-[10px] font-mono text-amber-600 dark:text-amber-400 ${
-            isMobile
-              ? 'flex-shrink-0'
-              : `min-w-0 truncate${indentedRow ? ' w-0 basis-[content]' : ''}`
+            isMobile ? 'flex-shrink-0' : 'min-w-0 truncate w-0 basis-[content]'
           }`}
           title={unresolvedIds.join(',')}
         >
           ⛓{isMobile ? unresolvedIds.length : unresolvedIds.join(',')}
+        </span>
+      )}
+      {/* Format 2: the node's code moved outside a GroveSpec step — the next plan aligns it. */}
+      {format === '2' && node.drift && (
+        <span
+          data-testid="grovespec-tree-row-drift"
+          title={t('overview.grovespecNodeV2.drift')}
+          className="flex-shrink-0 text-amber-600 dark:text-amber-400"
+        >
+          <GitCompareArrows className="w-3.5 h-3.5" aria-label={t('overview.grovespecNodeV2.driftShort')} />
         </span>
       )}
       <span className="flex-1" />
@@ -138,14 +148,20 @@ function NodeRowInner({
 }
 
 interface GrovespecTreeCardProps {
-  data: GrovespecStatusResponse;
+  data: GrovespecAnyStatusResponse;
   projectSlug: string;
 }
 
 export function GrovespecTreeCard({ data, projectSlug }: GrovespecTreeCardProps) {
   const { t } = useTranslation('common');
   const isMobile = useIsMobile();
-  const meta = useMemo(() => buildGrovespecTreeMeta(data.tree), [data.tree]);
+  const v2Data = isGrovespecV2(data) ? data : null;
+  const v1Data = isGrovespecV2(data) ? null : data;
+  const format: GrovespecFormat = v2Data ? '2' : '1';
+  const meta = useMemo(
+    () => buildGrovespecTreeMeta(data.tree, { doneStatus: GROVESPEC_FINISHED_STATUS[format] }),
+    [data.tree, format],
+  );
 
   // View: device default (mobile=focus, desktop=tree) until the user picks —
   // then the manual choice stays sticky across breakpoint changes (SM Decision 4).
@@ -258,7 +274,7 @@ export function GrovespecTreeCard({ data, projectSlug }: GrovespecTreeCardProps)
             unresolvedIds={meta.unresolvedBlockedBy.get(node.id) ?? []}
             projectSlug={projectSlug}
             isMobile={isMobile}
-            indentedRow
+            format={format}
           />
         </div>
         {!isCollapsed &&
@@ -298,81 +314,103 @@ export function GrovespecTreeCard({ data, projectSlug }: GrovespecTreeCardProps)
           })}
         </div>
 
-        {/* Focus node header row (distinct chrome + depth badge) */}
-        <div
-          ref={focusHeaderRef}
-          tabIndex={-1}
-          data-testid="grovespec-focus-header"
-          className={`flex items-center gap-2 py-2 px-3 rounded-lg bg-gray-100/70 dark:bg-surface-subtle/60 border border-gray-200 dark:border-surface-emphasis mb-2 ${ROW_FOCUS_RING}`}
-        >
-          <NodeRowInner
-            node={node}
-            unresolvedIds={meta.unresolvedBlockedBy.get(node.id) ?? []}
-            projectSlug={projectSlug}
-            isMobile={isMobile}
-          />
-          <span className="text-[10px] text-gray-400 dark:text-gray-500 flex-shrink-0">
-            {t('overview.grovespecTree.depthBadge', { count: depth })}
-          </span>
-        </div>
+        {/* The header and its children scroll sideways together, like the tree view's rows.
+            Keyed by node: a drill-in starts the new rows at the left edge, not where the last ones were scrolled. */}
+        <div key={node.id} className="overflow-x-auto">
+          {/* Focus node header row (distinct chrome + depth badge) */}
+          <div
+            ref={focusHeaderRef}
+            tabIndex={-1}
+            data-testid="grovespec-focus-header"
+            className={`flex items-center gap-2 py-2 px-3 min-w-min whitespace-nowrap rounded-lg bg-gray-100/70 dark:bg-surface-subtle/60 border border-gray-200 dark:border-surface-emphasis mb-2 ${ROW_FOCUS_RING}`}
+          >
+            <NodeRowInner
+              node={node}
+              unresolvedIds={meta.unresolvedBlockedBy.get(node.id) ?? []}
+              projectSlug={projectSlug}
+              isMobile={isMobile}
+              format={format}
+            />
+            <span className="text-[10px] text-gray-400 dark:text-gray-500 flex-shrink-0">
+              {t('overview.grovespecTree.depthBadge', { count: depth })}
+            </span>
+          </div>
 
-        {/* One layer of children — a child with its own children drills in;
-            leaf-child clicks are a no-op (file open stays on the button). */}
-        {node.children.length === 0 ? (
-          <div className="text-xs text-gray-500 dark:text-gray-400 py-3 px-3 flex items-center gap-1.5">
-            <Leaf className="w-3.5 h-3.5" />
-            {t('overview.grovespecTree.leafEmpty')}
-          </div>
-        ) : (
-          <div className="space-y-0.5">
-            {node.children.map((child, i) => {
-              const hasGrandchildren = child.children.length > 0;
-              return (
-                <div
-                  key={`${child.id}-${i}`}
-                  role={hasGrandchildren ? 'button' : undefined}
-                  tabIndex={hasGrandchildren ? 0 : undefined}
-                  onClick={hasGrandchildren ? () => navigateTo(child.id) : undefined}
-                  onKeyDown={
-                    hasGrandchildren
-                      ? (e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            navigateTo(child.id);
+          {/* One layer of children — a child with its own children drills in;
+              leaf-child clicks are a no-op (file open stays on the button). */}
+          {node.children.length === 0 ? (
+            <div className="text-xs text-gray-500 dark:text-gray-400 py-3 px-3 flex items-center gap-1.5">
+              <Leaf className="w-3.5 h-3.5" />
+              {t('overview.grovespecTree.leafEmpty')}
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {node.children.map((child, i) => {
+                const hasGrandchildren = child.children.length > 0;
+                return (
+                  <div
+                    key={`${child.id}-${i}`}
+                    role={hasGrandchildren ? 'button' : undefined}
+                    tabIndex={hasGrandchildren ? 0 : undefined}
+                    onClick={hasGrandchildren ? () => navigateTo(child.id) : undefined}
+                    onKeyDown={
+                      hasGrandchildren
+                        ? (e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              navigateTo(child.id);
+                            }
                           }
-                        }
-                      : undefined
-                  }
-                  className={`flex items-center gap-2 py-1.5 px-3 rounded-md hover:bg-gray-100 dark:hover:bg-surface-subtle/50 ${hasGrandchildren ? `cursor-pointer ${ROW_FOCUS_RING}` : ''}`}
-                >
-                  <NodeRowInner
-                    node={child}
-                    unresolvedIds={meta.unresolvedBlockedBy.get(child.id) ?? []}
-                    projectSlug={projectSlug}
-                    isMobile={isMobile}
-                  />
-                  {hasGrandchildren && (
-                    <ChevronRight className="w-4 h-4 flex-shrink-0 text-gray-400 dark:text-gray-500" />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+                        : undefined
+                    }
+                    data-testid="grovespec-focus-child"
+                    className={`flex items-center gap-2 py-1.5 px-3 min-w-min whitespace-nowrap rounded-md hover:bg-gray-100 dark:hover:bg-surface-subtle/50 ${hasGrandchildren ? `cursor-pointer ${ROW_FOCUS_RING}` : ''}`}
+                  >
+                    <NodeRowInner
+                      node={child}
+                      unresolvedIds={meta.unresolvedBlockedBy.get(child.id) ?? []}
+                      projectSlug={projectSlug}
+                      isMobile={isMobile}
+                      format={format}
+                    />
+                    {hasGrandchildren && (
+                      <ChevronRight className="w-4 h-4 flex-shrink-0 text-gray-400 dark:text-gray-500" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* Node detail joins below the one-layer navigation — the focused
             node IS the selection (Story 42.4, SM Decision 2). */}
         <div className="mt-3 pt-3 border-t border-gray-200 dark:border-surface-emphasis">
-          <GrovespecNodeDetail
-            node={node}
-            reviews={data.reviews}
-            projectSlug={projectSlug}
-            unresolvedBlockedBy={meta.unresolvedBlockedBy.get(node.id) ?? []}
-            growNeeded={data.derived.growNeededIds?.includes(node.id) ?? false}
-            stepUnknown={data.derived.stepUnknownIds?.includes(node.id) ?? false}
-            pendingApprovals={data.derived.pendingApprovals}
-          />
+          {v2Data ? (
+            // Format 2: the record facts stand where the per-node gates stood; the
+            // dependency line lives in the facts, worded by the record (built).
+            <GrovespecNodeDetail
+              node={node}
+              reviews={[]}
+              projectSlug={projectSlug}
+              pendingApprovals={undefined}
+              format="2"
+              facts={<GrovespecNodeFactsV2 node={node} data={v2Data} meta={meta} projectSlug={projectSlug} />}
+            />
+          ) : (
+            v1Data && (
+              <GrovespecNodeDetail
+                node={node}
+                reviews={v1Data.reviews}
+                projectSlug={projectSlug}
+                unresolvedBlockedBy={meta.unresolvedBlockedBy.get(node.id) ?? []}
+                growNeeded={v1Data.derived.growNeededIds?.includes(node.id) ?? false}
+                stepUnknown={v1Data.derived.stepUnknownIds?.includes(node.id) ?? false}
+                pendingApprovals={v1Data.derived.pendingApprovals}
+              />
+            )
+          )}
         </div>
       </div>
     );

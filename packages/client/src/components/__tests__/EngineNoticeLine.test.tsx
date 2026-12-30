@@ -114,3 +114,21 @@ describe('EngineNoticeLine — model_switch', () => {
     expect(screen.getByTestId('engine-notice')).not.toHaveTextContent('1M');
   });
 });
+
+describe('EngineNoticeLine — answer_withheld (Codex 0.177 moderation)', () => {
+  it('says a hidden answer was withheld and points to help, in the caution tone', () => {
+    render(<EngineNoticeLine notice={{ kind: 'answer_withheld', mode: 'hide' }} />);
+    const line = screen.getByTestId('engine-notice');
+    expect(line).toHaveTextContent('Codex가 OpenAI 안전 정책에 따라 이 답변을 숨겼습니다. 힘든 일을 겪고 있다면 가까운 위기 상담 전화나 믿을 수 있는 사람에게 연락해 주세요.');
+    expect(line.firstElementChild?.className).toContain('text-amber-700');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('names the cybersecurity policy for a cyber block, and the general policy otherwise', () => {
+    const { unmount } = render(<EngineNoticeLine notice={{ kind: 'answer_withheld', mode: 'block', reason: 'cyber' }} />);
+    expect(screen.getByTestId('engine-notice')).toHaveTextContent('Codex가 OpenAI 사이버 보안 정책에 따라 이 답변을 차단했습니다');
+    unmount();
+    render(<EngineNoticeLine notice={{ kind: 'answer_withheld', mode: 'block', reason: 'protection' }} />);
+    expect(screen.getByTestId('engine-notice')).toHaveTextContent('Codex가 OpenAI 안전 정책에 따라 이 답변을 차단했습니다');
+  });
+});

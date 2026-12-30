@@ -24,9 +24,11 @@
  * accepts `[1m]` silently and the transcript carries no window), so it only reads what the
  * session already learned.
  *
- * A full model id is not an alias, so the engine refuses its `[1m]` form on a switch with the
- * code it also uses for "not available for your account" (`unavailable_for_account`) — 1M off
- * entirely, or only that model family's 1M missing for the account, read alike (RU-01.1.2 v2
+ * A full model id's `[1m]` form refused on a switch: with 1M off entirely the 0.3.357 engine
+ * answers `alias_1m_disabled` like an alias (handled above; the 0.3.322 engine answered
+ * `unavailable_for_account`, measured 2026-12-23). Otherwise the refusal is the code it also
+ * uses for "not available for your account" (`unavailable_for_account`) — that model family's
+ * 1M missing for the account, or the account unable to use the model at all (RU-01.1.2 v2
  * verify16 신규-A ②). The engine's acceptance of the bare id on the same engine is what tells
  * them apart from a model the account cannot use at all; it is learned per model
  * ({@link learnModel1MUnavailable}), since the answer says nothing about another family's 1M.

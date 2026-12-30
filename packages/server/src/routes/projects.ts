@@ -9,6 +9,7 @@ import { Router } from 'express';
 import { projectController } from '../controllers/projectController.js';
 import { guardedExternalChangeController } from '../controllers/guardedExternalChangeController.js';
 import { projectRelocationController } from '../controllers/projectRelocationController.js';
+import { projectArchiveController } from '../controllers/projectArchiveController.js';
 
 const router = Router();
 
@@ -31,6 +32,12 @@ router.post('/:projectSlug/setup-bmad', projectController.setupBmad);
 // POST /api/projects/:projectSlug/setup-methodology - Install a methodology into existing project (Story 43.4)
 router.post('/:projectSlug/setup-methodology', projectController.setupMethodology);
 
+// POST /api/projects/:projectSlug/grovespec-upgrade - Move the project onto a newer bundled GroveSpec (Story BS-52)
+router.post('/:projectSlug/grovespec-upgrade', projectController.upgradeGrovespec);
+
+// POST /api/projects/:projectSlug/weavedoc-upgrade - Move the project onto a newer bundled WeaveDoc, a schema-3 mine onto schema 4 (Story BS-54)
+router.post('/:projectSlug/weavedoc-upgrade', projectController.upgradeWeavedoc);
+
 // GET /api/projects/:projectSlug/methodology-transition/preview?target=<m> - Transition file-picker preview (Story 43.5)
 router.get('/:projectSlug/methodology-transition/preview', projectController.transitionPreview);
 
@@ -42,6 +49,12 @@ router.post('/:projectSlug/relocate/plan', projectRelocationController.plan);
 
 // Story BS-35: POST /api/projects/:projectSlug/relocate - Move the project (answers before the move runs)
 router.post('/:projectSlug/relocate', projectRelocationController.apply);
+
+// ISSUE-195: GET /api/projects/:projectSlug/archive/preview - What archiving would take (no side effects)
+router.get('/:projectSlug/archive/preview', projectArchiveController.preview);
+
+// ISSUE-195: POST /api/projects/:projectSlug/archive - Pack the project into one file, then remove the originals
+router.post('/:projectSlug/archive', projectArchiveController.archive);
 
 // DELETE /api/projects/:projectSlug - Delete a project
 router.delete('/:projectSlug', projectController.delete);

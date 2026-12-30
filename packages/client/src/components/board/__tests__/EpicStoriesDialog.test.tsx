@@ -130,3 +130,41 @@ describe('EpicStoriesDialog', () => {
     expect(mockOnClose).toHaveBeenCalled();
   });
 });
+
+// Story BS-55: a GroveSpec 1.0 work package's works
+describe('EpicStoriesDialog — a work package', () => {
+  const pkg: BoardItem = {
+    id: 'WP-3',
+    type: 'package',
+    title: 'the totals row',
+    status: 'closed',
+    filePath: 'docs/packages/WP-3.md',
+    storyProgress: { total: 2, done: 1 },
+  };
+  const works: BoardItem[] = [
+    { id: 'W1', type: 'work', title: 'Sum', status: 'Done' },
+    { id: 'W2', type: 'work', title: 'Round', status: 'Todo' },
+  ];
+
+  it('heads with the package id and lists its works with their badges', () => {
+    render(<EpicStoriesDialog open epic={pkg} stories={works} onClose={vi.fn()} />);
+    expect(screen.getByRole('dialog', { name: '패키지 작업 항목' })).toBeInTheDocument();
+    expect(screen.getByText('WP-3')).toBeInTheDocument();
+    expect(screen.queryByText(/Epic/)).not.toBeInTheDocument();
+    expect(screen.getByText('W1')).toBeInTheDocument();
+    expect(screen.getByText('Sum')).toBeInTheDocument();
+    expect(screen.getByText('Done')).toBeInTheDocument();
+    expect(screen.getByText('To Do')).toBeInTheDocument();
+    expect(screen.getByText('1/2 (50%)')).toBeInTheDocument();
+  });
+
+  it('opens the package file when the board gives it a way to', () => {
+    const onOpenFile = vi.fn();
+    const { rerender } = render(<EpicStoriesDialog open epic={pkg} stories={works} onClose={vi.fn()} onOpenFile={onOpenFile} />);
+    fireEvent.click(screen.getByRole('button', { name: '패키지 파일 열기' }));
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    rerender(<EpicStoriesDialog open epic={pkg} stories={[]} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: '패키지 파일 열기' })).not.toBeInTheDocument();
+    expect(screen.getByText('작업 항목이 없습니다')).toBeInTheDocument();
+  });
+});

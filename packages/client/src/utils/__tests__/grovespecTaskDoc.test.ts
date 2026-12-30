@@ -2,9 +2,8 @@
  * grovespecTaskDoc Tests
  * [Source: Story 42.4 - Task 1.2]
  *
- * The legacy-header cases mirror the real degrade inputs: the sandbox
- * expense-cli-5 documents carry Korean headers EXCEPT `## AC` (partial
- * match), and a fully translated document matches nothing (zero match).
+ * The legacy-header case mirrors a real degrade input: the sandbox
+ * expense-cli-5 documents carry Korean headers, so they have no Change Log here.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -49,78 +48,25 @@ not a checkbox line
 prose line outside the list
 `;
 
-describe('parseGrovespecTaskDoc — fixed-section extraction', () => {
-  it('parses Contract verbatim, AC checkboxes, and Change Log from a full document', () => {
-    const doc = parseGrovespecTaskDoc(FULL_DOC);
-
-    expect(doc.hasFixedSections).toBe(true);
-    expect(doc.contract).toBe(
-      'takes: parsed expense rows\ngives: a report table\nguarantees: totals match the ledger [→ child/deferred: currency rounding]',
-    );
-    expect(doc.acItems).toEqual([
-      { checked: false, text: 'renders an empty month' },
-      { checked: true, text: 'sums a single category' },
-      // RU-04.2.1 v2 #6: the runtime's list grammar reads `[X]` as ticked.
-      { checked: true, text: 'uppercase marker is outside the contract' },
-    ]);
-    expect(doc.changeLog).toEqual([
-      { date: '2026-07-01', text: 'sketched from spec' },
-      { date: '2026-07-10', text: 'contract detailed' },
-      { text: 'reconciled decomposition without a date' },
-    ]);
+describe('parseGrovespecTaskDoc — the Change Log section', () => {
+  it('reads the Change Log of a full document and nothing else (the card shows only the Change Log)', () => {
+    expect(parseGrovespecTaskDoc(FULL_DOC)).toEqual({
+      changeLog: [
+        { date: '2026-07-01', text: 'sketched from spec' },
+        { date: '2026-07-10', text: 'contract detailed' },
+        { text: 'reconciled decomposition without a date' },
+      ],
+      changeLogLinked: false,
+    });
   });
 
-  it('returns only the matched sections on a partial document (legacy Korean headers with English ## AC)', () => {
-    // expense-cli-5 shape: 개요·요구사항·약속·서브태스크·변경 이력 in Korean, AC in English.
+  it('has no Change Log under a translated header (legacy document)', () => {
+    // expense-cli-5 shape: 개요·약속·변경 이력 in Korean.
     const doc = parseGrovespecTaskDoc(
-      ['## 개요', 'x', '## 약속', 'promise prose', '## AC', '- [x] works', '## 변경 이력', '- 2026-01-01 — old'].join(
-        '\n',
-      ),
+      ['## 개요', 'x', '## 약속', 'promise prose', '## AC', '- [x] works', '## 변경 이력', '- 2026-01-01 — old'].join('\n'),
     );
 
-    expect(doc.hasFixedSections).toBe(true);
-    expect(doc.contract).toBeNull();
-    expect(doc.changeLog).toBeNull();
-    expect(doc.acItems).toEqual([{ checked: true, text: 'works' }]);
-  });
-
-  it('returns all-null fields and hasFixedSections=false when no header matches (fully translated document)', () => {
-    const doc = parseGrovespecTaskDoc(
-      ['## 개요', 'x', '## 약속', 'y', '## 수용 기준', '- [ ] z', '## 변경 이력', '- 2026-01-01 — w'].join('\n'),
-    );
-
-    expect(doc).toEqual({ contract: null, acItems: null, changeLog: null, changeLogLinked: false, hasFixedSections: false });
-  });
-
-  it('ignores non-list lines inside the AC section and reads `[X]` as ticked (runtime list grammar)', () => {
-    const doc = parseGrovespecTaskDoc('## AC\n- [ ] a\nplain\n- [X] upper\n- [x] b');
-
-    expect(doc.acItems).toEqual([
-      { checked: false, text: 'a' },
-      { checked: true, text: 'upper' },
-      { checked: true, text: 'b' },
-    ]);
-  });
-
-  it('RU-04.2.1 v2 #6 reads the bundled template AC: plain items with nested sub-items', () => {
-    // GroveSpec 0.26.0 templates/task.md: "a plain item, no checkbox (the spec seal covers AC)".
-    const doc = parseGrovespecTaskDoc(
-      '## AC\n- one claim\n  - the fixture\n  - the edge\n- (gap) left undefined on purpose\n',
-    );
-
-    expect(doc.acItems).toEqual([
-      { checked: null, text: 'one claim', details: ['the fixture', 'the edge'] },
-      { checked: null, text: '(gap) left undefined on purpose' },
-    ]);
-  });
-
-  it('RU-04.2.1 v2 #23 a fenced example inside the AC section is not an item', () => {
-    const doc = parseGrovespecTaskDoc('## AC\n- [x] actual\n```md\n- [ ] example\n- another\n```\n- after\n');
-
-    expect(doc.acItems).toEqual([
-      { checked: true, text: 'actual' },
-      { checked: null, text: 'after' },
-    ]);
+    expect(doc).toEqual({ changeLog: null, changeLogLinked: false });
   });
 
   it('keeps date-less Change Log list lines verbatim and skips non-list lines', () => {
@@ -129,42 +75,35 @@ describe('parseGrovespecTaskDoc — fixed-section extraction', () => {
     expect(doc.changeLog).toEqual([{ date: '2026-07-20', text: 'dated' }, { text: 'freeform note' }]);
   });
 
-  it('does not treat a ## Contract line inside a code fence as a section (shared util contract)', () => {
-    const doc = parseGrovespecTaskDoc('## AC\n- [ ] a\n```\n## Contract\nfenced\n```\n');
+  it('does not treat a ## Change Log line inside a code fence as a section (shared util contract)', () => {
+    const doc = parseGrovespecTaskDoc('## Overview\n```\n## Change Log\n- fenced\n```\n');
 
-    expect(doc.contract).toBeNull();
-    expect(doc.acItems).toEqual([{ checked: false, text: 'a' }]);
+    expect(doc.changeLog).toBeNull();
   });
 
   it('strips frontmatter so a column-0 ## comment inside it is not misread as a section', () => {
-    const doc = parseGrovespecTaskDoc('---\nid: TASK-1\n## Contract\n---\n## AC\n- [x] real');
+    const doc = parseGrovespecTaskDoc('---\nid: TASK-1\n## Change Log\n---\n## Overview\nx');
 
-    expect(doc.contract).toBeNull();
-    expect(doc.acItems).toEqual([{ checked: true, text: 'real' }]);
+    expect(doc.changeLog).toBeNull();
   });
 
   it('parses the raw document unchanged when the frontmatter never closes', () => {
     // No closing --- : the opening block is NOT dropped (no information loss),
-    // so the Contract heading inside it stays visible to the splitter.
-    const doc = parseGrovespecTaskDoc('---\nid: TASK-1\n## Contract\nbody line');
+    // so the Change Log heading inside it stays visible to the splitter.
+    const doc = parseGrovespecTaskDoc('---\nid: TASK-1\n## Change Log\n- 2026-07-01 — kept');
 
-    expect(doc.contract).toBe('body line');
-    expect(doc.hasFixedSections).toBe(true);
+    expect(doc.changeLog).toEqual([{ date: '2026-07-01', text: 'kept' }]);
   });
 
   it('returns the empty shape for an empty string and for a frontmatter-only document', () => {
-    const empty = { contract: null, acItems: null, changeLog: null, changeLogLinked: false, hasFixedSections: false };
+    const empty = { changeLog: null, changeLogLinked: false };
 
     expect(parseGrovespecTaskDoc('')).toEqual(empty);
     expect(parseGrovespecTaskDoc('---\nid: TASK-1\n---\n')).toEqual(empty);
   });
 
   it('keeps a matched-but-empty section non-null so presence stays distinguishable', () => {
-    const doc = parseGrovespecTaskDoc('## Contract\n\n## AC\n');
-
-    expect(doc.contract).toBe('');
-    expect(doc.acItems).toEqual([]);
-    expect(doc.hasFixedSections).toBe(true);
+    expect(parseGrovespecTaskDoc('## Change Log\n').changeLog).toEqual([]);
   });
 });
 

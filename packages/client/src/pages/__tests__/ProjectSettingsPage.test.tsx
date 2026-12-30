@@ -51,6 +51,11 @@ vi.mock('../../components/settings/MethodologyLoopMaxSetting', () => ({
     <div data-testid={`loop-max-setting-mock-${settingKey}`} />
   ),
 }));
+vi.mock('../../components/settings/GrovespecVersionSetting', () => ({
+  GrovespecVersionSetting: ({ projectSlug }: { projectSlug: string }) => (
+    <div data-testid="grovespec-version-setting-mock" data-slug={projectSlug} />
+  ),
+}));
 vi.mock('../../components/settings/ContextBuilderPanel', () => ({
   ContextBuilderPanel: () => <div data-testid="context-builder-panel-mock" />,
 }));
@@ -186,6 +191,8 @@ describe('ProjectSettingsPage — GroveSpec nav gate', () => {
     expect(screen.queryByTestId('project-settings-nav-bmad')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('project-settings-nav-grovespec'));
     expect(screen.getByTestId('loop-max-setting-mock-grovespecLoopMax')).toBeInTheDocument();
+    // BS-52: the upgrade sits here too, beside the loop cap.
+    expect(screen.getByTestId('grovespec-version-setting-mock')).toHaveAttribute('data-slug', 'test-slug');
   });
 
   it.each(['bmad', 'weavedoc', 'none'])('hides the GroveSpec nav item for a %s project', (methodology) => {

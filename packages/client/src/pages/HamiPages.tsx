@@ -1,6 +1,7 @@
 /**
- * The residence's news pages (Story 63.3) — `/project/<residence>/decisions`
- * and `/project/<residence>/unread`, and the runs page `/project/<residence>/runs`
+ * The residence's news pages (Story 63.3) — the notifications page
+ * `/project/<residence>/notifications` (2026-12-23: the decisions and unread pages
+ * as one — their old addresses lead here) and the runs page `/project/<residence>/runs`
  * (2026-10-21), under the Hami header and news bar. Each is only a frame (title,
  * back, the layout's Narrow / Wide width like any project page — 2026-10-21) around
  * its list, which the sidebar's Hami tab can hold as it is (Epic 63 decision 7).
@@ -13,8 +14,7 @@ import type { ReactNode } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
-import { HamiDecisionsList } from '../components/representative/HamiDecisionsList';
-import { HamiUnreadList, type HamiHandOffSeed } from '../components/representative/HamiUnreadList';
+import { HamiNotificationsList, type HamiHandOffSeed } from '../components/representative/HamiNotificationsList';
 import { HamiRunsList } from '../components/representative/HamiRunsList';
 import type { HamiNewsPageState } from '../components/representative/HamiNewsChips';
 import { useChatStore } from '../stores/chatStore';
@@ -50,16 +50,7 @@ function HamiPageFrame({ title, testId, children }: { title: string; testId: str
   );
 }
 
-export function HamiDecisionsPage() {
-  const { t } = useTranslation('common');
-  return (
-    <HamiPageFrame title={t('hami.decisions.title')} testId="hami-decisions-page">
-      <HamiDecisionsList />
-    </HamiPageFrame>
-  );
-}
-
-export function HamiUnreadPage() {
+export function HamiNotificationsPage() {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
   const { projectSlug } = useParams<{ projectSlug: string }>();
@@ -72,8 +63,8 @@ export function HamiUnreadPage() {
   };
 
   return (
-    <HamiPageFrame title={t('hami.unread.title')} testId="hami-unread-page">
-      <HamiUnreadList onHandOff={handOff} />
+    <HamiPageFrame title={t('hami.notifications.title')} testId="hami-notifications-page">
+      <HamiNotificationsList onHandOff={handOff} />
     </HamiPageFrame>
   );
 }

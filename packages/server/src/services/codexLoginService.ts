@@ -80,8 +80,8 @@ function getWin32Shell(): string {
   return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
 }
 
-/** Kill the child's whole process tree — with shell:true the direct child is cmd.exe,
- *  so a plain kill would orphan codex.exe (codexAppServerClient discipline). */
+/** Kill the child's whole process tree; if that fails, the direct kill still ends
+ *  codex.exe — the child is the engine itself (codexAppServerClient discipline). */
 function killTree(child: ChildProcess): void {
   const pid = child.pid;
   if (process.platform === 'win32' && pid) {
@@ -122,20 +122,13 @@ export interface CodexLoginDeps {
 const defaultDeps: CodexLoginDeps = {
   resolveBinaryPath: () => codexCliService.resolveCodexPath(),
   spawnChild: (binaryPath) => {
-    const isWin = process.platform === 'win32';
-    // Windows spawns go through cmd.exe — kept from the npm `.cmd` shim era; the
-    // managed codex.exe (Story BS-41) runs the same either way. Quote the path
-    // against spaces (with shell:true Node does NOT quote automatically).
-    return isWin
-      ? spawn(`"${binaryPath}"`, ['login', '--device-auth'], {
-          cwd: os.homedir(),
-          stdio: ['ignore', 'pipe', 'pipe'],
-          shell: true,
-        })
-      : spawn(binaryPath, ['login', '--device-auth'], {
-          cwd: os.homedir(),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
+    // The engine itself, never through cmd.exe (see codexAppServerClient.defaultSpawn):
+    // a failed tree kill then still ends codex.exe instead of only the shell.
+    return spawn(binaryPath, ['login', '--device-auth'], {
+      cwd: os.homedir(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
   },
   killChildTree: killTree,
 };

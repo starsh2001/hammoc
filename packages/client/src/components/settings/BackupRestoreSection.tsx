@@ -57,6 +57,7 @@ const RESTORE_REASON_KEY: Record<BackupRunFailureReason, string> = {
   network: 'backup.verify.network',
   'permission-denied': 'backup.verify.permissionDenied',
   'repo-locked': 'backup.verify.repoLocked',
+  'gdrive-signed-out': 'backup.verify.gdriveSignedOut',
   unknown: 'backup.unknownFailure',
   'redaction-leak': 'backup.run.reason.redactionLeak',
 };

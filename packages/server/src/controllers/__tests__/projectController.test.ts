@@ -39,6 +39,16 @@ vi.mock('../../services/hammocMcpService', () => ({
   hammocMcpService: { refreshToolVisibility: mockRefreshToolVisibility },
 }));
 
+const { mockUpgrade } = vi.hoisted(() => ({ mockUpgrade: vi.fn() }));
+vi.mock('../../services/grovespecUpgradeService', () => ({
+  grovespecUpgradeService: { upgrade: mockUpgrade },
+}));
+
+const { mockWeavedocUpgrade } = vi.hoisted(() => ({ mockWeavedocUpgrade: vi.fn() }));
+vi.mock('../../services/weavedocUpgradeService', () => ({
+  weavedocUpgradeService: { upgrade: mockWeavedocUpgrade },
+}));
+
 import { projectController } from '../projectController';
 
 describe('projectController', () => {
@@ -822,6 +832,94 @@ describe('projectController', () => {
       await projectController.delete(deleteReq(), mockRes as Response);
 
       expect(mockRes.json).toHaveBeenCalledWith({ success: true });
+    });
+  });
+
+  // Story BS-52: POST /api/projects/:projectSlug/grovespec-upgrade
+  // Story BS-54: POST /api/projects/:projectSlug/weavedoc-upgrade
+  describe('upgradeWeavedoc', () => {
+    const call = async (body: unknown) => {
+      mockReq.params = { projectSlug: 'wd-proj' };
+      mockReq.body = body;
+      await projectController.upgradeWeavedoc(mockReq as Request, mockRes as Response);
+    };
+    const errorOf = () => (vi.mocked(mockRes.json!).mock.calls[0][0] as { error: { code: string; message: string } }).error;
+
+    it('answers 200 with the result — a refusal is an answer too', async () => {
+      mockWeavedocUpgrade.mockResolvedValueOnce({ upgraded: true, from: '0.12.7', to: '1.0.0', migrated: true, commits: [{ sha: 'a1', subject: 's' }] });
+      await call({ version: '1.0.0' });
+      expect(mockWeavedocUpgrade).toHaveBeenCalledWith('wd-proj', '1.0.0');
+      expect(mockRes.status).not.toHaveBeenCalled();
+      expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ upgraded: true, to: '1.0.0', migrated: true }));
+
+      vi.mocked(mockRes.json!).mockClear();
+      mockWeavedocUpgrade.mockResolvedValueOnce({ upgraded: false, reason: 'dirty-mine', lines: ['truths/t001.md'] });
+      await call(undefined);
+      expect(mockWeavedocUpgrade).toHaveBeenLastCalledWith('wd-proj', undefined);
+      expect(mockRes.status).not.toHaveBeenCalled();
+      expect(mockRes.json).toHaveBeenCalledWith({ upgraded: false, reason: 'dirty-mine', lines: ['truths/t001.md'] });
+    });
+
+    it.each([[''], ['  '], [7]])('refuses the version %j with 400 before anything runs', async (version) => {
+      await call({ version });
+      expect(mockRes.status).toHaveBeenCalledWith(400);
+      expect(errorOf().code).toBe('NO_METHODOLOGY_VERSION');
+      expect(mockWeavedocUpgrade).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['PROJECT_NOT_FOUND', 404, 'PROJECT_NOT_FOUND', 'project.error.notFound'],
+      ['NOT_WEAVEDOC', 409, 'NOT_WEAVEDOC', 'project.error.notWeavedoc'],
+      ['NO_METHODOLOGY_VERSION', 400, 'NO_METHODOLOGY_VERSION', 'project.error.noMethodologyVersion'],
+      [undefined, 500, 'WEAVEDOC_UPGRADE_FAILED', 'project.error.weavedocUpgradeFailed'],
+    ])('a thrown %s answers %i', async (thrown, status, code, key) => {
+      mockWeavedocUpgrade.mockRejectedValueOnce(Object.assign(new Error('x'), thrown ? { code: thrown } : {}));
+      await call({});
+      expect(mockRes.status).toHaveBeenCalledWith(status);
+      expect(errorOf()).toEqual({ code, message: key });
+    });
+  });
+
+  describe('upgradeGrovespec', () => {
+    const call = async (body: unknown) => {
+      mockReq.params = { projectSlug: 'gs-proj' };
+      mockReq.body = body;
+      await projectController.upgradeGrovespec(mockReq as Request, mockRes as Response);
+    };
+    const errorOf = () => (vi.mocked(mockRes.json!).mock.calls[0][0] as { error: { code: string; message: string } }).error;
+
+    it('answers 200 with the result — a refusal is an answer too', async () => {
+      mockUpgrade.mockResolvedValueOnce({ upgraded: true, from: '0.30.1', to: '1.0.0', commits: [{ sha: 'a1', subject: 's' }] });
+      await call({ version: '1.0.0' });
+      expect(mockUpgrade).toHaveBeenCalledWith('gs-proj', '1.0.0');
+      expect(mockRes.status).not.toHaveBeenCalled();
+      expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ upgraded: true, to: '1.0.0' }));
+
+      vi.mocked(mockRes.json!).mockClear();
+      mockUpgrade.mockResolvedValueOnce({ upgraded: false, reason: 'busy', lines: ['1 turn(s) running'] });
+      await call(undefined);
+      expect(mockUpgrade).toHaveBeenLastCalledWith('gs-proj', undefined);
+      expect(mockRes.status).not.toHaveBeenCalled();
+      expect(mockRes.json).toHaveBeenCalledWith({ upgraded: false, reason: 'busy', lines: ['1 turn(s) running'] });
+    });
+
+    it.each([[''], ['  '], [7]])('refuses the version %j with 400 before anything runs', async (version) => {
+      await call({ version });
+      expect(mockRes.status).toHaveBeenCalledWith(400);
+      expect(errorOf().code).toBe('NO_METHODOLOGY_VERSION');
+      expect(mockUpgrade).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['PROJECT_NOT_FOUND', 404, 'PROJECT_NOT_FOUND', 'project.error.notFound'],
+      ['NOT_GROVESPEC', 409, 'NOT_GROVESPEC', 'project.error.notGrovespec'],
+      ['NO_METHODOLOGY_VERSION', 400, 'NO_METHODOLOGY_VERSION', 'project.error.noMethodologyVersion'],
+      [undefined, 500, 'GROVESPEC_UPGRADE_FAILED', 'project.error.grovespecUpgradeFailed'],
+    ])('a thrown %s answers %i', async (thrown, status, code, key) => {
+      mockUpgrade.mockRejectedValueOnce(Object.assign(new Error('x'), thrown ? { code: thrown } : {}));
+      await call({});
+      expect(mockRes.status).toHaveBeenCalledWith(status);
+      expect(errorOf()).toEqual({ code, message: key });
     });
   });
 });

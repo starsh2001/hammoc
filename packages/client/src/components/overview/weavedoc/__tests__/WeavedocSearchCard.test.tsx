@@ -1,16 +1,19 @@
 /**
  * WeavedocSearchCard Tests
- * [Source: WeaveDoc 0.11.0 — one search over cards and the materials' own lines]
+ * [Source: WeaveDoc 0.12.0 — search protocol 2 over the current facts]
  *
  * The runtime packet is mocked at the API seam. What is pinned here is what a
- * reader takes at face value: cards and fragments are listed apart, every
- * fragment says what it may do now (the runtime's verdict, never a score), a
- * search runs only when asked, and "nothing found" is never worded as absence.
+ * reader takes at face value: the eligible facts are the answers (claim, cite,
+ * judgment); the other side of a judged record/bind pair goes with its fact;
+ * pending and blocked matches are references — an id, a category, blockers,
+ * never a claim; unknown-scope conflicts and cut lists say so; a search runs
+ * only when asked; "nothing found" is never worded as absence; and a refusal is
+ * its reason, never zero results.
  */
 
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { WeavedocSearchAnswer } from '@hammoc/shared';
+import type { WeavedocFact, WeavedocSearchAnswer, WeavedocSearchResult } from '@hammoc/shared';
 
 import { WeavedocSearchCard } from '../WeavedocSearchCard';
 import { makeWeavedocMaterial, makeWeavedocStatus, makeWeavedocTruth } from '../../../../test-utils/weavedocFixtures';
@@ -24,86 +27,63 @@ vi.mock('../../../../stores/fileStore.js', () => ({
 
 const mockSearch = vi.fn<(slug: string, query: string) => Promise<WeavedocSearchAnswer>>();
 vi.mock('../../../../services/api/methodologyStatus.js', () => ({
-  methodologyStatusApi: { searchWeavedoc: (slug: string, query: string) => mockSearch(slug, query) },
+  methodologyStatusApi: {
+    searchWeavedoc: (slug: string, query: string) => mockSearch(slug, query),
+    getWeavedocTruthEvidence: vi.fn(() => new Promise(() => {})),
+  },
 }));
 
 const DATA = makeWeavedocStatus({
-  truths: [makeWeavedocTruth('t002', { source: 'm003', claim: '잔금은 6천만원' })],
-  materials: [
-    makeWeavedocMaterial('m001', { title: '1차 회의록', answerBasis: 'fragments', filePath: 'materials/m001/converted.md' }),
-    makeWeavedocMaterial('m003', { title: '2차 회의록', answerBasis: 'fragments', filePath: 'materials/m003/converted.md' }),
+  truths: [
+    makeWeavedocTruth('t002', { source: 'm003', claim: '잔금은 6천만원', filePath: 'truths/t002.md' }),
+    makeWeavedocTruth('t005', { claim: '잔금 기한은 금요일' }),
   ],
+  materials: [makeWeavedocMaterial('m003', { title: '2차 회의록', filePath: 'materials/m003/converted.md' })],
 });
 
-const fragment = (over: Partial<Extract<WeavedocSearchAnswer, { ok: true }>['fragments'][number]> = {}) => ({
-  cite: 'm003@c606ab31:L19#1098ffce',
-  path: ['2차 회의록', '1. 대금 정정'],
-  kind: 'text',
-  lines: [19, 19] as [number, number],
-  quote: '잔금은 6천만원으로 정정한다.',
-  tableHeader: null,
-  machineProposed: false,
-  effect: { mayAnswer: true, labels: [], displaced: [], correctedBy: [], needsCheck: false },
-  cards: ['t002'],
-  material: {
-    id: 'm003',
-    title: '2차 회의록',
-    origin: 'conversation',
-    status: 'converted',
-    stage: '',
-    dated: '',
-    answerBasis: 'fragments' as const,
-    conversion: 'unverified',
-  },
-  labels: ['CONVERSION UNVERIFIED'],
-  conflicts: [],
-  sameTextElsewhere: [],
-  notes: [],
+const fact = (over: Partial<WeavedocFact> = {}): WeavedocFact => ({
+  id: 't002',
+  claim: '잔금은 6천만원',
+  tags: ['대금'],
+  provenance: 'stated',
+  asOf: null,
+  assumptions: null,
+  derivedFrom: null,
+  labels: '(as_of: 2026-11)',
+  fullText: null,
+  relations: [],
+  category: 'eligible',
+  eligible: true,
+  axes: { V: 'verified', S: 'ok', C: 'settled', W: 'clean' },
+  blockers: [],
+  cite: { material: 'm003', title: '2차 회의록', location: '§1 대금 정정' },
   ...over,
 });
 
-const PACKET: WeavedocSearchAnswer = {
+const PACKET: WeavedocSearchResult = {
   ok: true,
   query: '잔금',
+  authority: 'standard',
   lanes: { lexical: 'ran', semantic: 'off' },
-  corpus: { materials: 4, fragments: 8, cards: 2, withheldRetractedFragments: 0 },
-  truths: [
-    {
-      id: 't002',
-      claim: '잔금은 6천만원',
-      source: 'm003',
-      location: '§1',
-      tags: ['대금'],
-      labels: '',
-      verification: 'unverified',
-      body: '> 잔금은 6천만원으로 정정한다.',
-      conflicts: [],
-      adjudications: [],
-      linked: false,
-      recordWith: null,
-    },
-  ],
-  fragments: [
-    fragment({ notes: [{ kind: 'machine-note', text: '> [machine-note] Proposed terms:\n> Monthly fee is 500.' }] }),
-    fragment({
-      cite: 'm001@8d510653:L26#7fe7f8a8',
-      path: ['1차 회의록', '2. 대금'],
-      kind: 'table-row',
-      lines: [26, 26],
-      quote: '| 잔금 | 7천만원 |',
-      tableHeader: '| 항목 | 금액 |\n| --- | --- |',
-      effect: { mayAnswer: false, labels: ['corrected by m003'], displaced: [], correctedBy: ['m003'], needsCheck: false },
-      cards: [],
-      material: { ...fragment().material, id: 'm001', title: '1차 회의록' },
-    }),
-  ],
+  facts: [fact()],
+  related: [],
+  pending: [],
+  blocked: [],
+  unknownScope: [],
   conflicts: [],
-  pendingDisplacements: [],
-  effects: { known: true, malformedLines: [], outsideSection: [] },
+  truncated: { pending: false, blocked: false, unknownScope: false },
+  counts: { cards: 40, matched: 3, eligibleMatched: 1, pendingMatched: 0, blockedMatched: 0, unknownScopeMatched: 0 },
   noneFound: false,
 };
 
 const renderCard = () => render(<WeavedocSearchCard data={DATA} projectSlug="test-slug" />);
+
+async function search(answer: WeavedocSearchAnswer, query = '잔금') {
+  mockSearch.mockResolvedValue(answer);
+  renderCard();
+  fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: query } });
+  fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
+}
 
 describe('WeavedocSearchCard', () => {
   beforeEach(() => {
@@ -117,192 +97,135 @@ describe('WeavedocSearchCard', () => {
     expect(mockSearch).not.toHaveBeenCalled();
   });
 
-  it('lists cards and fragments apart, each fragment with what it may do now', async () => {
-    mockSearch.mockResolvedValue(PACKET);
-    renderCard();
-
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
+  it('lists the usable facts as answers — claim, citation and the runtime judgment', async () => {
+    await search(PACKET);
 
     await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
     expect(mockSearch).toHaveBeenCalledWith('test-slug', '잔금');
-    expect(screen.getByText('진실 — 정본')).toBeInTheDocument();
-    expect(screen.getByText('원문 구간 — 자료의 줄')).toBeInTheDocument();
-    expect(screen.getByTestId('weavedoc-search-truth-t002')).toHaveTextContent('검증 기록 없음');
+    expect(screen.getByText('답 — 지금 사용 가능한 현재 사실')).toBeInTheDocument();
+    expect(screen.getByTestId('weavedoc-search-summary')).toHaveTextContent('사용 가능한 사실 1 · 카드 40개 중 3개 일치');
+    expect(screen.getByTestId('weavedoc-search-summary')).toHaveTextContent('권한: standard');
 
-    const current = screen.getByTestId('weavedoc-fragment-m003@c606ab31:L19#1098ffce');
-    expect(current).toHaveTextContent('답변 근거 가능');
-    expect(current).toHaveTextContent('잔금은 6천만원으로 정정한다.');
-    // An answer leaning on a fragment names its material's unverified conversion.
-    expect(current).toHaveTextContent('미검증');
-    // A note beside the fragment is context — all of it, not its first line.
-    expect(current).toHaveTextContent('Monthly fee is 500.');
+    const answer = screen.getByTestId('weavedoc-search-fact-t002');
+    expect(answer).toHaveTextContent('잔금은 6천만원');
+    expect(answer).toHaveTextContent('m003 · 2차 회의록 · §1 대금 정정');
+    expect(answer).toHaveTextContent('지금 사용 가능');
+    expect(answer).toHaveTextContent('(as_of: 2026-11)');
+    // Its grounding is one click away — as an audit read, not part of the answer.
+    expect(within(answer).getByTestId('weavedoc-evidence-toggle-t002')).toHaveTextContent('감사용');
 
-    const corrected = screen.getByTestId('weavedoc-fragment-m001@8d510653:L26#7fe7f8a8');
-    expect(corrected).toHaveTextContent('정정됨 (m003)');
-    expect(corrected).not.toHaveTextContent('답변 근거 가능');
-    expect(corrected).toHaveTextContent('표 머리');
+    fireEvent.click(within(answer).getByRole('button', { name: 't002' }));
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-slug', 'truths/t002.md');
   });
 
-  it("carries the material's labels with each fragment — who the line is from, and its date", async () => {
-    mockSearch.mockResolvedValue({
+  it('shows what a verification state does not vouch for, and an adopted full text as the fact itself', async () => {
+    await search({
       ...PACKET,
-      fragments: [
-        fragment({ material: { ...fragment().material, origin: 'research', dated: '2025-01-01' } }),
-        fragment({ cite: 'm001@8d510653:L26#7fe7f8a8', material: { ...fragment().material, id: 'm001', origin: 'file' } }),
+      facts: [
+        fact({
+          verification: { state: 'carried', reason: null, limit: 'carried from the v3 claim↔body verification' },
+          fullText: '가사 첫 줄\n  둘째 줄',
+        }),
       ],
     });
-    renderCard();
 
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
-
-    const research = screen.getByTestId('weavedoc-fragment-m003@c606ab31:L19#1098ffce');
-    expect(research).toHaveTextContent('기계가 조사한 자료 — 누가 말한 내용이 아닙니다');
-    expect(research).toHaveTextContent('자료 날짜 2025-01-01');
-    // A file with no date carries neither label.
-    const file = screen.getByTestId('weavedoc-fragment-m001@8d510653:L26#7fe7f8a8');
-    expect(within(file).queryByTestId('weavedoc-fragment-origin')).toBeNull();
-    expect(within(file).queryByTestId('weavedoc-fragment-dated')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('weavedoc-search-fact-t002')).toBeInTheDocument());
+    expect(screen.getByTestId('weavedoc-search-fact-t002')).toHaveTextContent('carried from the v3 claim↔body verification');
+    expect(screen.getByTestId('weavedoc-search-fulltext-t002').textContent).toBe('가사 첫 줄\n  둘째 줄');
   });
 
-  it('shows both sides of an open conflict, each with its source and verbatim quote', async () => {
-    mockSearch.mockResolvedValue({
+  it('carries the other side of a record/bind pair with its fact — a fact as a fact, an ineligible side as a reference', async () => {
+    await search({
       ...PACKET,
-      conflicts: [
-        {
-          id: 'c001',
-          candidates: [
-            { claim: '잔금 6천만원', source: 'm003', location: '§1', quote: '금요일까지 잔금 6000만원 납부' },
-            { claim: '잔금 7천만원', source: 'm001', location: '§2', quote: '토요일까지 잔금 7000만원 납부' },
-          ],
-        },
+      facts: [fact({ relations: [{ verdict: 'bind', with: ['t005', 't009'], tighter: 't002', issue: '기한 표현' }] })],
+      related: [
+        fact({ id: 't005', claim: '잔금 기한은 금요일', via: { verdict: 'bind', with: 't002' } }),
+        { id: 't009', category: 'review', blockers: ['C:review'], via: { verdict: 'record', with: 't002' } },
       ],
     });
-    renderCard();
 
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
-
-    // The second side's material is not among the fragments found; its words still show.
-    expect(screen.getByTestId('weavedoc-search-conflict-c001-0')).toHaveTextContent('(m003 §1)');
-    expect(screen.getByTestId('weavedoc-search-conflict-c001-0')).toHaveTextContent('금요일까지 잔금 6000만원 납부');
-    expect(screen.getByTestId('weavedoc-search-conflict-c001-1')).toHaveTextContent('(m001 §2)');
-    expect(screen.getByTestId('weavedoc-search-conflict-c001-1')).toHaveTextContent('토요일까지 잔금 7000만원 납부');
+    await waitFor(() => expect(screen.getByTestId('weavedoc-search-fact-t002')).toBeInTheDocument());
+    const answer = screen.getByTestId('weavedoc-search-fact-t002');
+    expect(answer).toHaveTextContent('[bind] t005, t009 (tighter: t002) — 기한 표현');
+    const pairs = screen.getByTestId('weavedoc-search-related-t002');
+    expect(within(pairs).getByTestId('weavedoc-search-related-t002-t005')).toHaveTextContent('[bind] 함께 볼 쪽:');
+    expect(within(pairs).getByTestId('weavedoc-search-related-t002-t005')).toHaveTextContent('잔금 기한은 금요일');
+    const ref = within(pairs).getByTestId('weavedoc-search-related-ref-t009');
+    expect(ref).toHaveTextContent('재판정 대기');
+    expect(ref).toHaveTextContent('C:review');
+    // The pair goes WITH its fact: no separate "related" section.
+    expect(screen.queryByTestId('weavedoc-search-related')).toBeNull();
   });
 
-  it('says no fragment answers while the rulings cannot be read whole (WeaveDoc 0.11.0 tag)', async () => {
-    const unknown = { mayAnswer: false, labels: ['rulings unreadable — current effect unknown'], displaced: [], correctedBy: [], needsCheck: false };
-    mockSearch.mockResolvedValue({
+  it('lists pending and blocked matches as references only — no claim, never an answer', async () => {
+    await search({
       ...PACKET,
-      effects: { known: false, malformedLines: [], outsideSection: [12] },
-      fragments: [fragment({ effect: unknown })],
+      facts: [],
+      pending: [{ id: 't005', category: 'pending', blockers: ['C:contested'], conflicts: ['c001'] }],
+      blocked: [{ id: 't007', category: 'blocked', blockers: ['S:broken'] }],
+      counts: { ...PACKET.counts, eligibleMatched: 0, pendingMatched: 1, blockedMatched: 1 },
     });
-    renderCard();
 
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
-
-    expect(screen.getByTestId('weavedoc-search-effects-unknown')).toHaveTextContent('어떤 원문 구간도 답의 근거로 쓰지 않습니다');
-    const row = screen.getByTestId('weavedoc-fragment-m003@c606ab31:L19#1098ffce');
-    expect(within(row).getByTestId('weavedoc-fragment-reason-effectsUnknown')).toHaveTextContent('판정 효력 미확인');
-    expect(row).not.toHaveTextContent('답변 근거 가능');
+    await waitFor(() => expect(screen.getByTestId('weavedoc-search-pending')).toBeInTheDocument());
+    const pending = screen.getByTestId('weavedoc-search-pending-t005');
+    expect(pending).toHaveTextContent('충돌 미결');
+    expect(pending).toHaveTextContent('C:contested');
+    expect(pending).toHaveTextContent('열린 충돌 c001');
+    // The status payload knows t005's claim; a reference still never prints it.
+    expect(pending).not.toHaveTextContent('잔금 기한은 금요일');
+    expect(screen.getByTestId('weavedoc-search-pending')).toHaveTextContent('답이 아닌 참조');
+    expect(screen.getByTestId('weavedoc-search-blocked-t007')).toHaveTextContent('S:broken');
+    expect(screen.queryByText('답 — 지금 사용 가능한 현재 사실')).toBeNull();
   });
 
-  // RU-04.2.2 v2 verify16 신규-B (#28): a truth-only material's lines never answer,
-  // so unreadable rulings change nothing for them — the overview does not ask about
-  // rulings in such a mine, and the search must not say the rulings are what hold
-  // its lines back.
-  it('says nothing about unreadable rulings when every line found is from a truth-only material', async () => {
-    const truthOnly = {
-      mayAnswer: false,
-      labels: ['rulings unreadable — current effect unknown', 'truth-only material'],
-      displaced: [],
-      correctedBy: [],
-      needsCheck: false,
-    };
-    mockSearch.mockResolvedValue({
+  it('says when the runtime cut a reference list', async () => {
+    await search({
       ...PACKET,
-      effects: { known: false, malformedLines: [], outsideSection: [] },
-      fragments: [fragment({ effect: truthOnly, material: { ...fragment().material, answerBasis: 'truths' } })],
+      blocked: [{ id: 't007', category: 'blocked', blockers: ['S:broken'] }],
+      truncated: { pending: false, blocked: true, unknownScope: false },
+      counts: { ...PACKET.counts, blockedMatched: 57 },
     });
-    renderCard();
 
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
-
-    expect(screen.queryByTestId('weavedoc-search-effects-unknown')).not.toBeInTheDocument();
-    const row = screen.getByTestId('weavedoc-fragment-m003@c606ab31:L19#1098ffce');
-    expect(within(row).getByTestId('weavedoc-fragment-reason-truthOnly')).toBeInTheDocument();
-    expect(within(row).queryByTestId('weavedoc-fragment-reason-effectsUnknown')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('weavedoc-search-blocked')).toBeInTheDocument());
+    expect(screen.getByTestId('weavedoc-search-blocked')).toHaveTextContent('57개 중 1개 표시 — 런타임이 목록을 잘랐습니다');
   });
 
-  it('names the other side of a [record] ruling and a verification no one can read', async () => {
-    const base = (PACKET as Extract<WeavedocSearchAnswer, { ok: true }>).truths[0];
-    mockSearch.mockResolvedValue({
+  it('shows matching conflicts with no target card as unknown scope, and conflicts the results touch', async () => {
+    await search({
       ...PACKET,
-      truths: [
-        { ...base, verification: "unknown (ledger verdict 'verifed' is not a verdict)" },
-        { ...base, id: 't005', claim: '잔금은 7천만원', linked: true, recordWith: 't002' },
-      ],
+      unknownScope: [{ id: 'c004', targets: [], candidates: 2, tags: ['대금'], note: '기한 미정' }],
+      conflicts: [{ id: 'c001', targets: ['t005', 't006'], candidates: 2, tags: [], note: null }],
     });
-    renderCard();
 
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
-
-    expect(screen.getByTestId('weavedoc-search-truth-t002')).toHaveTextContent('검증 상태 확인 불가');
-    expect(screen.getByTestId('weavedoc-search-truth-t002')).not.toHaveTextContent('verifed');
-    expect(screen.getByTestId('weavedoc-search-truth-linked-t005')).toHaveTextContent('t002 카드와 함께 [record] 로 판정된 다른 쪽');
-  });
-
-  it('refuses to search over a conflict ledger it cannot read, and says why', async () => {
-    mockSearch.mockResolvedValue({ ok: false, reason: 'conflicts-unreadable', message: 'conflicts.json cannot be read' });
-    renderCard();
-
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-refused')).toHaveTextContent('충돌 장부'));
-    expect(screen.queryByTestId('weavedoc-search-results')).toBeNull();
-  });
-
-  it('opens a fragment at its line in the converted copy', async () => {
-    mockSearch.mockResolvedValue(PACKET);
-    renderCard();
-
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-results')).toBeInTheDocument());
-
-    fireEvent.click(screen.getAllByLabelText('변환본에서 이 줄 열기')[0]);
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-slug', 'materials/m003/converted.md', 19);
+    await waitFor(() => expect(screen.getByTestId('weavedoc-search-unknown-scope')).toBeInTheDocument());
+    const unknown = screen.getByTestId('weavedoc-search-unknown-scope-c004');
+    expect(unknown).toHaveTextContent('후보 값 2개 · 대상 —');
+    expect(unknown).toHaveTextContent('기한 미정');
+    expect(screen.getByTestId('weavedoc-search-unknown-scope')).toHaveTextContent('어떤 사실에 걸리는지 알 수 없음');
+    expect(screen.getByTestId('weavedoc-search-conflict-c001')).toHaveTextContent('대상 t005, t006');
   });
 
   it('says nothing-found as this search, never as the mine lacking it', async () => {
-    mockSearch.mockResolvedValue({ ...PACKET, truths: [], fragments: [], noneFound: true } as WeavedocSearchAnswer);
-    renderCard();
-
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '없는말' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
+    await search({ ...PACKET, facts: [], noneFound: true }, '없는말');
 
     await waitFor(() =>
       expect(screen.getByTestId('weavedoc-search-none')).toHaveTextContent('원천에 없다는 뜻은 아닙니다'),
     );
   });
 
-  it('renders a refusal as the reason the runtime was not asked', async () => {
-    mockSearch.mockResolvedValue({ ok: false, reason: 'mine-changed' });
-    renderCard();
+  it.each([
+    ['conflicts-unreadable', '충돌 장부'],
+    ['currency-unreadable', '재판정 장부'],
+    ['inflight-unreadable', 'truth apply 진행 표식'],
+    ['relations-unreadable', '## Adjudications'],
+    ['mine-changed', '두 번 바뀌어'],
+    ['not-supported', 'migrate v4'],
+  ] as const)('renders the %s refusal as its reason, not as zero results', async (reason, words) => {
+    await search({ ok: false, reason, message: 'runtime said so' });
 
-    fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
-    fireEvent.click(screen.getByTestId('weavedoc-search-submit'));
-
-    await waitFor(() => expect(screen.getByTestId('weavedoc-search-refused')).toHaveTextContent('두 번 바뀌어'));
+    await waitFor(() => expect(screen.getByTestId('weavedoc-search-refused')).toHaveTextContent(words));
+    expect(screen.getByTestId('weavedoc-search-refused')).toHaveTextContent('(runtime said so)');
+    expect(screen.queryByTestId('weavedoc-search-results')).toBeNull();
+    expect(screen.queryByTestId('weavedoc-search-none')).toBeNull();
   });
 });

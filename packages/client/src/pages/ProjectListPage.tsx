@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { CreateProjectResponse, DashboardProjectStatus, Methodology, ProjectInfo, RelocationRecord } from '@hammoc/shared';
 import { resolveAssistantEnabled } from '@hammoc/shared';
-import { RefreshCw, FolderOpen, AlertCircle, Settings, Plus, Eye, EyeOff, MoreVertical, Pin, ChevronDown, ArrowUpDown } from 'lucide-react';
+import { RefreshCw, FolderOpen, AlertCircle, Settings, Plus, Eye, EyeOff, MoreVertical, Pin, ChevronDown, ArrowUpDown, Archive } from 'lucide-react';
 import { useProjectStore } from '../stores/projectStore';
 import { useDashboardStore } from '../stores/dashboardStore';
 import { BackgroundRefreshIndicator } from '../components/BackgroundRefreshIndicator';
@@ -22,9 +22,13 @@ import { DashboardSummaryBar } from '../components/projectStatus/DashboardSummar
 import { HamiCard } from '../components/projectStatus/HamiCard';
 import { BackupLossAlertBanner } from '../components/BackupLossAlertBanner';
 import { DiskSpaceBanner } from '../components/DiskSpaceBanner';
+import { SafeRestartBanner } from '../components/SafeRestartBanner';
 import { WeakPasswordBanner } from '../components/WeakPasswordBanner';
 import { NewProjectDialog } from '../components/NewProjectDialog';
 import { ProjectRelocationDialog } from '../components/ProjectRelocationDialog';
+import { ProjectArchiveDialog } from '../components/ProjectArchiveDialog';
+import { ArchivedProjectsDialog } from '../components/ArchivedProjectsDialog';
+import { projectsApi } from '../services/api/projects';
 import { UnfinishedRelocationBanner } from '../components/UnfinishedRelocationBanner';
 import { BrandLogo } from '../components/BrandLogo';
 import { LayoutToggleButton } from '../components/LayoutToggleButton';
@@ -85,13 +89,19 @@ export function ProjectListPage() {
   const navigate = useNavigate();
   const { projects, isLoading, isRefreshing, error, fetchProjects, clearError, deleteProject, installMethodology, transitionMethodology, methodologyBundles, fetchMethodologyBundles, showHidden, hideProject, unhideProject, setShowHidden, pinProject, unpinProject, unfinishedRelocations, relocationRuns, fetchUnfinishedRelocations, undoRelocation, hasListed } = useProjectStore();
   const { logout } = useAuthStore();
-  const { totals, getProjectStatus } = useDashboard();
+  const { totals, getProjectStatus, isProjectStatusLoading } = useDashboard();
   const assistantEnabled = usePreferencesStore((s) => resolveAssistantEnabled(s.preferences));
   const [isNewProjectDialogOpen, setIsNewProjectDialogOpen] = useState(false);
   // Story BS-35: the project whose "Move location…" dialog is open — captured when it
   // opens, because a finished move takes the old entry out of the list while the dialog
   // still shows the result.
   const [relocateProject, setRelocateProject] = useState<(typeof projects)[number] | null>(null);
+  // ISSUE-195: the project whose "Archive…" dialog is open, captured like the move's — the
+  // archive takes it out of the list while the dialog is still up.
+  const [archiveProject, setArchiveProject] = useState<(typeof projects)[number] | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  // How many archives the data folder keeps — the "Archived projects" entry shows only then.
+  const [archiveCount, setArchiveCount] = useState(0);
   // RU-09.1.1 v2 #80: deleting a project closes the unfinished move it is split by, when no end
   // of it — nor of a project it took along inside (verify89 new-D) — stays a project; the delete
   // dialog says so. "Stays a project" is the server's judgement (a record folder, a card or not),
@@ -139,6 +149,24 @@ export function ProjectListPage() {
     (slug: string) => setRelocateProject(projects.find((p) => p.projectSlug === slug) ?? null),
     [projects],
   );
+  const openArchive = useCallback(
+    (slug: string) => setArchiveProject(projects.find((p) => p.projectSlug === slug) ?? null),
+    [projects],
+  );
+  const loadArchiveCount = useCallback(() => {
+    projectsApi
+      .listArchives()
+      .then((res) => setArchiveCount(res.archives.length))
+      .catch(() => { /* the entry stays as it was */ });
+  }, []);
+  useEffect(() => {
+    loadArchiveCount();
+  }, [loadArchiveCount]);
+  // An archive or a restore changes the project list and the archive count together.
+  const handleArchivesChanged = useCallback(() => {
+    fetchProjects();
+    loadArchiveCount();
+  }, [fetchProjects, loadArchiveCount]);
   // Story BS-35 (AC20): moves the tool left unfinished — the banner above the grid.
   useEffect(() => {
     void fetchUnfinishedRelocations?.();
@@ -452,6 +480,17 @@ export function ProjectListPage() {
                 {showHidden ? <Eye className="w-5 h-5" aria-hidden="true" /> : <EyeOff className="w-5 h-5" aria-hidden="true" />}
               </button>
             )}
+            {archiveCount > 0 && (
+              <button
+                onClick={() => setArchivedOpen(true)}
+                className="hidden sm:block! p-2 rounded-lg hover:bg-white/10 dark:hover:bg-surface-subtle text-white/80 dark:text-gray-200 transition-colors"
+                aria-label={t('project.archive.listButton', { count: archiveCount })}
+                title={t('project.archive.listButton', { count: archiveCount })}
+                data-testid="archived-projects-button"
+              >
+                <Archive className="w-5 h-5" aria-hidden="true" />
+              </button>
+            )}
             <button
               onClick={handleRefresh}
               disabled={isLoading || isRefreshing}
@@ -495,6 +534,12 @@ export function ProjectListPage() {
                       <span>{showHidden ? t('project.hideHidden') : t('project.showHidden', { count: hiddenCount })}</span>
                     </button>
                   )}
+                  {archiveCount > 0 && (
+                    <button role="menuitem" onClick={() => { setArchivedOpen(true); setOverflowMenuOpen(false); }} className="w-full px-4 py-2 text-left text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle flex items-center gap-2">
+                      <Archive className="w-4 h-4" />
+                      <span>{t('project.archive.listButton', { count: archiveCount })}</span>
+                    </button>
+                  )}
                   <button role="menuitem" onClick={() => { handleRefresh(); setOverflowMenuOpen(false); }} disabled={isLoading || isRefreshing} className="w-full px-4 py-2 text-left text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle disabled:opacity-50 flex items-center gap-2">
                     <RefreshCw className={`w-4 h-4 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
                     {t('project.refresh')}
@@ -511,6 +556,7 @@ export function ProjectListPage() {
         </div>
       </header>
 
+      <SafeRestartBanner />
       <DiskSpaceBanner />
       <WeakPasswordBanner />
 
@@ -579,8 +625,10 @@ export function ProjectListPage() {
               onPin={pinProject}
               onUnpin={unpinProject}
               onRelocate={openRelocation}
+              onArchive={openArchive}
               methodologyBundles={methodologyBundles}
               dashboardStatus={getProjectStatus(project.projectSlug)}
+              dashboardStatusLoading={isProjectStatusLoading(project.projectSlug)}
               closesUnfinishedRelocation={closesUnfinishedRelocation(project.projectSlug)}
             />
           );
@@ -662,6 +710,14 @@ export function ProjectListPage() {
 
       {/* Story BS-35: project relocation dialog. A move keeps running when it closes. */}
       {relocateProject && <ProjectRelocationDialog project={relocateProject} onClose={() => setRelocateProject(null)} />}
+      {archiveProject && (
+        <ProjectArchiveDialog
+          project={archiveProject}
+          onClose={() => setArchiveProject(null)}
+          onArchived={handleArchivesChanged}
+        />
+      )}
+      {archivedOpen && <ArchivedProjectsDialog onClose={() => setArchivedOpen(false)} onChanged={handleArchivesChanged} />}
 
       {/* New Project Dialog */}
       <NewProjectDialog

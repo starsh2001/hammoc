@@ -20,6 +20,8 @@ import { diskSpaceMonitor } from './diskSpaceMonitor.js';
 import { representativeService } from './representativeService.js';
 import { hammocMcpService } from './hammocMcpService.js';
 import { invalidateI18nCache } from '../middleware/i18n.js';
+import { revokeNetworkShareGrants } from '../utils/networkShareGrants.js';
+import { revokeHtmlPreviewGrants } from './htmlPreviewAssetService.js';
 import {
   SECTION_BMAD,
   SECTION_CLI,
@@ -110,6 +112,12 @@ export async function applyPreferencesPatch(
   // reads a cap snapshot — refresh it now, or those paths keep enforcing the old cap
   // until the next chat send.
   if ('chainMaxItems' in patch) refreshChainCap(updated);
+  // BS-49: the security-override switch off takes back what it let through — open network
+  // share grants and HTML preview grants reaching past their folder — at once, not at expiry.
+  if ('securityOverrideEnabled' in patch && updated.securityOverrideEnabled === false) {
+    revokeNetworkShareGrants();
+    revokeHtmlPreviewGrants('elevated');
+  }
   return updated;
 }
 

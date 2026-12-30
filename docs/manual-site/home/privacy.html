@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#04060b">
+  <meta name="referrer" content="no-referrer">
+  <title>Hammoc Privacy Policy</title>
+  <meta name="description" content="How Hammoc handles your data, uses Google Drive for backups, and lets you disconnect and delete your backups.">
+  <meta property="og:site_name" content="Hammoc">
+  <meta property="og:title" content="Hammoc Privacy Policy">
+  <meta property="og:description" content="How Hammoc handles your data, uses Google Drive for backups, and lets you disconnect and delete your backups.">
+  <link rel="icon" href="assets/favicon-192.png">
+  <link rel="stylesheet" href="site.css">
+  <script src="language.js"></script>
+</head>
+<body class="policy">
+  <a class="skip" href="#main" data-en="Skip to content" data-ko="본문으로 건너뛰기">Skip to content</a>
+  <header class="bar wrap">
+    <a class="brand" data-home href="index.html"><img width="1650" height="530" src="assets/hammoc.png" alt="Hammoc"></a>
+    <nav aria-label="Main" data-en="Main" data-ko="주 메뉴">
+      <a href="index.html" data-home data-en="Home" data-ko="홈페이지">Home</a>
+      <details class="languages">
+        <summary aria-label="Select language, English" data-en="Select language, English" data-ko="언어 선택, 한국어">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><ellipse cx="12" cy="12" rx="4" ry="9.2"/><path d="M3 12h18"/></svg>
+          <span class="language-name" data-en="English" data-ko="한국어">English</span>
+          <span class="language-code" data-en="EN" data-ko="KO">EN</span>
+          <svg class="caret icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg>
+        </summary>
+        <div class="options">
+          <a href="#english" hreflang="en" lang="en" aria-current="true">English</a>
+          <a href="#korean" hreflang="ko" lang="ko" aria-current="false">한국어</a>
+        </div>
+      </details>
+      <a class="github" href="https://github.com/starsh2001/hammoc" aria-label="GitHub">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.68.08-.68 1.13.08 1.73 1.16 1.73 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.71-1.5-2.5-.29-5.13-1.26-5.13-5.57 0-1.23.44-2.24 1.16-3.03-.12-.28-.5-1.43.11-2.99 0 0 .95-.3 3.1 1.16a10.7 10.7 0 0 1 5.65 0c2.15-1.46 3.09-1.16 3.09-1.16.62 1.56.23 2.71.12 2.99.72.79 1.16 1.8 1.16 3.03 0 4.32-2.64 5.28-5.15 5.56.4.35.76 1.04.76 2.1v3.08c0 .3.21.65.78.54A11.25 11.25 0 0 0 12 .75Z"/></svg>
+        <span>GitHub</span>
+      </a>
+    </nav>
+  </header>
+  <main class="prose" id="main">
+    <article id="english" lang="en" aria-labelledby="en-title">
+      <!-- English policy from PRIVACY.md -->
+      <h1 id="en-title" class="title">Hammoc Privacy Policy</h1>
+<p><em>Last updated: 2026-12-25</em></p>
+<p>Hammoc runs on your own computer or server. You do not need an account with the Hammoc developer. Your conversations and backups are not uploaded to the developer.</p>
+<h2>What Hammoc collects</h2>
+<p>Hammoc has no telemetry, analytics, crash reporting or advertising. The public homepage and privacy page do not connect to your workspace or Google account. Their hosting provider may log web requests, including your IP address, according to its own policy.</p>
+<h2>Where your data goes</h2>
+<p>Your server stores settings, conversation records and credentials. You manage local data on that machine. Depending on the features you choose, data may also go to external services.</p>
+<ul>
+<li><strong>AI engines</strong> — prompts and files you share in a conversation go to the engine you selected (Anthropic Claude or OpenAI Codex), under that provider&#x27;s own terms and privacy policy.</li>
+<li><strong>Backup destinations</strong> — when you set up backups, your encrypted backup data goes to the destination you choose (a local folder, a NAS, S3-compatible storage or Google Drive).</li>
+<li><strong>Software downloads</strong> — Hammoc may download engine and backup tools (for example from the npm registry or GitHub releases) when you install or update them.</li>
+<li><strong>Optional integrations</strong> — if you enable notifications or other integrations, the services you choose may receive the data needed to deliver them, such as message previews.</li>
+</ul>
+<h2>Google Drive</h2>
+<p>Connecting Google Drive is optional and available in builds that support Drive backup. If you select it, you authorize Hammoc through Google. Hammoc asks only for the <code>drive.file</code> permission. It uses files and folders it creates for backup and does not scan the rest of your Drive.</p>
+<ul>
+<li><strong>Account and folder details.</strong> Hammoc reads your account email when available to identify the connected account. It reads folder names, IDs and parent relationships so you can choose or create a backup folder. The email, selected folder name and ID are saved in your server&#x27;s backup settings.</li>
+<li><strong>Authentication.</strong> Your server stores the Google refresh token and backup password in its backup credentials file. It uses the token with Google to obtain short-lived access tokens in memory. The backup process excludes the credentials file.</li>
+<li><strong>Backup contents.</strong> Conversations, settings, attachments and optional file history can contain personal information, code and backup destination details. Hammoc encrypts the contents on your machine with your backup password before uploading them to your Drive. It uses Drive to store, list, verify and restore these backups.</li>
+<li><strong>AI tools.</strong> When an AI agent checks backup status, the tool result may send the connected email, folder name, ID and repository path to your selected AI provider. This result does not include Google tokens or the backup password. Backup and restore do not require an AI agent.</li>
+</ul>
+<h2>Retention and deletion</h2>
+<p>Your server keeps the saved connection details while the destination is configured. To keep the option to restore, first save your backup password and machine ID separately.</p>
+<ol>
+<li>In <strong>Settings → Backup</strong>, select <strong>Disconnect</strong> to stop scheduled backups and remove the saved destination and credentials from this server. A backup already in progress may finish.</li>
+<li>To withdraw Google&#x27;s authorization, remove Hammoc in <a href="https://myaccount.google.com/permissions">Google Account connections</a>.</li>
+<li>Existing backups in Drive remain until you delete them. Hammoc does not automatically purge them. To remove them, delete the backup folder in Drive and permanently delete it from the trash. Disconnecting does not erase past conversations or copies you have restored.</li>
+</ol>
+<p>Hammoc&#x27;s use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<h2>Contact</h2>
+<p>For questions about this policy, use <a href="https://github.com/starsh2001/hammoc/issues">Hammoc on GitHub</a>. Issues are public. Do not include personal data, login codes, tokens, passwords or backup files.</p>
+      <!-- End of English policy -->
+      <p><a href="en.html">Back to the Hammoc homepage</a></p>
+    </article>
+    <article id="korean" lang="ko" aria-labelledby="policy-title">
+      <h1 id="policy-title" class="title">Hammoc 개인정보처리방침</h1>
+      <p><time datetime="2026-12-25">최종 수정일 2026년 12월 25일</time></p>
+      <p>Hammoc은 사용자의 PC나 서버에서 실행됩니다. Hammoc 개발자에게 계정을 만들 필요가 없으며, 대화와 백업을 개발자에게 업로드하지 않습니다.</p>
+      <h2>Hammoc이 수집하는 정보</h2>
+      <p>Hammoc은 사용 통계나 오류 보고를 수집하지 않고 광고를 게재하지 않습니다. 이 홈페이지와 정책 페이지는 사용자의 작업 공간이나 Google 계정에 연결하지 않습니다. 웹 호스팅 제공자는 자체 정책에 따라 방문자의 IP 주소 등 접속 기록을 남길 수 있습니다.</p>
+      <h2>데이터를 저장하고 전송하는 곳</h2>
+      <p>설정과 대화 기록, 인증 정보는 사용자가 Hammoc을 실행하는 PC나 서버에 저장되며 사용자가 직접 관리합니다. 선택한 기능에 따라 다음과 같이 외부 서비스에 데이터를 전송할 수 있습니다.</p>
+      <ul>
+        <li><strong>AI 엔진</strong> — 대화에서 공유하는 프롬프트와 파일은 사용자가 선택한 엔진 제공자(Anthropic의 Claude 또는 OpenAI의 Codex)에게 전송되며 해당 제공자의 약관과 개인정보처리방침이 적용됩니다.</li>
+        <li><strong>백업</strong> — 사용자가 선택한 로컬 폴더, NAS, S3 호환 저장소 또는 Google Drive에 암호화된 백업을 저장합니다.</li>
+        <li><strong>소프트웨어 다운로드</strong> — 엔진과 백업 도구를 설치하거나 업데이트할 때 npm이나 GitHub 등에서 소프트웨어를 받을 수 있습니다.</li>
+        <li><strong>선택한 연동 서비스</strong> — 알림 등의 기능을 켜면 메시지 미리보기처럼 기능을 제공하는 데 필요한 정보를 해당 서비스에 보낼 수 있습니다.</li>
+      </ul>
+      <h2>Google Drive 백업</h2>
+      <p>Google Drive 백업을 지원하는 버전에서 사용자가 직접 선택하고 Google을 통해 승인할 때만 연결합니다. Hammoc은 <code>drive.file</code> 권한만 요청합니다. 백업용으로 직접 만든 파일과 폴더에 접근하며 Drive의 다른 파일을 검색하지 않습니다.</p>
+      <ul>
+        <li><strong>계정 및 폴더 정보</strong> — 연결한 계정을 구분하기 위해 Google에서 제공하는 경우 이메일 주소를 확인합니다. 백업 폴더를 고르거나 만들 수 있도록 폴더 이름, ID와 상위 폴더 관계를 조회합니다. 이메일과 선택한 폴더의 이름 및 ID는 사용자 서버의 백업 설정에 저장합니다.</li>
+        <li><strong>인증 정보</strong> — Google 갱신 토큰과 백업 비밀번호는 사용자 서버의 백업 인증 정보 파일에 저장합니다. 갱신 토큰으로 Google에서 단기 액세스 토큰을 받아 메모리에서 사용합니다. 백업 인증 정보 파일은 백업 대상에서 제외합니다.</li>
+        <li><strong>백업 내용</strong> — 대화 기록, 설정, 첨부 파일과 선택한 파일 이력에는 개인정보, 코드, 백업 대상 정보가 포함될 수 있습니다. 사용자 기기에서 백업 비밀번호로 암호화한 뒤 사용자의 Drive에 업로드합니다. Drive에 저장한 백업 목록을 조회하고 백업을 검증하거나 복원할 수 있습니다.</li>
+        <li><strong>AI 도구</strong> — AI 에이전트가 백업 상태를 조회하면 연결된 이메일, 폴더 이름과 ID, 저장소 경로가 도구 결과에 담겨 선택한 AI 제공자에게 전달될 수 있습니다. 이 결과에는 Google 토큰과 백업 비밀번호가 포함되지 않습니다. AI 에이전트를 사용하지 않고도 백업하고 복원할 수 있습니다.</li>
+      </ul>
+      <h2>보관 기간과 삭제 방법</h2>
+      <p>사용자 서버는 백업 대상이 설정된 동안 연결 정보를 보관합니다. 나중에 복원하려면 연결을 해제하기 전에 백업 비밀번호와 기기 ID를 별도로 보관하세요.</p>
+      <ol>
+        <li><strong>설정 → 백업 → 연결 해제</strong>를 선택하면 예약 백업을 중지하고 이 서버에 저장된 백업 대상과 인증 정보를 지웁니다. 이미 실행 중인 백업은 끝까지 진행될 수 있습니다.</li>
+        <li>Google 권한을 철회하려면 <a href="https://myaccount.google.com/permissions">Google 계정 연결 관리</a>에서 Hammoc의 접근 권한을 삭제하세요.</li>
+        <li>기존 백업은 사용자가 직접 삭제할 때까지 Drive에 남습니다. 삭제하려면 Drive에서 백업 폴더를 삭제한 후 휴지통에서도 영구 삭제하세요. 연결을 해제해도 기존 대화나 복원한 사본은 지워지지 않습니다.</li>
+      </ol>
+      <p>Hammoc은 Google API에서 받은 정보를 사용할 때 제한적 사용(Limited Use) 요건을 포함한 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 서비스 사용자 데이터 정책</a>을 따릅니다.</p>
+      <h2>문의</h2>
+      <p>이 정책에 관한 질문은 <a href="https://github.com/starsh2001/hammoc/issues">Hammoc GitHub 문의 게시판</a>에 남겨 주세요. 공개 게시판이므로 개인정보, 로그인 코드, 토큰, 비밀번호, 백업 파일은 올리지 마세요.</p>
+      <p><a href="ko.html">Hammoc 홈페이지로 돌아가기</a></p>
+    </article>
+  </main>
+  <footer class="bar wrap">
+    <a class="brand" data-home href="index.html"><img src="assets/hammoc.png" width="1650" height="530" alt="Hammoc"></a>
+    <nav aria-label="Resources" data-en="Resources" data-ko="관련 링크">
+      <a href="https://github.com/starsh2001/hammoc/issues" data-en="Support" data-ko="문의">Support</a>
+      <a href="https://github.com/starsh2001/hammoc">GitHub</a>
+      <a href="#main" data-en="Back to top ↑" data-ko="맨 위로 ↑">Back to top ↑</a>
+    </nav>
+  </footer>
+</body>
+</html>

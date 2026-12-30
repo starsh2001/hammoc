@@ -54,6 +54,8 @@ vi.mock('../../services/api/representative', () => ({
     markSeen: () => mockMarkSeen(),
     summary: () => mockRepresentativeSummary(),
     open: () => mockRepresentativeOpen(),
+    // The Hami tab's notifications list reads the news (2026-12-23).
+    news: () => Promise.resolve({ items: [], omitted: 0, asOf: 0 }),
   },
 }));
 
@@ -2143,7 +2145,7 @@ describe('ChatPage', () => {
         renderJoinedChatPage();
         mockNavigate.mockClear();
         fireEvent.click(screen.getByTestId('hami-fab'));
-        fireEvent.click(screen.getByTestId('hami-fab-menu-decisions'));
+        fireEvent.click(screen.getByTestId('hami-fab-menu-notifications'));
         expect(usePanelStore.getState().activePanel).toBe('hami');
         expect(screen.getByTestId('quick-panel-content-hami')).toBeInTheDocument();
         expect(usePanelStore.getState().hamiWindowOpen).toBe(false);

@@ -187,10 +187,14 @@ export {
   resolveSdkMaxResidentEngines,
   resolveChatTimeoutMs,
   resolveTransientAutoRetryLimit,
+  resolveLargeFileThresholdMb,
+  LARGE_FILE_THRESHOLD_MB_DEFAULT,
+  LARGE_FILE_THRESHOLD_MB_MAX,
   DEFAULT_ASSISTANT_NAME,
   ASSISTANT_NAME_MAX_LENGTH,
   resolveAssistantName,
   resolveAssistantEnabled,
+  HtmlPreviewAccess,
   HamiBubbleKind,
   SystemPromptSectionsResponse,
   ProjectSystemPromptResponse,
@@ -228,6 +232,16 @@ export * from './types/methodologyStatus.js';
 
 // Story 42.1: GroveSpec status types for the unified methodology-status payload
 export * from './types/grovespecStatus.js';
+// GroveSpec 1.0: format 2 status types (the second member of the GroveSpec response family)
+export * from './types/grovespecStatusV2.js';
+// Story BS-52: moving a project onto a newer bundled GroveSpec
+export * from './types/grovespecUpgrade.js';
+// ISSUE-195: project archive (packed into one file, originals removed, restorable)
+export * from './types/projectArchive.js';
+// ISSUE-196: Codex image cleanup (pictures cut from finished Codex records)
+export * from './types/codexImageCleanup.js';
+// Story BS-54: moving a project onto a newer bundled WeaveDoc (and a schema-3 mine onto schema 4)
+export * from './types/weavedocUpgrade.js';
 
 // Story 45.1: WeaveDoc status types for the unified methodology-status payload
 export * from './types/weavedocStatus.js';
@@ -271,14 +285,24 @@ export type {
 
 // Story 61.13: methodology dashboard next steps + actions (shared by the overview screens and
 // the methodology tools)
+export * from './utils/boardCategory.js';
 export * from './utils/bmadNextSteps.js';
 export * from './utils/grovespecTree.js';
 export * from './utils/grovespecNextSteps.js';
 export * from './utils/weavedocOffers.js';
 export * from './utils/weavedocActions.js';
 export * from './utils/weavedocOpenItems.js';
+export * from './utils/weavedocArtifacts.js';
+export * from './utils/weavedocBoard.js';
 export * from './utils/weavedocIds.js';
 export * from './utils/methodologyDashboardActions.js';
+// ISSUE-193: the dashboard loop cards' derivations + generated runner sources (shared with the
+// G2 accessory module, which offers the same loops on the glasses)
+export * from './utils/hammocScriptSource.js';
+export * from './utils/grovespecLoop.js';
+// GroveSpec 1.0 (format 2): the next step and loop state read from the runtime's own answer
+export * from './utils/grovespecV2.js';
+export * from './utils/bmadLoop.js';
 
 // RU-05.1 v2 #14: a project's folder name (project list cards, Hami lists, confirmation notices)
 export * from './utils/projectFolderName.js';
@@ -382,8 +406,14 @@ export * from './types/backup.js';
 // Story 50.1: Prompt scheduling — reservation ledger domain contract (Epic 50)
 export * from './types/promptSchedule.js';
 
+// ISSUE-193: G2 glasses accessory (Settings › Accessories › G2)
+export * from './types/g2.js';
+
 // Story 54.3: Script-runner hub surface (Epic 54)
 export * from './types/scriptRunner.js';
 
 // Disk-space monitor — low-space warnings and the runner's disk wait (2026-10-11)
 export * from './types/diskSpace.js';
+
+// Story BS-53: safe restart — restart without cutting running work
+export * from './types/safeRestart.js';

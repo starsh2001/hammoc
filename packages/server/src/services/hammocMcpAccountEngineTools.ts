@@ -30,6 +30,8 @@ import {
   type CodexStatusResponse,
   type CodexUsageResponse,
   type DiskSpaceStatus,
+  type CodexImageCleanupPreview,
+  type CodexImageCleanupState,
 } from '@hammoc/shared';
 import { mcpToolError, toolResult } from '../utils/mcpToolPolicy.js';
 import { GradeTargetError, registerGradedTool, type GradeGateDeps } from './hammocMcpGradeGate.js';
@@ -38,6 +40,7 @@ import { cliService } from './cliService.js';
 import { codexCliService } from './codexCliService.js';
 import { codexInstallService, MANAGED_CODEX_DOWNLOAD_MB } from './codexInstallService.js';
 import { diskSpaceMonitor } from './diskSpaceMonitor.js';
+import { codexImageCleanupService } from './codexImageCleanupService.js';
 import type { ServerInfo, UpdateCheckResult } from '../controllers/serverController.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -50,6 +53,9 @@ export const HAMMOC_CODEX_MODELS_TOOL = 'hammoc_codex_models';
 export const HAMMOC_CODEX_USAGE_TOOL = 'hammoc_codex_usage';
 export const HAMMOC_CODEX_RESET_CREDIT_USE_TOOL = 'hammoc_codex_reset_credit_use';
 export const HAMMOC_CODEX_INSTALL_TOOL = 'hammoc_codex_install';
+export const HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL = 'hammoc_codex_image_cleanup_preview';
+export const HAMMOC_CODEX_IMAGE_CLEANUP_TOOL = 'hammoc_codex_image_cleanup';
+export const HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL = 'hammoc_codex_image_cleanup_cancel';
 export const HAMMOC_SERVER_STATUS_TOOL = 'hammoc_server_status';
 
 /** Bounds of what the account / engine tools return (hard constraint 8). */
@@ -85,6 +91,13 @@ export interface AccountEngineToolDeps {
   buildStatus(): Promise<{ status: string; error?: string }>;
   diskSpace(): Promise<DiskSpaceStatus>;
   checkForUpdate(): Promise<UpdateCheckResult>;
+  /** ISSUE-196: the Codex image cleanup (codexImageCleanupService). */
+  imageCleanup: {
+    preview(idleDays?: number): Promise<CodexImageCleanupPreview>;
+    start(idleDays?: number): Promise<{ state: CodexImageCleanupState } | { blocked: NonNullable<CodexImageCleanupPreview['blocked']>['code'] }>;
+    cancel(): CodexImageCleanupState;
+    getState(): CodexImageCleanupState;
+  };
 }
 
 // The REST controllers whose shared functions these tools call load only when a tool runs: they
@@ -119,6 +132,7 @@ function defaultDeps(): AccountEngineToolDeps {
     buildStatus: async () => (await serverController()).readBuildStatus(),
     diskSpace: () => diskSpaceMonitor.getStatus(),
     checkForUpdate: async () => (await serverController()).checkForUpdate(),
+    imageCleanup: codexImageCleanupService,
   };
 }
 
@@ -451,6 +465,106 @@ export function registerAccountEngineTools(server: McpServer, deps: AccountEngin
           : `${outcome === 'started' ? 'Started' : 'Joined'} the Codex ${status.pinnedVersion} install — follow it with ${HAMMOC_ENGINE_STATUS_TOOL}.`,
         { outcome, pinnedVersion: status.pinnedVersion, cliInstalled: status.cliInstalled, install: status.install },
       );
+    },
+    gateDeps,
+  );
+
+  // ── ISSUE-196: Codex image cleanup ──
+  const idleDaysSchema = z
+    .number()
+    .int()
+    .min(1)
+    .max(3650)
+    .optional()
+    .describe('Days a conversation record must have gone unwritten to be cleaned (default 1).');
+  const CLEANUP_BLOCK: Record<NonNullable<CodexImageCleanupPreview['blocked']>['code'], string> = {
+    'backup-running': 'a backup or restore is running — wait until it finishes (the cleanup would race it on the same files)',
+    'already-running': `a cleanup is already running — follow it with ${HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL}`,
+    'sqlite-unsupported': "this server's Node.js cannot open the Codex history index (node:sqlite needs Node.js 22.5 or later)",
+  };
+
+  // ── R1: hammoc_codex_image_cleanup_preview ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL,
+      grade: 'R1',
+      title: 'Preview the Codex image cleanup and read its progress',
+      description:
+        'Read what the Codex image cleanup would look at and how the current or last round went — read only. The ' +
+        "cleanup frees disk space in finished Codex conversation records: pictures tools returned BEFORE a record's last " +
+        'compaction are removed (the engine never sends them again; the restored transcript shows a "removed" note in their ' +
+        "place), and every generated picture's inline base64 copy is removed while its PNG stays on disk. Records written " +
+        'within the idle window, records a conversation is answering in, and records another conversation points into by ' +
+        'byte position are left alone. Returns { preview: { candidates, candidateBytes, totalRecords, totalBytes, skipped, ' +
+        'historyIndexBytes, lastBackupAt, backupRunning, blocked }, state: { status, done, total, changed, bytesBefore, ' +
+        `bytesAfter, imagesRemoved, generatedStripped, imageCopyBytesFreed, historyIndexBytesFreed, errors } }. Run it with ${HAMMOC_CODEX_IMAGE_CLEANUP_TOOL}.`,
+      inputSchema: { idleDays: idleDaysSchema },
+      annotations: { readOnlyHint: true },
+      target: () => ({ global: true }),
+    },
+    async (args) => {
+      const preview = await deps.imageCleanup.preview(args.idleDays as number | undefined);
+      return toolResult(
+        `${preview.candidates} Codex records (${Math.round(preview.candidateBytes / 1e6)} MB) are idle for ${preview.idleDays}+ days.`,
+        { preview, state: deps.imageCleanup.getState() },
+      );
+    },
+    gateDeps,
+  );
+
+  // ── R5: hammoc_codex_image_cleanup ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_CODEX_IMAGE_CLEANUP_TOOL,
+      grade: 'R5',
+      title: 'Remove old pictures from finished Codex conversation records',
+      description:
+        "Start the Codex image cleanup in the background, as Settings › Codex Global Settings › Image cleanup does, and answer at once. " +
+        "Pictures removed from a record are gone from this machine (a backup made before keeps them); the conversations stay " +
+        'resumable and the engine rebuilds its history index for every record that changes. ' +
+        `\`confirm\` must restate the candidate count NOW — \`preview.candidates\` from ${HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL} with the same ` +
+        'idleDays — as a string. Use it only when the person asked for it. Follow the round with ' +
+        `${HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL} (state), stop it with ${HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL}.`,
+      inputSchema: {
+        idleDays: idleDaysSchema,
+        confirm: z.string().describe('The candidate count from the preview, e.g. "412" — confirms the cleanup.'),
+      },
+      annotations: { destructiveHint: true },
+      target: async (args) => {
+        const preview = await deps.imageCleanup.preview(args.idleDays as number | undefined);
+        if (preview.blocked) throw new GradeTargetError(`Refused: ${CLEANUP_BLOCK[preview.blocked.code]}. Nothing changed.`);
+        return { global: true, confirm: String(preview.candidates) };
+      },
+      screen: 'codex-image-cleanup',
+    },
+    async (args) => {
+      const started = await deps.imageCleanup.start(args.idleDays as number | undefined);
+      if ('blocked' in started) return mcpToolError(`The cleanup did not start: ${CLEANUP_BLOCK[started.blocked]}. Nothing changed.`);
+      log.info(`MCP codex_image_cleanup: started (idleDays=${started.state.idleDays})`);
+      return toolResult(`Started the Codex image cleanup — follow it with ${HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL}.`, { state: started.state });
+    },
+    gateDeps,
+  );
+
+  // ── R2: hammoc_codex_image_cleanup_cancel ──
+  registerGradedTool(
+    server,
+    {
+      name: HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL,
+      grade: 'R2',
+      title: 'Stop the running Codex image cleanup',
+      description:
+        'Stop the Codex image cleanup after the record it is on. Records already cleaned stay cleaned; the rest are untouched. ' +
+        `Nothing running: nothing changes. Read the outcome with ${HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL}.`,
+      inputSchema: {},
+      target: () => ({ global: true }),
+      screen: 'codex-image-cleanup',
+    },
+    async () => {
+      const state = deps.imageCleanup.cancel();
+      return toolResult(state.status === 'running' ? 'The cleanup stops after the current record.' : 'No cleanup is running — nothing changed.', { state });
     },
     gateDeps,
   );

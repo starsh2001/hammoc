@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { ProjectSettingsSection } from '../ProjectSettingsSection';
 import { useProjectStore } from '../../../stores/projectStore';
 import { usePreferencesStore } from '../../../stores/preferencesStore';
+import { useAccountStore } from '../../../stores/accountStore';
 import type { ProjectInfo, ProjectSettingsApiResponse } from '@hammoc/shared';
 import { ApiError } from '../../../services/api/client';
 
@@ -640,6 +641,32 @@ describe('ProjectSettingsSection', () => {
       renderSection('project-a');
       await waitFor(() => expect(document.querySelector('#project-model')).not.toBeNull());
       expect(screen.queryByTestId('project-settings-external-change')).toBeNull();
+    });
+  });
+  describe('credit-only models in the override list', () => {
+    const fableOptions = () =>
+      Array.from((document.querySelector('#project-model') as HTMLSelectElement).options)
+        .filter((o) => o.value.startsWith('claude-fable'));
+
+    beforeEach(() => {
+      useAccountStore.setState({ info: { subscriptionType: 'pro' } as never, accounts: [] });
+    });
+
+    it('hides Fable on a Pro plan when credit-only models are not allowed', async () => {
+      renderSection('project-a');
+      await waitFor(() => expect(document.querySelector('#project-model')).not.toBeNull());
+      expect(fableOptions()).toHaveLength(0);
+    });
+
+    it('marks Fable as Credit on a Pro plan when credit-only models are allowed', async () => {
+      usePreferencesStore.setState({
+        preferences: { ...usePreferencesStore.getState().preferences, allowCreditOnlyModels: true },
+      });
+      renderSection('project-a');
+      await waitFor(() => expect(document.querySelector('#project-model')).not.toBeNull());
+      const opts = fableOptions();
+      expect(opts.length).toBeGreaterThan(0);
+      for (const o of opts) expect(o.text).toContain('· Credit');
     });
   });
 });

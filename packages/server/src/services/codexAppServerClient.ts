@@ -360,13 +360,11 @@ export class CodexAppServerClient {
   }
 
   private defaultSpawn(binaryPath: string, cwd: string, args: string[]): CodexChildLike {
-    const isWin = process.platform === 'win32';
-    // Windows spawns go through cmd.exe — kept from the npm `.cmd` shim era; the
-    // managed codex.exe (Story BS-41) runs the same either way. Quote the path
-    // against spaces (with shell:true Node does NOT quote automatically).
-    const child: ChildProcess = isWin
-      ? spawn(`"${binaryPath}"`, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], shell: true })
-      : spawn(binaryPath, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    // The engine itself, never through cmd.exe: the managed copy is a real executable
+    // (Story BS-41). Through cmd.exe the process Hammoc held was the shell, so when the
+    // tree kill failed its fallback killed only cmd.exe and left codex.exe running with
+    // no parent — for days (five such 0.164.0 app-servers found 2026-12-14).
+    const child: ChildProcess = spawn(binaryPath, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     return child as CodexChildLike;
   }
 
@@ -439,8 +437,8 @@ export class CodexAppServerClient {
 
   /**
    * Graceful shutdown: stdin EOF → wait grace → hard kill (process tree on
-   * Windows — with shell:true the direct child is cmd.exe, so a plain kill
-   * would orphan codex.exe).
+   * Windows, so the engine's own children go too; if that fails, the direct
+   * kill still ends the engine — the child is codex.exe itself).
    */
   async shutdown(): Promise<void> {
     this.stopRequested = true;

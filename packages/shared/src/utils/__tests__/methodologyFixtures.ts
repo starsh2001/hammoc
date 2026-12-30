@@ -6,6 +6,7 @@
 import type { BmadStatusResponse, BmadStoryStatus } from '../../types/bmadStatus.js';
 import type { GrovespecStatusResponse, GrovespecTreeNode } from '../../types/grovespecStatus.js';
 import type { WeavedocStatus } from '../../types/weavedocStatus.js';
+import type { GrovespecNextAnswer, GrovespecStatusResponseV2 } from '../../types/grovespecStatusV2.js';
 
 export function bmadStatus(over: {
   prd?: boolean;
@@ -74,11 +75,25 @@ export function grovespecStatus(over: Partial<GrovespecStatusResponse> & { actio
 /** A supported WeaveDoc mine with one of every open item (and the legacy re-attest notice). */
 export function weavedocStatus(over: Partial<WeavedocStatus> = {}): WeavedocStatus {
   const base = {
-    mineVersion: { state: 'supported', projectVersion: 3, configVersion: 3 },
+    mineVersion: { state: 'supported', projectVersion: 4, configVersion: 4 },
     config: { paths: { inbox: 'inbox', materials: 'materials', truths: 'truths', documents: 'documents' } },
     project: { exists: true, roles: [], requiredTags: [] },
     truths: [],
     materials: [],
+    currentTruths: {
+      state: 'ok',
+      warnings: [],
+      summary: {
+        authority: 'standard',
+        total: 1,
+        counts: { eligible: 1, pending: 0, review: 0, unknown: 0, inflight: 0, blocked: 0, uncurated: 0, unverified: 0 },
+        byTag: [],
+        conflicts: 1,
+        unknownScope: 0,
+        materials: { live: 2, unmapped: 0, unmappedIds: [], unmappedTruncated: false, cardedWithoutRecord: 0 },
+        fingerprint: 'f0',
+      },
+    },
     catalog: { exists: true, rows: [{ id: 'm001', title: 'Interview' }] },
     documents: [],
     machineState: {
@@ -118,7 +133,7 @@ export function weavedocStatus(over: Partial<WeavedocStatus> = {}): WeavedocStat
       { section: 'accepted', kind: 'declared', text: 'Out of scope', malformed: false },
     ],
     derived: {
-      counts: { truths: 1, tags: 0, materials: 2, documents: 0, fullText: 0, verifiedBound: 0 },
+      counts: { truths: 1, tags: 0, materials: 2, documents: 0, fullText: 0 },
       openItems: {
         conflicts: 1,
         questions: 1,
@@ -131,7 +146,6 @@ export function weavedocStatus(over: Partial<WeavedocStatus> = {}): WeavedocStat
         staleDocuments: 0,
       },
       verification: {
-        truths: { verified: 1, stale: 0, failed: 0, 'legacy-unbound': 0, unrecorded: 0 },
         materials: { verified: 2, stale: 0, failed: 0, 'legacy-unbound': 0, unrecorded: 0 },
       },
       provenance: {},
@@ -144,4 +158,42 @@ export function weavedocStatus(over: Partial<WeavedocStatus> = {}): WeavedocStat
     parseErrors: [{ source: 'ledger', file: 'truths/verify-ledger.tsv', message: 'legacy rows', severity: 'notice' }],
   };
   return { ...base, ...over } as unknown as WeavedocStatus;
+}
+
+/** A GroveSpec 1.0 (format 2) answer: two packages, the runtime's `next` as given. */
+export function grovespecNext(over: Partial<GrovespecNextAnswer> = {}): GrovespecNextAnswer {
+  return { runnable: true, kind: 'package', target: 'WP-1', step: 'build', skill: 'grovespec-package', model: 'opus', lines: ['next: WP-1 build → grovespec-package (model: opus)'], ...over };
+}
+
+export function grovespecStatusV2(over: Partial<GrovespecStatusResponseV2> = {}): GrovespecStatusResponseV2 {
+  const base: GrovespecStatusResponseV2 = {
+    format: '2',
+    formatVersion: { state: 'supported', declared: '2' } as GrovespecStatusResponseV2['formatVersion'],
+    config: { ask: 'decisions', paths: { brief: 'docs/brief.md', tree: 'docs/tree.md', conventions: 'docs/conventions.md', specs: 'docs/specs/', ref: 'docs/ref/', issues: 'docs/issues/', packages: 'docs/packages/', review: '.grovespec/review/' } },
+    tree: [grovespecNode('SPEC-1', 'built', { children: [grovespecNode('SPEC-2', 'in-progress', { package: 'WP-1' }), grovespecNode('SPEC-3', 'planned')] })],
+    derived: { recordCounts: { planned: 1, 'in-progress': 1, built: 1 }, progress: { done: 1, total: 3 }, nodeCount: 3, maxDepth: 2, driftIds: [] },
+    packages: [
+      { id: 'WP-1', title: 'the totals row', stage: 'main', status: 'open', model: 'opus', nodes: ['SPEC-2'], after: [], works: [{ id: 'W1', title: 'totals', status: 'In Progress' }], filePath: 'docs/packages/WP-1.md' },
+      { id: 'WP-2', title: 'the export button', stage: 'main', status: 'planned', model: 'sonnet', nodes: ['SPEC-3'], after: ['WP-1'], works: [], filePath: 'docs/packages/WP-2.md' },
+    ],
+    decisions: [],
+    next: grovespecNext(),
+    treeGate: null,
+    step: null,
+    stage: 'main',
+    retro: { owed: false, n: null, anchor: null, broken: null, records: [] },
+    hotfixes: { owed: [], broken: null },
+    backlog: { issues: 0, urgent: 0, total: 0, followups: 0, findings: 0, restructuring: 0, requests: 0 },
+    planDue: false,
+    packageProblems: [],
+    driftProblem: null,
+    reviews: [],
+    releases: [],
+    specDocs: {
+      brief: { exists: true, path: 'docs/brief.md' }, conventions: { exists: true, path: 'docs/conventions.md' }, tree: { exists: true, path: 'docs/tree.md' },
+      ref: { exists: false, path: 'docs/ref/', fileCount: 0 }, issues: { exists: false, path: 'docs/issues/', fileCount: 0 },
+      packages: { exists: true, path: 'docs/packages/' }, taskFileCount: 3,
+    },
+  };
+  return { ...base, ...over };
 }

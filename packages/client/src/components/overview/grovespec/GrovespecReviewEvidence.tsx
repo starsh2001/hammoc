@@ -16,6 +16,13 @@
  * reads a test log to decide success, and never names which task changed a
  * file. Read-only: the only actions are copy and open-file; approve/fix stay on
  * the next-step card.
+ *
+ * Format 2 (GroveSpec 1.0) reviews a work package (`WP-N`). Its answer says so
+ * by carrying `members`; the scope is then the exact cycle the review read —
+ * the members' commits after the package's `start WP-N:` commit — so the block
+ * names that base instead of "not recorded", and the members' Task and Change
+ * Log files (gate state the review and approve steps rewrite) are what stays
+ * out of the comparison.
  */
 
 import { useEffect, useState } from 'react';
@@ -31,6 +38,12 @@ interface GrovespecReviewEvidenceProps {
   projectSlug: string;
   /** The node's project-relative task file — left out of the "changed" comparison. */
   taskFilePath?: string;
+  /**
+   * Format 2: the package members' Task and Change Log files (project-relative)
+   * — left out of the comparison the way the server leaves them out. Takes the
+   * place of `taskFilePath`.
+   */
+  heldOutPaths?: string[];
 }
 
 type FetchState = { phase: 'loading' } | { phase: 'error' } | { phase: 'loaded'; data: Evidence };
@@ -80,7 +93,7 @@ function CopySha({ sha }: { sha: string }) {
   );
 }
 
-export function GrovespecReviewEvidence({ cycle, projectSlug, taskFilePath }: GrovespecReviewEvidenceProps) {
+export function GrovespecReviewEvidence({ cycle, projectSlug, taskFilePath, heldOutPaths }: GrovespecReviewEvidenceProps) {
   const { t } = useTranslation('common');
   const openFile = useFileStore((s) => s.requestFileNavigation);
   const [expanded, setExpanded] = useState(false);
@@ -163,18 +176,24 @@ export function GrovespecReviewEvidence({ cycle, projectSlug, taskFilePath }: Gr
     const { scope, current, head } = data;
     if (scope === undefined || current === undefined) return null;
     const anyChange = current.commitsSince > 0 || current.dirty;
-    const taskFileInScope = taskFilePath !== undefined && scope.files.some((f) => f.path === taskFilePath);
+    // The files left out of the comparison: the node's task file (format 1), the
+    // package members' Task and Change Log files (format 2).
+    const heldOut = new Set(heldOutPaths ?? (taskFilePath !== undefined ? [taskFilePath] : []));
+    const heldOutInScope = scope.files.filter((f) => f.path !== null && heldOut.has(f.path)).length;
+    const taskFileInScope = heldOutInScope > 0;
+    // The same comparison over a package's files rather than one task's — its own words.
+    const scoped = (key: string) => k(data.members !== undefined ? `${key}Package` : key);
     let line: string;
-    if (scope.files.length === (taskFileInScope ? 1 : 0)) {
+    if (scope.files.length === heldOutInScope) {
       // No compared task files (the task file itself is left out) → nothing to
       // compare against; an empty set never reads as "unchanged".
       line = anyChange
-        ? t(k('currentNoScopeWith'), { changes: changesLabel(current.commitsSince, current.dirty) })
-        : t(k('currentNoScopeWithout'));
+        ? t(scoped('currentNoScopeWith'), { changes: changesLabel(current.commitsSince, current.dirty) })
+        : t(scoped('currentNoScopeWithout'));
     } else if (current.changedFiles.length > 0) {
-      line = t(k('currentChanged'), { count: current.changedFiles.length });
+      line = t(scoped('currentChanged'), { count: current.changedFiles.length });
     } else if (anyChange) {
-      line = t(k('currentOthers'), { changes: changesLabel(current.commitsSince, current.dirty) });
+      line = t(scoped('currentOthers'), { changes: changesLabel(current.commitsSince, current.dirty) });
     } else {
       line = t(k('currentNone'));
     }
@@ -184,7 +203,7 @@ export function GrovespecReviewEvidence({ cycle, projectSlug, taskFilePath }: Gr
         {head !== null && <p className={`${MUTED} font-mono`}>{t(k('currentHead'), { sha: short(head) })}</p>}
         <p className={BODY}>{line}</p>
         {current.changedFiles.length > 0 && fileList(current.changedFiles)}
-        {taskFileInScope && <p className={MUTED}>{t(k('taskFileNote'))}</p>}
+        {taskFileInScope && <p className={MUTED}>{t(k(heldOutPaths !== undefined ? 'memberFilesNote' : 'taskFileNote'))}</p>}
       </div>
     );
   };
@@ -260,13 +279,29 @@ export function GrovespecReviewEvidence({ cycle, projectSlug, taskFilePath }: Gr
     }
     const data = fetchState.data;
     const reason = data.reason !== null ? t(k(`reason.${data.reason}`)) : null;
+    // Format 2's answer names the package's members — the nodes whose commits are the cycle.
+    const packageCycle = data.members !== undefined;
     return (
       <div className="space-y-2">
+        {data.members !== undefined && data.members.length > 0 && (
+          <p className={BODY} data-testid="grovespec-evidence-members">
+            <span className={MUTED}>{t(k('membersLabel'))} </span>
+            <span className="font-mono">{data.members.join(' · ')}</span>
+          </p>
+        )}
         {reason !== null ? (
           <>
-            <p className={BODY}>{t(k('unresolved'), { reason })}</p>
-            {data.reason !== 'no-record' && data.reason !== 'invalid-node' && data.reason !== 'not-grovespec' && (
-              <p className={MUTED}>{t(k('notComparable'), { reason })}</p>
+            {data.reason === 'no-start' ? (
+              // The reviewed commit itself checked out — only the package's
+              // base is missing, so only the scope goes uncompared.
+              <p className={BODY}>{t(k('notComparable'), { reason })}</p>
+            ) : (
+              <>
+                <p className={BODY}>{t(k('unresolved'), { reason })}</p>
+                {data.reason !== 'no-record' && data.reason !== 'invalid-node' && data.reason !== 'not-grovespec' && (
+                  <p className={MUTED}>{t(k('notComparable'), { reason })}</p>
+                )}
+              </>
             )}
             <p className={MUTED}>
               <button type="button" onClick={() => setAttempt((n) => n + 1)} className="hover:underline">
@@ -285,12 +320,23 @@ export function GrovespecReviewEvidence({ cycle, projectSlug, taskFilePath }: Gr
             {data.scope !== undefined && data.target !== undefined && (
               <div>
                 <p className={`text-[10px] uppercase tracking-wider ${MUTED}`}>{t(k('scopeTitle'))}</p>
-                <p className={`${BODY} font-mono`}>{t(k('scopeHeader'), { sha: short(data.target.commit) })}</p>
+                {data.start === undefined && (
+                  <p className={`${BODY} font-mono`}>{t(k('scopeHeader'), { sha: short(data.target.commit) })}</p>
+                )}
+                {/* Format 2 records the base: the package's start commit. */}
+                {data.start !== undefined && (
+                  <>
+                    <p className={`${BODY} font-mono`}>
+                      {t(k('scopeStartHeader'), { start: short(data.start.commit), sha: short(data.target.commit) })}
+                    </p>
+                    <p className={`${MUTED} break-words`}>{data.start.subject}</p>
+                  </>
+                )}
                 {data.scope.commits.length === 0 ? (
-                  <p className={BODY}>{t(k('scopeEmpty'))}</p>
+                  <p className={BODY}>{t(k(packageCycle ? 'scopeEmptyPackage' : 'scopeEmpty'))}</p>
                 ) : (
                   <>
-                    <p className={MUTED}>{t(k('scopeNote'))}</p>
+                    <p className={MUTED}>{t(k(packageCycle ? 'scopeNotePackage' : 'scopeNote'))}</p>
                     <ul className="space-y-0.5 ml-2">
                       {data.scope.commits.map((c) => (
                         <li key={c.commit} className="flex gap-1.5 min-w-0">

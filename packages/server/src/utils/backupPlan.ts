@@ -47,13 +47,14 @@ import type {
 
 /**
  * Files that must never be uploaded, as **code constants** — not settings, not toggles
- * (AC2a). Nine names: the epic's eight plus `backup-credentials.json`, which 49.1 minted
- * precisely so this list would grow by one name and nothing else.
+ * (AC2a). The epic's eight, `backup-credentials.json`, which 49.1 minted precisely so this
+ * list would grow by one name and nothing else, and `g2-credentials.json` (ISSUE-193 — the G2
+ * accessory's Soniox key and relay host identity, split from `g2.json` for the same reason).
  *
  * Two of them (`.claude/.credentials.json`, `.codex/auth.json`) sit outside every backup root,
  * so root selection alone already keeps them out. They stay in the list anyway: the moment
  * someone widens a root this constant becomes the only thing standing there, and AC2's
- * verification asserts "these nine are absent" against this list rather than against a
+ * verification asserts "these are absent" against this list rather than against a
  * hand-written test fixture that could drift away from it.
  *
  * Paths are relative to the home directory, with `/` separators normalized on comparison.
@@ -68,6 +69,7 @@ export const CREDENTIAL_EXCLUSIONS = [
   '.hammoc/vapid-keys.json',
   '.hammoc/push-subscriptions.json',
   '.hammoc/backup-credentials.json',
+  '.hammoc/g2-credentials.json',
 ] as const;
 
 /** The `~/.hammoc` top-level names from {@link CREDENTIAL_EXCLUSIONS}, for entry comparison. */
@@ -109,6 +111,9 @@ export const NAS_KNOWN_HOSTS_DIR = 'nas-known-hosts';
  */
 export const MANAGED_BIN_DIR = 'bin';
 
+/** ISSUE-197: the mark a running backup round leaves under `~/.hammoc` (see backupRunService). */
+export const BACKUP_IN_PROGRESS_MARKER = 'backup-in-progress.json';
+
 /**
  * `~/.hammoc` entries Hammoc regenerates on demand, or that describe only the machine they
  * were written on — skipped silently, like the exclusions (RU-13.4 v2 #21). Checked before any
@@ -131,6 +136,9 @@ export const MANAGED_BIN_DIR = 'bin';
  * - `server.lock`: the data-folder lock of the server running right now (RU-13.1 v2 #45) —
  *   restored, it would plant another run's lock; a lock of a server on another host is only
  *   taken over once its heartbeat is stale, so the restored server would be refused meanwhile.
+ * - `backup-in-progress.json`: the mark of a backup round this server is running (ISSUE-197) —
+ *   the next boot starts a round again when a restart or crash cut it. Restored, it would start
+ *   a backup nobody asked for.
  */
 const GLOBAL_DERIVED_NAMES = [
   NAS_KNOWN_HOSTS_DIR,
@@ -143,6 +151,7 @@ const GLOBAL_DERIVED_NAMES = [
   'script-runner',
   'own-transcript-writes.json',
   'server.lock',
+  BACKUP_IN_PROGRESS_MARKER,
 ];
 
 const GLOBAL_REDACTED_NAMES = REDACTIONS.filter((r) => r.scope === 'global').map((r) => r.name);
@@ -180,6 +189,12 @@ export const GLOBAL_BACKUP_ENTRIES = [
   // `.hammoc`, so restored values match their baseline; a project-only restore shows any
   // difference as a change waiting for a person (never as accepted).
   'guarded',
+  // ISSUE-193: the G2 accessory's on/off, relay address, glasses settings and voice usage — its
+  // secrets live apart in the excluded `g2-credentials.json`.
+  'g2.json',
+  // ISSUE-195: archived projects — once a project is archived its folder and conversation
+  // records live only here (the records left `~/.claude/projects`, which is backed up).
+  'project-archives',
 ] as const;
 
 /** Top-level entries of `<project>/.hammoc` that are backed up. No exclusions at this scope. */

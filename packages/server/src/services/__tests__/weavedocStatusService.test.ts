@@ -4,12 +4,14 @@
  * makes fs mocks brittle and opaque): each test writes only the files its case
  * needs into a temp mine root, so the absent-artifact paths are exercised too.
  *
- * Covers the version gate's five branches, stateless-card parsing with verbatim
- * bodies, the fail-closed machine state, BOTH ledgers' structural filters
- * (including the intake lane's two cross-column binding clauses), the digest
- * normalisation, the changelog confirmation boundary, the Human queue ownership
- * split, and the registration seam + dispatch envelope. The no-throw invariant
- * is asserted implicitly: every case awaits getStatus.
+ * Covers the schema-4 version gate, frontmatter-only card parsing with the
+ * runtime's judgment attached, the fail-closed machine state, BOTH ledgers'
+ * structural filters (including the intake lane's two cross-column binding
+ * clauses), the material digest normalisation, the changelog confirmation
+ * boundary, the Human queue ownership split, and the registration seam +
+ * dispatch envelope. The no-throw invariant is asserted implicitly: every case
+ * awaits getStatus. The card judgments come from the REAL bundled runtime
+ * (`list --json`), as in production.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -49,7 +51,7 @@ const codes = (res: WeavedocStatus): string[] =>
 
 const messages = (res: WeavedocStatus): string => (res.parseErrors ?? []).map((e) => e.message).join('\n');
 
-/** sha256 over exactly the bytes a fixture wrote — the contract's truth digest. */
+/** sha256 over exactly the bytes given. */
 const digestOf = (content: string): string =>
   createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex');
 
@@ -85,7 +87,7 @@ const materialDigestOf = (lines: string[]): string => {
 const HEX_A = 'a'.repeat(64);
 const HEX_B = 'b'.repeat(64);
 
-function configYaml(version: unknown = 3, extra: string[] = []): string {
+function configYaml(version: unknown = 4, extra: string[] = []): string {
   return [
     `version: ${version}`,
     'language: ko',
@@ -99,7 +101,7 @@ function configYaml(version: unknown = 3, extra: string[] = []): string {
   ].join('\n');
 }
 
-function projectMd(version: unknown = 3): string {
+function projectMd(version: unknown = 4): string {
   return [
     '---',
     `version: ${version}`,
@@ -113,18 +115,22 @@ function projectMd(version: unknown = 3): string {
   ].join('\n');
 }
 
-/** A stateless v3 truth card: flat `key: value` frontmatter + a verbatim body. */
-function cardLines(fields: Record<string, string>, body: string[]): string[] {
-  return [
-    '---',
-    ...Object.entries(fields).map(([k, v]) => `${k}: ${v}`),
-    '---',
-    ...body,
-    '',
-  ];
-}
-const card = (fields: Record<string, string>, body: string[]): string =>
-  `${cardLines(fields, body).join('\n')}`;
+/**
+ * A schema-4 truth card: flat `key: value` frontmatter and nothing else — its
+ * quote lives in `truths/evidence/`, which these hand-written cards do not
+ * carry, so the runtime judges them not eligible (their grounding is broken).
+ */
+const card = (fields: Record<string, string>): string =>
+  ['---', ...Object.entries(fields).map(([k, v]) => `${k}: ${v}`), '---', ''].join('\n');
+
+/** The re-judgment ledger a schema-4 mine carries; without it the runtime refuses to judge (currency-unreadable). */
+const CURRENCY = { '.weavedoc-state/currency-review.json': JSON.stringify({ version: 1, pending: [] }) };
+
+/** The rest of a sound mine's machine state — the runtime judges nothing over an unreadable conflict ledger. */
+const SOUND_STATE = {
+  '.weavedoc-state/conflicts.json': JSON.stringify({ version: 1, open: [] }),
+  '.weavedoc-state/id-sequences.json': JSON.stringify({ truth: 1, material: 5, conflict: 0 }),
+};
 
 const materialLines = (fields: Record<string, string>, body: string[] = ['converted body']): string[] => [
   '---',
@@ -137,40 +143,32 @@ const materialLines = (fields: Record<string, string>, body: string[] = ['conver
 const tsv = (header: string, rows: string[][]): string =>
   `# ${header}\n${rows.map((r) => r.join('\t')).join('\n')}\n`;
 
-/** The minimum a v3 mine needs before the gate lets any content be parsed. */
-const v3Base = (): Record<string, string> => ({
-  '.weavedoc/config.yaml': configYaml(3),
-  'project.md': projectMd(3),
+/** The minimum a v4 mine needs before the gate lets any content be parsed, plus the ledger the runtime's judgment reads. */
+const v4Base = (): Record<string, string> => ({
+  '.weavedoc/config.yaml': configYaml(4),
+  'project.md': projectMd(4),
+  ...CURRENCY,
 });
 
 // ---------------------------------------------------------------------------------------------
-// Task 7.2 — the happy v3 mine
+// Task 7.2 — the happy v4 mine
 // ---------------------------------------------------------------------------------------------
 
-describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
+describe('weavedocStatusService — a clean v4 mine (Task 7.2)', () => {
   let res: WeavedocStatus;
 
   beforeEach(async () => {
-    const t001 = card(
-      { id: 't001', claim: '계약서 전문', source: 'm001', location: '§1', tags: '[범위, 일정]' },
-      ['> 원문 인용 한 줄', '> 두 번째 줄'],
-    );
-    const t002 = card(
-      { id: 't002', claim: '대금은 3회 분할', source: 'm001', tags: '[대금]', provenance: 'adopted' },
-      ['> 분할 지급'],
-    );
-    const t003 = card(
-      {
-        id: 't003',
-        claim: '총액은 3천만원',
-        source: 'm002',
-        tags: '[대금]',
-        provenance: 'derived',
-        derived_from: '[t002]',
-        assumptions: '[]',
-      },
-      ['> 계산 근거'],
-    );
+    const t001 = card({ id: 't001', claim: '계약서 전문', source: 'm001', tags: '[범위, 일정]', full_text: 'true' });
+    const t002 = card({ id: 't002', claim: '대금은 3회 분할', source: 'm001', tags: '[대금]', provenance: 'adopted' });
+    const t003 = card({
+      id: 't003',
+      claim: '총액은 3천만원',
+      source: 'm002',
+      tags: '[대금]',
+      provenance: 'derived',
+      derived_from: '[t002]',
+      assumptions: '[]',
+    });
     const m002Lines = materialLines({
       id: 'm002',
       title: '킥오프 회의록',
@@ -185,13 +183,13 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
     });
 
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/t001.md': t001,
       'truths/t002.md': t002,
       'truths/t003.md': t003,
+      // Card rows are the runtime's to judge (the V axis) — Hammoc reads none of them.
       'truths/verify-ledger.tsv': tsv('machine-owned verification sidecar', [
-        ['t001', digestOf(t001), 'verified', '2', 'full', '2026-08-14'],
-        ['t002', HEX_B, 'verified', '2', 'full', '2026-08-14'],
+        ['t001', HEX_A, 'verified', '2', 'full', '2026-08-14'],
         ['t003', '-', 'legacy-unbound', '-', 'v1-truths-ledger', '2026-08-14'],
       ]),
       'truths/changelog.md': [
@@ -289,6 +287,7 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
         'tone: 담백하게',
         'status: stale',
         'cited_truths: [t001, t002]',
+        'required_truths: [t003]',
         'scope_tags: [범위, 대금]',
         '---',
         '',
@@ -302,7 +301,7 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
   });
 
   it('passes the version gate and resolves config paths', () => {
-    expect(res.mineVersion).toEqual({ state: 'supported', projectVersion: 3, configVersion: 3 });
+    expect(res.mineVersion).toEqual({ state: 'supported', projectVersion: 4, configVersion: 4 });
     expect(res.config).toEqual({
       language: 'ko',
       paths: { inbox: 'inbox', materials: 'materials', truths: 'truths', documents: 'documents' },
@@ -314,36 +313,41 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
     expect(res.parseErrors).toBeUndefined();
   });
 
-  it('parses stateless cards and keeps the body verbatim', () => {
+  it('parses frontmatter-only cards', () => {
     expect(res.truths.map((t) => t.id)).toEqual(['t001', 't002', 't003']);
     const t001 = res.truths[0];
     expect(t001.claim).toBe('계약서 전문');
     expect(t001.source).toBe('m001');
-    expect(t001.location).toBe('§1');
     expect(t001.tags).toEqual(['범위', '일정']);
     expect(t001.provenance).toBe('stated');
-    expect(t001.body).toBe('> 원문 인용 한 줄\n> 두 번째 줄\n');
+    // The quote and its place live in the evidence file — never read off the card.
+    expect(Object.keys(t001)).not.toContain('body');
+    expect(Object.keys(t001)).not.toContain('location');
     expect(res.truths[2].derivedFrom).toEqual(['t002']);
     // An EMPTY assumptions list is a positive declaration and must survive as one.
     expect(res.truths[2].assumptions).toEqual([]);
   });
 
-  it('marks a label-claim card as full text without letting it drive anything else', () => {
-    expect(res.truths[0].fullText).toBe(true);
-    expect(res.truths[1].fullText).toBe(false);
+  it('reads full text only as the card declares it (full_text: true)', () => {
+    expect(res.truths.map((t) => t.fullText)).toEqual([true, false, false]);
     expect(res.derived.counts.fullText).toBe(1);
   });
 
-  it('classifies the ledger verdicts against the current digests', () => {
-    expect(res.truths.map((t) => t.verification)).toEqual(['verified', 'stale', 'legacy-unbound']);
-    expect(res.derived.verification.truths).toEqual({
-      verified: 1,
-      stale: 1,
-      failed: 0,
-      'legacy-unbound': 1,
-      unrecorded: 0,
+  it("attaches the runtime's judgment to every card and derives none itself", () => {
+    expect(res.currentTruths?.state).toBe('ok');
+    const summary = res.currentTruths!.summary!;
+    expect(summary.total).toBe(3);
+    expect(Object.values(summary.counts).reduce((a, b) => a + b, 0)).toBe(summary.total);
+    // Hand-written cards carry no evidence file: grounding is broken, so none may be used —
+    // whatever the verify ledger says about them.
+    for (const truth of res.truths) {
+      expect(truth.judgment).toMatchObject({ category: 'blocked', eligible: false });
+      expect(truth.judgment!.axes.S).toBe('broken');
+    }
+    expect(summary.counts.blocked).toBe(3);
+    expect(res.derived.verification).toEqual({
+      materials: { verified: 0, stale: 0, failed: 0, 'legacy-unbound': 0, unrecorded: 2 },
     });
-    expect(res.derived.counts.verifiedBound).toBe(1);
   });
 
   it('reads BOTH intake rows as valid — the note column is not a date', () => {
@@ -425,6 +429,7 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
         docType: '메모',
         status: 'stale',
         citedTruths: ['t001', 't002'],
+        requiredTruths: ['t003'],
         scopeTags: ['범위', '대금'],
         outputMode: 'single',
         planPath: 'documents/contract-memo/plan.md',
@@ -439,9 +444,6 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
       materials: 2,
       documents: 1,
       fullText: 1,
-      verifiedBound: 1,
-      // No answer_basis anywhere — a card-only mine (every material older than 0.11.0).
-      fragmentsBasis: 0,
     });
     expect(res.derived.provenance).toEqual({ stated: 1, adopted: 1, derived: 1 });
     const intakeTotal = Object.values(res.derived.intake).reduce((a, b) => a + b, 0);
@@ -451,7 +453,8 @@ describe('weavedocStatusService — a clean v3 mine (Task 7.2)', () => {
       { materialId: 'm001', count: 2 },
       { materialId: 'm002', count: 1 },
     ]);
-    // Every live material is a truth's source here, so map is owed nothing.
+    // Every live material is a truth's source here, so map is owed nothing — the runtime's own count.
+    expect(res.currentTruths?.summary?.materials).toMatchObject({ live: 2, unmapped: 0, unmappedIds: [] });
     expect(res.derived.unminedMaterialIds).toEqual([]);
   });
 });
@@ -475,17 +478,12 @@ describe('weavedocStatusService — unmined materials', () => {
       summary: id,
     }).join('\n');
 
-  it('counts a material as unmined only when NO truth cites it by either axis', async () => {
-    // m001 is a truth's source; m002 is referenced ONLY through corroborated_by;
-    // m003 is untouched; m004 is retracted. A source-only count would wrongly
-    // call m002 unmined — map has already read it, so re-running extracts nothing.
-    const t001 = card(
-      { id: 't001', claim: 'from m001, backed by m002', source: 'm001', corroborated_by: '[m002]' },
-      ['> body'],
-    );
+  it("takes the runtime's material debt: live materials no card cites and no record names", async () => {
+    // m001 is a card's source; m002 and m003 are untouched; m004 is retracted.
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': t001,
+      ...v4Base(),
+      ...SOUND_STATE,
+      'truths/t001.md': card({ id: 't001', claim: 'from m001', source: 'm001', tags: '[a]' }),
       'materials/m001/converted.md': mat('m001'),
       'materials/m002/converted.md': mat('m002'),
       'materials/m003/converted.md': mat('m003'),
@@ -494,30 +492,43 @@ describe('weavedocStatusService — unmined materials', () => {
 
     const res = await status();
 
-    // m003 alone is owed to map: m001/m002 are cited (each axis), m004 is
-    // retracted and out of the live population entirely.
-    expect(res.derived.unminedMaterialIds).toEqual(['m003']);
-    // The source axis still sees only m001 — proof the corroboration exclusion
-    // comes from the second axis, not from truthsBySource.
+    expect(res.currentTruths?.summary?.materials?.unmappedIds).toEqual(['m002', 'm003']);
+    expect(res.derived.unminedMaterialIds).toEqual(['m002', 'm003']);
     expect(res.derived.truthsBySource).toEqual([{ materialId: 'm001', count: 1 }]);
   });
 
-  it('does NOT count an unratified (collected) material as unmined — map reads converted only', async () => {
-    // Upstream 0.6.20: delegated gather registers a material as `collected`
-    // until batch ratification re-declares it `converted`. It stays in the live
-    // population (verification/intake rollups still see it) but is not yet map
-    // work, so the map offer must not claim it.
+  it("counts a collected material as unmapped, as the runtime's mapping state does", async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
+      ...SOUND_STATE,
       'materials/m001/converted.md': mat('m001', 'collected'),
       'materials/m002/converted.md': mat('m002'),
     });
 
     const res = await status();
 
-    expect(res.derived.unminedMaterialIds).toEqual(['m002']);
-    // Still live: both materials count in the population (retracted-only exclusion).
+    expect(res.currentTruths?.state).toBe('ok');
+    expect(res.derived.unminedMaterialIds).toEqual(['m001', 'm002']);
     expect(res.derived.counts.materials).toBe(2);
+  });
+
+  it('falls back to the same rule when the runtime could not judge — never to zero', async () => {
+    const files = {
+      ...v4Base(),
+      ...SOUND_STATE,
+      'truths/t001.md': card({ id: 't001', claim: 'from m001', source: 'm001', tags: '[a]' }),
+      'truths/coverage.md': '## m002\n- skipped: 전체 — 사실 없음\n',
+      'materials/m001/converted.md': mat('m001'),
+      'materials/m002/converted.md': mat('m002'),
+      'materials/m003/converted.md': mat('m003'),
+    };
+    delete (files as Record<string, string>)['.weavedoc-state/currency-review.json'];
+    await writeFiles(files);
+
+    const res = await status();
+
+    expect(res.currentTruths).toMatchObject({ state: 'unknown', reason: 'currency-unreadable' });
+    expect(res.derived.unminedMaterialIds).toEqual(['m003']);
   });
 
   it('reads coverage.md as the done ledger — a zero-card material with a record or exemption is not unmined', async () => {
@@ -527,7 +538,7 @@ describe('weavedocStatusService — unmined materials', () => {
     // m003 has only a bare heading (census: not a record), m004's section is a
     // fenced example, m005 is absent.
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/coverage.md': [
         '# Coverage',
         '',
@@ -550,10 +561,13 @@ describe('weavedocStatusService — unmined materials', () => {
       'materials/m003/converted.md': mat('m003'),
       'materials/m004/converted.md': mat('m004'),
       'materials/m005/converted.md': mat('m005'),
+      ...SOUND_STATE,
     });
 
     const res = await status();
 
+    // The runtime's coverage reading and this one agree (the material records shown per row).
+    expect(res.currentTruths?.summary?.materials?.unmappedIds).toEqual(['m003', 'm004', 'm005']);
     expect(res.derived.unminedMaterialIds).toEqual(['m003', 'm004', 'm005']);
   });
 });
@@ -567,8 +581,28 @@ describe('weavedocStatusService — version gate (Task 7.3)', () => {
   const withContent = (projectVersion: unknown, configVersion: unknown) => ({
     '.weavedoc/config.yaml': configYaml(configVersion),
     'project.md': projectMd(projectVersion),
-    'truths/t001.md': card({ id: 't001', claim: 'x', source: 'm001', tags: '[a]' }, ['> body']),
+    'truths/t001.md': card({ id: 't001', claim: 'x', source: 'm001', tags: '[a]' }),
     'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
+    ...CURRENCY,
+  });
+
+  it('(a0) refuses a v3 mine toward the runtime\'s own migrate v4 — and asks the runtime nothing', async () => {
+    await writeFiles(withContent(3, 3));
+    const res = await status();
+    expect(res.mineVersion).toEqual({
+      state: 'migration-required',
+      projectVersion: 3,
+      configVersion: 3,
+      code: 'VER-V3-MIGRATE',
+    });
+    expect(res.truths).toEqual([]);
+    expect(res.materials).toEqual([]);
+    // Not asked: no judgment at all, rather than a zero count.
+    expect(res.currentTruths).toBeUndefined();
+    expect(res.propagation?.state).toBe('not-applicable');
+    expect(codes(res)).toEqual(['VER-V3-MIGRATE']);
+    expect(messages(res)).toContain('migrate v4 --check');
+    expect(await weavedocStatusService.runtimeAccess(root)).toEqual({ ok: false, reason: 'not-supported' });
   });
 
   it('(a) refuses a v2 mine and parses none of its contents', async () => {
@@ -593,9 +627,10 @@ describe('weavedocStatusService — version gate (Task 7.3)', () => {
     expect(res.mineVersion.code).toBe('VER-V1-BRIDGE');
     expect(messages(res)).toContain('v0.5.21');
     expect(messages(res)).toContain('v0.6.14');
+    expect(messages(res)).toContain("then this runtime's 'migrate v4'");
   });
 
-  it('(b2) a version: 0 mine is below the numeric floor — v1 bridge, never v3 judgment', async () => {
+  it('(b2) a version: 0 mine is below the numeric floor — v1 bridge, never v4 judgment', async () => {
     // BELOW-FLOOR IS NUMERIC (upstream versionGate, hardened in 0.6.20): an
     // enumerated pv===1/pv===2 ladder let version: 0 fall through both rungs
     // into full v3 parsing — the false-green the gate exists to prevent.
@@ -620,26 +655,39 @@ describe('weavedocStatusService — version gate (Task 7.3)', () => {
   });
 
   it('(d) refuses a schema newer than this parser reads', async () => {
-    await writeFiles(withContent(4, 4));
+    await writeFiles(withContent(5, 5));
     const res = await status();
     expect(res.mineVersion.state).toBe('unsupported');
     expect(res.mineVersion.code).toBe('VER-FUTURE');
   });
 
   it('(e) reports a non-integer version as unknown, with the code', async () => {
-    await writeFiles(withContent('v3', 3));
+    await writeFiles(withContent('v4', 4));
     const res = await status();
     expect(res.mineVersion).toEqual({
       state: 'unknown',
       projectVersion: null,
-      configVersion: 3,
+      configVersion: 4,
       code: 'VER-NOT-INT',
     });
     expect(codes(res)).toContain('VER-NOT-INT');
   });
 
+  it.each([
+    ['03', '03'],
+    ['04', '04'],
+    ['4', '04'],
+  ])('(e1) a leading zero is not a canonical integer — project.md %j · config.yaml %j is unreadable', async (pv, cv) => {
+    await writeFiles(withContent(pv, cv));
+    const res = await status();
+    expect(res.mineVersion.state).toBe('unknown');
+    expect(res.mineVersion.code).toBe('VER-NOT-INT');
+    expect(res.truths).toEqual([]);
+    expect(res.currentTruths).toBeUndefined();
+  });
+
   it('(e2) an absent project.md is unknown AND named', async () => {
-    await writeFiles({ '.weavedoc/config.yaml': configYaml(3) });
+    await writeFiles({ '.weavedoc/config.yaml': configYaml(4) });
     const res = await status();
     expect(res.mineVersion.code).toBe('VER-NOT-INT');
     expect(codes(res)).toContain('PROJ-MISSING');
@@ -655,9 +703,9 @@ describe('weavedocStatusService — version gate (Task 7.3)', () => {
   });
 
   it('(e4) project.md without config.yaml stays unreadable', async () => {
-    await writeFiles({ 'project.md': projectMd(3) });
+    await writeFiles({ 'project.md': projectMd(4) });
     const res = await status();
-    expect(res.mineVersion).toMatchObject({ state: 'unknown', projectVersion: 3, configVersion: null, code: 'VER-NOT-INT' });
+    expect(res.mineVersion).toMatchObject({ state: 'unknown', projectVersion: 4, configVersion: null, code: 'VER-NOT-INT' });
   });
 });
 
@@ -666,25 +714,11 @@ describe('weavedocStatusService — version gate (Task 7.3)', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe('weavedocStatusService — partial failures (Task 7.4)', () => {
-  it('(a) names a schema-2 state field on a card and carries no value for it', async () => {
-    await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card(
-        { id: 't001', claim: 'x', source: 'm001', tags: '[a]', status: 'verified' },
-        ['> body'],
-      ),
-    });
-    const res = await status();
-    expect(codes(res)).toContain('TRUTH-V2-FIELD');
-    expect(res.truths).toHaveLength(1);
-    expect(JSON.stringify(res.truths[0])).not.toContain('"status"');
-  });
-
   it('(b) drops a card whose frontmatter never closes, but still counts the file', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/t001.md': '---\nid: t001\nclaim: x\nsource: m001\n',
-      'truths/t002.md': card({ id: 't002', claim: 'y', source: 'm001', tags: '[a]' }, ['> body']),
+      'truths/t002.md': card({ id: 't002', claim: 'y', source: 'm001', tags: '[a]' }),
     });
     const res = await status();
     expect(res.truths.map((t) => t.id)).toEqual(['t002']);
@@ -694,11 +728,8 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(c) keeps an out-of-enum provenance verbatim and names it', async () => {
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card(
-        { id: 't001', claim: 'x', source: 'm001', tags: '[a]', provenance: 'guessed' },
-        ['> body'],
-      ),
+      ...v4Base(),
+      'truths/t001.md': card({ id: 't001', claim: 'x', source: 'm001', tags: '[a]', provenance: 'guessed' }),
     });
     const res = await status();
     expect(res.truths[0].provenance).toBe('guessed');
@@ -707,7 +738,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
   });
 
   it('(d1) an absent conflicts.json is UNKNOWN, never an empty list', async () => {
-    await writeFiles(v3Base());
+    await writeFiles(v4Base());
     const res = await status();
     expect(res.machineState.conflictsState).toBe('unknown');
     expect(res.derived.openItems.conflicts).toBeNull();
@@ -716,7 +747,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(d2) broken JSON is UNKNOWN, never an empty list', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       '.weavedoc-state/conflicts.json': '{ "version": 1, "open": [',
       '.weavedoc-state/id-sequences.json': '{}',
     });
@@ -729,7 +760,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(d3) a key outside the closed vocabulary refuses the whole store', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       '.weavedoc-state/conflicts.json': JSON.stringify({
         version: 1,
         open: [
@@ -751,59 +782,63 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
     expect(messages(res)).toContain('CONF-KEY-UNKNOWN');
   });
 
+  /** Three converted materials and their exact lines — the verify ledger's material rows bind these. */
+  const threeMaterials = () => {
+    const lines = ['m001', 'm002', 'm003'].map((id) => materialLines({ id, status: 'converted' }, [`본문 ${id}`]));
+    return {
+      lines,
+      files: Object.fromEntries(lines.map((l, i) => [`materials/m00${i + 1}/converted.md`, l.join('\n')])),
+    };
+  };
+
   it('(e) quarantines an id whose last verify row is malformed', async () => {
-    const t001 = card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> b']);
-    const t002 = card({ id: 't002', claim: 'b', source: 'm001', tags: '[a]' }, ['> b']);
-    const t003 = card({ id: 't003', claim: 'c', source: 'm001', tags: '[a]' }, ['> b']);
+    const { lines, files } = threeMaterials();
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': t001,
-      'truths/t002.md': t002,
-      'truths/t003.md': t003,
-      'truths/verify-ledger.tsv':
-        tsv('sidecar', [
-          ['t001', digestOf(t001), 'verified', '2', 'full'], // five columns
-          ['t002', 'not-a-digest', 'verified', '2', 'full', '2026-08-14'],
-          ['t003', digestOf(t003), 'verified', '2', 'full', '2026-02-30'], // not a calendar date
-        ]),
+      ...v4Base(),
+      ...files,
+      'truths/verify-ledger.tsv': tsv('sidecar', [
+        ['m001', materialDigestOf(lines[0]), 'verified', '2', 'full'], // five columns
+        ['m002', 'not-a-digest', 'verified', '2', 'full', '2026-08-14'],
+        ['m003', materialDigestOf(lines[2]), 'verified', '2', 'full', '2026-02-30'], // not a calendar date
+      ]),
     });
     const res = await status();
-    expect(res.truths.map((t) => t.verification)).toEqual(['unrecorded', 'unrecorded', 'unrecorded']);
+    expect(res.materials.map((m) => m.verification)).toEqual(['unrecorded', 'unrecorded', 'unrecorded']);
     expect(codes(res)).toContain('LEDGER-MALFORMED');
   });
 
   it('(e2) a later valid row rehabilitates an earlier malformed one', async () => {
-    const t001 = card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> b']);
+    const { lines, files } = threeMaterials();
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': t001,
+      ...v4Base(),
+      ...files,
       'truths/verify-ledger.tsv': tsv('sidecar', [
-        ['t001', 'not-a-digest', 'verified', '1', 'full', '2026-08-13'],
-        ['t001', digestOf(t001), 'verified', '2', 'full', '2026-08-14'],
+        ['m001', 'not-a-digest', 'verified', '1', 'full', '2026-08-13'],
+        ['m001', materialDigestOf(lines[0]), 'verified', '2', 'full', '2026-08-14'],
       ]),
     });
     const res = await status();
-    expect(res.truths[0].verification).toBe('verified');
+    expect(res.materials[0].verification).toBe('verified');
   });
 
   it('(f) a verify row with an empty id column voids the whole file', async () => {
-    const t001 = card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> b']);
+    const { lines, files } = threeMaterials();
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': t001,
+      ...v4Base(),
+      ...files,
       'truths/verify-ledger.tsv': tsv('sidecar', [
-        ['t001', digestOf(t001), 'verified', '2', 'full', '2026-08-14'],
+        ['m001', materialDigestOf(lines[0]), 'verified', '2', 'full', '2026-08-14'],
         ['', HEX_A, 'verified', '2', 'full', '2026-08-14'],
       ]),
     });
     const res = await status();
-    expect(res.truths[0].verification).toBe('unrecorded');
+    expect(res.materials[0].verification).toBe('unrecorded');
     expect(messages(res)).toContain('no id');
   });
 
   describe('(g) the intake ledger folds conservatively', () => {
     const twoMaterials = () => ({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
       'materials/m002/converted.md': materialLines({ id: 'm002', status: 'converted' }).join('\n'),
     });
@@ -875,7 +910,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
     it('(g-5) a ghost row is diagnosed without breaking the partition', async () => {
       await writeFiles({
-        ...v3Base(),
+        ...v4Base(),
         'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
         'materials/intake-ledger.tsv': tsv('intake', [
           ['m001', HEX_A, 'declared', '1', HEX_B, '받았음', '2026-08-14'],
@@ -898,7 +933,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
       // earns silence rather than a gentler banner. Only an id with NO material
       // at all (g-5) is real drift and keeps error weight.
       await writeFiles({
-        ...v3Base(),
+        ...v4Base(),
         'materials/m001/converted.md': materialLines({ id: 'm001', status: 'retracted' }).join('\n'),
         'materials/m002/converted.md': materialLines({ id: 'm002', status: 'converted' }).join('\n'),
         'materials/intake-ledger.tsv': tsv('intake', [
@@ -918,7 +953,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(h) a changelog whose only `confirmed:` mentions are prose leaves every block unconfirmed', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/changelog.md': [
         '# 변경 로그',
         '',
@@ -945,7 +980,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(i) names an unterminated comment that hides the Human queue', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/verify.md': [
         '---',
         'status: in-progress',
@@ -968,7 +1003,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(j) `- (없음)` under `# Open` is a malformed register entry, not "no gaps"', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'gaps.md': ['# Open', '', '- (없음)', '', '# Accepted', ''].join('\n'),
     });
     const res = await status();
@@ -981,7 +1016,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(j2) a duplicated register section is named', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'gaps.md': ['# Open', '', '# Open', '', '# Accepted', ''].join('\n'),
     });
     const res = await status();
@@ -991,7 +1026,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
   it('(k) a configured path escaping the root falls back per key', async () => {
     await writeFiles({
       '.weavedoc/config.yaml': [
-        'version: 3',
+        'version: 4',
         'language: ko',
         'paths:',
         '  inbox: inbox',
@@ -1000,7 +1035,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
         '  documents: documents',
         '',
       ].join('\n'),
-      'project.md': projectMd(3),
+      'project.md': projectMd(4),
     });
     const res = await status();
     expect(res.config.paths.materials).toBe('materials');
@@ -1010,7 +1045,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(l) a material folder with no converted.md is not a material', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
       'materials/m002/source.md': 'raw only',
     });
@@ -1022,7 +1057,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(l2) a retracted material stays listed but leaves every population', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
       'materials/m002/converted.md': materialLines({ id: 'm002', status: 'retracted' }).join('\n'),
       'materials/intake-ledger.tsv': tsv('intake', [
@@ -1052,7 +1087,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(m) an out-of-enum material origin stays verbatim and is named', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': materialLines({ id: 'm001', origin: 'telepathy', status: 'converted' }).join('\n'),
     });
     const res = await status();
@@ -1062,7 +1097,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(n) a document folder with no plan.md is skipped and named', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'documents/orphan/final.md': '# 본문\n',
     });
     const res = await status();
@@ -1072,7 +1107,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(o) a document holding both final shapes is multi and named', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'documents/doc-a/plan.md': ['---', 'doc_id: doc-a', 'status: done', '---', ''].join('\n'),
       'documents/doc-a/final.md': '# 단일\n',
       'documents/doc-a/final/index.md': '# 다중\n',
@@ -1084,7 +1119,7 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(p) an out-of-enum plan status stays verbatim and is named', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'documents/doc-a/plan.md': ['---', 'doc_id: doc-a', 'status: shipped', '---', ''].join('\n'),
     });
     const res = await status();
@@ -1094,20 +1129,33 @@ describe('weavedocStatusService — partial failures (Task 7.4)', () => {
 
   it('(q) a value holding a colon is content, not a broken mapping', async () => {
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card(
-        { id: 't001', claim: 'a', source: 'm001', location: '§4.4 프로의식: 대외 vs 사적 태도', tags: '[a]' },
-        ['> body'],
-      ),
+      ...v4Base(),
+      'truths/t001.md': card({ id: 't001', claim: '§4.4 프로의식: 대외 vs 사적 태도', source: 'm001', tags: '[a]' }),
     });
     const res = await status();
     expect((res.parseErrors ?? []).filter((e) => e.source === 'truth')).toEqual([]);
-    expect(res.truths[0].location).toBe('§4.4 프로의식: 대외 vs 사적 태도');
+    expect(res.truths[0].claim).toBe('§4.4 프로의식: 대외 vs 사적 태도');
+  });
+
+  it('(s) a list the runtime refuses is UNKNOWN with its reason — never zero counts', async () => {
+    await writeFiles({
+      ...v4Base(),
+      ...SOUND_STATE,
+      'truths/t001.md': card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }),
+      '.weavedoc-state/currency-review.json': '{ "version": 1, "pending": [',
+    });
+    const res = await status();
+    expect(res.currentTruths).toMatchObject({ state: 'unknown', reason: 'currency-unreadable' });
+    expect(res.currentTruths?.summary).toBeUndefined();
+    expect(res.truths[0].judgment).toBeUndefined();
+    const runtime = (res.parseErrors ?? []).find((e) => e.source === 'runtime');
+    expect(runtime?.file).toBe('.weavedoc-state/currency-review.json');
+    expect(runtime?.message).toContain('unknown, not zero');
   });
 
   it('(r) an unrecognized question state is surfaced, never dropped', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'questions.md': [
         '- [open] 열린 질문',
         '- [proposed] 후보가 올라온 질문',
@@ -1135,30 +1183,10 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
   const ledgerFor = (id: string, digest: string) =>
     tsv('sidecar', [[id, digest, 'verified', '2', 'full', '2026-08-14']]);
 
-  it('(a) a truth digest covers the raw file bytes', async () => {
-    const t001 = card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> 원문']);
-    await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': t001,
-      'truths/verify-ledger.tsv': ledgerFor('t001', digestOf(t001)),
-    });
-    expect((await status()).truths[0].verification).toBe('verified');
-  });
-
-  it('(b) one changed byte in a card is stale', async () => {
-    const t001 = card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> 원문']);
-    await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> 원몬']),
-      'truths/verify-ledger.tsv': ledgerFor('t001', digestOf(t001)),
-    });
-    expect((await status()).truths[0].verification).toBe('stale');
-  });
-
   it('(c) a lifecycle stamp on the frontmatter status does NOT move the material digest', async () => {
     const lines = materialLines({ id: 'm001', title: '계약서', status: 'converted' }, ['본문 한 줄']);
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': lines.join('\n'),
       'truths/verify-ledger.tsv': ledgerFor('m001', materialDigestOf(lines)),
     });
@@ -1178,7 +1206,7 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
   it('(d) a body line spelling `status:` is content and moving it stales the material', async () => {
     const lines = materialLines({ id: 'm001', status: 'converted' }, ['status: 진행중', '본문']);
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': lines
         .map((l) => (l === 'status: 진행중' ? 'status: 완료' : l))
         .join('\n'),
@@ -1190,7 +1218,7 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
   it('(e) a CRLF material digests the same as its LF twin', async () => {
     const lines = materialLines({ id: 'm001', status: 'converted' }, ['본문 한 줄']);
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': lines.join('\r\n'),
       'truths/verify-ledger.tsv': ledgerFor('m001', materialDigestOf(lines)),
     });
@@ -1198,12 +1226,11 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
   });
 
   it('(f) an unreadable ledger leaves units unrecorded rather than inventing an unknown bucket', async () => {
-    const t001 = card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> 원문']);
-    await writeFiles({ ...v3Base(), 'truths/t001.md': t001 });
+    await writeFiles({ ...v4Base(), 'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n') });
     // A DIRECTORY wearing the ledger's name: it exists, and its bytes cannot be read.
     await fs.mkdir(path.join(root, 'truths', 'verify-ledger.tsv'), { recursive: true });
     const res = await status();
-    expect(res.truths[0].verification).toBe('unrecorded');
+    expect(res.materials[0].verification).toBe('unrecorded');
     expect(codes(res)).toContain('LEDGER-UNREADABLE');
     // A ledger nobody can read IS a failure — it must keep full error weight.
     const unreadable = (res.parseErrors ?? []).find((e) => e.code === 'LEDGER-UNREADABLE');
@@ -1212,7 +1239,7 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
 
   it('(g) the v1 material fallback stays shut over a dead ledger', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': materialLines({ id: 'm001', status: 'verified' }).join('\n'),
     });
     // Live ledger, no row for m001 -> the material's own `status: verified` is legacy history.
@@ -1238,12 +1265,12 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
     // them as material evidence is the contract working; the ledger itself
     // parsed end to end, so nothing here may read as a broken artifact.
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'materials/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
       'truths/verify-ledger.tsv': tsv('sidecar', [
         ['m001', '-', 'legacy-unbound', '-', 'v1-truths-ledger', '2026-08-14'],
       ]),
-      // A v3 mine carries its machine state; without it the fail-closed STATE-*
+      // A mine carries its machine state; without it the fail-closed STATE-*
       // diagnostics fire and this case could not tell "sound mine" from "quiet".
       '.weavedoc-state/conflicts.json': JSON.stringify({ version: 1, open: [] }),
       '.weavedoc-state/id-sequences.json': JSON.stringify({ truth: 0, material: 1, conflict: 0 }),
@@ -1271,7 +1298,7 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
   it('(i) compresses a run of legacy ids the way the CLI reports them', async () => {
     // A migrated mine names seventeen of these at once; spelled out one by one
     // the list was most of a phone screen.
-    const files: Record<string, string> = { ...v3Base() };
+    const files: Record<string, string> = { ...v4Base() };
     const rows: string[][] = [];
     for (const id of ['m001', 'm002', 'm003', 'm004', 'm007']) {
       files[`materials/${id}/converted.md`] = materialLines({ id, status: 'converted' }).join('\n');
@@ -1293,9 +1320,9 @@ describe('weavedocStatusService — digest comparison (Task 7.5)', () => {
 // ---------------------------------------------------------------------------------------------
 
 describe('weavedocStatusService — mine shapes (Task 7.6)', () => {
-  it('an empty v3 mine returns empty collections, not failures', async () => {
+  it('an empty v4 mine returns empty collections and a judged zero, not failures', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       '.weavedoc-state/conflicts.json': JSON.stringify({ version: 1, open: [] }),
       '.weavedoc-state/id-sequences.json': JSON.stringify({ truth: 0 }),
     });
@@ -1311,30 +1338,29 @@ describe('weavedocStatusService — mine shapes (Task 7.6)', () => {
     expect(res.verify.exists).toBe(false);
     expect(res.machineState.conflictsState).toBe('ok');
     expect(res.derived.openItems.conflicts).toBe(0);
+    // Zero cards is a judged answer, not an unknown one.
+    expect(res.currentTruths).toMatchObject({ state: 'ok', summary: { total: 0 } });
     expect(res.parseErrors).toBeUndefined();
   });
 
   it('an empty documents directory is zero documents, not a failure', async () => {
-    await writeFiles(v3Base());
+    await writeFiles(v4Base());
     await fs.mkdir(path.join(root, 'documents'), { recursive: true });
     const res = await status();
     expect(res.documents).toEqual([]);
     expect(res.derived.counts.documents).toBe(0);
   });
 
-  it('counts full-text cards by claim label and by body length', async () => {
+  it('counts full-text cards by their declaration alone — never by a claim that reads like one', async () => {
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card({ id: 't001', claim: '체크리스트', source: 'm001', tags: '[a]' }, ['> 짧음']),
-      'truths/t002.md': card({ id: 't002', claim: '가사 전문', source: 'm001', tags: '[a]' }, ['> 짧음']),
-      'truths/t003.md': card({ id: 't003', claim: '짧은 사실', source: 'm001', tags: '[a]' }, [
-        `> ${'가'.repeat(600)}`,
-      ]),
-      'truths/t004.md': card({ id: 't004', claim: '짧은 사실', source: 'm001', tags: '[a]' }, ['> 짧음']),
+      ...v4Base(),
+      'truths/t001.md': card({ id: 't001', claim: '가사', source: 'm001', tags: '[a]', full_text: 'true' }),
+      'truths/t002.md': card({ id: 't002', claim: '가사 전문', source: 'm001', tags: '[a]' }),
+      'truths/t003.md': card({ id: 't003', claim: '체크리스트', source: 'm001', tags: '[a]', full_text: 'false' }),
     });
     const res = await status();
-    expect(res.truths.map((t) => t.fullText)).toEqual([true, true, true, false]);
-    expect(res.derived.counts.fullText).toBe(3);
+    expect(res.truths.map((t) => t.fullText)).toEqual([true, false, false]);
+    expect(res.derived.counts.fullText).toBe(1);
   });
 
   /**
@@ -1346,10 +1372,11 @@ describe('weavedocStatusService — mine shapes (Task 7.6)', () => {
    * `materials:` doubles as the normalisation assertion.
    */
   it('parses a mine whose folders are relocated by config.paths', async () => {
-    const t001 = card({ id: 't001', claim: '이전된 카드', source: 'm001', tags: '[범위]' }, ['> 인용']);
+    const t001 = card({ id: 't001', claim: '이전된 카드', source: 'm001', tags: '[범위]' });
+    const m001 = materialLines({ id: 'm001', status: 'converted' });
     await writeFiles({
       '.weavedoc/config.yaml': [
-        'version: 3',
+        'version: 4',
         'language: ko',
         'paths:',
         '  inbox: 수신함',
@@ -1358,12 +1385,12 @@ describe('weavedocStatusService — mine shapes (Task 7.6)', () => {
         '  documents: docs',
         '',
       ].join('\n'),
-      'project.md': projectMd(3),
+      'project.md': projectMd(4),
       'knowledge/t001.md': t001,
       'knowledge/verify-ledger.tsv': tsv('verification sidecar', [
-        ['t001', digestOf(t001), 'verified', '1', 'full', '2026-08-14'],
+        ['m001', materialDigestOf(m001), 'verified', '1', 'full', '2026-08-14'],
       ]),
-      'mats/m001/converted.md': materialLines({ id: 'm001', status: 'converted' }).join('\n'),
+      'mats/m001/converted.md': m001.join('\n'),
       'mats/intake-ledger.tsv': tsv('intake', [
         ['m001', HEX_A, 'declared', '1', HEX_B, '받았음', '2026-08-14'],
       ]),
@@ -1372,6 +1399,7 @@ describe('weavedocStatusService — mine shapes (Task 7.6)', () => {
       ),
       '.weavedoc-state/conflicts.json': JSON.stringify({ version: 1, open: [] }),
       '.weavedoc-state/id-sequences.json': JSON.stringify({ truth: 1, material: 1 }),
+      ...CURRENCY,
     });
     const res = await status();
     expect(res.config.paths).toEqual({
@@ -1384,16 +1412,17 @@ describe('weavedocStatusService — mine shapes (Task 7.6)', () => {
     expect(res.truths[0].filePath).toBe('knowledge/t001.md');
     expect(res.materials[0].filePath).toBe('mats/m001/converted.md');
     expect(res.documents[0].planPath).toBe('docs/memo/plan.md');
-    // Both sidecars are addressed through the same two keys.
-    expect(res.truths[0].verification).toBe('verified');
+    // Both sidecars are addressed through the same two keys — and the runtime reads the same folders.
+    expect(res.materials[0].verification).toBe('verified');
     expect(res.materials[0].intake).toBe('declared');
+    expect(res.truths[0].judgment).toBeDefined();
     expect(res.parseErrors).toBeUndefined();
   });
 
   it('a generated index in truths/ is never a truth', async () => {
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> b']),
+      ...v4Base(),
+      'truths/t001.md': card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }),
       'truths/index.md': '- t001: a [m001] — [a]\n',
       'truths/tree.md': '## a\n- t001\n',
       'truths/coverage.md': '## m001\n- §1 → t001\n',
@@ -1416,8 +1445,8 @@ describe('weavedocStatusService — provider registration (Task 7.7)', () => {
 
   it('(b) the unified dispatch returns the weavedoc envelope', async () => {
     await writeFiles({
-      ...v3Base(),
-      'truths/t001.md': card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }, ['> b']),
+      ...v4Base(),
+      'truths/t001.md': card({ id: 't001', claim: 'a', source: 'm001', tags: '[a]' }),
     });
     const envelope = await buildMethodologyStatus(root, 'weavedoc');
     expect(envelope.methodology).toBe('weavedoc');
@@ -1451,7 +1480,7 @@ describe('weavedocStatusService — provider registration (Task 7.7)', () => {
 describe('weavedocStatusService — partition parity with the client mirror (Task 5)', () => {
   it('rolls the client fixture entries up to the client fixture numbers', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       // Same eight entries as `HUMAN_QUEUE` in weavedocArtifacts.test.ts, as they
       // are spelled in verify.md.
       'truths/verify.md': [
@@ -1511,9 +1540,7 @@ describe('weavedocStatusService — partition parity with the client mirror (Tas
       humanQueueOpen: { userOnly: 1, recommended: 1, machine: 1, untagged: 3 }, // `[deferred] [machine]` waits untagged (RU-04.1 #23)
       unconfirmedDeltaBlocks: 0,
       staleDocuments: 0,
-      // A card-only mine with no displacement line: nothing for the runtime to resolve.
-      pendingDisplacements: 0,
-      correctionsToCheck: 0,
+      // No documents: nothing for propagation to mark.
       propagationOwed: false,
     });
 
@@ -1532,7 +1559,7 @@ describe('weavedocStatusService — partition parity with the client mirror (Tas
 describe('weavedocStatusService — Human queue spans documents/*/review.md (upstream hqFiles)', () => {
   it('sums review.md queue entries with verify.md, tagging their source file', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/verify.md': [
         '---',
         'status: in-progress',
@@ -1575,7 +1602,7 @@ describe('weavedocStatusService — Human queue spans documents/*/review.md (ups
 
   it('a review.md queue alone still surfaces — an absent verify.md is not "nothing waiting"', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'documents/doc-a/plan.md': ['---', 'doc_id: doc-a', 'status: reviewing', '---', ''].join('\n'),
       'documents/doc-a/review.md': [
         '## Human queue',
@@ -1592,7 +1619,7 @@ describe('weavedocStatusService — Human queue spans documents/*/review.md (ups
 
   it('an unterminated comment in review.md gets the same HQ diagnostic as verify.md', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'documents/doc-a/plan.md': ['---', 'doc_id: doc-a', 'status: reviewing', '---', ''].join('\n'),
       'documents/doc-a/review.md': [
         '## Human queue',
@@ -1612,7 +1639,7 @@ describe('weavedocStatusService — Human queue spans documents/*/review.md (ups
 describe('weavedocStatusService — gap kind routing (upstream countsAsGap)', () => {
   it('a wrong-word kind stays an OPEN gap; only a missing/blank slot is malformed', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'gaps.md': [
         '# Open',
         '',
@@ -1641,7 +1668,7 @@ describe('weavedocStatusService — gap kind routing (upstream countsAsGap)', ()
 describe('weavedocStatusService — migrated-log superseded lines (schema changelog.line.kinds)', () => {
   it('counts `superseded:` bullets instead of silently dropping them from the delta', async () => {
     await writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       'truths/changelog.md': [
         '## 2026-08-01 map',
         '- added: t001 새 진실',
@@ -1664,7 +1691,7 @@ describe('weavedocStatusService — migrated-log superseded lines (schema change
 describe('weavedocStatusService — a one-pass runtime (WeaveDoc 0.9.0+) has no review step', () => {
   const mine = (version: string | undefined) =>
     writeFiles({
-      ...v3Base(),
+      ...v4Base(),
       ...(version !== undefined && { '.weavedoc/VERSION': version }),
       'truths/changelog.md': [
         '## 2026-07-20 map',

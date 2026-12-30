@@ -1,15 +1,16 @@
 /**
  * Hami tab store (Story 63.5) — what the sidebar Hami tab and the project screens'
- * Hami window share: the branch last picked (decisions / unread / runs — the runs
- * branch joined on 2026-10-21; an open never picks it, a person does), the message not
+ * Hami window share: the branch last picked (notifications / runs — the runs branch
+ * joined on 2026-10-21; an open never picks it, a person does; decisions and unread
+ * became one notifications branch on 2026-12-23), the message not
  * sent yet with its picked projects (SM 결정 9 — the panel unmounts its content when
  * it closes, and the same content shows in either frame), an input-focus request and
  * the "above the file editor" lift for an open from a small alert. Memory only — a
  * reload forgets it.
  *
  * Opening (Alt+H, a bubble, an alert's [Open]) goes through toggleHami / openHami:
- * the branch is picked from the counts (decisions > unread > the last pick) and, when
- * both are 0, the input is asked for focus — the content takes that only in a frame
+ * the branch is picked from the counts (notifications waiting > the last pick) and, when
+ * none wait, the input is asked for focus — the content takes that only in a frame
  * that does not cover the screen (SM 결정 11). The button's menu names the branch (or
  * the input) itself (owner request 2026-10-22).
  */
@@ -18,7 +19,7 @@ import { create } from 'zustand';
 import { usePanelStore } from './panelStore';
 import type { ProjectMention } from '../utils/projectMentions';
 
-export type HamiBranch = 'decisions' | 'unread' | 'runs';
+export type HamiBranch = 'notifications' | 'runs';
 
 /** Where Hami's tab content opens: the chat page's quick panel tab, or the Hami window elsewhere. */
 export type HamiSurface = 'panel' | 'window';
@@ -50,7 +51,7 @@ interface HamiTabState {
 }
 
 export const useHamiTabStore = create<HamiTabState>((set) => ({
-  branch: 'decisions',
+  branch: 'notifications',
   draft: '',
   draftMentions: [],
   draftSending: false,
@@ -64,10 +65,9 @@ export const useHamiTabStore = create<HamiTabState>((set) => ({
   clearRaised: () => set({ raised: false }),
 }));
 
-/** The branch an open shows (AC 6): decisions waiting, else unread, else the last pick (and the input). */
+/** The branch an open shows (AC 6): notifications when any wait, else the last pick (and the input). */
 export function pickHamiBranch(counts: HamiCounts, last: HamiBranch): { branch: HamiBranch; focusInput: boolean } {
-  if (counts.decisions > 0) return { branch: 'decisions', focusInput: false };
-  if (counts.unread > 0) return { branch: 'unread', focusInput: false };
+  if (counts.decisions + counts.unread > 0) return { branch: 'notifications', focusInput: false };
   return { branch: last, focusInput: true };
 }
 

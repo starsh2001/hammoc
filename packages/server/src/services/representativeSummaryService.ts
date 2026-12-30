@@ -24,6 +24,7 @@ import type { ClassifiedOverview } from './hammocMcpOverviewTools.js';
 import { foldConversationLabel } from '../handlers/websocket.js';
 import { representativeNewsService, type RepresentativeNewsService } from './representativeNewsService.js';
 import { scriptRunnerHub } from './scriptRunnerHubService.js';
+import { projectSlugKey } from '../utils/claudeProjectSlug.js';
 
 type Latest = NonNullable<RepresentativeSummary['latest']>;
 type RunCounts = NonNullable<RepresentativeSummary['runs']>;
@@ -78,12 +79,22 @@ export function buildRepresentativeSummary(
     else decisionsBySession[p.sessionId] = { projectSlug: p.projectSlug, count: 1 };
   }
 
+  // The running conversations by project — no residence judgment here; the screens pick
+  // Hami's share (Epic 66 decision 14, Epic 63 hard constraint 5).
+  const conversationsByProject: Record<string, number> = {};
+  for (const s of classified.conversations) {
+    const key = projectSlugKey(s.projectSlug);
+    conversationsByProject[key] = (conversationsByProject[key] ?? 0) + 1;
+  }
+
   return {
     decisions: classified.pendings.length,
     ...(classified.pendings.length > 0 ? { decisionsByProject } : {}),
     decisionsBySession,
     inProgress: classified.runs.length + classified.conversations.length,
     unread: unread.length,
+    hamiReplies: unread.filter((item) => item.kind === 'hamiReply').length,
+    conversationsByProject,
     ...(runs ? { runs } : {}),
     ...(latest ? { latest } : {}),
   };

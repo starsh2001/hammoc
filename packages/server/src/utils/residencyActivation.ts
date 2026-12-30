@@ -59,6 +59,8 @@ export function shouldReuseResidentEngine(params: {
   creationParamsChanged: boolean;
   credentialChanged?: boolean;
   projectChanged?: boolean;
+  /** ISSUE-192: a restart of this conversation's engine was asked for while it was busy. */
+  restartRequested?: boolean;
 }): boolean {
   return (
     params.hasLiveResident &&
@@ -67,7 +69,8 @@ export function shouldReuseResidentEngine(params: {
     !params.isBranchOrRewind &&
     !params.creationParamsChanged &&
     !params.credentialChanged &&
-    !params.projectChanged
+    !params.projectChanged &&
+    !params.restartRequested
   );
 }
 

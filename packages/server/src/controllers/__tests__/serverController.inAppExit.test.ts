@@ -19,12 +19,15 @@ afterEach(() => {
   vi.doUnmock('fs');
   vi.doUnmock('child_process');
   vi.doUnmock('../../handlers/websocket.js');
+  vi.doUnmock('../../services/updateStaging.js');
   vi.resetModules();
 });
 
 /** A non-dev controller; `close` stands in for the resident engines' shutdown. */
-async function load(close: () => Promise<void>) {
+async function load(close: () => Promise<void>, stageUpdate: () => Promise<void> = async () => {}) {
   vi.resetModules();
+  // The update installs into a staging folder first (Story BS-53) — stood in for here.
+  vi.doMock('../../services/updateStaging.js', () => ({ stageUpdate: vi.fn(stageUpdate), createNpmRunner: vi.fn() }));
   vi.doMock('fs', async (importOriginal) => {
     const actual = await importOriginal<typeof import('fs')>();
     const existsSync = () => false;
@@ -43,14 +46,14 @@ async function load(close: () => Promise<void>) {
   });
   const shutdownEngineResidency = vi.fn(close);
   vi.doMock('../../handlers/websocket.js', () => ({ shutdownEngineResidency }));
-  const { serverController } = await import('../serverController.js');
-  return { serverController, shutdownEngineResidency };
+  const { serverController, readBuildStatus } = await import('../serverController.js');
+  return { serverController, shutdownEngineResidency, readBuildStatus };
 }
 
 function reqRes() {
   const status = vi.fn().mockReturnThis();
   const json = vi.fn().mockReturnThis();
-  const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {}, body: {}, t: (k: string) => k } as unknown as Request;
+  const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {}, body: { version: '9.9.9' }, t: (k: string) => k } as unknown as Request;
   return { req, res: { status, json } as unknown as Response };
 }
 
@@ -104,5 +107,20 @@ describe('in-app restart / update exit (RU-02 v2 verify10 #10)', () => {
 
     await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(87), { timeout: 4000 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+  });
+
+  it('an update whose version does not install stops before anything exits (Story BS-53)', async () => {
+    delete process.env.HAMMOC_LAUNCHER_TOKEN;
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const { serverController, shutdownEngineResidency, readBuildStatus } = await load(async () => {}, async () => { throw new Error('gyp ERR! build error'); });
+    const { req, res } = reqRes();
+
+    await serverController.update(req, res);
+
+    await vi.waitFor(() => expect(readBuildStatus().status).toBe('failed'));
+    expect(readBuildStatus().error).toContain('gyp ERR! build error');
+    await sleep(700);
+    expect(shutdownEngineResidency).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
   });
 });

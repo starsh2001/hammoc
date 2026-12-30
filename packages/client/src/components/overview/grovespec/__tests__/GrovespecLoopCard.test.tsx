@@ -22,6 +22,7 @@ import { ApiError } from '../../../../services/api/client';
 import { GrovespecLoopCard } from '../GrovespecLoopCard';
 import { useLoopEngine, type LoopEngineState } from '../../MethodologyEngineSelect';
 import i18n from '../../../../i18n';
+import { grovespecNextV2, grovespecStatusV2, grovespecStatusV2Unanswered } from '../../../../test-utils/grovespecV2Fixtures';
 
 const CLAUDE_READY: LoopEngineState = { engine: 'claude', blocked: null };
 import { buildGrovespecNextLoopScript } from '../../../../utils/grovespecLoop';
@@ -583,5 +584,131 @@ describe('GrovespecLoopCard — RU-04.2.1 v2 #25: settings it could not read blo
     expect(await screen.findByTestId('grovespec-loop-cap-unread')).toHaveTextContent('100');
     await enabledRunner('grovespec-loop-ask');
     expect(screen.queryByTestId('grovespec-loop-engine-blocked')).toBeNull();
+  });
+});
+
+describe('GrovespecLoopCard — format 2 (GroveSpec 1.0): the runtime routes, the card reads its answer', () => {
+  const stopped = (kind: string, lines: string[] = [`next: ${kind}`]) =>
+    grovespecNextV2({ runnable: false, kind, target: null, step: null, skill: null, model: null, lines });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetSettings.mockResolvedValue({});
+    mockCreateInstance.mockResolvedValue({
+      instance: { instanceId: 'inst-7', displayName: '(ad-hoc) #1', state: 'created' },
+    });
+  });
+
+  it('runs the same loop on a runnable package step', async () => {
+    render(<GrovespecLoopCard data={grovespecStatusV2()} projectSlug="test-slug" loopEngine={CLAUDE_READY} />);
+
+    fireEvent.click(await enabledRunner('grovespec-loop-ask'));
+
+    await waitFor(() =>
+      expect(mockCreateInstance).toHaveBeenCalledWith('test-slug', { source: buildGrovespecNextLoopScript(false, 100, 'claude'), label: 'grovespec-next' }),
+    );
+  });
+
+  it('blocked: both runners off, saying every remaining package is blocked', async () => {
+    render(
+      <GrovespecLoopCard data={grovespecStatusV2({ next: stopped('blocked') })} projectSlug="test-slug" loopEngine={CLAUDE_READY} />,
+    );
+
+    await waitFor(() => expect(mockGetSettings).toHaveBeenCalled());
+    expect(screen.getByTestId('grovespec-loop-ask')).toBeDisabled();
+    expect(screen.getByTestId('grovespec-loop-auto')).toBeDisabled();
+    expect(screen.getByTestId('grovespec-loop-blocked-reason')).toHaveTextContent(
+      '남은 작업 패키지가 모두 막혀 있습니다 — 이유는 다음 작업 카드의 GroveSpec 보고에 있습니다.',
+    );
+    fireEvent.click(screen.getByTestId('grovespec-loop-auto'));
+    expect(screen.queryByTestId('grovespec-auto-loop-dialog')).not.toBeInTheDocument();
+    expect(mockCreateInstance).not.toHaveBeenCalled();
+  });
+
+  it('lists a ruling as the package and the runtime\'s own sentence, beside the tree approval', async () => {
+    const data = grovespecStatusV2({
+      next: stopped('waiting'),
+      treeGate: { kind: 'decomposition', awaitingHuman: true, escalated: false },
+      decisions: [{ kind: 'escalation', id: 'WP-2', text: 'Export as CSV or XLSX? The brief names both.' }],
+    });
+    render(<GrovespecLoopCard data={data} projectSlug="test-slug" loopEngine={CLAUDE_READY} />);
+
+    const notice = await screen.findByTestId('grovespec-waiting-notice');
+    const rows = notice.querySelectorAll('li');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('스펙 트리 검증 · 스펙 트리 승인 대기');
+    expect(rows[1]).toHaveTextContent('WP-2 the export button · Export as CSV or XLSX? The brief names both.');
+    await waitFor(() => expect(mockGetSettings).toHaveBeenCalled());
+    expect(screen.getByTestId('grovespec-loop-ask')).toBeDisabled();
+    expect(screen.getByTestId('grovespec-loop-auto')).toBeDisabled();
+  });
+
+  it.each([
+    ['no answer', grovespecStatusV2Unanswered()],
+    ['an undecidable answer', grovespecStatusV2({ next: stopped('unreadable') })],
+  ])('%s: both runners off, saying the runtime could not decide', async (_label, data) => {
+    render(<GrovespecLoopCard data={data} projectSlug="test-slug" loopEngine={CLAUDE_READY} />);
+
+    expect(await screen.findByTestId('grovespec-loop-blocked-reason')).toHaveTextContent(
+      'GroveSpec이 다음 단계를 정하지 못했거나 응답하지 않았습니다',
+    );
+    expect(screen.getByTestId('grovespec-loop-ask')).toBeDisabled();
+    expect(screen.getByTestId('grovespec-loop-auto')).toBeDisabled();
+    // Format 1's ledger wording does not apply — format 2 keeps no recheck ledger.
+    expect(screen.getByTestId('grovespec-loop-blocked-reason')).not.toHaveTextContent(
+      i18n.t('common:nextSteps.grovespecRecheck.errorDesc'),
+    );
+  });
+
+  it('a due plan: the follow-up notice in format-2 words, the initial one on an empty tree', async () => {
+    const plan = grovespecNextV2({ kind: 'plan', target: null, step: null, skill: 'grovespec-plan', model: null, lines: ['next: plan'] });
+    const { unmount } = render(
+      <GrovespecLoopCard data={grovespecStatusV2({ next: plan })} projectSlug="test-slug" loopEngine={CLAUDE_READY} />,
+    );
+    expect(await screen.findByTestId('grovespec-loop-plan-notice')).toHaveTextContent(
+      '모든 작업 패키지가 닫혔고 미뤄 둔 작업이 있습니다 — 다음 계획 차례입니다.',
+    );
+    expect(screen.getByTestId('grovespec-loop-ask')).toBeDisabled();
+    unmount();
+
+    render(<GrovespecLoopCard data={grovespecStatusV2({ next: plan, tree: [] })} projectSlug="test-slug" loopEngine={CLAUDE_READY} />);
+    expect(await screen.findByTestId('grovespec-loop-plan-notice')).toHaveTextContent(
+      i18n.t('common:nextSteps.grovespecLoop.planInitialDesc'),
+    );
+  });
+
+  it('auto names the package whose clean seal it would take first — never a recheck', async () => {
+    const data = grovespecStatusV2({
+      next: grovespecNextV2({ step: 'approve', skill: null, lines: ['next: WP-1 approve'] }),
+      reviews: [
+        { nodeId: 'WP-1', kind: 'review', status: 'passed', approvedBy: 'pending', reviewedCommit: 'abc1234', openIssues: [], adjudications: [] },
+      ],
+    });
+    data.packages[0] = { ...data.packages[0], status: 'review' };
+    render(<GrovespecLoopCard data={data} projectSlug="test-slug" loopEngine={CLAUDE_READY} />);
+
+    fireEvent.click(await enabledRunner('grovespec-loop-auto'));
+
+    const dialog = screen.getByTestId('grovespec-auto-loop-dialog');
+    expect(dialog).toHaveTextContent(i18n.t('common:nextSteps.grovespecLoop.dialogFirstAction', { ids: 'WP-1' }));
+    expect(dialog).not.toHaveTextContent('먼저 변경 영향을 재확인합니다');
+  });
+
+  it('nothing to do: only the standing ratify badge, or nothing at all', async () => {
+    const { container, unmount } = render(
+      <GrovespecLoopCard data={grovespecStatusV2({ next: stopped('nothing') })} projectSlug="test-slug" loopEngine={CLAUDE_READY} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+
+    render(
+      <GrovespecLoopCard
+        data={grovespecStatusV2({ next: stopped('nothing'), decisions: [{ kind: 'ratify', id: 'WP-1', text: 'Machine-approved.' }] })}
+        projectSlug="test-slug"
+        loopEngine={CLAUDE_READY}
+      />,
+    );
+    expect(await screen.findByTestId('grovespec-ratify-badge')).toHaveTextContent('기계 승인 1');
+    expect(screen.queryByTestId('grovespec-loop-ask')).not.toBeInTheDocument();
   });
 });

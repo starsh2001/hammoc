@@ -1486,11 +1486,10 @@ export class SessionService {
    * bundled engine 0.3.310). Best-effort.
    */
   private async removeClaudeEngineFolders(sessionId: string): Promise<void> {
-    if (!this.isValidPathParam(sessionId)) return; // never a path that could name the root folder
-    const claudeDir = path.dirname(this.claudeProjectsDir);
-    for (const folder of ['file-history', 'session-env']) {
-      await fs.rm(path.join(claudeDir, folder, sessionId), { recursive: true, force: true }).catch((err) => {
-        log.warn(`Failed to remove the engine ${folder} folder of ${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
+    // claudeEngineFoldersOf names none for an id that could name the root folder.
+    for (const folder of this.claudeEngineFoldersOf(sessionId)) {
+      await fs.rm(folder, { recursive: true, force: true }).catch((err) => {
+        log.warn(`Failed to remove the engine folder ${folder}: ${err instanceof Error ? err.message : String(err)}`);
       });
     }
   }
@@ -1521,7 +1520,8 @@ export class SessionService {
    * source's rollout is the fork's earlier conversation. Hence:
    * - a thread the engine refuses because a fork still references it stays in the engine's
    *   store — it is gone from Hammoc (its index entry is) and goes from the engine with its
-   *   last fork. The fallback unlink never overrides that refusal, and never unlinks a rollout
+   *   last fork (one the Codex app's attached side chat hangs off is refused and kept the same
+   *   way, 0.177.4). The fallback unlink never overrides that refusal, and never unlinks a rollout
    *   a session the project still lists forks from;
    * - within one delete, forks go before their sources;
    * - once a fork is gone, its source is deleted again if Hammoc no longer lists it — up the
@@ -1800,6 +1800,7 @@ export class SessionService {
   async forgetDeletedProjectSessions(
     projectSlug: string,
     sessions: ReadonlyArray<{ sessionId: string; codexRolloutPath?: string; codex: boolean }>,
+    options: { keepCodexThreads?: boolean } = {},
   ): Promise<void> {
     const { codexRolloutCache } = await import('./codexRolloutCache.js');
     for (const s of sessions) {
@@ -1807,7 +1808,9 @@ export class SessionService {
       if (!s.codex) await this.removeClaudeEngineFolders(s.sessionId);
     }
     const codex = sessions.filter((s) => s.codex);
-    await this.deleteCodexThreads(projectSlug, codex);
+    // ISSUE-195: an archived project's threads stay in the engine's store — the archive removes
+    // their rollouts itself, and a restore puts them back where the store's rows point.
+    if (!options.keepCodexThreads) await this.deleteCodexThreads(projectSlug, codex);
     for (const s of codex) {
       await codexRolloutCache.invalidate(s.sessionId, this.getProjectDir(projectSlug)).catch(() => {});
     }
@@ -2377,6 +2380,23 @@ export class SessionService {
    * throws instead; a walk that FOUND the file returns it regardless (one
    * session has one rollout — a hit is a hit).
    */
+  /**
+   * ISSUE-195: a codex session's rollout file — the cached path while it is there, else found
+   * in the engine's sessions folder; null when there is none.
+   */
+  async locateCodexRollout(sessionId: string, cachedPath?: string): Promise<string | null> {
+    if (cachedPath && existsSync(cachedPath)) return cachedPath;
+    if (!this.isValidPathParam(sessionId)) return null;
+    return this.findCodexRolloutFile(sessionId);
+  }
+
+  /** ISSUE-195: the Claude engine's per-session folders beside the projects folder (see removeClaudeEngineFolders). */
+  claudeEngineFoldersOf(sessionId: string): string[] {
+    if (!this.isValidPathParam(sessionId)) return [];
+    const claudeDir = path.dirname(this.claudeProjectsDir);
+    return ['file-history', 'session-env'].map((folder) => path.join(claudeDir, folder, sessionId));
+  }
+
   private async findCodexRolloutFile(sessionId: string): Promise<string | null> {
     const suffix = `-${sessionId}.jsonl`;
     let readFailure: unknown;

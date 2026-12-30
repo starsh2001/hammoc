@@ -6,11 +6,16 @@ import type {
   BoardItem,
   BoardResponse,
   CreateIssueRequest,
+  GrovespecPackageV2,
   UpdateIssueRequest,
   IssueAttachment,
 } from '@hammoc/shared';
-import { BOARD_ISSUE_SEVERITIES, BOARD_ISSUE_TYPES } from '@hammoc/shared';
+import { BOARD_ISSUE_SEVERITIES, BOARD_ISSUE_TYPES, weavedocBoardItems, type WeavedocBoardRead } from '@hammoc/shared';
 import { bmadStatusService } from './bmadStatusService.js';
+import { grovespecStatusService } from './grovespecStatusService.js';
+import { weavedocStatusService } from './weavedocStatusService.js';
+import { resolveMethodology } from './methodologyRegistry.js';
+import { projectService } from './projectService.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('issueService');
@@ -328,6 +333,68 @@ function toEpicAggregationStatus(rawStatus: string): 'done' | 'open' | 'other' {
   if (lower === 'done' || lower === 'complete' || lower === 'completed') return 'done';
   if (lower === 'draft' || lower === 'open' || lower === 'new' || lower === 'pending' || lower === 'approved') return 'open';
   return 'other';
+}
+
+/**
+ * Story BS-55: a GroveSpec 1.0 project's work packages as board cards — read-only kinds of their
+ * own (`package` · `work`), never stories, so no status change or card action reaches a package
+ * file. Every package but a dropped one is a card (a closed one in Close) carrying all its works
+ * for its dialog; a live package's works are cards too. A card's time is its package file's.
+ */
+async function grovespecPackageItems(
+  projectPath: string,
+  read: { packages: GrovespecPackageV2[]; filesReadable: boolean },
+): Promise<BoardItem[]> {
+  const shown = read.packages.filter((p) => p.status !== 'dropped');
+  const times = await Promise.all(
+    shown.map(async (p) => {
+      if (!read.filesReadable) return undefined;
+      try {
+        return (await fs.stat(path.join(projectPath, p.filePath))).mtimeMs;
+      } catch {
+        return undefined; // Gone since the runtime read it — the next read drops the card.
+      }
+    }),
+  );
+  const items: BoardItem[] = [];
+  shown.forEach((pkg, i) => {
+    const updatedAt = times[i];
+    const works = pkg.works.map(({ id, title, status }) => ({ id, title, status }));
+    items.push({
+      id: pkg.id,
+      type: 'package',
+      title: pkg.title || pkg.nodes.join(' · '),
+      status: pkg.status,
+      storyProgress: { total: works.length, done: works.filter((w) => w.status === 'Done').length },
+      works,
+      filePath: pkg.filePath,
+      ...(updatedAt !== undefined && { updatedAt }),
+    });
+    // A closed package's works stay in its dialog; an unknown status counts as live (the overview's rule).
+    if (pkg.status === 'closed') return;
+    for (const w of works) {
+      items.push({
+        id: `${pkg.id}/${w.id}`,
+        type: 'work',
+        title: w.title,
+        status: w.status,
+        filePath: pkg.filePath,
+        ...(updatedAt !== undefined && { updatedAt }),
+      });
+    }
+  });
+  return items;
+}
+
+/**
+ * Story BS-57: a WeaveDoc project's open items, from the read the dashboard draws — null on any
+ * other methodology (decided as the dashboard decides it, override included). Unreadable project
+ * settings fall back to detection, as a project with no settings does.
+ */
+async function readWeavedocBoard(projectPath: string): Promise<WeavedocBoardRead | null> {
+  const settings = await projectService.readProjectSettings(projectPath).catch(() => ({}));
+  if ((await resolveMethodology(projectPath, settings)) !== 'weavedoc') return null;
+  return weavedocBoardItems(await weavedocStatusService.readBoardStatus(projectPath));
 }
 
 class IssueService {
@@ -771,13 +838,20 @@ class IssueService {
    * Get unified board data: issues + epics + stories from bmadStatusService.
    * Raw status strings are preserved as-is — no normalization layer.
    */
-  async getBoard(projectPath: string): Promise<Pick<BoardResponse, 'items' | 'storyScanError'>> {
+  async getBoard(
+    projectPath: string,
+  ): Promise<Pick<BoardResponse, 'items' | 'storyScanError' | 'packageScanError' | 'weavedocScanError' | 'weavedocConflictsUnknown'>> {
     const issuesDir = await this.resolveIssuesDir(projectPath);
     // The story side (BMad scan) and the issue side are separate failure units: an
     // unreadable `.bmad-core` or a broken core-config.yaml empties the stories and is
-    // reported, but never takes the issues down with it (RU-09.1.2 v2 #32).
+    // reported, but never takes the issues down with it (RU-09.1.2 v2 #32). A GroveSpec
+    // 1.0 project's packages are a third (Story BS-55): a runtime that does not answer
+    // empties them and is reported the same way. A WeaveDoc project's open items are a
+    // fourth (Story BS-57).
     let storyScanError: BoardResponse['storyScanError'];
-    const [issues, statusResponse, reviewResults] = await Promise.all([
+    let packageScanError: BoardResponse['packageScanError'];
+    let weavedocScanError: BoardResponse['weavedocScanError'];
+    const [issues, statusResponse, reviewResults, packageRead, weavedocRead] = await Promise.all([
       this.listIssues(projectPath),
       bmadStatusService.scanProject(projectPath).catch((err: NodeJS.ErrnoException) => {
         if (err.code === 'NOT_BMAD_PROJECT') return null;
@@ -787,7 +861,29 @@ class IssueService {
         return null;
       }),
       scanIssueReviews(issuesDir),
+      grovespecStatusService.readBoardPackages(projectPath).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn(`Board package read failed for ${projectPath} — showing the rest:`, message);
+        packageScanError = { message };
+        return null;
+      }),
+      readWeavedocBoard(projectPath).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn(`Board WeaveDoc read failed for ${projectPath} — showing the rest:`, message);
+        weavedocScanError = { message };
+        return null;
+      }),
     ]);
+    if (weavedocRead?.closedGate) {
+      const { state, code } = weavedocRead.closedGate;
+      weavedocScanError = { message: `the mine's version gate is closed (${state}${code ? `, ${code}` : ''}) — the overview says what to run` };
+    }
+    const scanErrors = {
+      ...(storyScanError && { storyScanError }),
+      ...(packageScanError && { packageScanError }),
+      ...(weavedocScanError && { weavedocScanError }),
+      ...(weavedocRead?.conflictsUnknown && { weavedocConflictsUnknown: true as const }),
+    };
 
     // Compute project-relative issues path for externalRef
     const relativeIssuesDir = path.relative(projectPath, issuesDir).replace(/\\/g, '/');
@@ -801,9 +897,11 @@ class IssueService {
         externalRef: `${relativeIssuesDir}/${issue.id}.md`,
       };
     });
+    if (packageRead) items.push(...(await grovespecPackageItems(projectPath, packageRead)));
+    if (weavedocRead) items.push(...weavedocRead.items);
 
     if (!statusResponse) {
-      return { items, ...(storyScanError && { storyScanError }) };
+      return { items, ...scanErrors };
     }
 
     // Resolve story directory (project-relative) for filePath
@@ -901,7 +999,7 @@ class IssueService {
       });
     }
 
-    return { items };
+    return { items, ...scanErrors };
   }
 
   /**

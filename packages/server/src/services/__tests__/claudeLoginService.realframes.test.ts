@@ -94,6 +94,16 @@ describe('Story BS-7 — real captured login-flow frames', () => {
     expect(/\s/.test(url!)).toBe(false);
   });
 
+  it('extractOAuthUrl reads the short 2.1.357 link, past its OSC 8 hyperlink copy', () => {
+    // Byte layout measured 2026-12-25 on the bundled claude 2.1.357 (token replaced).
+    const link = 'https://claude.ai/oauth/authorize?z-FAKEtokenFAKEtokenFAKEtokenFAKEtoken123';
+    const raw =
+      `\x1b]8;;${link}\x07\x1b]8;;\x07\x1b[?2026l\r  Browser didn't open? Use the URL below to sign in ` +
+      `\x1b[38;2;168;168;168m(c to copy)\x1b[m\x1b[16X\r\n  \x1b[77X\x1b[38;2;168;168;168m\r\n${link}\x1b[m\r\n\x1b[79X\r\n` +
+      `  Paste code here if prompted\x1b[50X\r\n  \x1b[38;2;168;168;168m>\x1b[m \x1b[30m\x1b[47m \x1b[m\x1b[74X\r\n`;
+    expect(extractOAuthUrl(raw)).toBe(link);
+  });
+
   it('never yields a partial URL while the real stream is still arriving (RU-06.1 v2 #23)', () => {
     // The service reads the stream chunk by chunk and sends the first URL it extracts, once. A
     // chunk boundary inside the URL used to yield the cut-off prefix — a dead login link.

@@ -7,11 +7,12 @@ import { create } from 'zustand';
 import type {
   BoardItem,
   BoardConfig,
+  BoardGrouping,
   BoardSortMode,
   CreateIssueRequest,
   UpdateIssueRequest,
 } from '@hammoc/shared';
-import { DEFAULT_BOARD_CONFIG, BOARD_SORT_MODES } from '@hammoc/shared';
+import { DEFAULT_BOARD_CONFIG, BOARD_GROUPINGS, BOARD_SORT_MODES } from '@hammoc/shared';
 import { boardApi } from '../services/api/board';
 import { projectsApi } from '../services/api/projects';
 import { ApiError } from '../services/api/client';
@@ -27,8 +28,20 @@ interface BoardStore {
   // cardOrder is project data persisted server-side (.hammoc/settings.json).
   sortMode: BoardSortMode;
   cardOrder: Record<string, string[]>;
+  /**
+   * Status or category columns, per project — the projects someone picked a grouping for
+   * (Story BS-56). A display preference of this device (localStorage), like the view and sort
+   * mode; a project missing here opens on its methodology's default.
+   */
+  groupingByProject: Record<string, BoardGrouping>;
   /** The BMad story scan failed (code) — the board shows its issues only. */
   storyScanError: string | null;
+  /** A GroveSpec 1.0 project's work packages could not be read (Story BS-55). */
+  packageScanFailed: boolean;
+  /** A WeaveDoc project's items could not be read — why (Story BS-57). */
+  weavedocScanError: string | null;
+  /** A WeaveDoc mine's conflicts.json could not be read: the conflict count is unknown, not zero. */
+  weavedocConflictsUnknown: boolean;
   /**
    * The project whose board this (global) store represents — set by a load
    * (`fetchBoard`). Follow-up refreshes and late responses for any other
@@ -51,6 +64,7 @@ interface BoardStore {
   setViewMode: (mode: 'kanban' | 'list') => void;
   setVisibleColumns: (count: number) => void;
   setSortMode: (mode: BoardSortMode) => void;
+  setGrouping: (projectSlug: string, grouping: BoardGrouping) => void;
   updateCardOrder: (projectSlug: string, columnId: string, orderedIds: string[]) => Promise<void>;
   setBoardConfig: (config: BoardConfig) => void;
   clearError: () => void;
@@ -108,6 +122,22 @@ function getInitialSortMode(): BoardSortMode {
   return 'updated-desc';
 }
 
+const GROUPING_KEY = 'bmad-board-groupingByProject';
+
+function getInitialGroupings(): Record<string, BoardGrouping> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(GROUPING_KEY) ?? '{}');
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    // A value this build does not know is dropped: the project opens on its default.
+    return Object.fromEntries(
+      Object.entries(parsed).filter(([, v]) => (BOARD_GROUPINGS as readonly unknown[]).includes(v)),
+    ) as Record<string, BoardGrouping>;
+  } catch {
+    return {};
+  }
+}
+
 export const useBoardStore = create<BoardStore>((set, get) => {
   async function loadBoard(projectSlug: string) {
     const currentFetchId = ++_fetchId;
@@ -123,6 +153,9 @@ export const useBoardStore = create<BoardStore>((set, get) => {
         boardConfig: response.config ?? DEFAULT_BOARD_CONFIG,
         cardOrder: response.cardOrder ?? {},
         storyScanError: response.storyScanError?.code ?? null,
+        packageScanFailed: !!response.packageScanError,
+        weavedocScanError: response.weavedocScanError?.message ?? null,
+        weavedocConflictsUnknown: !!response.weavedocConflictsUnknown,
         loadedSlug: projectSlug,
         isLoading: false,
         error: null,
@@ -147,7 +180,11 @@ export const useBoardStore = create<BoardStore>((set, get) => {
     visibleColumns: getInitialVisibleColumns(),
     sortMode: getInitialSortMode(),
     cardOrder: {},
+    groupingByProject: getInitialGroupings(),
     storyScanError: null,
+    packageScanFailed: false,
+    weavedocScanError: null,
+    weavedocConflictsUnknown: false,
     boardSlug: null,
     loadedSlug: null,
     isLoading: false,
@@ -156,7 +193,15 @@ export const useBoardStore = create<BoardStore>((set, get) => {
     // Actions
     fetchBoard: async (projectSlug: string) => {
       // Another project's cards never stay on screen under this one.
-      if (get().loadedSlug !== projectSlug) set({ items: [], cardOrder: {}, storyScanError: null, loadedSlug: null });
+      if (get().loadedSlug !== projectSlug) set({
+          items: [],
+          cardOrder: {},
+          storyScanError: null,
+          packageScanFailed: false,
+          weavedocScanError: null,
+          weavedocConflictsUnknown: false,
+          loadedSlug: null,
+        });
       set({ boardSlug: projectSlug });
       await loadBoard(projectSlug);
     },
@@ -213,6 +258,12 @@ export const useBoardStore = create<BoardStore>((set, get) => {
     setSortMode: (mode: BoardSortMode) => {
       localStorage.setItem('bmad-board-sortMode', mode);
       set({ sortMode: mode });
+    },
+
+    setGrouping: (projectSlug: string, grouping: BoardGrouping) => {
+      const next = { ...get().groupingByProject, [projectSlug]: grouping };
+      localStorage.setItem(GROUPING_KEY, JSON.stringify(next));
+      set({ groupingByProject: next });
     },
 
     updateCardOrder: (projectSlug: string, columnId: string, orderedIds: string[]) => {

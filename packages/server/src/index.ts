@@ -32,11 +32,13 @@ import {
 } from './utils/networkUtils.js';
 import { systemHealthMonitor } from './utils/systemHealthMonitor.js';
 import { backupScheduleService } from './services/backupScheduleService.js';
+import { backupRunService } from './services/backupRunService.js';
 import { backupLossMonitorService } from './services/backupLossMonitorService.js';
 import { backupCapacityService } from './services/backupCapacityService.js';
 import { promptScheduleService } from './services/promptScheduleService.js';
 import { diskSpaceMonitor } from './services/diskSpaceMonitor.js';
 import { claudeSessionDeadlineWatcher } from './services/claudeSessionDeadlineWatcher.js';
+import { g2Service } from './services/g2/g2Service.js';
 import { getProjectRelocationService, saveOwnWritesForRestart } from './services/projectRelocationService.js';
 import {
   installProductRunnerOptions,
@@ -50,6 +52,7 @@ import { acquireDataFolderLock, describeDataFolderLockRefusal } from './services
 import { applyEnvPathNormalization } from './utils/envPath.js';
 import { prepareBundledEngineResolution } from './utils/bundledBinaryModelSupport.js';
 import { config } from './config/index.js';
+import { resumeAfterSafeRestart } from './controllers/serverController.js';
 import path from 'path';
 
 // Must run before any child process is spawned (SDK CLI → plugin MCP, hooks,
@@ -375,6 +378,11 @@ async function main() {
   // recovery judgment waits for it (orphanCleanupSettled).
   void cleanupOrphanEngines();
   const runnerRestoreDone = restoreRunnerInstances(undefined, (projectSlug) => scriptRunnerHub.onProjectRestored(projectSlug));
+  // Story BS-53: a safe restart left a record of what it held — the queues go back now (each
+  // conversation it asked to stop gets a continue turn first), the paused runs once their
+  // lists are restored. Read once and deleted; nothing to do on an ordinary boot.
+  void resumeAfterSafeRestart(runnerRestoreDone)
+    .catch((err) => log.warn(`safe-restart resume failed: ${err instanceof Error ? err.message : String(err)}`));
   // RU-14.2 v2 #4 (owner decision 2026-10-27): the script-isolation probe runs
   // once in the background now, so the first launch finds its verdict ready
   // (an async child — it never blocks the event loop; launches asked while it
@@ -389,6 +397,11 @@ async function main() {
   // Story 49.3: backup scheduler — a machine-level concern, so it lives on the server
   // lifecycle next to the health sampler, not in socket setup. Its first check is the
   // boot catch-up for cycles missed while Hammoc was off.
+  // ISSUE-197: a backup round the last shutdown cut starts again first — it takes the backup
+  // lock before the catch-up can, so the catch-up never overwrites its mark.
+  void backupRunService.resumeInterrupted().catch((err: unknown) => {
+    log.warn(`the cut backup round could not start again: ${err instanceof Error ? err.message : String(err)}`);
+  });
   backupScheduleService.start();
 
   // Story 49.5: mass-loss monitor — same lifecycle as the scheduler. A round-finished
@@ -406,6 +419,10 @@ async function main() {
   // RU-13.3 v2 #8: the Claude login's absolute deadline reaches the phone a day ahead —
   // past it every unattended turn fails. Unref'd hourly read; its first check runs now.
   claudeSessionDeadlineWatcher.start();
+
+  // ISSUE-193: the G2 glasses accessory — machine-level, on the same lifecycle. Does nothing
+  // while off; on, it joins the relay and reaches this server over loopback (listening by now).
+  void g2Service.start();
 
   // Story 50.1: prompt-schedule scheduler — a machine-level concern on the same
   // lifecycle as the backup scheduler. Its first check is the boot catch-up for
@@ -444,6 +461,8 @@ async function main() {
     // Unref'd too — the same --watch double-start hygiene.
     diskSpaceMonitor.stop();
     claudeSessionDeadlineWatcher.stop();
+    // ISSUE-193: close the relay connection and the loopback client.
+    g2Service.stop();
     // Story 50.1: unref'd, so this is --watch double-start hygiene, like 49.3.
     promptScheduleService.stop();
     // Story 38.7: stop the idle sweep + close every resident SDK engine (clean

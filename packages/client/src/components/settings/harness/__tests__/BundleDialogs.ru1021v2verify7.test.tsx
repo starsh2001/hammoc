@@ -104,7 +104,7 @@ describe('bundle dialogs — RU-10.2.1 v2 verify7 methodology-owned paths', () =
       (p) => p.textContent,
     );
     expect(lines).toEqual([
-      `harness.tools.bundle.compat.methodologyOwnedNotice|${JSON.stringify({ methodology: 'BMad', count: 2 })}`,
+      `harness.tools.bundle.compat.methodologyOwnedNotice|${JSON.stringify({ methodology: 'BMad v4', count: 2 })}`,
       `harness.tools.bundle.compat.methodologyOwnedNotice|${JSON.stringify({ methodology: 'GroveSpec', count: 1 })}`,
     ]);
     expect(screen.queryByTestId('bundle-import-action-command:/BMad:agents:sm')).not.toBeInTheDocument();

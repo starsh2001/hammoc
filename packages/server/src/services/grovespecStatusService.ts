@@ -4,15 +4,19 @@ import path from 'path';
 import { promisify } from 'util';
 import yaml from 'js-yaml';
 import {
-  GROVESPEC_FORMAT_VERSION,
+  GROVESPEC_FORMAT_VERSIONS,
   GROVESPEC_NODE_ROLES,
   GROVESPEC_NODE_STATUSES,
+  type GrovespecAnyStatusResponse,
   type GrovespecConfig,
   type GrovespecDerived,
   type GrovespecFormatVersion,
+  type GrovespecHotfixState,
   type GrovespecMilestoneState,
   type GrovespecNodeRole,
   type GrovespecNodeStatus,
+  type GrovespecPackageState,
+  type GrovespecPackageV2,
   type GrovespecParseError,
   type GrovespecRecheckCandidate,
   type GrovespecRecheckState,
@@ -26,8 +30,10 @@ import {
   registerMethodologyStatusProvider,
   type MethodologyStatusProvider,
 } from './methodologyStatusProvider.js';
-import { newestBundledVersionDir } from '../utils/bundledMethodology.js';
+import { grovespecRuntimeDir } from '../utils/bundledMethodology.js';
 import { realPathEscapes } from '../utils/pathContainment.js';
+import { DEFAULT_PATHS_V2, readGrovespecStatusV2, readPackagesV2, type GrovespecNodePrefix } from './grovespecStatusV2.js';
+import { grovespecUpgradeOffer } from './grovespecUpgrade.js';
 
 const CONFIG_FILE = '.grovespec/config.yaml';
 const CANDIDATES_FILE = '.grovespec/candidates.yaml';
@@ -40,8 +46,10 @@ const WAITS_FILE = '.grovespec/waits.yaml';
 // signatures are no contract between releases. Which bundled version runs is
 // found per run, the way the install picker finds it: a path pinned at build
 // time kept a running server pointing at the directory a bundle swap removed.
-async function bundledCli(): Promise<string> {
-  const root = await newestBundledVersionDir('grovespec');
+// It is the newest bundle that reads the project's format (GroveSpec 1.0 moved
+// to format 2): the newest bundle overall would refuse a format-1 project.
+export async function bundledCli(format: string): Promise<string> {
+  const root = await grovespecRuntimeDir(format);
   if (root === null) throw new Error('no GroveSpec runtime is bundled with this server (resources/grovespec is empty)');
   return path.join(root, '.grovespec', 'bin', 'grovespec.mjs');
 }
@@ -57,7 +65,14 @@ interface RuntimeStatus {
   retro: { owed: boolean; broken: string | null };
   /** Per node, in tree order; `next` = the step in status's words (null unless runnable). */
   nodes?: Array<{ id: string; status: string; next: string | null }>;
+  /** The work-package ledger (GroveSpec 0.30.0). */
+  packages?: { problems: string[]; list: Array<{ id: string; model: string; nodes: string[]; open: boolean }> };
+  /** Hotfix commits owing their alignment (GroveSpec 0.29.0). */
+  hotfixes?: { owed: Array<{ commit: string; subject: string }>; broken: string | null };
 }
+
+/** The work-package ledger (GroveSpec 0.30.0): fixed beside the config, never under paths. */
+const PACKAGES_FILE = '.grovespec/packages.yaml';
 
 const execFileAsync = promisify(execFile);
 
@@ -80,8 +95,12 @@ const DEFAULT_PATHS: GrovespecConfig['paths'] = {
   review: '.grovespec/review/',
 };
 
-/** tasks/TASK-*.md filename filter — the node id is the filename minus `.md`. */
-const TASK_FILE_RE = /^TASK-.+\.md$/;
+/** Node-file filter — the node id is the filename minus `.md`: `TASK-*.md` (format 1), `SPEC-*.md` (format 2). */
+const nodeFileRe = (prefix: GrovespecNodePrefix): RegExp => new RegExp(`^${prefix}-.+\\.md$`);
+/** A node id of the format's prefix (core.mjs isNodeId). */
+const nodeIdRe = (prefix: GrovespecNodePrefix): RegExp => new RegExp(`^${prefix}-[0-9]+$`);
+/** What the parse errors call a node file. */
+const nodeNoun = (prefix: GrovespecNodePrefix): string => (prefix === 'SPEC' ? 'spec' : 'task');
 
 /**
  * review/ filename contract: `tree.verify.yaml` (decomposition cycle) |
@@ -90,7 +109,7 @@ const TASK_FILE_RE = /^TASK-.+\.md$/;
 const REVIEW_FILE_RE = /^(.+)\.(verify|review)\.yaml$/;
 
 /** Tree-parse intermediate — flat indexes alongside the nested forest. */
-interface ParsedTree {
+export interface ParsedTree {
   roots: GrovespecTreeNode[];
   byId: Map<string, GrovespecTreeNode>;
   /** Document order (== DFS pre-order: tree.md lists parents before children). */
@@ -104,8 +123,8 @@ interface ParsedTree {
   errors: GrovespecParseError[];
 }
 
-/** Frontmatter fields read from one tasks/TASK-N.md file (filename-derived id). */
-interface TaskFileData {
+/** Frontmatter fields read from one node file (filename-derived id). */
+export interface TaskFileData {
   id: string;
   filePath: string;
   name?: string;
@@ -126,19 +145,19 @@ const isEnumStatus = (v: string): v is GrovespecNodeStatus =>
 const isMapping = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const errnoCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
+export const errnoCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
 
-const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+export const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Why a run failed: the first line it printed (the runtime says why on stdout), else the spawn error. */
-const runFailure = (e: unknown): string => {
+export const runFailure = (e: unknown): string => {
   const { stdout, stderr, killed } = e as { stdout?: string; stderr?: string; killed?: boolean };
   if (killed) return `no answer within ${STATUS_TIMEOUT_MS / 1000} s`;
   return `${stdout ?? ''}\n${stderr ?? ''}`.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? errMessage(e);
 };
 
 /** Join project-relative posix segments without doubling separators. */
-const posixJoin = (dir: string, name: string): string => `${dir.replace(/\/+$/, '')}/${name}`;
+export const posixJoin = (dir: string, name: string): string => `${dir.replace(/\/+$/, '')}/${name}`;
 
 /**
  * Absolute path of a directory-shaped location for listing, trailing slash
@@ -146,7 +165,7 @@ const posixJoin = (dir: string, name: string): string => `${dir.replace(/\/+$/, 
  * answers ENOTDIR, so the slash would turn "a file stands where the directory
  * belongs" into "no directory yet".
  */
-const dirPath = (projectRoot: string, dir: string): string => path.join(projectRoot, dir.replace(/\/+$/, ''));
+export const dirPath = (projectRoot: string, dir: string): string => path.join(projectRoot, dir.replace(/\/+$/, ''));
 
 /**
  * Extract the leading `--- … ---` YAML frontmatter block, or undefined when the
@@ -178,23 +197,25 @@ function frontmatterValue(frontmatterRaw: string, key: string): string {
  * only the SAME-LINE value of the first `blocked_by:` frontmatter line counts
  * (a block-style list under the key reads as no dependencies), one outer
  * double-quote pair is stripped, and after removing `[`/`]`/spaces only
- * `TASK-N` comma tokens are dependencies — "anything else is simply not a
- * dependency". Returns undefined when the key is absent; otherwise the ids
- * plus the non-TASK tokens the runtime drops and whether the inline value was
+ * node-id comma tokens of the format's prefix are dependencies — "anything else
+ * is simply not a dependency". Returns undefined when the key is absent; otherwise
+ * the ids plus the other tokens the runtime drops and whether the inline value was
  * empty (the block-style tell), so the caller can surface honest parseErrors
  * without diverging from runtime behavior.
  */
 function parseInlineBlockedBy(
   frontmatterRaw: string,
+  prefix: GrovespecNodePrefix,
 ): { ids: string[]; droppedTokens: string[]; inlineValueEmpty: boolean } | undefined {
+  const isId = nodeIdRe(prefix);
   for (const rawLine of frontmatterRaw.split(/\r?\n/)) {
     const match = rawLine.match(/^blocked_by[ \t\v\f\r]*:(.*)$/);
     if (!match) continue;
     let value = match[1].replace(/^[ \t\v\f\r]+/, '').replace(/[ \t\v\f\r]+$/, '');
     value = value.replace(/^"/, '').replace(/"$/, '');
     const tokens = value.replace(/[[\] ]/g, '').split(',');
-    const ids = tokens.filter((t) => /^TASK-[0-9]+$/.test(t));
-    const droppedTokens = tokens.filter((t) => t !== '' && !/^TASK-[0-9]+$/.test(t));
+    const ids = tokens.filter((t) => isId.test(t));
+    const droppedTokens = tokens.filter((t) => t !== '' && !isId.test(t));
     return { ids, droppedTokens, inlineValueEmpty: value === '' };
   }
   return undefined;
@@ -219,19 +240,20 @@ function parseInlineBlockedBy(
  * degrades into `parseErrors` + fallbacks inside a complete 200 payload; the
  * artifacts themselves are strictly read-only here.
  */
-class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatusResponse> {
+class GrovespecStatusService implements MethodologyStatusProvider<GrovespecAnyStatusResponse> {
   /** First-class methodology this provider serves (Epic 43) — its registry key. */
   readonly methodology: Methodology = 'grovespec';
 
-  async getStatus(projectRoot: string): Promise<GrovespecStatusResponse> {
+  async getStatus(projectRoot: string): Promise<GrovespecAnyStatusResponse> {
     const { config, raw, blocked, errors: configErrors } = await this.loadConfig(projectRoot);
 
     // The format-version gate runs first (FORMATS.md "The format version",
-    // GroveSpec 0.26.0). This parser is fixed to format 1: a config declaring a
-    // different format — or declaring `version:` twice — gets ONE answer (which
-    // boundary closed) and no content parsing, so a foreign-format project never
-    // renders as a broken or empty format-1 project. Pre-versioning (no
-    // `version:` line) reads as format 1 per contract — an advisory, not a gate.
+    // GroveSpec 0.26.0). Each format has its own reader — format 1 below,
+    // format 2 (GroveSpec 1.0) in grovespecStatusV2.ts: a config declaring a
+    // format neither reads — or declaring `version:` twice — gets ONE answer
+    // (which boundary closed) and no content parsing, so a foreign-format project
+    // never renders as a broken or empty project. Pre-versioning (no `version:`
+    // line) reads as format 1 per contract — an advisory, not a gate.
     const formatVersion = this.gateFormatVersion(raw);
     if (formatVersion.state === 'mismatch' || formatVersion.state === 'ambiguous') {
       return this.skeleton(formatVersion, config, [
@@ -242,9 +264,15 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
           message:
             formatVersion.state === 'ambiguous'
               ? "top-level 'version:' appears more than once — the format boundary is ambiguous; contents were not parsed (keep it once, then reload)"
-              : `declares format version '${formatVersion.declared}' — this dashboard reads format ${GROVESPEC_FORMAT_VERSION}; contents were not parsed (a version mismatch, not broken data)`,
+              : `declares format version '${formatVersion.declared}' — this dashboard reads formats ${GROVESPEC_FORMAT_VERSIONS.join(' and ')}; contents were not parsed (a version mismatch, not broken data)`,
         },
       ]);
+    }
+    if (formatVersion.declared === '2') {
+      // Read again with format 2's locations: its keys differ (issues · packages · specs).
+      const v2 = await readGrovespecStatusV2(this, projectRoot, formatVersion, await this.loadConfig(projectRoot, DEFAULT_PATHS_V2));
+      const upgrade = await grovespecUpgradeOffer(projectRoot);
+      return upgrade ? { ...v2, upgrade } : v2;
     }
 
     const tree = await this.parseTree(projectRoot, blocked.has('tree') ? null : config.paths.tree);
@@ -267,7 +295,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     const reopenedDrafts = reviews
       .filter((r) => r.kind === 'verify' && r.reopenedSpec === true && tree.byId.get(r.nodeId)?.status === 'draft')
       .map((r) => r.nodeId);
-    const { recheck, milestone, growNeededIds, stepUnknownIds, errors: runtimeErrors } = await this.readRuntimeState(
+    const { recheck, milestone, hotfixes, packages, growNeededIds, stepUnknownIds, errors: runtimeErrors } = await this.readRuntimeState(
       projectRoot,
       blocked.has('review') ? null : config.paths.review,
       allDone,
@@ -275,6 +303,9 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     );
     if (growNeededIds.length > 0) derived.growNeededIds = growNeededIds;
     if (stepUnknownIds.length > 0) derived.stepUnknownIds = stepUnknownIds;
+
+    // Story BS-52: a newer bundled GroveSpec this project can move onto.
+    const upgrade = await grovespecUpgradeOffer(projectRoot);
 
     const parseErrors = [
       ...configErrors,
@@ -287,6 +318,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     ];
 
     return {
+      format: '1',
       formatVersion,
       config,
       tree: tree.roots,
@@ -295,7 +327,33 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       specDocs,
       recheck,
       milestone,
+      hotfixes,
+      ...(packages !== undefined && { packages }),
       ...(parseErrors.length > 0 && { parseErrors }),
+      ...(upgrade !== undefined && { upgrade }),
+    };
+  }
+
+  /**
+   * Story BS-55: a format-2 project's work packages for the board, each with its file — the
+   * runtime's own reading, from the run the dashboard poll keeps. null when the project is not
+   * on format 2 (no config, format 1, a closed format gate): nothing more is read or run then.
+   * `filesReadable` is false when `paths.packages` resolves outside the project — the board then
+   * stats none of its files. Throws when the runtime does not answer.
+   */
+  async readBoardPackages(projectRoot: string): Promise<{ packages: GrovespecPackageV2[]; filesReadable: boolean } | null> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(path.join(projectRoot, CONFIG_FILE), 'utf-8');
+    } catch {
+      return null; // No config: not a GroveSpec project (an unreadable one is the overview's to say).
+    }
+    const gate = this.gateFormatVersion(raw);
+    if (gate.state !== 'supported' || gate.declared !== '2') return null;
+    const { config, blocked } = await this.loadConfig(projectRoot, DEFAULT_PATHS_V2);
+    return {
+      packages: await readPackagesV2(projectRoot, config.paths.packages),
+      filesReadable: !blocked.has('packages'),
     };
   }
 
@@ -307,8 +365,11 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     const running = this.statusRuns.get(cwd);
     if (running) return running;
     const run = (async () => {
-      const { stdout } = await execFileAsync(process.execPath, [await bundledCli(), 'status', '--json'], {
+      const { stdout } = await execFileAsync(process.execPath, [await bundledCli('1'), 'status', '--json'], {
         cwd,
+        // A poll must not take git's optional index lock: a commit in flight (the person's, or
+        // the GroveSpec upgrade's) would fail on it — the server's own git calls already say so.
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
         timeout: STATUS_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
@@ -323,8 +384,25 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     return run;
   }
 
+  /**
+   * Every node of the open work package that holds `nodeId`, itself included —
+   * [] when the project keeps no package ledger or no open package holds it.
+   * Read from `status --json`, so the runtime's own ledger rules decide; throws
+   * when that run fails. On demand only (review evidence), never from the poll.
+   */
+  async openPackageNodes(projectRoot: string, nodeId: string): Promise<string[]> {
+    try {
+      await fs.stat(path.join(projectRoot, PACKAGES_FILE));
+    } catch (e) {
+      if (errnoCode(e) === 'ENOENT') return [];
+      throw e;
+    }
+    const status = await this.runtimeStatus(projectRoot);
+    return (status.packages?.list ?? []).find((p) => p.open && p.nodes.includes(nodeId))?.nodes ?? [];
+  }
+
   /** Closed milestones: the paths.review/retro-N.md records, ascending N. */
-  private async readRetroRecords(projectRoot: string, reviewDir: string | null): Promise<GrovespecMilestoneState['records']> {
+  async readRetroRecords(projectRoot: string, reviewDir: string | null): Promise<GrovespecMilestoneState['records']> {
     const records: GrovespecMilestoneState['records'] = [];
     if (reviewDir === null) return records; // blocked location (loadConfig)
     try {
@@ -348,8 +426,11 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
    * `status --json`. It runs only when one of them can be non-trivial: a
    * candidate or wait ledger exists, every node is done (the one state where
    * `next` asks retro, so owed/broken stay false/null elsewhere), or a draft
-   * carries a reopen mark. A project mid-build with none of those spawns
-   * nothing on the 5 s dashboard poll. Ledger I/O failures are checked here
+   * carries a reopen mark, a work-package ledger exists (GroveSpec 0.30.0), or
+   * HEAD moved since the last hotfix verdict (GroveSpec 0.29.0 — owed hotfixes
+   * are a question of history alone, so one `git rev-parse HEAD` per poll keeps
+   * the verdict exact). A project mid-build with none of those spawns no runtime
+   * on the 5 s dashboard poll. Ledger I/O failures are checked here
    * first, because the runtime reads an unreadable ledger as an absent one; an
    * unreadable Task the runtime refuses itself, as `next` does.
    */
@@ -361,6 +442,8 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
   ): Promise<{
     recheck: GrovespecRecheckState;
     milestone: GrovespecMilestoneState;
+    hotfixes: GrovespecHotfixState;
+    packages?: GrovespecPackageState;
     growNeededIds: string[];
     stepUnknownIds: string[];
     errors: GrovespecParseError[];
@@ -373,6 +456,27 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     const milestone: GrovespecMilestoneState = {
       records: await this.readRetroRecords(projectRoot, reviewDir), owed: false, broken: null,
     };
+    const cwd = path.resolve(projectRoot);
+    const head = await this.headOf(cwd);
+    const cachedHotfixes = this.hotfixVerdicts.get(cwd);
+    let hotfixes: GrovespecHotfixState =
+      cachedHotfixes?.head === head ? cachedHotfixes.state : { owed: [], broken: null };
+    const failHotfixes = (message: string) => {
+      hotfixes = { owed: [], broken: message };
+    };
+    let packages: GrovespecPackageState | undefined;
+    const failPackages = (message: string) => {
+      packages ??= { path: PACKAGES_FILE, problems: [], list: [] };
+      packages.problems.push(message);
+      errors.push({ source: 'packages', file: PACKAGES_FILE, message });
+    };
+    // A broken hotfix verdict is said on every poll, the kept one included.
+    const answer = () => ({
+      recheck, milestone, hotfixes, ...(packages !== undefined && { packages }), ...steps,
+      errors: hotfixes.broken === null
+        ? errors
+        : [...errors, { source: 'hotfixes' as const, file: '.git', message: hotfixes.broken }],
+    });
     const read = async (file: string): Promise<{ raw: string | null; problem?: string }> => {
       try {
         return { raw: await fs.readFile(path.join(projectRoot, file), 'utf-8') };
@@ -382,7 +486,9 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
           : { raw: null, problem: `unreadable ${file} (${errMessage(e)})` };
       }
     };
-    const [candidates, waits] = await Promise.all([read(CANDIDATES_FILE), read(WAITS_FILE)]);
+    const [candidates, waits, packageLedger] = await Promise.all([
+      read(CANDIDATES_FILE), read(WAITS_FILE), read(PACKAGES_FILE),
+    ]);
     const failCandidates = (message: string) => {
       recheck.state = 'broken';
       recheck.broken = message;
@@ -394,8 +500,12 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     };
     if (candidates.problem) failCandidates(candidates.problem);
     if (waits.problem) failWaits(waits.problem);
-    if (candidates.raw === null && waits.raw === null && !allDone && reopenedDrafts.length === 0) {
-      return { recheck, milestone, ...steps, errors };
+    if (packageLedger.problem) failPackages(packageLedger.problem);
+    if (
+      candidates.raw === null && waits.raw === null && packageLedger.raw === null &&
+      !allDone && reopenedDrafts.length === 0 && cachedHotfixes?.head === head
+    ) {
+      return answer();
     }
 
     let status: RuntimeStatus;
@@ -405,6 +515,9 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       const why = `status --json failed (${runFailure(e)})`;
       if (candidates.raw !== null) failCandidates(`${why} — cannot determine recheck obligations`);
       if (waits.raw !== null) failWaits(`${why} — cannot read the wait ledger`);
+      if (packageLedger.raw !== null) failPackages(`${why} — cannot read the work-package ledger`);
+      // Not kept: the next poll asks again rather than carry a failed run's silence.
+      if (cachedHotfixes?.head !== head) failHotfixes(`${why} — cannot determine whether a hotfix owes its alignment`);
       if (allDone) milestone.broken = `${why} — cannot determine whether a retro is owed`;
       if (reopenedDrafts.length > 0) {
         steps.stepUnknownIds = reopenedDrafts;
@@ -414,7 +527,23 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
           message: `${why} — cannot tell whether the reopened drafts ${reopenedDrafts.join(', ')} go to grow or verify`,
         });
       }
-      return { recheck, milestone, ...steps, errors };
+      return answer();
+    }
+
+    if (status.hotfixes === undefined) {
+      failHotfixes('status --json carried no hotfixes field — cannot determine whether a hotfix owes its alignment');
+    } else {
+      this.hotfixVerdicts.set(cwd, { head, state: status.hotfixes });
+      hotfixes = status.hotfixes;
+    }
+    if (packageLedger.raw !== null) {
+      packages = {
+        path: PACKAGES_FILE,
+        problems: [],
+        list: (status.packages?.list ?? []).map((p) => ({ id: p.id, model: p.model, nodes: p.nodes, open: p.open })),
+      };
+      if (status.packages === undefined) failPackages('status --json carried no packages field — cannot read the work-package ledger');
+      else status.packages.problems.forEach(failPackages);
     }
 
     if (reopenedDrafts.length > 0) {
@@ -428,10 +557,10 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       milestone.owed = status.retro.owed;
       milestone.broken = status.retro.broken;
     }
-    if (candidates.raw === null) return { recheck, milestone, ...steps, errors };
+    if (candidates.raw === null) return answer();
     if (status.recheck.broken !== null) {
       failCandidates(status.recheck.broken);
-      return { recheck, milestone, ...steps, errors };
+      return answer();
     }
 
     const entry = (e: GrovespecRecheckCandidate): GrovespecRecheckCandidate => ({
@@ -441,7 +570,30 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     recheck.armed = status.recheck.open.filter((e) => e.armed).map(entry);
     recheck.waiting = status.recheck.open.filter((e) => !e.armed).map(entry);
     recheck.state = recheck.armed.length > 0 ? 'armed' : recheck.waiting.length > 0 ? 'waiting' : 'empty';
-    return { recheck, milestone, ...steps, errors };
+    return answer();
+  }
+
+  /**
+   * The last hotfix verdict per project, keyed by the HEAD it was read at:
+   * the runtime's hotfixState reads history only, so an unchanged HEAD keeps
+   * it exact without another runtime run.
+   */
+  private readonly hotfixVerdicts = new Map<string, { head: string; state: GrovespecHotfixState }>();
+
+  /**
+   * HEAD's sha — or, when git does not answer (not a repository, an unborn
+   * branch, no git), that answer itself. Either way it is the key the hotfix
+   * verdict was read at; the runtime decides what the answer means.
+   */
+  private async headOf(cwd: string): Promise<string> {
+    try {
+      const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd, timeout: STATUS_TIMEOUT_MS, windowsHide: true,
+      });
+      return stdout.trim();
+    } catch (e) {
+      return `!${runFailure(e)}`;
+    }
   }
 
   /**
@@ -482,8 +634,8 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     // migration case.
     if (declared === null || declared === '') return { state: 'pre-versioning', declared: null };
 
-    // Steps 4/5 — raw-spelling compare against the format this parser reads.
-    return declared === GROVESPEC_FORMAT_VERSION
+    // Steps 4/5 — raw-spelling compare against the formats a reader here reads.
+    return (GROVESPEC_FORMAT_VERSIONS as readonly string[]).includes(declared)
       ? { state: 'supported', declared }
       : { state: 'mismatch', declared };
   }
@@ -493,7 +645,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
    * after whitespace, and only outside `"…"`/`'…'`; trailing whitespace is
    * trimmed from what remains.
    */
-  private stripInlineComment(s: string): string {
+  stripInlineComment(s: string): string {
     let out = '';
     let quote = '';
     for (let i = 0; i < s.length; i++) {
@@ -569,13 +721,17 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
    * The returned paths are project-relative resolved values — the dashboard
    * never reads outside the project root and the client never re-interprets.
    */
-  private async loadConfig(
+  async loadConfig<P extends Record<string, string> = GrovespecConfig['paths']>(
     projectRoot: string,
+    // Each format names its own locations (format 2: issues · packages · specs, no findings).
+    defaults: P = DEFAULT_PATHS as unknown as P,
   ): Promise<{
-    config: GrovespecConfig;
+    config: { language?: string; paths: P };
     raw?: string;
+    /** The parsed mapping (absent when the file is missing or not a mapping). */
+    data?: Record<string, unknown>;
     /** Locations whose real path leaves the project — never read. */
-    blocked: Set<keyof GrovespecConfig['paths']>;
+    blocked: Set<keyof P>;
     errors: GrovespecParseError[];
   }> {
     const errors: GrovespecParseError[] = [];
@@ -615,8 +771,8 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     }
 
     const rawPaths = isMapping(data?.paths) ? data.paths : {};
-    const paths = { ...DEFAULT_PATHS };
-    for (const key of Object.keys(DEFAULT_PATHS) as Array<keyof GrovespecConfig['paths']>) {
+    const paths: P = { ...defaults };
+    for (const key of Object.keys(defaults) as Array<keyof P & string>) {
       const value = rawPaths[key];
       if (typeof value !== 'string' || value.trim() === '') continue;
       const relative = this.relativizeInsideRoot(projectRoot, value);
@@ -624,10 +780,10 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
         errors.push({
           source: 'config',
           file: CONFIG_FILE,
-          message: `paths.${key} ('${value}') escapes the project root — contract default '${DEFAULT_PATHS[key]}' applies`,
+          message: `paths.${key} ('${value}') escapes the project root — contract default '${defaults[key]}' applies`,
         });
       } else {
-        paths[key] = relative;
+        (paths as Record<string, string>)[key] = relative;
       }
     }
 
@@ -635,8 +791,8 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     // the project (a symbolic link or junction — git stores both) is not read at
     // all, or its text would ride the payload (tree.md lines are quoted into
     // parseErrors, review records into openIssues).
-    const blocked = new Set<keyof GrovespecConfig['paths']>();
-    for (const key of Object.keys(paths) as Array<keyof GrovespecConfig['paths']>) {
+    const blocked = new Set<keyof P>();
+    for (const key of Object.keys(paths) as Array<keyof P & string>) {
       if (await realPathEscapes(path.join(projectRoot, paths[key]), projectRoot)) {
         blocked.add(key);
         errors.push({
@@ -651,6 +807,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     return {
       config: { ...(language !== undefined && { language }), paths },
       ...(raw !== undefined && { raw }),
+      ...(data !== undefined && { data }),
       blocked,
       errors,
     };
@@ -678,7 +835,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
    * `source:'tree'` parseErrors while parsing continues best-effort (nearest
    * valid ancestor, first occurrence wins, forest kept).
    */
-  private async parseTree(projectRoot: string, treePath: string | null): Promise<ParsedTree> {
+  async parseTree(projectRoot: string, treePath: string | null, prefix: GrovespecNodePrefix = 'TASK'): Promise<ParsedTree> {
     const parsed: ParsedTree = {
       roots: [],
       byId: new Map(),
@@ -711,24 +868,25 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
     parsed.exists = true;
 
     const content = raw.replace(/<!--[\s\S]*?-->/g, '');
+    const itemRe = new RegExp(`^([ \\t\\v\\f\\r]*)-[ \\t\\v\\f\\r]*(${prefix}-[0-9]+)[ \\t\\v\\f\\r]*$`);
     // Ancestor chain of already-placed items (id + effective depth).
     const stack: Array<{ id: string; depth: number }> = [];
 
     for (const line of content.split(/\r?\n/)) {
       if (line.trim() === '') continue;
       // Upstream treeRows grammar: `#`-lines are comments, an item is
-      // `- TASK-N` alone on its line with OPTIONAL space after the dash
-      // (`-TASK-5` is valid), and any other id is simply not an item. Lines
-      // outside all three shapes are what `grovespec validate` rejects
+      // `- TASK-N` (`- SPEC-N` in format 2) alone on its line with OPTIONAL
+      // space after the dash (`-TASK-5` is valid), and any other id is simply
+      // not an item. Lines outside all three shapes are what `grovespec validate` rejects
       // (badTreeLines) — surfaced here so a node-looking line never vanishes
       // without a word.
       if (/^[ \t\v\f\r]*#/.test(line) || /^<!--/.test(line)) continue;
-      const item = line.match(/^([ \t\v\f\r]*)-[ \t\v\f\r]*(TASK-[0-9]+)[ \t\v\f\r]*$/);
+      const item = line.match(itemRe);
       if (!item) {
         parsed.errors.push({
           source: 'tree',
           file: treePath,
-          message: `line outside the \`- TASK-N\` item grammar — ignored ('${line.trim().slice(0, 80)}')`,
+          message: `line outside the \`- ${prefix}-N\` item grammar — ignored ('${line.trim().slice(0, 80)}')`,
         });
         continue;
       }
@@ -780,36 +938,34 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       stack.push({ id, depth });
     }
 
-    if (parsed.roots.length > 1) {
-      parsed.errors.push({
-        source: 'tree',
-        file: treePath,
-        message: `${parsed.roots.length} root nodes — the contract expects a single-root tree (kept as a forest)`,
-      });
-    }
+    // Several top-level nodes are a valid tree: GroveSpec's tree.md format sets no single root and
+    // its validate accepts a forest, so it is kept whole and not reported as a read error.
     return parsed;
   }
 
   /**
-   * Enumerate `TASK-*.md` under paths.tasks and read each file's frontmatter.
+   * Enumerate the node files (`TASK-*.md`; `SPEC-*.md` in format 2) under the
+   * node directory and read each file's frontmatter.
    * A missing directory means zero tasks (absence is not breakage). Missing or
    * unparseable frontmatter keeps the file as an id-only entry (`name` falls
    * back to the id at merge time); type-mismatched fields are ignored — every
    * such degradation surfaces a `source:'task'` parseError. The filename is
    * authoritative for the id (a differing frontmatter id is reported).
    */
-  private async readTaskFiles(
+  async readTaskFiles(
     projectRoot: string,
     tasksDir: string,
+    prefix: GrovespecNodePrefix = 'TASK',
   ): Promise<{ tasks: Map<string, TaskFileData>; taskFileCount: number; errors: GrovespecParseError[] }> {
     const errors: GrovespecParseError[] = [];
     const tasks = new Map<string, TaskFileData>();
+    const noun = nodeNoun(prefix);
 
     let names: string[];
     try {
       const entries = await fs.readdir(dirPath(projectRoot, tasksDir), { withFileTypes: true });
       names = entries
-        .filter((e) => e.isFile() && TASK_FILE_RE.test(e.name))
+        .filter((e) => e.isFile() && nodeFileRe(prefix).test(e.name))
         .map((e) => e.name)
         .sort();
     } catch (e) {
@@ -819,7 +975,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
         errors.push({
           source: 'task',
           file: tasksDir,
-          message: `tasks directory could not be listed (${errMessage(e)}) — node state is unknown, not absent`,
+          message: `${noun}s directory could not be listed (${errMessage(e)}) — node state is unknown, not absent`,
         });
       }
       return { tasks, taskFileCount: 0, errors };
@@ -835,7 +991,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       try {
         content = await fs.readFile(path.join(projectRoot, tasksDir, name), 'utf-8');
       } catch (e) {
-        fieldError(`unreadable task file (${errMessage(e)}) — kept with name = id`);
+        fieldError(`unreadable ${noun} file (${errMessage(e)}) — kept with name = id`);
         tasks.set(fileId, data);
         continue;
       }
@@ -897,7 +1053,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       // token silently means "no dependency" there — mirroring that here keeps
       // the dashboard's blocked judgment identical to `grovespec next`'s, and
       // the parseErrors say out loud what the runtime drops without a word.
-      const blockedRaw = parseInlineBlockedBy(frontmatterRaw);
+      const blockedRaw = parseInlineBlockedBy(frontmatterRaw, prefix);
       if (blockedRaw !== undefined) {
         data.blockedBy = blockedRaw.ids;
         if (
@@ -906,11 +1062,11 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
           fm.blocked_by.length > 0
         ) {
           fieldError(
-            'blocked_by is written block-style — the runtime reads only the inline `[TASK-2, …]` form, so this counts as no dependencies',
+            `blocked_by is written block-style — the runtime reads only the inline \`[${prefix}-2, …]\` form, so this counts as no dependencies`,
           );
         }
         for (const token of blockedRaw.droppedTokens) {
-          fieldError(`blocked_by token '${token}' is not a TASK-N id — not a dependency (the runtime ignores it)`);
+          fieldError(`blocked_by token '${token}' is not a ${prefix}-N id — not a dependency (the runtime ignores it)`);
         }
       }
       if (fm.tdd !== undefined) {
@@ -934,12 +1090,14 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
    * surfaces a `source:'consistency'` parseError (FORMATS.md: every tree id
    * must have a task file and vice-versa).
    */
-  private mergeTasksIntoTree(
+  mergeTasksIntoTree(
     parsed: ParsedTree,
     tasks: Map<string, TaskFileData>,
     tasksDir: string,
+    prefix: GrovespecNodePrefix = 'TASK',
   ): GrovespecParseError[] {
     const errors: GrovespecParseError[] = [];
+    const noun = nodeNoun(prefix);
 
     for (const id of parsed.order) {
       const node = parsed.byId.get(id)!;
@@ -948,7 +1106,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
         errors.push({
           source: 'consistency',
           file: posixJoin(tasksDir, `${id}.md`),
-          message: `'${id}' is listed in tree.md but has no task file — kept with name = id`,
+          message: `'${id}' is listed in tree.md but has no ${noun} file — kept with name = id`,
         });
         continue;
       }
@@ -967,7 +1125,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
         errors.push({
           source: 'consistency',
           file: task.filePath,
-          message: `task file '${id}' is not listed in tree.md — not attached to the tree`,
+          message: `${noun} file '${id}' is not listed in tree.md — not attached to the tree`,
         });
       }
     }
@@ -1247,20 +1405,47 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
   async readCodeReviewRecord(
     projectRoot: string,
     nodeId: string,
-  ): Promise<{ gated: boolean; reviewDir: string; tasksDir: string; cycle: GrovespecReviewCycle | null }> {
-    const { config, raw, blocked } = await this.loadConfig(projectRoot);
-    const reviewDir = config.paths.review;
-    const tasksDir = config.paths.tasks;
-    const gate = this.gateFormatVersion(raw).state;
-    if (gate === 'mismatch' || gate === 'ambiguous') return { gated: true, reviewDir, tasksDir, cycle: null };
-    if (blocked.has('review')) return { gated: false, reviewDir, tasksDir, cycle: null };
+  ): Promise<{
+    gated: boolean;
+    /** The project's format — which target ids it reviews (TASK-N · WP-N). */
+    format: '1' | '2';
+    reviewDir: string;
+    /** Where the node files are: paths.tasks (format 1) · paths.specs (format 2). */
+    nodeDir: string;
+    /** Format 2: paths.packages · paths.issues, and the package's members (its file's `nodes:`). */
+    packagesDir?: string;
+    issuesDir?: string;
+    members?: string[];
+    cycle: GrovespecReviewCycle | null;
+  }> {
+    const first = await this.loadConfig(projectRoot);
+    const gate = this.gateFormatVersion(first.raw);
+    if (gate.state === 'mismatch' || gate.state === 'ambiguous') {
+      return { gated: true, format: '1', reviewDir: first.config.paths.review, nodeDir: first.config.paths.tasks, cycle: null };
+    }
+    const format = gate.declared === '2' ? '2' : '1';
+    const v2Config = format === '2' ? await this.loadConfig(projectRoot, DEFAULT_PATHS_V2) : null;
+    const reviewDir = (v2Config ?? first).config.paths.review;
+    const nodeDir = v2Config === null ? first.config.paths.tasks : v2Config.config.paths.specs;
+    const blocked = (v2Config ?? first).blocked as Set<string>;
+    let v2: { packagesDir: string; issuesDir: string; members: string[] } | undefined;
+    if (v2Config !== null) {
+      const { paths } = v2Config.config;
+      v2 = {
+        packagesDir: paths.packages,
+        issuesDir: paths.issues,
+        members: blocked.has('packages') ? [] : await this.packageMembers(projectRoot, paths.packages, nodeId),
+      };
+    }
+    const answer = { gated: false, format, reviewDir, nodeDir, ...v2 } as const;
+    if (blocked.has('review')) return { ...answer, cycle: null };
 
     const filePath = posixJoin(reviewDir, `${nodeId}.review.yaml`);
     let rawReview: string;
     try {
       rawReview = await fs.readFile(path.join(projectRoot, filePath), 'utf-8');
     } catch {
-      return { gated: false, reviewDir, tasksDir, cycle: null };
+      return { ...answer, cycle: null };
     }
     const logPath = posixJoin(reviewDir, `${nodeId}.test.log`);
     const logExists = await fs
@@ -1274,14 +1459,34 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
       testLogPath: logExists ? logPath : undefined,
       errors: [],
     });
-    return { gated: false, reviewDir, tasksDir, cycle: cycle ?? null };
+    return { ...answer, cycle: cycle ?? null };
+  }
+
+  /**
+   * A package's members — its file's `nodes:` frontmatter line, the inline flow
+   * list the runtime writes (`nodes: [SPEC-5, SPEC-6]`), `SPEC-N` tokens only.
+   * [] when the file or the line is not there.
+   */
+  private async packageMembers(projectRoot: string, packagesDir: string, packageId: string): Promise<string[]> {
+    let text: string;
+    try {
+      text = await fs.readFile(path.join(projectRoot, posixJoin(packagesDir, `${packageId}.md`)), 'utf-8');
+    } catch {
+      return [];
+    }
+    const fm = splitFrontmatter(text);
+    if (fm === undefined) return [];
+    return this.stripInlineComment(frontmatterValue(fm, 'nodes'))
+      .replace(/[[\] ]/g, '')
+      .split(',')
+      .filter((t) => nodeIdRe('SPEC').test(t));
   }
 
   /**
    * Parse one review-state file into a cycle, or undefined (with a parseError)
    * when nothing usable is in it.
    */
-  private parseReviewCycle(
+  parseReviewCycle(
     rawReview: string,
     ctx: {
       nodeId: string;
@@ -1580,7 +1785,7 @@ class GrovespecStatusService implements MethodologyStatusProvider<GrovespecStatu
   }
 
   /** Recursively count regular files under a directory (0 when unreadable). */
-  private async countFiles(dirPath: string): Promise<number> {
+  async countFiles(dirPath: string): Promise<number> {
     let count = 0;
     try {
       const entries = await fs.readdir(dirPath, { withFileTypes: true });

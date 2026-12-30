@@ -100,7 +100,13 @@
       "alreadyExists": "O projeto já existe.",
       "methodologyBundlesFailed": "Erro ao buscar os pacotes de metodologia.",
       "alreadyInstalled": "Já existe uma metodologia instalada neste projeto.",
+      "methodologyVersionConflict": "Este projeto já tem outra versão do GroveSpec instalada, por isso nada foi instalado por cima: os arquivos existentes nunca são sobrescritos e o runtime misturaria duas versões. Em vez disso, atualize-o pelo botão de atualização do painel do GroveSpec ou das configurações do projeto.",
+      "weavedocVersionConflict": "Este projeto já tem outra versão do WeaveDoc instalada, por isso nada foi instalado por cima: os arquivos existentes nunca são sobrescritos e o runtime misturaria duas versões. Em vez disso, atualize-o pelo botão de atualização do painel do WeaveDoc.",
       "noMethodologyVersion": "Nenhuma versão de metodologia disponível.",
+      "notGrovespec": "Este projeto não segue o GroveSpec.",
+      "grovespecUpgradeFailed": "Não foi possível atualizar o GroveSpec.",
+      "notWeavedoc": "Este projeto não segue o WeaveDoc.",
+      "weavedocUpgradeFailed": "Não foi possível atualizar o WeaveDoc.",
       "methodologySetupFailed": "Erro durante a instalação da metodologia.",
       "methodologyHomeRefused": "A pasta do projeto é a sua pasta pessoal, então nenhuma metodologia é instalada: os comandos e habilidades dela se aplicariam a todos os projetos.",
       "methodologyTransitionFailed": "Erro durante a transição da metodologia.",
@@ -154,6 +160,8 @@
     "error": {
       "saveNameFailed": "Erro ao salvar nome da sessão.",
       "savePinFailed": "Erro ao salvar o estado de fixação da sessão.",
+      "mcpReloadFailed": "Não foi possível recarregar os servidores MCP: {{reason}}",
+      "engineRestartFailed": "Não foi possível reiniciar o motor: {{reason}}",
       "invalidOrigin": "O nome da ação do painel é inválido.",
       "saveOriginFailed": "Erro ao salvar qual ação do painel iniciou a sessão.",
       "markAllReadFailed": "Erro ao marcar as sessões como lidas.",
@@ -205,6 +213,10 @@
     "error": {
       "pathTraversal": "Traversal de caminho detectado.",
       "fileNotFound": "Arquivo não encontrado.",
+      "securityOverrideOff": "Abrir algo bloqueado por segurança está desligado. Ative primeiro em Configurações › Geral.",
+      "notNetworkPath": "Não é um caminho de compartilhamento de rede.",
+      "networkPathUnsupported": "Caminhos de compartilhamento de rede só podem ser abertos quando o servidor do Hammoc roda no Windows.",
+      "externalImageFailed": "Não foi possível mostrar a imagem externa (não é uma imagem, é grande demais ou inacessível).",
       "directoryNotFound": "Diretório não encontrado.",
       "notADirectory": "Não é um diretório.",
       "readError": "Erro de leitura do arquivo.",
@@ -373,6 +385,7 @@
         "credentials-rejected": "Causa: a senha do repositório ou as chaves de acesso foram rejeitadas.",
         "bucket-missing": "Causa: o bucket de destino não existe.",
         "network": "Causa: não foi possível alcançar o destino.",
+        "gdrive-signed-out": "Causa: o login do Google não é mais válido (foi revogado ou expirou). Entre no Google novamente em Configurações › Backup.",
         "permission-denied": "Causa: permissão de escrita no destino negada.",
         "repo-locked": "Causa: o repositório está bloqueado. O Hammoc nunca remove bloqueios — libere-o você mesmo no destino.",
         "redaction-leak": "Causa: um segredo permaneceu após a redação, então o backup não foi iniciado.",
@@ -594,11 +607,22 @@
       "updateCheckDevOnly": "A verificação de atualização não está disponível no modo de desenvolvimento.",
       "npmCheckFailed": "Falha ao verificar o registro npm.",
       "useRebuildInDev": "Use reconstruir e reiniciar no modo de desenvolvimento.",
-      "operationInProgress": "Uma operação já está em andamento."
+      "operationInProgress": "Uma operação já está em andamento.",
+      "safeRestart": {
+        "PLAN_ACTIVE": "Um reinício já está sendo preparado.",
+        "NO_PLAN": "Nenhum reinício está sendo preparado.",
+        "NOT_WAITING": "O reinício não está aguardando (já está em andamento ou não existe).",
+        "UNKNOWN_TURN": "Essa conversa não tem um turno em andamento."
+      }
     },
     "info": {
       "buildStarted": "Compilação iniciada. Consulte /api/server/build-status para acompanhar o progresso.",
       "updateStarted": "Atualização iniciada. Consulte /api/server/build-status para acompanhar o progresso."
+    },
+    "safeRestart": {
+      "stopRequest": "[Hammoc] O servidor vai reiniciar. Pare no próximo ponto seguro: termine ou desfaça qualquer edição pela metade para não deixar nada quebrado e responda brevemente com o que fez e o que falta. Não comece trabalho novo. Depois do reinício você será avisado para continuar.",
+      "continuePrompt": "[Hammoc] O servidor reiniciou. Continue o trabalho que você parou por causa do reinício, de onde parou.",
+      "cancelledPrompt": "[Hammoc] O reinício foi cancelado. Continue o trabalho que você parou, de onde parou."
     }
   },
   "bmadStatus": {
@@ -612,6 +636,7 @@
     "readError": "Erro ao ler preferências.",
     "writeError": "Erro ao salvar preferências.",
     "invalidAssistantEnabled": "A opção do assistente deve estar ligada ou desligada.",
+    "invalidSecurityOverride": "A opção de bloqueios de segurança deve estar ligada ou desligada.",
     "invalidHamiBubbles": "Os balões devem indicar ligado ou desligado para cada tipo de novidade de Hami.",
     "invalidServerLogLevel": "O nível de log do servidor deve ser ERROR, WARN, INFO, DEBUG ou VERBOSE.",
     "invalidClaudeTurnLimit": "{{key}} deve ser um número entre {{min}} e {{max}}, ou null.",
@@ -762,6 +787,34 @@
         "bundledReadOnly": "Snippets incluídos são somente leitura. Clone para o escopo do projeto ou global para personalizar.",
         "tooLarge": "Snippets podem ter no máximo 100KB. Encurte o conteúdo ou divida-o em vários snippets."
       }
+    }
+  },
+  "projectArchive": {
+    "error": {
+      "not-found": "O projeto ou arquivo não foi encontrado.",
+      "runner-active": "Uma execução de script ainda está ativa neste projeto. Pare-a ou espere terminar e arquive novamente.",
+      "self-protected": "A pasta deste projeto contém o próprio Hammoc ou seus dados ({{path}}), então não pode ser arquivada.",
+      "nested-project": "Há outro projeto registrado dentro desta pasta ({{path}}). Arquive ou remova esse projeto primeiro.",
+      "relocation": "Este projeto está sendo movido ou tem uma mudança inacabada. Conclua a mudança primeiro.",
+      "busy": "Este projeto ou arquivo já está sendo arquivado ou restaurado.",
+      "changed": "Um arquivo mudou enquanto o arquivo compactado era criado. Nada foi removido — tente novamente.",
+      "target-exists": "Já existe algo em {{path}}. Mova ou remova e restaure novamente. Nada foi gravado.",
+      "verify-failed": "O arquivo compactado não correspondeu aos arquivos ao ser relido. Nada foi removido.",
+      "corrupt": "O arquivo compactado não pode ser lido ou não corresponde ao seu conteúdo. Nada foi restaurado.",
+      "previewFailed": "Erro ao verificar o projeto para arquivar.",
+      "archiveFailed": "Erro ao arquivar o projeto.",
+      "listFailed": "Erro ao carregar a lista de arquivos.",
+      "restoreFailed": "Erro ao restaurar o arquivo.",
+      "deleteFailed": "Erro ao excluir o arquivo."
+    }
+  },
+  "codexImageCleanup": {
+    "error": {
+      "previewFailed": "Não foi possível verificar os registros do Codex.",
+      "startFailed": "Não foi possível iniciar a limpeza de imagens do Codex.",
+      "backup-running": "Há um backup ou restauração em andamento. Inicie a limpeza quando terminar.",
+      "already-running": "Uma limpeza de imagens do Codex já está em andamento.",
+      "sqlite-unsupported": "O Node.js deste servidor não consegue abrir o índice de histórico do Codex (é preciso Node.js 22.5 ou posterior)."
     }
   }
 }

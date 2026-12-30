@@ -755,7 +755,7 @@ export function CommandEditor({ card, projectSlug, onClose }: Props) {
               <span
                 className="inline-flex items-center text-xs px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200"
                 title={t('harness.command.bmadMirrorMarker', {
-                  defaultValue: '.bmad-core mirror — managed by BMad',
+                  defaultValue: '.bmad-core mirror — managed by BMad v4',
                 })}
               >
                 .bmad-core

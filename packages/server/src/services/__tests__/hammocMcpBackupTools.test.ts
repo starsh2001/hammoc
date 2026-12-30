@@ -362,3 +362,31 @@ describe('hammoc_backup_run', () => {
     expect(deps.runner.start).toHaveBeenCalledWith({ trigger: 'manual', acknowledgeFirstBackup: true });
   });
 });
+
+describe('Google Drive (Story BS-50)', () => {
+  const withGdrive = { ...binary, gdriveAvailable: true };
+
+  it('set_destination saves nothing for gdrive and points at the google-drive card', async () => {
+    const { call, deps } = setup({
+      restic: { getBinaryStatus: vi.fn(async () => withGdrive), verifyConnection: vi.fn() } as unknown as BackupToolDeps['restic'],
+    });
+    const res = (await call(HAMMOC_BACKUP_SET_DESTINATION_TOOL, { kind: 'gdrive' })) as Result;
+    expect(deps.settings.setDestination).not.toHaveBeenCalled();
+    expect(res.structuredContent).toMatchObject({ saved: false, next: { kind: 'google-drive' } });
+  });
+
+  it('set_destination for gdrive is an error when the build has no Google client', async () => {
+    const { call } = setup();
+    const res = (await call(HAMMOC_BACKUP_SET_DESTINATION_TOOL, { kind: 'gdrive' })) as Result;
+    expect(res.isError).toBe(true);
+  });
+
+  it('the google-drive card opens with no destination saved', async () => {
+    const { call, deps } = setup({
+      restic: { getBinaryStatus: vi.fn(async () => withGdrive), verifyConnection: vi.fn() } as unknown as BackupToolDeps['restic'],
+    });
+    const res = (await call(HAMMOC_BACKUP_REQUEST_INPUT_TOOL, { kind: 'google-drive' })) as Result;
+    expect(res.isError).toBeFalsy();
+    expect(deps.ledger.request).toHaveBeenCalledWith('sess-1', 'google-drive', undefined);
+  });
+});

@@ -1,62 +1,54 @@
 /**
- * WeaveDoc material rows (WeaveDoc 0.11.0 — the material-centric dashboard)
+ * WeaveDoc material rows (WeaveDoc 0.11.0 material-centric dashboard; 0.12.0 schema 4)
  *
  * Sibling of weavedocMine / weavedocArtifacts: pure derivations only, no i18n
  * keys and no Tailwind classes. Every judgment here reads fields the server
- * already parsed — a material's status, answer basis, coverage record and the
- * cards that cite it — and names WHICH state a row is in; the card decides how
- * that looks.
+ * already parsed — a material's status, its coverage record, the runtime's
+ * material-debt list and the cards that cite it — and names WHICH state a row is
+ * in; the card decides how that looks.
  *
- * Three rules from the 0.11.0 contract shape every function here:
- *  - A material that answers from its own lines (`answer_basis: fragments`) is
- *    complete with zero cards. Cards are made only for what a document or a
- *    correction needs, so "no cards" is never owed work for it.
- *  - What a selected map did not extract is not a backlog: `selected` is a
- *    record of what was asked for, not a partial `full`.
- *  - A material with no `answer_basis` answers through its cards — every
- *    material older than the field — so for it "no cards and no record" still
- *    means extraction is owed.
+ * Schema 4 changed what a material is for: it answers nothing by itself (no
+ * fragment answers, no answer basis — handoff §1). It grounds cards, and the
+ * runtime says which live materials map still owes (`list` summary.materials,
+ * carried as `derived.unminedMaterialIds`). What a selected map did not extract
+ * is still not a backlog: `selected` is a record of what was asked for, not a
+ * partial `full`.
  */
 
 import type { WeavedocMaterial, WeavedocStatus, WeavedocTruth } from '@hammoc/shared';
 import { weavedocCanonId } from '@hammoc/shared';
 
 /**
- * Whether a search can find the material's lines now. Fragments are cut from
- * `converted.md` at search time, so a readable copy IS readiness — there is no
- * "fragmented" step to record. A `collected` material is searchable but not yet
- * ratified into the extraction pool; a retracted one is withheld (audit only).
+ * Where a material stands in its own life: `unratified` — `collected`, not yet
+ * ratified into the extraction pool; `withdrawn` — retracted, it grounds
+ * nothing (kept for audit); `live` — everything else.
  */
-export type WeavedocSearchReadiness = 'searchable' | 'unratified' | 'withheld';
+export type WeavedocMaterialLifecycle = 'live' | 'unratified' | 'withdrawn';
 
-export function searchReadiness(material: WeavedocMaterial): WeavedocSearchReadiness {
-  if (material.status === 'retracted') return 'withheld';
+export function materialLifecycle(material: WeavedocMaterial): WeavedocMaterialLifecycle {
+  if (material.status === 'retracted') return 'withdrawn';
   if (material.status === 'collected') return 'unratified';
-  return 'searchable';
+  return 'live';
 }
 
-/** The cards that lean on one material, by axis — a display join, not a census number. */
-export interface WeavedocMaterialTruths {
-  /** Cards extracted from it (`source`). */
-  extracted: WeavedocTruth[];
-  /** Cards it independently confirms (`corroborated_by`). */
-  corroborating: WeavedocTruth[];
-}
-
-export function truthsByMaterial(truths: readonly WeavedocTruth[]): Map<string, WeavedocMaterialTruths> {
-  const out = new Map<string, WeavedocMaterialTruths>();
-  const slot = (id: string): WeavedocMaterialTruths => {
-    const key = weavedocCanonId(id) ?? id;
-    let entry = out.get(key);
-    if (entry === undefined) {
-      entry = { extracted: [], corroborating: [] };
-      out.set(key, entry);
-    }
-    return entry;
-  };
+/**
+ * The cards grounded on each material — those whose `source` or whose primary
+ * citation (`judgment.cite.material`) is that material, keyed by canonical id.
+ * A display join, not a census number.
+ */
+export function truthsByMaterial(truths: readonly WeavedocTruth[]): Map<string, WeavedocTruth[]> {
+  const out = new Map<string, WeavedocTruth[]>();
   for (const truth of truths) {
-    if (truth.source !== undefined) slot(truth.source).extracted.push(truth);
-    for (const material of new Set(truth.corroboratedBy ?? [])) slot(material).corroborating.push(truth);
+    const ids = new Set(
+      [truth.source, truth.judgment?.cite?.material]
+        .filter((id): id is string => id !== undefined && id !== '')
+        .map((id) => weavedocCanonId(id) ?? id),
+    );
+    for (const id of ids) {
+      const list = out.get(id);
+      if (list === undefined) out.set(id, [truth]);
+      else list.push(truth);
+    }
   }
   return out;
 }
@@ -65,28 +57,29 @@ export function truthsByMaterial(truths: readonly WeavedocTruth[]): Map<string, 
  * What the mine has carded from a material, and whether anything is owed.
  *
  *  - `full` / `selected` / `legacy` — its coverage record says so.
- *  - `carded` — cards cite it but no record exists (mapped before coverage
- *    existed): not extraction work.
- *  - `not-needed` — answers from its own lines and holds no cards: normal.
- *  - `owed` — answers through cards, holds none, has no record: map's work.
+ *  - `carded` — cards are grounded on it but no record exists: mapped before
+ *    coverage existed (a section or a legacy ruling is owed), or only a correction
+ *    review cited it and it was never extracted (extraction is owed) — the runtime
+ *    does not tell the two apart (its 0.12.7 status line names both).
+ *  - `owed` — the material-debt list names it: map's work.
  *  - `unratified` — `collected`: map does not read it until its batch is ratified.
+ *  - `cited` — no record, no card of its own, and not owed: another card's
+ *    evidence cites it (the runtime counts evidence, not just the primary source).
  *  - `withdrawn` — retracted: it grounds nothing.
  */
-export type WeavedocCurationKind = 'full' | 'selected' | 'legacy' | 'carded' | 'not-needed' | 'owed' | 'unratified' | 'withdrawn';
+export type WeavedocCurationKind = 'full' | 'selected' | 'legacy' | 'carded' | 'owed' | 'unratified' | 'cited' | 'withdrawn';
 
 export function curationOf(
   material: WeavedocMaterial,
   status: Pick<WeavedocStatus, 'derived'>,
-  linked: WeavedocMaterialTruths | undefined,
+  linked: readonly WeavedocTruth[] | undefined,
 ): WeavedocCurationKind {
   if (material.status === 'retracted') return 'withdrawn';
   if (material.coverage !== undefined) return material.coverage.mode;
+  if ((linked?.length ?? 0) > 0) return 'carded';
   const id = weavedocCanonId(material.id) ?? material.id;
-  const cards = (linked?.extracted.length ?? 0) + (linked?.corroborating.length ?? 0);
-  if (cards > 0) return 'carded';
-  if (material.answerBasis === 'fragments') return 'not-needed';
   if (status.derived.unminedMaterialIds.includes(id)) return 'owed';
-  return material.status === 'collected' ? 'unratified' : 'owed';
+  return material.status === 'collected' ? 'unratified' : 'cited';
 }
 
 /**
@@ -110,3 +103,10 @@ export function originalPath(material: WeavedocMaterial, name: string): string {
 export function inboxPath(status: Pick<WeavedocStatus, 'config'>, name: string): string {
   return `${status.config.paths.inbox}/${name}`;
 }
+
+/**
+ * Origins whose words carry a label of their own wherever a fact grounded on
+ * them is read (the runtime's material labels): machine-fetched research, and a
+ * conversation or a user answer whose words stay with their speaker.
+ */
+export const LABELLED_ORIGINS: ReadonlySet<string> = new Set(['research', 'conversation', 'user-answer']);

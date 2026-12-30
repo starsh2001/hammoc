@@ -131,7 +131,7 @@
     "lightMode": "Modo claro",
     "darkMode": "Modo escuro",
     "menuLabel": "Menu",
-    "missingClaudeCommands": "Nenhum arquivo de configuração de agente BMad (.bmad-agent) encontrado. Crie arquivos de agente no seu repositório para usar o recurso de agentes.",
+    "missingClaudeCommands": "Nenhum arquivo de configuração de agente BMad v4 (.bmad-agent) encontrado. Crie arquivos de agente no seu repositório para usar o recurso de agentes.",
     "navigateToExisting": "Navegando para o projeto existente.",
     "createdButMethodologyFailed": "Projeto criado, mas a instalação da metodologia falhou: {{error}}",
     "createdButMethodologyFailedRetry": "Projeto criado, mas a instalação da metodologia falhou: {{error}} Para tentar de novo, na lista de projetos escolha ⋮ → \"Instalar metodologia\" no cartão deste projeto.",
@@ -139,7 +139,52 @@
     "installMethodology": "Instalar metodologia",
     "methodologyInstallSuccess": "Metodologia instalada.",
     "methodologyInstallFailed": "Falha ao instalar a metodologia.",
-    "relocate": "Mover local…"
+    "relocate": "Mover local…",
+    "archive": {
+      "menu": "Arquivar…",
+      "title": "Arquivar projeto",
+      "listTitle": "Projetos arquivados",
+      "listButton": "Projetos arquivados ({{count}})",
+      "loading": "Carregando…",
+      "previewFailed": "Não foi possível ler o que o arquivo conteria.",
+      "includes": "Vai para o arquivo",
+      "includesFolder": "Pasta do projeto — {{size}}, {{files}} arquivos",
+      "includesRecords": "Registros de conversa — {{size}} (Claude {{claude}}, Codex {{codex}})",
+      "includesRunner": "Registros do executor de scripts — {{size}}",
+      "excluded": "Fica de fora — {{size}}",
+      "excludedHint": "Recriado a partir dos arquivos do projeto (dependências, saída de build, caches). Não é restaurado.",
+      "stopsConversations": "As conversas ainda respondendo ({{count}}) serão interrompidas.",
+      "stopsConversations_one": "Uma conversa ainda respondendo será interrompida.",
+      "cancelsSchedules": "Os envios agendados deste projeto ({{count}}) serão cancelados.",
+      "cancelsSchedules_one": "Um envio agendado deste projeto será cancelado.",
+      "blocked": {
+        "runner-active": "Há um script em execução neste projeto. Pare-o primeiro.",
+        "self-protected": "Esta pasta contém o próprio Hammoc ou seus dados ({{path}}), então não pode ser arquivada.",
+        "nested-project": "Há outro projeto dentro desta pasta ({{path}}). Arquive ou remova esse primeiro.",
+        "relocation": "Uma mudança de local deste projeto está em andamento ou inacabada. Conclua ou desfaça primeiro.",
+        "busy": "Este projeto já está sendo arquivado ou restaurado."
+      },
+      "explain": "A pasta e seus registros de conversa são empacotados em um único arquivo compactado na pasta de dados do Hammoc. Os originais só são excluídos depois que o arquivo é relido e verificado. Você pode restaurá-lo a qualquer momento em Projetos arquivados.",
+      "running": "Compactando e verificando…",
+      "runningHint": "Um projeto grande pode levar alguns minutos. Nada é excluído até o arquivo ser verificado.",
+      "confirm": "Arquivar",
+      "done": "{{name}} arquivado — {{size}} (antes {{original}}).",
+      "leftBehind": "O arquivo foi concluído, mas não foi possível excluir (em uso?): {{paths}}",
+      "failed": "Não foi possível arquivar o projeto.",
+      "empty": "Nenhum projeto arquivado.",
+      "listFailed": "Não foi possível ler os projetos arquivados.",
+      "itemMeta": "{{date}} · {{size}} (antes {{original}}) · Claude {{claude}}, Codex {{codex}}",
+      "folderLeft": "A pasta do projeto não pôde ser excluída após o arquivamento e ainda está no disco. Exclua-a antes de restaurar.",
+      "restore": "Restaurar",
+      "restored": "{{name}} restaurado em {{path}}.",
+      "restoreFailed": "Não foi possível restaurar o arquivo.",
+      "delete": "Excluir",
+      "deleted": "O arquivo de {{name}} foi excluído.",
+      "deleteFailed": "Não foi possível excluir o arquivo.",
+      "deleteTitle": "Excluir arquivo",
+      "deleteMessage": "O arquivo de {{name}} será excluído permanentemente. O projeto e seus registros de conversa não poderão mais ser restaurados.",
+      "location": "Guardado em {{path}}"
+    }
   },
   "newProjectDialog": {
     "title": "Novo projeto",
@@ -193,6 +238,92 @@
     "multipleDetectedRegister": "Vários marcadores de metodologia detectados ({{markers}}). Será registrado como {{active}}; depois você pode escolher qual painel exibir no topo da visão geral.",
     "dashboardPickerLabel": "Painel a exibir",
     "switchFailed": "Não foi possível alternar o painel."
+  },
+  "grovespecUpgrade": {
+    "offerTitle": "GroveSpec {{to}} disponível (este projeto está em {{from}})",
+    "offerBodyMigrate": "Substitui o runtime e as skills e depois move os registros para o novo formato. Um commit por etapa; nada é enviado (push).",
+    "offerBody": "Substitui o runtime e as skills em um commit. Nada é enviado (push).",
+    "upgrade": "Atualizar",
+    "running": "Atualizando o GroveSpec… pode levar um momento em projetos com muitos registros.",
+    "confirmTitle": "Atualizar para o GroveSpec {{to}}",
+    "confirmMessage": "O GroveSpec deste projeto passa de {{from}} para {{to}}.",
+    "confirmSwap": "O runtime (.grovespec) e as skills grovespec-* são substituídos pela nova versão e commitados. Edições locais também são substituídas; o conteúdo anterior fica no histórico do git.",
+    "confirmMigrate": "Em seguida, o próprio migrate do GroveSpec (changelog → issues → packages → specs) move os registros para o novo formato, com um commit por etapa.",
+    "confirmRefusal": "Se ainda houver trabalho do modelo antigo em andamento, ou mudanças não commitadas nos arquivos que a migração move, o GroveSpec recusa a mudança; então todos os commits feitos são desfeitos e o projeto volta ao estado atual.",
+    "confirmKeep": "Mudanças não commitadas em outros arquivos ficam intactas, e nada é enviado (push).",
+    "doneTitle": "Atualizado para o GroveSpec {{to}}",
+    "doneBody": "Atualizado a partir de {{from}} em {{count}} commit(s). Nada foi enviado (push).",
+    "initHint": "A nova versão pode ter perguntas de configuração novas — rode o init de novo para vê-las (opcional).",
+    "initButton": "Rever as perguntas de configuração",
+    "refusedTitle": "Não atualizado — nada mudou",
+    "migrationTitle": "O GroveSpec recusou mover os registros",
+    "migrationBody": "Ainda há trabalho do modelo antigo em andamento. Termine-o na versão atual ({{from}}) e atualize de novo. Abaixo está a saída do GroveSpec.",
+    "finishOld": "Terminar no {{from}}",
+    "rolledBack": "Todos os commits feitos no caminho foram desfeitos — a branch voltou para {{start}} e o projeto para o GroveSpec {{from}}.",
+    "undoFailedTitle": "A atualização parou e não pôde ser desfeita",
+    "undoFailedBody": "A atualização começou em {{start}}. Verifique a branch antes de qualquer outra coisa.",
+    "failedTitle": "Não foi possível atualizar",
+    "requestFailed": "A solicitação não chegou ao servidor. Verifique a conexão e tente de novo.",
+    "noNewer": "Nenhum GroveSpec incluído no Hammoc é mais novo que o deste projeto.",
+    "settingsTitle": "Versão do GroveSpec",
+    "settingsDescription": "Leva este projeto para um GroveSpec mais novo incluído no Hammoc — o mesmo que o «Atualizar» do banner do painel.",
+    "reason": {
+      "notInstalled": "Não é possível ler .grovespec/VERSION, então não há runtime do GroveSpec para atualizar.",
+      "upToDate": "Nenhum GroveSpec incluído no Hammoc é mais novo.",
+      "busy": "Há uma conversa, um item de cadeia na fila ou um executor de scripts ativo neste projeto. Atualize quando terminar.",
+      "notARepository": "A pasta do projeto não está em um repositório git, e cada etapa da atualização é um commit.",
+      "noCommit": "O repositório ainda não tem commits. Faça o primeiro commit e depois atualize.",
+      "staged": "Mudanças preparadas (staged) entrariam nos commits da atualização. Faça commit ou tire-as do stage e depois atualize.",
+      "dirtyRuntime": "O runtime ou as skills do GroveSpec têm mudanças não commitadas que a atualização substituiria. Faça commit ou descarte-as primeiro.",
+      "dirtyRecords": "Os arquivos que a migração do GroveSpec move (as specs, a árvore, o brief…) têm mudanças não commitadas. Faça commit ou guarde-as (git stash) e atualize de novo. Abaixo estão a saída do GroveSpec e os arquivos.",
+      "files": "Não foi possível colocar o novo runtime; o anterior foi restaurado.",
+      "git": "Uma etapa do git falhou — veja abaixo."
+    }
+  },
+  "weavedocUpgrade": {
+    "offerTitle": "WeaveDoc {{to}} está disponível (agora {{from}})",
+    "offerTitleMigrate": "A mina pode ir para schema 4 com o WeaveDoc {{to}}",
+    "offerBody": "Substitui o runtime e as skills pela nova versão e faz commit. Nada é enviado (push).",
+    "offerBodyMigrate": "Move a mina de schema 3 para schema 4 com o migrate v4 do runtime incluído (se o runtime e as skills forem anteriores, são substituídos primeiro). Um commit por passo; nada é enviado (push).",
+    "upgrade": "Atualizar",
+    "running": "Atualizando o WeaveDoc… uma mina grande demora um pouco.",
+    "confirmTitle": "Atualizar para WeaveDoc {{to}}",
+    "confirmTitleMigrate": "Mover a mina para schema 4",
+    "confirmMessage": "O WeaveDoc deste projeto vai de {{from}} para {{to}}.",
+    "confirmMessageMigrate": "A mina vai para schema 4 com o WeaveDoc {{to}}, que o projeto já tem.",
+    "confirmSwap": "O runtime (.weavedoc) e as skills weavedoc-* são substituídos pela nova versão e há commit. config.yaml fica como está. Edições locais em arquivos substituídos são sobrescritas, mas ficam no histórico do git.",
+    "confirmMigrate": "Em seguida, o migrate v4 move a mina para schema 4 (só a estrutura) e faz commit. O backup vai para .weavedoc-migration-backup/ e não entra no commit.",
+    "confirmRefusal": "Se o WeaveDoc recusar ou a mudança falhar (uma rodada de verify aberta, um truth apply ou consecrate inacabado), todos os commits feitos são desfeitos e o projeto volta ao estado atual.",
+    "confirmKeep": "Alterações sem commit em outros arquivos ficam intactas, e nada é enviado (push).",
+    "doneTitle": "Atualizado para WeaveDoc {{to}}",
+    "doneBody": "Foram feitos {{count}} commit(s) a partir de {{from}}. Nada foi enviado (push).",
+    "doneTitleMigrate": "A mina foi movida para schema 4",
+    "doneBodyMigrate": "Foram feitos {{count}} commit(s). Nada foi enviado (push).",
+    "cleanupHint": "A mudança é só estrutural. A limpeza semântica (correções a revisar, pares aguardando nova decisão) continua no map.",
+    "cleanupButton": "Continuar a limpeza",
+    "initHint": "Rodar o init de novo atualiza os hooks e o bloco de orientação do AGENTS.md para a nova versão (o validate avisa quando estão desatualizados).",
+    "initButton": "Rodar o init de novo",
+    "refusedTitle": "Não atualizado — nada mudou",
+    "migrationTitle": "O WeaveDoc recusou mover a mina",
+    "migrationBody": "Ainda há trabalho em andamento na versão atual ({{from}}). Termine-o lá e atualize de novo. Abaixo está o que o WeaveDoc disse.",
+    "rolledBack": "Todos os commits feitos no caminho foram desfeitos — o branch voltou para {{start}} e o projeto está no WeaveDoc {{from}}.",
+    "undoFailedTitle": "A atualização parou e não pôde ser desfeita",
+    "undoFailedBody": "A atualização começou em {{start}}. Verifique o branch antes de qualquer outra coisa.",
+    "failedTitle": "Não foi possível atualizar",
+    "requestFailed": "A solicitação não chegou ao servidor. Verifique a conexão e tente de novo.",
+    "reason": {
+      "notInstalled": "Não foi possível ler .weavedoc/VERSION, então não há runtime WeaveDoc para atualizar.",
+      "upToDate": "O Hammoc não inclui um WeaveDoc mais novo, e a mina não tem nada a mover.",
+      "needsBridge": "A mina é schema 1 ou 2. Ela só chega ao schema 3 pelos runtimes bridge fixados, que o Hammoc não inclui — siga os passos do banner.",
+      "busy": "Uma conversa, uma cadeia na fila ou um executor de scripts está em execução neste projeto. Atualize de novo quando terminar.",
+      "notARepository": "A pasta do projeto não é um repositório git. Cada passo é registrado em commit, então não é possível atualizar.",
+      "noCommit": "O repositório ainda não tem commits. Faça um primeiro commit e atualize de novo.",
+      "staged": "Há alterações em stage que entrariam nos commits da atualização. Faça commit ou tire-as do stage e atualize de novo.",
+      "dirtyRuntime": "O runtime ou as skills do WeaveDoc têm alterações sem commit que a atualização sobrescreveria. Faça commit ou descarte-as antes.",
+      "dirtyMine": "Arquivos da mina que o migrate v4 reescreve têm alterações sem commit. Faça commit ou descarte-as antes.",
+      "files": "Não foi possível colocar o novo runtime, então o anterior foi restaurado.",
+      "git": "Um passo do git falhou. Veja abaixo."
+    }
   },
   "directoryBrowser": {
     "title": "Selecionar diretório",
@@ -250,15 +381,15 @@
     "goToProjectList": "Ir para a lista de projetos"
   },
   "overview": {
-    "bmadLabel": "BMad",
+    "bmadLabel": "BMad v4",
     "completedStatus": "Concluído",
     "epicsLabel": "Épicos",
     "storiesLabel": "Histórias",
-    "bmadLoadFailed": "Falha ao carregar o status do BMad",
+    "bmadLoadFailed": "Falha ao carregar o status do BMad v4",
     "staleRefreshNotice": "Não foi possível atualizar o status mais recente. O conteúdo abaixo é do último carregamento bem-sucedido.",
     "gateParseErrorTitle": "Erro de análise do gate de QA",
     "gateParseErrorBody": "{{count}} arquivo(s) de gate falharam ao analisar como YAML, então algumas recomendações de próximos passos podem estar incorretas. Verifique a sintaxe YAML de:",
-    "bmadParseErrorTitle": "Erro ao ler arquivos do BMad",
+    "bmadParseErrorTitle": "Erro ao ler arquivos do BMad v4",
     "bmadParseErrorBody": "{{count}} item(ns) não puderam ser lidos ou têm valores inválidos, então o status abaixo pode estar incompleto. Verifique:",
     "totalSessions": "Total de sessões",
     "totalMessages": "Total de mensagens",
@@ -283,12 +414,12 @@
     "grovespecLoadFailed": "Falha ao carregar o status do GroveSpec",
     "grovespecNodesLabel": "nós",
     "grovespecTreeGate": {
-      "passed": "Árvore de tarefas aprovada",
-      "awaitingApproval": "Árvore de tarefas aguardando aprovação",
-      "inProgress": "Árvore de tarefas em verificação",
-      "escalated": "Árvore de tarefas escalada",
-      "pending": "Árvore de tarefas não verificada",
-      "hint": "Uma etapa de controle que verifica e aprova toda a árvore de tarefas antes de implementar os nós."
+      "passed": "Árvore de especificações aprovada",
+      "awaitingApproval": "Árvore de especificações aguardando aprovação",
+      "inProgress": "Árvore de especificações em verificação",
+      "escalated": "Árvore de especificações escalada",
+      "pending": "Árvore de especificações não verificada",
+      "hint": "Uma etapa de controle que verifica e aprova toda a árvore de especificações antes de implementar os nós."
     },
     "grovespecMilestone": {
       "current": "Marco {{n}}",
@@ -309,13 +440,13 @@
     "grovespecParseErrorBody": "Falha ao analisar {{count}} artefato(s), portanto o status abaixo pode estar incompleto. Verifique:",
     "grovespecVersion": {
       "mismatchTitle": "Versão de formato incompatível",
-      "mismatchBody": "Este projeto declara a versão de formato '{{declared}}', mas este painel lê o formato {{supported}}. O conteúdo não foi analisado: é um limite de versão, não dados corrompidos. Migre o projeto ou atualize o Hammoc e recarregue.",
+      "mismatchBody": "Este projeto declara a versão de formato '{{declared}}', mas este painel lê os formatos {{supported}}. O conteúdo não foi analisado: é um limite de versão, não dados corrompidos. Migre o projeto ou atualize o Hammoc e recarregue.",
       "ambiguousTitle": "Declaração de versão duplicada",
       "ambiguousBody": "config.yaml declara version: mais de uma vez no nível superior, então o limite de formato é ambíguo. O conteúdo não foi analisado: mantenha exatamente uma declaração e recarregue.",
       "preVersioningBody": "Instalação anterior ao versionamento (config.yaml não tem linha version:), lida como formato {{supported}}. Adicionar 'version: {{supported}}' no nível superior do config.yaml torna o formato explícito."
     },
     "grovespecTree": {
-      "title": "Árvore de tarefas (Grove)",
+      "title": "Árvore de especificações (Grove)",
       "viewTree": "Árvore",
       "viewFocus": "Foco",
       "depthBadge": "Profundidade {{count}}",
@@ -341,10 +472,10 @@
       "refFrozen": "ref/ (congelado)"
     },
     "grovespecNode": {
-      "contract": "Contract",
-      "ac": "AC",
-      "acCount": "{{done}}/{{total}}",
       "changeLog": "Change Log",
+      "showLess": "Ver menos",
+      "changeLogMore": "Ver {{count}} registros anteriores",
+      "changeLogMore_one": "Ver {{count}} registro anterior",
       "reviewTitle": "Ciclos de revisão",
       "kindVerify": "Verificação de especificação",
       "kindReview": "Revisão de código",
@@ -356,14 +487,12 @@
       "openIssues": "Problemas em aberto",
       "nextStep": "Próximo passo: grovespec {{step}}",
       "awaitConfirm": "Passou, mas o registro ainda lista problemas em aberto — resolva-os primeiro",
-      "loading": "Carregando o documento da tarefa…",
-      "loadError": "Falha ao carregar o documento da tarefa",
+      "loading": "Carregando o arquivo do nó…",
+      "loadError": "Falha ao carregar o arquivo do nó",
       "changeLogLoadError": "Não foi possível carregar o arquivo do Change Log",
       "binary": "Arquivo binário — não é possível exibir as seções",
       "truncated": "Arquivo muito grande — abra o arquivo para visualizá-lo",
-      "noFile": "Nenhum arquivo de tarefa para este nó",
-      "noFixedSections": "Nenhuma seção fixa encontrada neste documento",
-      "openFile": "Abrir arquivo",
+      "noFile": "Nenhum arquivo para este nó",
       "evidence": {
         "title": "Evidência da revisão",
         "approvedByLabel": "Decidido por",
@@ -387,7 +516,7 @@
         "unresolved": "Não foi possível verificar o commit revisado: {{reason}}",
         "notComparable": "Escopo da mudança e relação com o presente: não é possível comparar — {{reason}}",
         "reason": {
-          "invalid-node": "Não é um id de tarefa",
+          "invalid-node": "Não é um id de nó",
           "not-grovespec": "Não pode ser lido como projeto GroveSpec",
           "no-record": "Nenhum arquivo de registro",
           "no-reviewed-commit": "O registro não indica a versão",
@@ -397,24 +526,25 @@
           "not-repo": "Não é um repositório Git",
           "shallow": "Shallow clone",
           "git-unavailable": "O Git não respondeu",
-          "runtime-unavailable": "Runtime de vereditos indisponível"
+          "runtime-unavailable": "Runtime de vereditos indisponível",
+          "no-start": "Nenhum commit de início deste pacote antes do commit revisado"
         },
         "scopeTitle": "Escopo da mudança",
         "scopeHeader": "Base: não registrada · Alvo: {{sha}}",
-        "scopeNote": "Commits registrados com este id de tarefa — vários ciclos de revisão podem estar misturados, então este não é o diff exato desta revisão",
-        "scopeEmpty": "Nenhum commit registrado com este id de tarefa — verifique o escopo",
+        "scopeNote": "Commits registrados com este id de nó — vários ciclos de revisão podem estar misturados, então este não é o diff exato desta revisão",
+        "scopeEmpty": "Nenhum commit registrado com este id de nó — verifique o escopo",
         "currentContentNote": "Os arquivos abrem com o conteúdo atual — não como estavam na revisão",
         "currentTitle": "Relação com o presente",
         "currentHead": "HEAD atual {{sha}}",
         "currentNone": "Nada mudou desde a revisão",
-        "currentOthers": "Há mudanças desde a revisão ({{changes}}), mas os arquivos desta tarefa não mudaram — o efeito de outros arquivos não é julgado",
-        "currentChanged": "{{count}} arquivo(s) desta tarefa mudaram desde a revisão — a revisão anterior não viu o conteúdo atual",
-        "currentNoScopeWith": "Não é possível determinar os arquivos da tarefa, sem comparação — há mudanças desde a revisão ({{changes}})",
-        "currentNoScopeWithout": "Não é possível determinar os arquivos da tarefa, sem comparação — nenhuma mudança desde a revisão",
+        "currentOthers": "Há mudanças desde a revisão ({{changes}}), mas os arquivos deste nó não mudaram — o efeito de outros arquivos não é julgado",
+        "currentChanged": "{{count}} arquivo(s) deste nó mudaram desde a revisão — a revisão anterior não viu o conteúdo atual",
+        "currentNoScopeWith": "Não é possível determinar os arquivos do nó, sem comparação — há mudanças desde a revisão ({{changes}})",
+        "currentNoScopeWithout": "Não é possível determinar os arquivos do nó, sem comparação — nenhuma mudança desde a revisão",
         "changesCommits": "{{count}} commit(s)",
         "changesDirty": "mudanças sem commit",
         "changesBoth": "{{count}} commit(s) e mudanças sem commit",
-        "taskFileNote": "O arquivo de especificação da tarefa fica fora da comparação — as etapas de revisão e aprovação reescrevem seu status",
+        "taskFileNote": "O arquivo do nó fica fora da comparação — as etapas de revisão e aprovação reescrevem seu status",
         "testTitle": "Registro de execução de testes",
         "testCommand": "Comando",
         "testWhen": "Executado em",
@@ -433,7 +563,16 @@
         "vsTargetRunUnresolved": "Não foi possível resolver a versão da execução como um id de commit completo — não é possível comparar com a versão revisada",
         "vsHeadDifferent": "Não é uma execução na versão atual",
         "vsHeadRunUnresolved": "Não foi possível resolver a versão da execução como um id de commit completo — não é possível comparar com a versão atual",
-        "openLog": "Abrir log de testes"
+        "openLog": "Abrir log de testes",
+        "memberFilesNote": "Os arquivos de nó e de Change Log dos nós membros ficam fora da comparação: as etapas de revisão e aprovação os reescrevem",
+        "membersLabel": "Nós membros",
+        "scopeStartHeader": "Base: início do pacote {{start}} · Alvo: {{sha}}",
+        "scopeEmptyPackage": "Nenhum commit dos nós membros entre o início do pacote e o commit revisado — verifique o escopo",
+        "scopeNotePackage": "Commits dos nós membros (e os hotfixes que ele alinhou) desde o início do pacote — o ciclo que esta revisão leu",
+        "currentNoScopeWithPackage": "Não é possível determinar os arquivos do pacote, sem comparação — há mudanças desde a revisão ({{changes}})",
+        "currentNoScopeWithoutPackage": "Não é possível determinar os arquivos do pacote, sem comparação — nenhuma mudança desde a revisão",
+        "currentChangedPackage": "{{count}} arquivo(s) deste pacote mudaram desde a revisão — a revisão anterior não viu o conteúdo atual",
+        "currentOthersPackage": "Há mudanças desde a revisão ({{changes}}), mas os arquivos deste pacote não mudaram — o efeito de outros arquivos não é julgado"
       }
     },
     "weavedocLabel": "WeaveDoc",
@@ -444,19 +583,7 @@
       "materials": "Materiais",
       "fullText": "Texto completo",
       "fullTextJump": "Ver só cartões de texto completo no navegador da mina",
-      "verified": "Verificadas",
       "selected": "com seleção"
-    },
-    "weavedocDistribution": {
-      "label": "Distribuição da verificação de verdades",
-      "empty": "Ainda não há verdades",
-      "verified": "Verificadas",
-      "stale": "Precisam de reverificação",
-      "legacy-unbound": "Verificação antiga",
-      "failed": "Não aprovadas",
-      "unrecorded": "Sem registro de verificação",
-      "unclassified": "Não classificadas",
-      "emptyFragments": "Sem cartões de verdade — normal para materiais que respondem com o próprio texto"
     },
     "weavedocGate": {
       "passed": "0 conflitos abertos registrados",
@@ -473,13 +600,20 @@
     "weavedocParseNoticeReattestHint": "Reverifica os materiais legacy-unbound por prioridade de risco e prende cada veredito aos bytes atuais (attest).",
     "weavedocVersion": {
       "migrationTitle": "Migração necessária",
-      "migrationBody": "Esta mina usa uma versão de esquema mais antiga, então o conteúdo não foi analisado. Migre com os runtimes bridge fixados listados abaixo, em ordem, e reabra esta página.",
+      "migrationBody": "Esta mina usa uma versão de esquema mais antiga, então o conteúdo não foi analisado. Leve-a à v3 com os runtimes bridge fixados e depois ao schema 4 com migrate v4, na ordem abaixo, e reabra esta página.",
       "unsupportedTitle": "Versão não suportada",
       "unsupportedBody": "Este painel não consegue ler a versão de esquema desta mina, então o conteúdo não foi analisado.",
       "unknownTitle": "Versão ilegível",
       "unknownBody": "Não foi possível determinar a versão de esquema da mina, então o conteúdo não foi analisado.",
       "versions": "project.md {{project}} · config.yaml {{config}}",
-      "absent": "nenhuma"
+      "absent": "nenhuma",
+      "migrationBodyV3": "Esta mina é schema v3 e o runtime WeaveDoc do Hammoc só lê schema 4, então nada foi lido. Se aparecer [Atualizar] acima, ele move a mina com o WeaveDoc incluído no Hammoc. Para fazer à mão, instale no projeto um runtime WeaveDoc que leia schema 4 (0.12.0 ou posterior), execute os passos abaixo em ordem e reabra esta página.",
+      "stepVersion": "Confirma que o runtime lê schema 4.",
+      "stepCheck": "Não escreve nada — veja o que é levado, a dívida de limpeza e os bloqueios.",
+      "stepApply": "Antes de tudo, faz backup de cada arquivo que escreve (--backup-to para uma mina fora do Git). Se parar, continue com o mesmo --apply; --rollback restaura.",
+      "stepWorklist": "Depois, a limpeza semântica: a worklist e o weavedoc map (correções a revisar, pares aguardando novo julgamento).",
+      "cautionInFlight": "Termine uma rodada de verify aberta ou uma consagração inacabada com o bundle ANTIGO antes de migrar.",
+      "cautionSeals": "Após a migração, o selo de cada documento consagrado fica stale por design — revise (review) e consagre de novo."
     },
     "weavedocHumanTurn": {
       "title": "Para você conferir e decidir",
@@ -500,13 +634,13 @@
       "gapsLowConf_one": "+{{count}} sinal fraco",
       "staleDocuments": "Documentos stale {{count}}",
       "jumpToDetail": "ir para o detalhe abaixo",
+      "jumpToBoard": "Resolvê-los no quadro",
       "jumpToDocuments": "ir para o cartão de documentos",
-      "jumpToMaterials": "ir para estes materiais",
-      "jumpToParseErrors": "ir para o aviso de erros de análise",
-      "displaced": "{{count}} decisão(ões) para reancorar — o trecho mudou; vincule de novo ou libere",
-      "displacedUnknown": "Decisões em vigor — desconhecido",
-      "corrections": "{{count}} escopo(s) de correção para verificar — não corresponde a uma única seção, então esse material não responde",
-      "correctionsUnknown": "Escopo da correção — não é possível verificar"
+      "currentUnknown": "Verdades atuais — não puderam ser julgadas ({{reason}})",
+      "truthWork": "Verdades aguardando revisão",
+      "review": "aguardando novo julgamento {{count}}",
+      "uncurated": "precisam de limpeza {{count}}",
+      "jumpToTruths": "vê-las no navegador de verdades"
     },
     "weavedocMaterials": {
       "title": "Materiais",
@@ -520,27 +654,7 @@
       "retracted": "retirado — tudo que se apoia neste material fica sem valor",
       "openFile": "Abrir arquivo do material",
       "empty": "Esta mina ainda não tem materiais",
-      "legend": "Por original: busca · base de resposta · verdades curadas · verificação da conversão. Abra uma linha para ver original → conversão → fragmentos → verdades vinculadas.",
-      "search": {
-        "searchable": "Pesquisável",
-        "unratified": "Pesquisável · não ratificado",
-        "withheld": "Fora da busca (retirado)",
-        "pending": "Aguardando conversão"
-      },
-      "searchHint": {
-        "searchable": "Há uma cópia convertida, então a busca encontra seus fragmentos. Os fragmentos são calculados na busca.",
-        "unratified": "Pode ser pesquisado, mas ainda não foi ratificado, então o map não o lê (status: collected).",
-        "withheld": "Retirado: fica fora dos resultados e não sustenta nada (mantido para auditoria).",
-        "pending": "Um original na caixa de entrada. O gather ainda não o converteu, então não pode ser pesquisado."
-      },
-      "basis": {
-        "fragments": "Responde pelo original",
-        "truths": "Só verdades"
-      },
-      "basisHint": {
-        "fragments": "As linhas deste material podem sustentar uma resposta diretamente (answer_basis: fragments).",
-        "truths": "Responde só por meio dos cartões de verdade; suas linhas servem para encontrar e conferir — materiais existentes sem answer_basis são lidos assim."
-      },
+      "legend": "Por original: estado · verdades extraídas · verificação de conversão. Abra uma linha para ver original → cópia convertida → as verdades baseadas nele.",
       "curation": {
         "full": "Extração completa · {{count}} verdades",
         "full_one": "Extração completa · {{count}} verdade",
@@ -550,20 +664,20 @@
         "legacy_one": "Isento · {{count}} verdade",
         "carded": "{{count}} verdades · sem registro",
         "carded_one": "{{count}} verdade · sem registro",
-        "not-needed": "Sem verdades — responde pelo original",
         "owed": "Extração pendente",
         "unratified": "Não ratificado",
-        "withdrawn": "—"
+        "withdrawn": "—",
+        "cited": "Citado como evidência"
       },
       "curationHint": {
         "full": "Um registro indica que todos os fatos deste material viraram cartões.",
         "selected": "Só os fatos pedidos por um documento ou uma correção viraram cartões. O que não foi selecionado não é pendência.",
         "legacy": "O usuário isentou este material da extração (## legacy).",
-        "carded": "Há cartões que citam este material, mas sem registro de extração (extraído antes dos registros). Não precisa extrair de novo.",
-        "not-needed": "Responde com o próprio texto, então não ter cartões é normal. Cartões só são criados quando um documento ou uma correção precisa.",
-        "owed": "Responde só por meio de cartões e ainda não tem cartões nem registro — o map o extrai.",
+        "carded": "Há cartões que citam este material, mas sem registro de extração. Se foi extraído antes dos registros, anote uma seção ou uma decisão legacy; se só uma revisão de correção o citou, nunca foi extraído: é preciso extraí-lo.",
+        "owed": "O runtime o lista como material que o map ainda deve: nenhuma evidência de cartão atual o cita e nenhum registro o nomeia.",
         "unratified": "Ainda não ratificado, então o map não o lê.",
-        "withdrawn": ""
+        "withdrawn": "",
+        "cited": "Sem cartão próprio nem registro de extração, mas a evidência de outro cartão o cita — o runtime não o conta como pendente."
       },
       "conversion": {
         "verified": "Verificado",
@@ -572,16 +686,22 @@
         "stale": "Original alterado",
         "legacy-unbound": "Registro antigo"
       },
-      "attention": {
-        "pending": "Decisão para reancorar",
-        "unclear": "Correção para verificar"
+      "lifecycle": {
+        "unratified": "Não ratificado",
+        "withdrawn": "Retirado",
+        "inbox": "Aguardando conversão"
+      },
+      "lifecycleHint": {
+        "unratified": "Ainda não ratificado (status: collected), então o map não o lê.",
+        "withdrawn": "Retirado: não fundamenta nada (mantido para auditoria).",
+        "inbox": "Um original na caixa de entrada (inbox). O gather ainda não o converteu."
       }
     },
     "weavedocDocuments": {
       "title": "Documentos",
       "countPill": "finalizados {{done}} · em rascunho {{drafting}}",
       "outputNone": "saída indefinida",
-      "cited": "verdades citadas {{truths}} · scope {{tags}}",
+      "cited": "verdades citadas {{truths}} · obrigatórias {{required}} · scope {{tags}}",
       "staleLabel": "precisa de revisão (drift)",
       "openPlan": "Abrir arquivo de plan",
       "emptyTitle": "Nenhum documento escrito ainda.",
@@ -592,7 +712,9 @@
       "certain": "a evidência citada mudou",
       "impactUnknown": "impacto desconhecido",
       "propagationUnknown": "Não foi possível verificar o estado da propagação.",
-      "staleReason": "Motivo da revisão"
+      "staleReason": "Motivo da revisão",
+      "requiredIneligible": "{{count}} verdades obrigatórias não utilizáveis agora",
+      "requiredIneligible_one": "{{count}} verdade obrigatória não utilizável agora"
     },
     "weavedocOpen": {
       "title": "Para uma pessoa decidir",
@@ -604,7 +726,6 @@
         "gaps": "Lacunas"
       },
       "conflictsUnknown": "Não foi possível ler .weavedoc-state/conflicts.json, então os conflitos em aberto não podem ser determinados.",
-      "conflictsEmpty": "0 conflitos abertos registrados",
       "rulingPrompt": "Sua decisão:",
       "ruling": {
         "keep": "Manter o valor atual",
@@ -626,11 +747,9 @@
       "deltaConfirmItemizedHint": "Percorre em uma sessão os blocos não confirmados um a um, começando pelo que envolveu julgamento.",
       "deltaConfirmBlanket": "Aprovar tudo de uma vez",
       "deltaConfirmBlanketHint": "Mostra primeiro todo o delta e registra uma única aprovação — você afirma também sobre o que talvez não tenha lido.",
-      "questionAnswer": "Responder",
       "questionAnswerHint": "Sua resposta entra na mina como material user-answer.",
       "questionAnswerPlaceholder": "Escreva sua resposta. Aqui nada é gravado na mina: ela é levada para a sessão.",
       "questionAnswerSend": "Enviar resposta",
-      "questionAnswerCancel": "Cancelar",
       "gapFill": "Preencher",
       "gapFillHint": "Fornece o que falta; entra pelo caminho de sempre.",
       "gapAccept": "Aceitar",
@@ -644,14 +763,7 @@
       "hqVerifyState": "estado do verify",
       "hqRound": "round {{round}}",
       "hqPasses": "aprovações consecutivas {{count}}",
-      "hqGroup": {
-        "userOnly": "só você {{count}}",
-        "recommended": "pessoa recomendada {{count}}",
-        "machine": "a máquina pode decidir {{count}}",
-        "untagged": "sem tag de propriedade {{count}}"
-      },
       "hqUndeclaredState": "Palavra de estado não declarada — o validate a rejeita. Use [ruled] se o usuário já decidiu; caso contrário, [open]",
-      "hqEmpty": "Nada em aberto aqui (as entradas já decididas ficam em verify.md)",
       "openVerify": "abrir verify.md",
       "openVerifyLedger": "abrir verify-ledger.tsv",
       "deltaSince": "desde a última confirmação {{date}}",
@@ -659,15 +771,12 @@
       "deltaCounts": "adicionados {{added}} · editados {{edited}} · removidos {{removed}}",
       "deltaEmpty": "Nenhuma mudança não confirmada",
       "openChangelog": "abrir changelog.md",
-      "questionsEmpty": "Nenhuma pergunta esperando resposta",
       "questionsUnrecognized": "{{count}} registro(s) que a máquina não conseguiu ler — linhas malformadas",
-      "questionsAnswered": "respondidas {{count}}",
       "openQuestions": "abrir questions.md",
-      "gapsEmpty": "Nenhuma lacuna em aberto",
       "gapsLowConf": "sinais fracos (conf: low) {{count}}",
       "gapsMalformed": "{{count}} registro(s) que a máquina não conseguiu ler — linhas malformadas",
-      "gapsAccepted": "aceitas {{count}}",
       "openGaps": "abrir gaps.md",
+      "openOnBoard": "Resolver no quadro",
       "hqNotRun": "Sem verificação ainda — o verify não foi executado (só há decisões registradas)"
     },
     "weavedocMine": {
@@ -675,14 +784,12 @@
       "summary": "Verdades {{truths}} · tags {{tags}} · materiais {{materials}}",
       "sourcesTitle": "Materiais de origem",
       "tagsTitle": "Tags",
-      "searchPlaceholder": "Buscar nos claims e no corpo verbatim…",
+      "searchPlaceholder": "Buscar em claims, tags e campos de significado…",
       "clearFilters": "Limpar filtros",
       "mobileFilters": "Filtros ({{materials}} materiais · {{tags}} tags)",
       "lens": {
         "all": "Tudo",
         "fullText": "Texto completo",
-        "recheck": "Reverificar primeiro",
-        "unverified": "Não verificadas",
         "conflict": "Em conflito"
       },
       "lensConflictUnknown": "Não foi possível ler .weavedoc-state/conflicts.json, então não dá para determinar quais cartões estão envolvidos em um conflito.",
@@ -691,7 +798,6 @@
       "emptyMineUnreadable": "Existem {{count}} arquivos de cartões, mas nenhum pôde ser lido. Veja o aviso de falha de análise acima.",
       "emptyMineUnreadable_one": "Existe {{count}} arquivo de cartão, mas ele não pôde ser lido. Veja o aviso de falha de análise acima.",
       "emptyFilter": "Nenhuma verdade corresponde a estes filtros",
-      "verbatimLabel": "verbatim",
       "openFile": "Abrir arquivo da verdade",
       "badge": {
         "asOf": "O ponto no tempo em que esta verdade é válida (as_of).",
@@ -703,12 +809,10 @@
         "adopted": "Proposta pela máquina e aceita pela pessoa — faz parte do conjunto prioritário de reverificação.",
         "planStage": "O material de origem está em estágio de plan — isso nunca é prova de que foi executado.",
         "retractedSource": "O material de origem foi retirado — a base deste cartão fica sem valor.",
-        "verified": "Conferida com a origem e verificada (o digest confere).",
-        "verifiedLabel": "Verificada",
         "fullText": "Um artefato de texto completo cuja redação é em si o fato — se está certa quem vê é uma pessoa.",
         "fullTextLabel": "Texto completo"
       },
-      "emptyMineFragments": "Sem cartões de verdade. Materiais que respondem com o próprio texto são encontrados sem cartões na busca acima."
+      "lensJudgmentUnknown": "O runtime não conseguiu julgar as verdades atuais ({{reason}}), então não é possível estabelecer quais cartões são utilizáveis nem por que os demais não são."
     },
     "harnessOnboarding": {
       "title": "O harness deste projeto ainda não está configurado",
@@ -740,7 +844,7 @@
       "forgetFailed": "Não foi possível parar de acompanhar. Tente de novo em instantes.",
       "opensSession": "O botão abre esta conversa em vez de iniciar uma nova.",
       "opensRun": "O botão abre esta execução em vez de iniciar outra. Para iniciar uma nova, encerre esta primeiro.",
-      "loopActive": "Há um executor em andamento. Ele pode se sobrepor ao trabalho abaixo.",
+      "loopActive": "Há um executor em andamento. Ele pode se sobrepor ao trabalho acima.",
       "overlapTitle": "Pode se sobrepor a um executor",
       "overlapMessage": "O executor em andamento pode estar fazendo o mesmo trabalho. Iniciar mesmo assim?",
       "overlapStart": "Iniciar mesmo assim",
@@ -755,7 +859,6 @@
       "open": "Detalhes da tarefa"
     },
     "weavedocSummary": {
-      "basis": "Responde pelo original {{fragments}} · Só verdades {{truths}}",
       "conversionTitle": "Verificação da conversão:",
       "inbox": "{{count}} aguardando conversão"
     },
@@ -763,8 +866,7 @@
       "steps": {
         "original": "Original",
         "converted": "Cópia convertida",
-        "fragments": "Fragmentos de busca",
-        "truths": "Verdades vinculadas"
+        "truths": "Verdades baseadas nele"
       },
       "noOriginal": "Sem arquivo original — um material que entrou sem arquivo (uma conversa, uma resposta).",
       "noOriginalMissing": "Não há arquivo original (source.*) na pasta deste material — pode ter sido apagado ou movido, ou a pasta não pôde ser lida.",
@@ -777,101 +879,196 @@
         "stale": "O material mudou depois de verificado — precisa ser conferido de novo.",
         "legacy-unbound": "Só há um registro de verificação antigo; não está vinculado ao conteúdo atual."
       },
-      "fragmentsNote": "Cada busca divide a cópia convertida assim. Nenhum arquivo registra um estado \"fragmentado\".",
-      "fragmentsTruthOnly": "Este material responde só por meio de cartões de verdade, então seus fragmentos servem para encontrar e conferir.",
-      "fragmentsLoading": "Calculando fragmentos…",
-      "fragmentsFailed": "Não foi possível calcular os fragmentos: {{message}}",
-      "fragmentsCount": "{{count}} fragmentos agora",
-      "fragmentsCount_one": "{{count}} fragmento agora",
-      "recompute": "Recalcular",
-      "effectsUnreadable": "Não foi possível ler inteiras as decisões em truths/verify.md, então por enquanto nenhum destes trechos é usado como base de uma resposta.",
-      "pending": "Decisão para reancorar — {{reason}}",
-      "correctedSection": "A correção de {{by}} substitui a seção {{section}}.",
-      "correctedUnclear": "A correção de {{by}} ({{section}}) não corresponde a uma única seção, então este material não responde até alguém verificar.",
       "noTruths": "Nenhum cartão de verdade vinculado a este material.",
-      "noTruthsFragments": "Sem cartões de verdade — normal: este material responde com o próprio texto.",
-      "extracted": "Verdades extraídas dele ({{count}})",
-      "corroborating": "Verdades que ele corrobora ({{count}})",
       "coverageTitle": "Registro de extração",
       "coverage": {
         "full": "Extração completa",
         "selected": "Seleção — só os fatos pedidos viraram cartões",
         "legacy": "Isento",
         "none": "Sem registro"
-      }
-    },
-    "weavedocFragment": {
-      "kind": {
-        "text": "Texto",
-        "table": "Tabela",
-        "table-row": "Linha de tabela",
-        "code": "Código",
-        "note": "Nota",
-        "machine-note": "Nota da máquina"
       },
-      "line": "L{{from}}",
-      "lineRange": "L{{from}}–{{to}}",
-      "answers": "Pode sustentar uma resposta",
-      "reason": {
-        "retracted": "Material retirado",
-        "truthOnly": "Responde por meio de verdades",
-        "note": "Nota — não é evidência",
-        "corrected": "Corrigido ({{by}})",
-        "correctionUnclear": "Escopo da correção incerto",
-        "displaced": "Anulado por uma decisão",
-        "displacedPending": "Decisão para reancorar",
-        "effectsUnknown": "Efeito das decisões desconhecido"
-      },
-      "openAtLine": "Abrir esta linha na cópia convertida",
-      "tableHeader": "Cabeçalho da tabela",
-      "displacedSpan": "Anulado por uma decisão",
-      "said": "Usuário: \"{{said}}\"",
-      "currentIn": "valor atual: {{id}}",
-      "machineProposed": "Valor proposto pela máquina — ratificado pelo usuário",
-      "note": "Nota na mesma seção (não é evidência)",
-      "cards": "Verdades que contêm este fragmento",
-      "conflicts": "Conflito aberto {{ids}}",
-      "sameText": "O mesmo texto também em: {{cites}}",
       "planStage": "material em fase de plano",
       "origin": {
         "research": "Obtido por máquina — ninguém afirmou isto",
         "conversation": "Conversa — as palavras de cada falante são citadas com quem as disse",
         "user-answer": "Resposta do usuário — as palavras de cada falante são citadas com quem as disse"
       },
-      "dated": "Data do material: {{date}}"
+      "dated": "Data do material: {{date}}",
+      "linked": "{{count}} verdades o citam como fonte principal",
+      "linked_one": "{{count}} verdade o cita como fonte principal"
     },
     "weavedocRuntime": {
       "refused": {
         "not-weavedoc": "Não é um projeto WeaveDoc.",
-        "not-supported": "A versão desta mina não pode ser lida.",
+        "not-supported": "Esta mina não é schema 4 (uma mina v3 precisa de migrate v4) ou não foi inicializada, então não foi lida.",
         "outside-project": "Um local configurado, ou um link dentro da mina, aponta para fora do projeto, então não é lido.",
         "config-diverges": "O runtime lê os locais do config.yaml de outro jeito que este painel (há uma chave de local fora de paths:) e olharia outras pastas, então não foi consultado. Escreva os locais só sob paths:.",
         "no-runtime": "O runtime do WeaveDoc incluído no Hammoc não foi encontrado.",
         "invalid-request": "A solicitação estava vazia ou malformada.",
         "mine-changed": "A mina mudou duas vezes durante a leitura, então nenhum resultado foi retornado. Tente de novo em instantes.",
         "failed": "O runtime não conseguiu responder.",
-        "conflicts-unreadable": "Não foi possível ler o registro de conflitos (.weavedoc-state/conflicts.json), então nada foi pesquisado — os conflitos abertos são desconhecidos, e um resultado poderia responder com um só lado de um desacordo que ninguém decidiu."
+        "conflicts-unreadable": "Não foi possível ler o registro de conflitos (.weavedoc-state/conflicts.json), então nada foi respondido — os conflitos abertos são desconhecidos, e uma resposta poderia tomar um lado de um desacordo que ninguém julgou.",
+        "currency-unreadable": "Não foi possível ler o registro de novos julgamentos (.weavedoc-state/currency-review.json), então nada foi respondido — não se sabe quais fatos aguardam novo julgamento.",
+        "inflight-unreadable": "Não foi possível ler o marcador de truth apply, então nada foi respondido — não se sabe quais cartões estão sendo escritos.",
+        "relations-unreadable": "truths/verify.md existe, mas as relações de ## Adjudications não puderam ser lidas, então nada foi respondido — um fato poderia ser respondido sem o par com que foi julgado."
       }
     },
     "weavedocSearch": {
       "title": "Busca na mina",
-      "subtitle": "Procura ao mesmo tempo cartões de verdade e o texto dos materiais. Cada fragmento diz se pode sustentar uma resposta agora.",
+      "subtitle": "Busca nos fatos atuais. Os fatos utilizáveis agora são respostas; cartões que coincidem mas não podem responder aparecem só como referências.",
       "placeholder": "Digite o que procurar e pressione Enter…",
       "submit": "Buscar",
       "failed": "A busca falhou: {{message}}",
-      "summary": "{{truths}} verdades · {{fragments}} fragmentos (de {{materials}} materiais)",
-      "withheld": "{{count}} fragmentos de materiais retirados excluídos",
-      "withheld_one": "{{count}} fragmento de materiais retirados excluído",
+      "summary": "{{facts}} fatos utilizáveis · {{matched}} de {{cards}} cartões coincidem",
       "lexicalOnly": "busca léxica (o painel nunca executa um comando de embeddings)",
-      "noneFound": "Esta busca não encontrou evidência. Isso não prova que a mina não tenha — tente o termo exato ou outra forma de dizer.",
-      "truthsTitle": "Verdades — canônicas",
-      "fragmentsTitle": "Fragmentos — linhas dos materiais",
-      "conflictsTitle": "Conflitos abertos que tocam os resultados — os dois lados",
-      "linked": "citada por um fragmento abaixo",
-      "pending": "Há materiais com decisões para reancorar ({{materials}}) — essas seções não respondem.",
-      "effectsUnknown": "Não foi possível ler inteiras as decisões em truths/verify.md, então por enquanto nenhum trecho do original é usado como base de uma resposta — pode haver uma decisão que o exclua e que ninguém consegue aplicar.",
-      "verificationUnknown": "Verificação desconhecida",
-      "recordWith": "O outro lado de uma decisão [record] com {{id}}"
+      "noneFound": "Esta busca não encontrou nenhum fato atual. Isso não prova que a mina não tenha — tente o termo exato ou outra forma de dizer.",
+      "conflictsTitle": "Conflitos abertos que tocam os resultados",
+      "factsTitle": "Respostas — fatos atuais utilizáveis agora",
+      "relatedTitle": "Julgados junto com um fato acima",
+      "relatedVia": "[{{verdict}}] vai junto:",
+      "pendingTitle": "Coincidem, mas em conflito ou aguardando novo julgamento — referências, não respostas",
+      "blockedTitle": "Coincidem, mas não são utilizáveis (bloqueados, ilegíveis, em escrita ou precisando de limpeza) — referências, não respostas",
+      "unknownScopeTitle": "Conflitos abertos sem cartão de destino que coincidem — não se sabe qual fato afetam",
+      "conflictLine": "{{candidates}} valores candidatos · destinos {{targets}}",
+      "truncated": "Mostrando {{shown}} de {{matched}} — o runtime cortou esta lista."
+    },
+    "weavedocCategory": {
+      "eligible": "Utilizável agora",
+      "pending": "Em conflito",
+      "review": "Aguardando novo julgamento",
+      "unknown": "Ilegível",
+      "inflight": "Escrita em andamento",
+      "blocked": "Bloqueada",
+      "uncurated": "Precisa de limpeza",
+      "unverified": "Não verificada",
+      "unjudged": "Sem julgamento"
+    },
+    "weavedocCategoryHint": {
+      "eligible": "Um fato atual: passou nas verificações de verificação, fundamentação, vigência e escrita do runtime, então pode ser usado como resposta.",
+      "pending": "Um conflito aberto o nomeia — nenhum dos lados é usado como resposta até alguém decidir.",
+      "review": "Um par scoped/record anterior à v4 ou uma revisão alterada aguarda novo julgamento — trabalho do verify. Não é usado até lá.",
+      "unknown": "Uma de suas verificações não pôde ser lida (um registro ou marcador ilegível) — não é usado nem contado como outra coisa.",
+      "inflight": "Há um truth apply inacabado sobre ele — não é usado até a escrita terminar ou ser cancelada.",
+      "blocked": "A verificação falhou, a fundamentação está quebrada ou retirada, ou o cartão não pôde ser lido.",
+      "uncurated": "A fundamentação precisa de revisão — a revisão de uma fonte mudou ou há uma correção não revisada (dívida de limpeza).",
+      "unverified": "Registrado, mas não verificado — sob autoridade strict não é usado.",
+      "unjudged": "Não há julgamento do runtime para este cartão, então ele não é tratado como utilizável."
+    },
+    "weavedocCurrent": {
+      "label": "Verdades atuais",
+      "authority": "autoridade: {{authority}}",
+      "headline": "{{eligible}} de {{total}} utilizáveis agora",
+      "empty": "Ainda não há verdades",
+      "unknown": "O runtime não conseguiu julgar as verdades atuais — {{reason}}. Nada é contado como utilizável até que consiga.",
+      "noReason": "sem resposta do runtime",
+      "unknownScope": "{{count}} conflitos abertos não têm cartão de destino — não se sabe quais fatos afetam",
+      "unknownScope_one": "{{count}} conflito aberto não tem cartão de destino — não se sabe quais fatos afeta"
+    },
+    "weavedocJudgment": {
+      "title": "Julgamento do runtime",
+      "cite": "Cita {{cite}}",
+      "evidence": "Entradas de evidência {{count}} · vigentes {{live}} · legadas {{legacy}}",
+      "conflicts": "Conflito aberto {{ids}}",
+      "derivedFrom": "Derivada de {{ids}}"
+    },
+    "weavedocEvidence": {
+      "toggle": "Evidência (linhas de origem, para auditoria)",
+      "title": "Evidência — linhas de origem para auditoria, não respostas",
+      "note": "Cada citação é a linha de onde este fato foi tirado, com o estado atual. Não é um fato atual e nunca é usada como resposta.",
+      "loading": "Lendo a evidência…",
+      "failed": "Não foi possível ler a evidência: {{message}}",
+      "grounding": "Fundamentação: {{state}}",
+      "unreadable": "O arquivo de evidência não pôde ser lido por inteiro — podem faltar entradas.",
+      "empty": "Sem entradas de evidência.",
+      "reload": "Ler de novo"
+    },
+    "grovespecRecord": {
+      "planned": "Planejado",
+      "inProgress": "Em andamento",
+      "built": "Implementado"
+    },
+    "grovespecV2": {
+      "builtLabel": "implementado",
+      "milestoneHint": "Um marco vai de um plano até que todos os pacotes de trabalho estejam fechados e a retrospectiva o encerre. Cada marco encerrado deixa um registro retro-N.md.",
+      "retroOwed": "Retrospectiva pendente",
+      "retroOwedHint": "Todos os pacotes de trabalho estão fechados e houve trabalho desde a última retrospectiva: a revisão de encerramento do marco vem antes do próximo plano.",
+      "retroBroken": "Estado da retrospectiva desconhecido",
+      "stageLabel": "Etapa: {{stage}}",
+      "stageHint": "A etapa do pacote de trabalho em andamento ou, se não houver, a do último fechado.",
+      "stage": {
+        "main": "trabalho principal",
+        "release": "lançamento",
+        "intent": "intenção",
+        "prototype": "protótipo",
+        "quality": "melhoria de qualidade"
+      },
+      "packageCounts": "Pacotes — em andamento: {{inProgress}} · planejados: {{planned}} · fechados: {{closed}}",
+      "driftSummary": "{{count}} nós mudaram fora de uma etapa do GroveSpec: o próximo plano ajusta a especificação deles",
+      "driftSummary_one": "{{count}} nó mudou fora de uma etapa do GroveSpec: o próximo plano ajusta a especificação dele",
+      "runtimeProblemTitle": "O runtime do GroveSpec não respondeu",
+      "runtimeProblemBody": "A árvore e os documentos abaixo são lidos dos arquivos. A próxima etapa, os pacotes de trabalho, as portas e o backlog vêm do runtime, então são desconhecidos até ele responder — não estão vazios."
+    },
+    "grovespecNodeV2": {
+      "status": "Status",
+      "package": "Pacote de trabalho",
+      "noPackagePlanned": "Ainda não está em um pacote de trabalho: o próximo plano o agrupa",
+      "noPackage": "Nenhum pacote de trabalho o contém agora",
+      "drift": "O código mudou fora de uma etapa do GroveSpec: o próximo plano ajusta a especificação",
+      "driftShort": "Alterado fora do GroveSpec",
+      "dependsOn": "Depende de",
+      "dependencyMissing": "não está na árvore",
+      "dependencyNotBuilt": "ainda não implementado",
+      "kind": "Tipo",
+      "roleSkeleton": "Skeleton (agrupa nós filhos)",
+      "roleFeature": "Funcionalidade",
+      "originMapped": "Levantado do código existente"
+    },
+    "grovespecPackages": {
+      "title": "Pacotes de trabalho",
+      "closedCount": "Fechados {{closed}}/{{total}}",
+      "past": "Pacotes anteriores",
+      "pastClosed": "Fechados {{count}}",
+      "pastDropped": "Descartados {{count}}",
+      "problemsTitle": "Arquivos de pacote que o GroveSpec não consegue ler",
+      "unknown": "Desconhecido até o GroveSpec responder.",
+      "empty": "Ainda não há pacotes de trabalho: o plano os cria.",
+      "worksDone": "Trabalhos {{done}}/{{total}}",
+      "model": "Modelo",
+      "members": "Nós membros",
+      "noMembers": "Sem nós membros",
+      "after": "Depois de",
+      "works": "Trabalhos",
+      "status": {
+        "planned": "Planejado",
+        "open": "Aberto",
+        "review": "Em revisão",
+        "fix": "Em correção",
+        "closed": "Fechado",
+        "dropped": "Descartado"
+      },
+      "work": {
+        "todo": "A fazer",
+        "inProgress": "Em andamento",
+        "review": "Em revisão",
+        "done": "Concluído"
+      }
+    },
+    "grovespecDocsV2": {
+      "ref": "Registros de intenção (congelados)",
+      "refNone": "Sem registros de intenção",
+      "packageCount": "{{count}} pacotes",
+      "packageCount_one": "{{count}} pacote",
+      "issueCount": "Abertas {{open}} de {{total}}",
+      "issueFiles": "{{count}} arquivos de issue",
+      "issueFiles_one": "{{count}} arquivo de issue",
+      "issueNone": "Nenhuma issue registrada ainda",
+      "openBoard": "Abrir quadro",
+      "releases": "Versões",
+      "releaseKind": {
+        "inhouse": "Interna",
+        "test": "De teste",
+        "service": "De serviço"
+      }
     }
   },
   "epic": {
@@ -903,7 +1100,7 @@
     "fileExplore": "Explorar arquivos",
     "refreshing": "Atualizando estado do projeto…",
     "bmadLoop": {
-      "title": "Loop automático do BMad",
+      "title": "Loop automático do BMad v4",
       "runButton": "Executar loop automático",
       "runDesc": "Executa um passo por sessão nova · até {{max}} iterações",
       "runIdle": "Não há trabalho para o loop assumir agora",
@@ -952,31 +1149,41 @@
       "errorActionTitle": "Inspecionar estado da retrospectiva",
       "errorDesc": "Não é possível determinar se este marco deve sua retrospectiva. Inspecione antes do próximo plano."
     },
+    "grovespecAlign": {
+      "phase": "Alinhamento de hotfix",
+      "actionTitle": "grovespec revise → alinhar hotfixes",
+      "actionDesc": "{{count}} commit(s) hotfix mudaram o produto antes da especificação. Ajuste as especificações dos nós responsáveis ao código atual antes de qualquer trabalho de nó.",
+      "hotfixesTitle": "Hotfixes aguardando alinhamento",
+      "hotfixesDesc": "Até a especificação acompanhar, esses commits vêm antes do trabalho de nós. Um único commit align os encerra."
+    },
+    "grovespecPackage": {
+      "actionDesc": "{{nodes}} · modelo {{model}} — uma sessão percorre todos os portões"
+    },
     "grovespecPhase": {
       "init": "Fase de inicialização",
       "plan": "Fase de planejamento",
-      "treeGate": "Fase de verificação da árvore de tarefas",
-      "treeError": "Árvore de tarefas ilegível",
+      "treeGate": "Fase de verificação da árvore de especificações",
+      "treeError": "Árvore de especificações ilegível",
       "build": "Fase de construção",
       "completed": "Construção concluída"
     },
     "grovespecReadyCount": "{{count}} prontos",
     "grovespecReadyCount_one": "{{count}} pronto",
     "startDevMoved": "A Story mudou desde que apareceu na tela, então nada foi alterado nem iniciado. O estado está sendo lido de novo.",
-    "grovespecTreeErrorTitle": "Verificar a árvore de tarefas ilegível",
+    "grovespecTreeErrorTitle": "Verificar a árvore de especificações ilegível",
     "grovespecAttentionTitle": "Bloqueado · aguardando decisão humana",
     "grovespecBlockedLine": "⛓ aguardando {{ids}} ficar done",
     "grovespecConfirmLine": "a revisão passou, mas o registro ainda lista problemas em aberto — resolva-os primeiro",
     "grovespecEscalatedLine": "revisão {{round}}/{{max}}R → escalado",
     "grovespecEscalatedNoRounds": "revisão → escalado",
-    "grovespecTreeVerifyLabel": "Verificação da árvore de tarefas",
+    "grovespecTreeVerifyLabel": "Verificação da árvore de especificações",
     "grovespecInitTitle": "grovespec init → estrutura do projeto",
     "grovespecInitDesc": "Crie brief · conventions · tree para iniciar o projeto",
     "grovespecPlanTitle": "grovespec plan → traçar a árvore",
     "grovespecPlanDesc": "A árvore está vazia — extraia a intenção e trace a árvore completa em uma sessão de plan",
     "grovespecPlanFollowupDesc": "Todos os nós concluídos · {{count}} item(ns) estacionado(s) — execute a próxima etapa de planejamento",
-    "grovespecTreeGateTitle": "grovespec verify → árvore de tarefas",
-    "grovespecTreeGateDesc": "Verifique e aprove a árvore de tarefas antes de iniciar o trabalho nos nós",
+    "grovespecTreeGateTitle": "grovespec verify → árvore de especificações",
+    "grovespecTreeGateDesc": "Verifique e aprove a árvore de especificações antes de iniciar o trabalho nos nós",
     "grovespecTreeGateFidelityDesc": "Verifique e aprove que a árvore mapeada retrata fielmente o código existente",
     "grovespecLoop": {
       "title": "Loop grovespec next",
@@ -989,7 +1196,7 @@
       "planInitialDesc": "A árvore está vazia — planeje-a com uma entrevista em uma nova sessão",
       "planFollowupDesc": "Todos os nós concluídos · {{count}} item(ns) estacionado(s) — é a vez da próxima etapa de planejamento",
       "waitingTitle": "Aguardando uma decisão humana",
-      "waitingTree": "aprovação da árvore de tarefas pendente",
+      "waitingTree": "aprovação da árvore de especificações pendente",
       "waitingSpec": "a verificação da especificação passou, mas o registro ainda lista problemas em aberto — resolva-os primeiro",
       "ratifyBadge": "aprovados pela máquina {{count}} · aguardando ratify",
       "dialogTitle": "Iniciar o loop auto",
@@ -1051,17 +1258,90 @@
         "desc": "Incorporar os resultados da revisão"
       },
       "verify": {
-        "title": "Reverificação de cartões de verdade",
-        "desc": "Vincular cartões às suas fontes",
-        "reason": "{{count}} cartões sem verificar",
-        "reason_one": "{{count}} cartão sem verificar",
+        "title": "Verificação de verdades",
+        "desc": "Verificar cartões e resolver novos julgamentos pendentes",
+        "reason": "{{count}} cartões com verificação pendente",
+        "reason_one": "{{count}} cartão com verificação pendente",
         "reasonMaterials": "{{count}} materiais precisam verificar a conversão",
-        "reasonMaterials_one": "{{count}} material precisa verificar a conversão"
+        "reasonMaterials_one": "{{count}} material precisa verificar a conversão",
+        "reasonReview": "{{count}} cartões aguardando novo julgamento",
+        "reasonReview_one": "{{count}} cartão aguardando novo julgamento",
+        "reasonUnknown": "Não foi possível ler o julgamento do runtime — não dá para contar o que o verify deve"
       },
       "gaps": {
         "title": "Auditoria de gaps",
         "desc": "Verificar peças faltantes"
       }
+    },
+    "grovespecV2": {
+      "loopUndecided": "O GroveSpec não consegue decidir a próxima etapa (ou não respondeu): o cartão de próximas etapas oferece um diagnóstico.",
+      "loopBlocked": "Todos os pacotes de trabalho restantes estão bloqueados: o cartão de próximas etapas mostra o relatório do GroveSpec com o motivo.",
+      "loopPlanFollowup": "Todos os pacotes de trabalho estão fechados e há trabalho pendente: é a vez do próximo plano.",
+      "phase": {
+        "tree": "Porta da árvore de especificações",
+        "package": "Trabalho de pacote",
+        "waiting": "Aguardando sua decisão",
+        "blocked": "Bloqueado",
+        "nothing": "Nada a fazer",
+        "unreadable": "Requer atenção",
+        "unanswered": "Sem resposta"
+      },
+      "step": {
+        "start": "Iniciar o pacote de trabalho {{id}}",
+        "build": "Implementar o pacote de trabalho {{id}}",
+        "review": "Revisar o pacote de trabalho {{id}}",
+        "fix": "Corrigir o pacote de trabalho {{id}}",
+        "approve": "Registrar a aprovação do pacote de trabalho {{id}}",
+        "other": "Pacote de trabalho {{id}} · {{step}}"
+      },
+      "stepDesc": {
+        "start": "Confirma o escopo e os contratos dos nós antes de qualquer código; a mesma sessão segue para a implementação e a revisão",
+        "build": "Implementa cada trabalho conforme o contrato aprovado, com os testes primeiro, e depois executa a revisão do pacote",
+        "review": "Revisores a frio leem o diff do pacote: o código e as mudanças de especificação juntos",
+        "fix": "Fecha um a um os itens must-fix da revisão e devolve o pacote à revisão",
+        "approve": "A revisão saiu limpa e não há nada a decidir: fica registrada como aprovada pela máquina, e depois você pode ratificá-la"
+      },
+      "model": "modelo {{model}}",
+      "headline": {
+        "tree": "Verificar e aprovar a árvore de especificações",
+        "treeFidelity": "Conferir a árvore levantada com o código",
+        "align": "Alinhar os hotfixes com a especificação",
+        "retro": "Encerrar o marco com uma retrospectiva",
+        "planInitial": "Planejar o projeto e montar a árvore de especificações",
+        "planFollowup": "Planejar o próximo marco",
+        "other": "Executar a próxima etapa ({{kind}})"
+      },
+      "headlineDesc": {
+        "tree": "Uma verificação a frio da decomposição da árvore e depois a sua aprovação, antes que qualquer pacote de trabalho comece",
+        "align": "{{count}} commits hotfix mudaram o produto antes da especificação: ajuste a especificação ao código atual antes de continuar os pacotes",
+        "align_one": "{{count}} commit hotfix mudou o produto antes da especificação: ajuste a especificação ao código atual antes de continuar os pacotes",
+        "retro": "Todos os pacotes de trabalho estão fechados: revise o marco inteiro antes do próximo plano",
+        "planInitial": "A árvore está vazia: esclareça a intenção e monte a árvore inteira em uma sessão de plano",
+        "planFollowup": "Todos os pacotes de trabalho estão fechados e há trabalho pendente: o plano o agrupa em pacotes de trabalho"
+      },
+      "diagnoseTitle": "Descobrir por que a próxima etapa não é decidida",
+      "planIssuesTitle": "Planejar as issues pendentes",
+      "planIssuesDesc": "Nada está encaminhado, mas há {{count}} issues abertas: só você pode abrir um plano para elas",
+      "planIssuesDesc_one": "Nada está encaminhado, mas há {{count}} issue aberta: só você pode abrir um plano para ela",
+      "waitingTitle": "Aguardando sua decisão",
+      "decision": {
+        "tree": "Aprovação",
+        "start": "Confirmar início",
+        "escalation": "Decisão",
+        "ratify": "Ratificar"
+      },
+      "ratifyTitle": "Aprovado pela máquina: aguardando sua revisão",
+      "ratifyDesc": "Uma revisão limpa, sem nada a decidir, foi registrada como aprovada pela máquina. Nada espera por ela; ratificá-la registra que você mesmo a revisou.",
+      "hotfixesDesc": "Até a especificação acompanhar esses commits, o trabalho de pacotes espera. Um único commit align os encerra.",
+      "status": {
+        "waiting": "Nada pode avançar até você decidir: veja as decisões acima.",
+        "blocked": "Todos os pacotes de trabalho restantes estão bloqueados: o relatório do GroveSpec abaixo diz por quê.",
+        "nothing": "Não há nada pendente agora: todos os pacotes de trabalho estão fechados.",
+        "unreadable": "O GroveSpec não consegue decidir a próxima etapa pelos registros: uma conversa de diagnóstico pode encontrar o reparo.",
+        "unanswered": "O GroveSpec não respondeu, então a próxima etapa é desconhecida: uma conversa de diagnóstico pode descobrir o motivo.",
+        "other": "A resposta do GroveSpec não tem nada a iniciar aqui: veja o relatório abaixo."
+      },
+      "linesTitle": "Relatório original do GroveSpec"
     }
   },
   "phase": {
@@ -1114,9 +1394,9 @@
     "addStoryToEpicDesc": "Adicionar novas stories ao epic existente"
   },
   "dashboard": {
-    "representativeDecisions": "{{count}} para decidir",
+    "representativeNotifications": "{{count}} notificações",
+    "representativeNotifications_one": "{{count}} notificação",
     "representativeInProgress": "{{count}} em andamento",
-    "representativeUnread": "{{count}} não lidos",
     "representativeRuns": "{{count}} executores",
     "representativeRuns_one": "{{count}} executor",
     "representativeUnread_one": "{{count}} não lido",
@@ -1127,6 +1407,7 @@
     "terminals": "Terminais",
     "scripts": "Executores",
     "projectStatus": "Status do projeto: {{details}}",
+    "statusLoading": "Verificando status…",
     "activeSessionsFormat": "{{active}}/{{total}} sessões ativas",
     "activeCount": "{{count}} ativas",
     "activeCount_one": "{{count}} ativa",
@@ -1136,15 +1417,22 @@
     "unreadSessionCount_one": "{{count}} não lida",
     "runnerRunningCount": "{{count}} executores em andamento",
     "runnerRunningCount_one": "{{count}} executor em andamento",
-    "runnerBadge": "Executores {{count}}"
+    "runnerPausedCount": "{{count}} executores pausados",
+    "runnerPausedCount_one": "{{count}} executor pausado",
+    "runnerErrorPausedCount": "{{count}} executores parados por um erro",
+    "runnerErrorPausedCount_one": "{{count}} executor parado por um erro"
   },
   "hami": {
     "tagline": "Assistente do Hammoc",
+    "working": "{{name}} está respondendo",
+    "workingShort": "Respondendo",
     "meetDescription": "Mostra de relance como estão todos os seus projetos e executa por você o trabalho que você delegar. Aprovações e perguntas aguardando sua resposta ficam reunidas em um só lugar.",
     "talk": "Falar com {{name}}",
     "pastConversations": "Conversas anteriores",
     "latest": "Mais recente · {{title}}",
     "cardAriaLabel": "{{name}}, assistente do Hammoc",
+    "repliesBadge": "{{count}} respostas não lidas de {{name}}",
+    "repliesBadge_one": "{{count}} resposta não lida de {{name}}",
     "openFailed": "Não foi possível abrir {{name}}. Tente novamente.",
     "newConversation": "Iniciar uma nova conversa",
     "newConversationHint": "A nota continua, então uma conversa nova não perde o contexto",
@@ -1210,7 +1498,8 @@
     },
     "fab": {
       "label": "Abrir {{name}}",
-      "counts": "{{decisions}} para decidir · {{unread}} não lidas",
+      "counts": "{{count}} notificações",
+      "counts_one": "{{count}} notificação",
       "talk": "Falar com {{name}}"
     },
     "panel": {
@@ -1238,16 +1527,13 @@
     "page": {
       "back": "Voltar"
     },
-    "decisions": {
-      "title": "Para decidir",
-      "empty": "Nada para decidir agora"
+    "notifications": {
+      "title": "Notificações",
+      "empty": "Nenhuma notificação",
+      "details": "Detalhes"
     },
     "unread": {
-      "title": "Não lidos",
-      "empty": "Nenhuma novidade",
       "loadFailed": "Não foi possível carregar as novidades.",
-      "groupUrgent": "Erros e paradas",
-      "groupNew": "Novos",
       "kind": {
         "conversation": "Conversa encerrada",
         "hamiReply": "Resposta de {{name}}",
@@ -1325,7 +1611,7 @@
         "runEnded": "Execução concluída",
         "hamiReply": "Resposta de {{name}}"
       },
-      "many": "{{count}} novidades",
+      "many": "{{count}} novas notificações",
       "andMore": "{{project}} e mais {{count}}",
       "andMore_one": "{{project}} e mais {{count}}",
       "decisions": "{{count}} para decidir",
@@ -1401,6 +1687,8 @@
     }
   },
   "headerMenu": {
+    "reloadMcp": "Recarregar MCP",
+    "restartEngine": "Reiniciar motor",
     "moreMenu": "Mais opções",
     "newSession": "Nova sessão",
     "sessionList": "Lista de sessões",
@@ -1421,6 +1709,8 @@
     "editLabel": "Editar",
     "previewLabel": "Visualizar",
     "saveShortcut": "Ctrl+S",
+    "readOnlyBadge": "Somente leitura",
+    "readOnlyHint": "Este arquivo está fora do projeto — pode ser lido aqui, mas não salvo.",
     "saving": "Salvando...",
     "save": "Salvar",
     "close": "Fechar editor",
@@ -1428,7 +1718,11 @@
     "loadingEditor": "Carregando editor...",
     "fileSaved": "Arquivo salvo.",
     "fileSaveFailed": "Falha ao salvar o arquivo.",
-    "fileTruncated": "Este arquivo excede o limite de tamanho (1MB): apenas a parte inicial é exibida e ele abre como somente leitura (não pode ser editado nem salvo).",
+    "largeFileTitle": "Arquivo grande",
+    "largeFileMessage": "Este arquivo tem {{size}}. Abrir no editor? Se não abrir, ele é tratado como um arquivo binário e você pode baixá-lo.",
+    "largeFileOpen": "Abrir",
+    "largeFileKeepClosed": "Não abrir",
+    "largeFileNotOpened": "Este arquivo grande não foi aberto. Baixe-o ou abra-o no editor.",
     "unsavedTitle": "Alterações não salvas",
     "unsavedCloseMessage": "Você tem alterações não salvas. Fechar mesmo assim?",
     "closeWithoutSaving": "Fechar sem salvar",
@@ -1445,7 +1739,37 @@
     "expand": "Expandir",
     "readOnly": "somente leitura",
     "editingAria": "Editando {{path}}",
-    "htmlPreviewTitle": "Visualização HTML"
+    "htmlPreviewTitle": "Visualização HTML",
+    "htmlAccess": {
+      "button": "Limites de segurança…",
+      "blockedData": "Esta página tentou ler arquivos da sua pasta que a visualização bloqueia.",
+      "blockedOutside": "Esta página tentou carregar arquivos fora da sua pasta ou ocultos que a visualização bloqueia.",
+      "level": {
+        "standard": "Visualização isolada (padrão)",
+        "data": "A visualização lê todos os arquivos da sua pasta",
+        "outside": "A visualização lê arquivos fora da pasta e ocultos",
+        "full": "A visualização roda como o próprio Hammoc — isolamento desligado",
+        "secrets": "A visualização também lê arquivos sensíveis (credenciais, chaves)"
+      },
+      "dialogTitle": "Afrouxar os limites de segurança desta visualização?",
+      "dialogMessage": "Só para este arquivo, até você abrir outro. Escolha até onde a página pode chegar — cada nível inclui o anterior.",
+      "apply": "Aplicar (entendo o risco)",
+      "option": {
+        "standard": "Isolamento padrão",
+        "data": "Ler arquivos de dados da pasta",
+        "outside": "Ler arquivos fora da pasta e ocultos",
+        "full": "Desligar o isolamento",
+        "secrets": "Ler também arquivos sensíveis (credenciais, chaves, dados do Hammoc)"
+      },
+      "risk": {
+        "standard": "A página vê apenas estilos, scripts, imagens e fontes da própria pasta.",
+        "data": "Os scripts da página podem ler todos os arquivos da pasta (json, csv…) e enviá-los para a internet.",
+        "outside": "A página pode ler qualquer arquivo local que o Hammoc lê, incluindo .env e .git, e enviá-los para a internet. Locais sensíveis (chaves SSH/GPG, logins de IA e nuvem, os dados do Hammoc) continuam bloqueados; o próximo nível os abre.",
+        "full": "O mais perigoso: a página roda com o seu login do Hammoc e pode fazer tudo que o Hammoc faz — editar arquivos, executar agentes, mudar configurações.",
+        "secrets": "Muito perigoso: a página também pode ler chaves SSH, logins de IA e nuvem e os dados do Hammoc (o segredo de sessão permitiria forjar um login duradouro) e enviá-los para a internet."
+      },
+      "blockedSecrets": "Esta página tentou ler arquivos sensíveis (credenciais, chaves, dados do Hammoc) que a visualização bloqueia."
+    }
   },
   "git": {
     "initTitle": "Inicializar repositório Git",
@@ -1551,7 +1875,7 @@
     "closeTabAria": "Fechar {{name}}"
   },
   "agent": {
-    "listAria": "Lista de agentes BMad",
+    "listAria": "Lista de agentes BMad v4",
     "noAgents": "Nenhum agente registrado",
     "agentListAria": "Lista de agentes",
     "groupPlanning": "Planejamento",
@@ -1643,6 +1967,10 @@
     "resetZoom": "Redefinir zoom",
     "loading": "Renderizando diagrama...",
     "renderFailed": "Falha ao renderizar o diagrama."
+  },
+  "mediaViewer": {
+    "close": "Fechar player",
+    "loadFailed": "Este arquivo não pode ser reproduzido neste navegador."
   },
   "pdfViewer": {
     "prevPage": "Página anterior",
@@ -2356,5 +2684,53 @@
       "write-failed": "Não foi possível salvar o Codex no disco. Verifique o espaço livre e as permissões da pasta e tente novamente.",
       "unsupported-platform": "Não é possível instalar o Codex aqui: não há uma versão do Codex para a plataforma deste computador."
     }
+  },
+  "securityOverride": {
+    "openAnyway": "Abrir mesmo assim (entendo o risco)",
+    "networkShare": {
+      "title": "Abrir um caminho de compartilhamento de rede?",
+      "message": "O Hammoc não abre caminhos de compartilhamento de rede: acessar um pode enviar as credenciais de login do Windows deste computador a esse servidor, e o arquivo vem de outra máquina. Abra apenas se confiar no servidor.\n\n{{target}}"
+    },
+    "externalImage": {
+      "title": "Mostrar uma imagem externa?",
+      "message": "Imagens externas são bloqueadas: carregar uma informa ao site que você está vendo isto, e o servidor do Hammoc busca o endereço por você (pode alcançar endereços da própria rede). Mostre apenas se confiar no endereço.\n\n{{target}}"
+    }
+  },
+  "safeRestart": {
+    "whatRebuild": "a recompilação",
+    "whatUpdate": "a atualização para v{{version}}",
+    "preparing": "Instalando {{what}} em uma pasta à parte para conferir; nada foi pausado ainda.",
+    "waitingIdle": "Reiniciará para {{what}} quando o trabalho em andamento terminar.",
+    "waitingNow": "Reiniciando para {{what}}: as conversas em andamento foram solicitadas a parar em um ponto seguro.",
+    "building": "Compilando; o servidor reinicia ao terminar.",
+    "restarting": "Reiniciando; esta página será recarregada quando o servidor voltar.",
+    "restarted": "O servidor reiniciou. O trabalho retido está sendo retomado.",
+    "failed": "O reinício não aconteceu: {{error}}",
+    "counts": "Aguardando {{conversations}} conversa(s) · {{runners}} execução(ões) · {{queued}} item(ns) da fila retidos",
+    "restartNow": "Reiniciar agora",
+    "restartNowConfirm": "Reiniciar agora? As conversas em andamento são interrompidas e serão avisadas para continuar após o reinício.",
+    "cancel": "Cancelar",
+    "dismiss": "Fechar",
+    "stopTurn": "Parar",
+    "state": {
+      "running": "em andamento",
+      "askedToStop": "solicitada a parar",
+      "awaitingAnswer": "aguardando sua resposta",
+      "runner": "etapa de execução"
+    },
+    "runnerState": {
+      "pausing": "pausa após esta etapa",
+      "paused": "pausada"
+    },
+    "deadline": "O trabalho que não tiver parado até {{time}} é interrompido e o servidor reinicia.",
+    "job": {
+      "backup": "backup",
+      "restore": "restauração",
+      "relocation": "mudança de projeto",
+      "project-archive": "arquivamento de projeto",
+      "codex-image-cleanup": "limpeza de imagens do Codex"
+    },
+    "jobsWaiting": "Aguardando: {{list}} — o reinício espera terminar e nunca interrompe.",
+    "restartNowCutsJobs": "Isto também interrompe: {{list}}. Um backup interrompido recomeça quando o servidor volta e continua do que já foi enviado; o resto precisa ser iniciado de novo."
   }
 }

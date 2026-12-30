@@ -8,7 +8,7 @@
     "deleteError": "Ocorreu um erro ao excluir o projeto.",
     "deleteFilesLeft": "O projeto foi removido da lista, mas sua pasta não pôde ser excluída por completo: {{path}}. Exclua o que restou fora do Hammoc.",
     "deleteFilesUnresolved": "O projeto foi removido da lista, mas seus arquivos não foram excluídos porque a pasta não foi encontrada.",
-    "bmadSetupError": "Ocorreu um erro durante a configuração do BMad.",
+    "bmadSetupError": "Ocorreu um erro durante a configuração do BMad v4.",
     "methodologySetupError": "Ocorreu um erro durante a instalação da metodologia.",
     "pathValidationError": "Ocorreu um erro durante a validação do caminho.",
     "createError": "Ocorreu um erro ao criar o projeto.",
@@ -57,7 +57,7 @@
     "syncFailed": "Falha na sincronização. Tente atualizar a página."
   },
   "bmadStatus": {
-    "loadError": "Ocorreu um erro ao carregar o status do projeto BMad."
+    "loadError": "Ocorreu um erro ao carregar o status do projeto BMad v4."
   },
   "methodologyStatus": {
     "loadError": "Ocorreu um erro ao carregar o status da metodologia do projeto."

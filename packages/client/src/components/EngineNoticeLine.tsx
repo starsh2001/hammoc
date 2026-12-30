@@ -72,12 +72,16 @@ export function EngineNoticeLine({ notice }: { notice: EngineNotice }) {
         })
         : notice.kind === 'model_switch'
           ? t('engineNotice.modelSwitch', { model: switchedModelLabel(notice) })
-          : t('engineNotice.modelRefusal', { model: modelLabel(notice.model) });
+          : notice.kind === 'answer_withheld'
+            ? t(notice.mode === 'hide'
+              ? 'engineNotice.answerHidden'
+              : notice.reason === 'cyber' ? 'engineNotice.answerBlockedCyber' : 'engineNotice.answerBlocked')
+            : t('engineNotice.modelRefusal', { model: modelLabel(notice.model) });
   const details = notice.kind === 'api_retry'
     ? notice.errors.map((e, i) => `${i + 1}. ${e}`).join('\n')
     : notice.kind === 'auto_review'
       ? notice.rationale?.trim()
-      : notice.kind === 'model_switch'
+      : notice.kind === 'model_switch' || notice.kind === 'answer_withheld'
         ? undefined
         : notice.message?.trim();
   // An approved review is routine (retry gray); any other verdict kept the action from running.

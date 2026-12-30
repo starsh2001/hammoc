@@ -131,6 +131,44 @@ export function codexWriterLockThreadId(message: string): string | null {
 
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
+/** The engine's own error kinds (`codexErrorInfo`, schema 0.177.4) Hammoc classifies by. */
+const CODEX_LIMIT_KINDS = new Set([
+  'usageLimitExceeded',
+  'rateLimitExceeded',
+  'apiKeySpendLimitExceeded',
+  'projectSpendLimitExceeded',
+  'organizationSpendLimitExceeded',
+]);
+
+type CodexErrorKind = 'auth' | 'limit' | 'network' | 'model';
+
+/**
+ * What the engine itself says the error is. `codexErrorInfo` is either a kind name
+ * (`usageLimitExceeded`, `unauthorized`, `modelNotFound`, …) or a transport variant
+ * carrying the upstream HTTP status (`{httpConnectionFailed | responseStreamConnectionFailed
+ * | responseStreamDisconnected | responseTooManyFailedAttempts: {httpStatusCode}}`). The
+ * readable message does not always say it — a retrying 429 reads "Reconnecting… 1/5",
+ * its status only here [observed 0.177.4] — so this decides before the text does.
+ * Undefined = the engine named nothing Hammoc classifies by; the text decides.
+ */
+function codexErrorKind(info: unknown): CodexErrorKind | undefined {
+  if (typeof info === 'string') {
+    if (CODEX_LIMIT_KINDS.has(info)) return 'limit';
+    if (info === 'unauthorized') return 'auth';
+    if (info === 'modelNotFound') return 'model';
+    return undefined;
+  }
+  if (!info || typeof info !== 'object') return undefined;
+  for (const variant of Object.values(info as Record<string, unknown>)) {
+    const status = variant && typeof variant === 'object' ? (variant as { httpStatusCode?: unknown }).httpStatusCode : undefined;
+    if (typeof status !== 'number') continue;
+    if (status === 429) return 'limit';
+    if (status === 401 || status === 403) return 'auth';
+    if (status >= 500) return 'network';
+  }
+  return undefined;
+}
+
 /**
  * Map a Codex error envelope onto the shared SDKError taxonomy.
  *
@@ -172,6 +210,19 @@ export function parseCodexError(
     .replace(UUID_PATTERN, ' ');
   const hasStatus = (code: number) => new RegExp(`(?<![\\w.-])${code}(?![\\w.-])`).test(haystack);
   const original = envelope instanceof Error ? envelope : undefined;
+  const kind = codexErrorKind(env.codexErrorInfo);
+  const retryAfter = () => {
+    // Only a number right after "retry" is a delay ("retry after 30", "retry
+    // in 20s") — not the first digit anywhere later in the text.
+    const retryMatch = haystack.match(/\bretry(?:[- ]after)?\D{0,12}?(\d+)/i);
+    return retryMatch ? parseInt(retryMatch[1], 10) : 60;
+  };
+
+  // The engine's own classification first — see codexErrorKind.
+  if (kind === 'auth') return new AuthenticationError(original, detail);
+  if (kind === 'limit') return new RateLimitError(retryAfter(), original, detail);
+  if (kind === 'network') return new NetworkError(original, detail);
+  if (kind === 'model') return new CodexInvalidRequestError(detail, { ...upstream, param: 'model' }, original);
 
   // Auth-flavored → AUTHENTICATION_ERROR (mid-session auth expiry, AC4)
   if (
@@ -195,10 +246,7 @@ export function parseCodexError(
     haystack.includes('usage limit') ||
     haystack.includes('quota')
   ) {
-    // Only a number right after "retry" is a delay ("retry after 30", "retry
-    // in 20s") — not the first digit anywhere later in the text.
-    const retryMatch = haystack.match(/\bretry(?:[- ]after)?\D{0,12}?(\d+)/i);
-    return new RateLimitError(retryMatch ? parseInt(retryMatch[1], 10) : 60, original, detail);
+    return new RateLimitError(retryAfter(), original, detail);
   }
 
   // Network / connectivity

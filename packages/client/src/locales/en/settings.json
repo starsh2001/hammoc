@@ -148,6 +148,8 @@
       "preview": "Preview"
     },
     "markdownDesc": "Default mode when opening markdown files.",
+    "largeFileThreshold": "Large file size",
+    "largeFileThresholdDesc": "A text file larger than this asks before it opens in the editor — if you keep it closed you can download it. 0 = always open without asking. Leave empty for the default ({{default}} MB). The file is never cut.",
     "fileExplorerView": "File Explorer Default View",
     "fileExplorerOption": {
       "grid": "Finder View",
@@ -225,7 +227,9 @@
     "cliBinaryPathDesc": "Manual override for the claude executable path. Leave empty to auto-detect.",
     "cliBinaryPathPlaceholder": "Auto-detect (leave empty)",
     "cliPtyMirror": "claude screen mirror",
-    "cliPtyMirrorDesc": "Show a read-only terminal mirroring claude's screen during CLI-mode chats (default on — turn it off here). New or refreshed browsers sync to the current screen, so every device shows the same view."
+    "cliPtyMirrorDesc": "Show a read-only terminal mirroring claude's screen during CLI-mode chats (default on — turn it off here). New or refreshed browsers sync to the current screen, so every device shows the same view.",
+    "securityOverride": "Open past security blocks after a warning",
+    "securityOverrideDesc": "When something is blocked for safety (an HTML preview's isolation, a network share path, an external image), a warning appears where it happens and lets you open that one item. Off: blocked with no warning."
   },
   "toast": {
     "themeChanged": "Theme changed",
@@ -362,11 +366,22 @@
     "debugClientLogLevelDesc": "Override the browser console log level",
     "debugTestEndpoints": "Test Endpoints",
     "debugTestEndpointsDesc": "Enable /api/debug/* diagnostic routes",
-    "nextSession": "Applies from next session"
+    "nextSession": "Applies from next session",
+    "safeRestart": {
+      "question": "How should it be applied?",
+      "whenIdle": "When the running work is done",
+      "whenIdleDesc": "Queued items and runs wait; it restarts once nothing is running, then everything resumes.",
+      "now": "Now, safely",
+      "nowDesc": "Running conversations are asked to stop at a safe point and are told to continue after the restart. Work that has not stopped within 10 minutes is cut off.",
+      "immediate": "Immediately",
+      "immediateDesc": "Restarts as soon as the build or install is ready. Running conversations and runs are cut off.",
+      "immediateCuts": "Running now: {{conversations}} conversation(s) and {{runners}} run(s) — they will be cut off by the restart.",
+      "immediateCutsJobs": "This also cuts {{list}}. A cut backup starts again when the server is back and carries on from what was already uploaded; other work has to be started again."
+    }
   },
   "confirm": {
-    "serverRestart": "This will rebuild and restart the server. Continue?",
-    "updateVersion": "This will update to v{{version}} and restart the server. Continue?",
+    "serverRestart": "This builds the server beside the running one, then restarts it as soon as the build is ready. If the build fails, the running server keeps going. Continue?",
+    "updateVersion": "This installs v{{version}} into a staging folder first, then restarts the server as soon as it installs. If it does not install, the running version keeps going. Continue?",
     "resetAllSettings": "Reset all project settings.\n\n• All engine overrides (Claude, Codex, default engine) will be removed\n• Project hiding will be disabled\n\nContinue?",
     "codexDangerSandbox": "danger-full-access removes the filesystem sandbox for new Codex sessions by default. Continue?"
   },
@@ -463,11 +478,11 @@
     "permissionMode": "Permission Mode",
     "permissionDefaultTag": "default",
     "permissionNote": "You can change the default permission mode in {{settings}} > {{global}} > {{claudeGlobal}} or in {{project}}. These modes apply to Claude conversations; Codex conversations follow the approval and sandbox policies in {{codexGlobal}}.",
-    "bmadMethod": "BMad Method Integration",
+    "bmadMethod": "BMad Method v4 Integration",
     "bmadMethodItems": [
-      "BMad Method is an AI-powered development workflow framework",
-      "Install BMad Core to a project via the \"BMad Setup\" button on the project page",
-      "After installation, quickly invoke specialized agents from the BMad agent button (bottom-right of chat)",
+      "BMad Method v4 is an AI-powered development workflow framework",
+      "Install BMad v4 Core to a project via the \"BMad v4 Setup\" button on the project page",
+      "After installation, quickly invoke specialized agents from the BMad v4 agent button (bottom-right of chat)",
       "Agents: SM (Scrum Master), PM (Project Manager), Dev (Developer), QA (Quality Assurance), etc."
     ],
     "keyboardShortcuts": "Keyboard Shortcuts",
@@ -636,17 +651,19 @@
     "help": "Help",
     "about": "About",
     "schedules": "Schedules",
-    "runner": "Script Runner"
+    "runner": "Script Runner",
+    "accessories": "Accessories",
+    "accessoriesG2": "G2"
   },
   "harness": {
     "lateSaveFailed": "Your last change to {{file}} could not be saved: {{message}}",
     "bmad": {
       "nav": {
-        "title": "BMad Settings"
+        "title": "BMad v4 Settings"
       },
-      "title": "BMad core-config.yaml",
+      "title": "BMad v4 core-config.yaml",
       "loading": "Loading…",
-      "requiredKeyEmptyWarning": "This key is required by BMad — saving an empty value may prevent agents from loading correctly.",
+      "requiredKeyEmptyWarning": "This key is required by BMad v4 — saving an empty value may prevent agents from loading correctly.",
       "groupTitles": {
         "general": "General",
         "qa": "QA",
@@ -733,7 +750,7 @@
         },
         "slashPrefix": {
           "label": "Slash Prefix",
-          "description": "Prefix for BMad slash commands (e.g. BMad → /BMad:agents:dev)."
+          "description": "Prefix for BMad v4 slash commands (e.g. BMad → /BMad:agents:dev)."
         }
       },
       "widgets": {
@@ -760,14 +777,14 @@
       },
       "unknownKeys": {
         "title": "Unknown Keys",
-        "description": "Keys this editor does not recognize (BMad schema extensions or custom keys). They are preserved as-is on save.",
+        "description": "Keys this editor does not recognize (BMad v4 schema extensions or custom keys). They are preserved as-is on save.",
         "readOnly": "Read-only — edit these in Raw mode."
       },
       "raw": {
         "toggleToRaw": "Raw",
         "toggleToForm": "Form",
         "parseError": "YAML syntax error — fix it in Raw mode and try again.",
-        "diskParseError": "This file can't be read as a BMad config, so the form is unavailable. Fix the text here and save — the form opens again once the file reads.",
+        "diskParseError": "This file can't be read as a BMad v4 config, so the form is unavailable. Fix the text here and save — the form opens again once the file reads.",
         "save": "Save",
         "cancel": "Cancel",
         "discardAndSwitch": "Discard & switch",
@@ -1227,7 +1244,7 @@
           "description": "The current git branch name."
         },
         "activeBmadStory": {
-          "label": "Active BMad story",
+          "label": "Active BMad v4 story",
           "description": "Title + status of the most recently modified story file."
         },
         "recentCommits": {
@@ -1597,7 +1614,7 @@
         "bashExec": "!cmd",
         "pluginRoot": "${CLAUDE_PLUGIN_ROOT}"
       },
-      "bmadMirrorMarker": ".bmad-core mirror — managed by BMad",
+      "bmadMirrorMarker": ".bmad-core mirror — managed by BMad v4",
       "banner": {
         "appliesNextMessage": "Saved. Takes effect on your next user message.",
         "paletteCount_one": "1 command available in the chat / palette.",
@@ -2270,7 +2287,7 @@
           "exportButton": "Export",
           "exporting": "Exporting…",
           "downloadSuccess": "Bundle downloaded: {{filename}}",
-          "methodologyOwnedNote": "Commands and skills that BMad, GroveSpec or WeaveDoc installs and manages (including any file inside their folders) are left out — install the methodology in the receiving project."
+          "methodologyOwnedNote": "Commands and skills that BMad v4, GroveSpec or WeaveDoc installs and manages (including any file inside their folders) are left out — install the methodology in the receiving project."
         },
         "sections": {
           "claude-md": "CLAUDE.md",
@@ -2279,7 +2296,7 @@
           "agents": "Agents",
           "hooks": "Hooks",
           "mcp": "MCP",
-          "bmad": "BMad config"
+          "bmad": "BMad v4 config"
         },
         "secretsPolicy": {
           "excluded": "Excluded (default)",
@@ -2602,7 +2619,7 @@
       "cancelling": "Cancelling…",
       "checkingDestination": "Checking the destination… (up to 1 minute)",
       "incremental": "Incremental — only what changed is uploaded.",
-      "cancelledDetail": "No snapshot was created. Data uploaded before you cancelled stays in the repository and is not reused, because Hammoc never prunes.",
+      "cancelledDetail": "No snapshot was created. What was uploaded before the last ~10 minutes is reused by the next backup, which carries on from there.",
       "scope": {
         "global": "global",
         "project": "project"
@@ -2767,11 +2784,13 @@
       "disconnectConfirm": "Disconnect",
       "disconnected": "Disconnected the backup destination. Backup is off.",
       "disconnectFailed": "Could not disconnect the backup destination.",
-      "verify": "Verify again"
+      "verify": "Verify again",
+      "gdrive": "Google Drive",
+      "gdriveHint": "Sign in with your Google account and Hammoc keeps backups in a folder of its own in your Drive. Hammoc cannot see anything outside that folder."
     },
     "connector": {
       "title": "Network storage connector",
-      "missing": "Connecting to a NAS needs a small helper program (rclone). Hammoc downloads a verified copy into its own folder — one click, no setup.",
+      "missing": "Connecting to a NAS or Google Drive needs a small helper program (rclone). Hammoc downloads a verified copy into its own folder — one click, no setup.",
       "install": "Install connector",
       "installing": "Installing…",
       "installed": "Connector installed."
@@ -2780,7 +2799,7 @@
       "title": "Use an append-only credential",
       "body": "Issue a key without delete permission (for Backblaze B2, create an application key with deleteFiles excluded). Hammoc never runs a restic command that removes data, and an append-only credential makes that guarantee hold even if something else reaches the bucket.",
       "noGuaranteeTitle": "This destination has no delete protection",
-      "noGuaranteeBody": "Hammoc itself never deletes backup data. But a folder or a NAS account cannot be given a key without delete permission, so anything else that reaches this location — including malware on this PC — could remove backups. For stronger protection, use cloud storage with an append-only key."
+      "noGuaranteeBody": "Hammoc itself never deletes backup data. But a folder, a NAS account or a Google Drive cannot be given a key without delete permission, so anything else that reaches this location — including malware on this PC — could remove backups. For stronger protection, use cloud storage with an append-only key."
     },
     "password": {
       "title": "Repository password",
@@ -2820,7 +2839,8 @@
       "network": "The destination could not be reached.",
       "permissionDenied": "Permission denied at the destination.",
       "repoLocked": "The repository is locked by an interrupted operation. Hammoc never removes a lock itself — on an append-only destination the lock cannot be cleared without delete permission, so remove the file under locks/ at the destination, or run \"restic unlock\" yourself.",
-      "unknown": "Verification failed for an unrecognised reason."
+      "unknown": "Verification failed for an unrecognised reason.",
+      "gdriveSignedOut": "The Google sign-in is no longer valid (it was revoked or expired). Sign in to Google again."
     },
     "existingRepository": {
       "title": "A repository already exists at this destination",
@@ -2835,7 +2855,7 @@
       "discover": "Find machine IDs",
       "noCandidates": "No machine-ID folders found under this path.",
       "machineId": "Machine ID",
-      "machineIdManualHint": "Folder name under hammoc/ at the destination (bucket console or NAS file browser)",
+      "machineIdManualHint": "Folder name under hammoc/ at the destination (bucket console, NAS file browser or Drive website)",
       "password": "Repository password",
       "submit": "Verify and reconnect",
       "close": "Close",
@@ -2976,8 +2996,9 @@
           "forget": "Mark snapshot records outside the retention window for removal (adjust 90d to taste).",
           "prune": "Rewrite the repository and actually free the space.",
           "unlock": "Release a stale lock (needs delete permission).",
-          "deleteLocks": "…or delete the files under locks/ at the destination directly (for S3, in the bucket console; for a NAS, in its file browser).",
-          "noLockReads": "Hammoc's snapshot list and comparisons never take a lock, so they keep working under a stale lock."
+          "deleteLocks": "…or delete the files under locks/ at the destination directly (for S3, in the bucket console; for a NAS, in its file browser; for Google Drive, in the Drive website).",
+          "noLockReads": "Hammoc's snapshot list and comparisons never take a lock, so they keep working under a stale lock.",
+          "envGdrive": "Point rclone at the same Drive folder. Hammoc's own sign-in cannot be reused here, so sign rclone in with its own login: run \"rclone authorize drive\", sign in in the browser, and paste the printed token at the placeholder. This gives rclone access to your whole Drive — remove it under your Google account's third-party access when you are done."
         }
       }
     },
@@ -2988,6 +3009,30 @@
       "hamiOffLink": "Open Global Settings",
       "toolsOff": "Hammoc's backup tools are turned off for {{name}}. Turn them on in {{name}}'s settings.",
       "toolsOffLink": "Open {{name}}"
+    },
+    "gdrive": {
+      "unavailable": "This Hammoc version cannot connect to Google Drive yet. Choose another destination for now.",
+      "account": "Google account",
+      "accountUnknown": "(signed in)",
+      "switchAccount": "Sign in with another account",
+      "signIn": "Sign in with Google",
+      "signInHint": "You get a short code to enter at google.com/device — on this device or any other, such as your phone.",
+      "starting": "Getting a sign-in code…",
+      "codeInstructions": "Open this address on any device, sign in to Google and enter the code below. This screen moves on by itself once you approve.",
+      "waiting": "Waiting for your approval…",
+      "cancel": "Cancel",
+      "loginError": {
+        "denied": "The sign-in was declined. Try again if that was not intended.",
+        "expired": "The code expired before it was used. Sign in again for a new one.",
+        "failed": "Could not sign in to Google. Check the network and try again."
+      },
+      "folder": "Backup folder",
+      "newFolder": "Create a new folder",
+      "newFolderName": "New folder name",
+      "reconnectNeedsFolder": "Reconnecting adopts a backup that already exists — choose the folder that holds it, not a new folder.",
+      "defaultFolderName": "Hammoc Backup",
+      "folderHint": "Only folders Hammoc created are listed. You may move or rename the folder in Drive later — backups keep going.",
+      "createFolderFailed": "Could not create the folder: {{message}}"
     }
   },
   "schedules": {
@@ -3128,5 +3173,107 @@
       "hammocToolsOverride": "Hammoc tools",
       "sessionPermission": "This conversation's remembered permission mode"
     }
+  },
+  "g2": {
+    "intro": "Use this Hammoc from Even Realities G2 glasses. The glasses plugin and Hammoc meet through a relay server; messages are end-to-end encrypted, so the relay cannot read them. Voice goes straight from the phone to Soniox.",
+    "enable": "Use G2 glasses",
+    "enableHint": "While off, nothing connects to the relay.",
+    "relayStatus": "Relay connection",
+    "relayState": {
+      "off": "Off",
+      "connecting": "Connecting…",
+      "connected": "Connected",
+      "disconnected": "Disconnected"
+    },
+    "glassesConnected": "Glasses connected: {{count}}",
+    "relayError": "Last error: {{error}}",
+    "soniox": {
+      "title": "Soniox API key",
+      "placeholder": "Paste your Soniox API key",
+      "saveVerify": "Verify and save",
+      "verifying": "Verifying…",
+      "saved": "Saved (ends with {{hint}})",
+      "check": "Check",
+      "change": "Change",
+      "remove": "Remove",
+      "checkOk": "The key works.",
+      "checkFailed": "The key did not work: {{error}}",
+      "savedToast": "Soniox key saved.",
+      "removedToast": "Soniox key removed.",
+      "hint": "Used for voice input on the glasses. Hammoc issues a single-use temporary key for each utterance, so your key itself never leaves this computer.",
+      "getKey": "Get a key in the Soniox console"
+    },
+    "pairing": {
+      "title": "Pairing",
+      "hint": "In the glasses plugin choose Pair, then scan this QR with the phone camera.",
+      "offHint": "Turn G2 on first so the glasses can connect after pairing.",
+      "show": "Show pairing QR",
+      "close": "Close",
+      "qrAlt": "G2 pairing QR code",
+      "warning": "This QR is the key to this Hammoc. Do not show it to anyone, and close it when you are done.",
+      "loadFailed": "Could not load the pairing QR."
+    },
+    "reset": {
+      "title": "Keys",
+      "button": "Create new keys",
+      "hint": "For a lost phone: phones paired before can no longer connect.",
+      "confirmTitle": "Create new keys?",
+      "confirmMessage": "Phones paired before can no longer connect. Pair each phone again with the new QR.",
+      "done": "New keys created. Pair the glasses again."
+    },
+    "advanced": {
+      "title": "Advanced",
+      "relayUrl": "Relay address",
+      "relayUrlHint": "Default: {{url}}. Change it only to use your own relay. It must start with wss://, and the glasses must pair again after a change.",
+      "useDefault": "Use default",
+      "invalid": "Enter an address that starts with wss://."
+    },
+    "toggledOn": "G2 turned on.",
+    "toggledOff": "G2 turned off.",
+    "saveFailed": "Could not save: {{error}}",
+    "loadFailed": "Could not load the G2 settings."
+  },
+  "codexImageCleanup": {
+    "title": "Image cleanup",
+    "description": "Frees disk space by removing pictures finished Codex conversation records will never use again. Pictures tools returned before a context compaction are removed (the transcript shows a \"removed\" note in their place), and generated pictures lose only their copy inside the record (the PNG stays). The conversations can still be continued.",
+    "idleLabel": "Conversations",
+    "idle1": "Unused for more than 1 day",
+    "idle7": "Unused for more than 7 days",
+    "idle30": "Unused for more than 30 days",
+    "check": "Check",
+    "checking": "Checking…",
+    "candidates": "{{count}} conversations · {{size}} (of {{total}} · {{totalSize}})",
+    "candidates_one": "{{count}} conversation · {{size}} (of {{total}} · {{totalSize}})",
+    "skipped": "Skipped: {{list}}",
+    "skippedRecent": "recently used {{count}}",
+    "skippedRunning": "answering {{count}}",
+    "skippedForkSource": "referenced by position from another conversation {{count}}",
+    "skippedZstd": "compressed records (no zstd) {{count}}",
+    "historyIndex": "Codex history index {{size}} — shrinks by the cleaned conversations' share.",
+    "lastBackup": "Last backup: {{when}}",
+    "noBackup": "There has never been a backup. Removed pictures cannot be brought back.",
+    "blocked": {
+      "backup-running": "A backup or restore is running. You can start after it finishes.",
+      "already-running": "A cleanup is already running.",
+      "sqlite-unsupported": "This server's Node.js cannot open the Codex history index (Node.js 22.5 or later is needed)."
+    },
+    "start": "Start cleanup",
+    "confirmTitle": "Clean up Codex pictures?",
+    "confirmMessage": "Pictures will be removed from {{count}} conversations. Removed pictures cannot be brought back on this PC (a backup made before keeps them). The conversations can still be continued.",
+    "confirmMessage_one": "Pictures will be removed from {{count}} conversation. Removed pictures cannot be brought back on this PC (a backup made before keeps them). The conversation can still be continued.",
+    "confirmButton": "Clean up",
+    "progress": "Cleaning {{done}}/{{total}} · {{freed}} freed",
+    "progressIndex": "Shrinking the Codex history index… · {{freed}} freed",
+    "cancel": "Stop",
+    "resultCompleted": "Done: {{changed}} conversations cleaned · {{freed}} freed",
+    "resultCancelled": "Stopped: {{changed}} conversations cleaned · {{freed}} freed",
+    "resultFailed": "Cleanup failed: {{reason}}",
+    "resultBreakdown": "records {{records}} · Hammoc picture copies {{copies}} · Codex history index {{index}} · {{images}} pictures, {{generated}} generated-picture copies",
+    "resultErrors": "{{count}} conversations could not be cleaned and were left as they were.",
+    "resultErrors_one": "{{count}} conversation could not be cleaned and was left as it was.",
+    "resultIndexDeferred": "A Codex conversation was answering, so the Codex history index was left as it was. Run the cleanup again once it finishes to shrink it.",
+    "resultChanged": "{{count}} conversations changed while being read and were skipped.",
+    "resultChanged_one": "{{count}} conversation changed while being read and was skipped.",
+    "startFailed": "Could not start the cleanup."
   }
 }

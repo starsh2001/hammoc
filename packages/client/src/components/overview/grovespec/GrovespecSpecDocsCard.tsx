@@ -37,7 +37,7 @@ interface GrovespecSpecDocsCardProps {
 }
 
 /** Last path segment — the resolved config path names the actual file. */
-function baseName(path: string): string {
+export function baseName(path: string): string {
   const segments = path.split('/').filter(Boolean);
   return segments[segments.length - 1] ?? path;
 }
@@ -47,8 +47,84 @@ function baseName(path: string): string {
  * template and the contract defaults both end in `/`), so mark the path as a
  * directory only when it does not already end in one.
  */
-function dirLabel(path: string): string {
+export function dirLabel(path: string): string {
   return path.endsWith('/') ? path : `${path}/`;
+}
+
+/** The three core documents — brief · conventions · tree. Shared with the format-2 card. */
+export function GrovespecCoreDocRows({
+  docs,
+  projectSlug,
+}: {
+  docs: Array<{ exists: boolean; path: string }>;
+  projectSlug: string;
+}) {
+  const { t } = useTranslation('common');
+  const openFile = useFileStore((s) => s.requestFileNavigation);
+  return (
+    <>
+      {docs.map((doc) => (
+        <div key={doc.path} className="flex items-center gap-2 py-1 px-2 -mx-2 rounded-md">
+          {doc.exists ? (
+            <CheckCircle className="w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0" />
+          ) : (
+            <XCircle className="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0" />
+          )}
+          <span className="font-semibold text-gray-900 dark:text-white">{baseName(doc.path)}</span>
+          <span className="flex-1" />
+          {doc.exists ? (
+            <button
+              onClick={() => openFile(projectSlug, doc.path)}
+              className="text-xs font-mono text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:underline cursor-pointer truncate max-w-[55%]"
+            >
+              {doc.path}
+            </button>
+          ) : (
+            <span className="text-xs px-2 py-0.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-full">
+              {t('overview.grovespecDocs.missing')}
+            </span>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Closed milestones — one retro record each; none yet is the normal state of a
+ * first milestone, so the row is omitted. Shared with the format-2 card.
+ */
+export function GrovespecRetroRecordsRow({
+  records,
+  projectSlug,
+}: {
+  records: Array<{ path: string }>;
+  projectSlug: string;
+}) {
+  const { t } = useTranslation('common');
+  const openFile = useFileStore((s) => s.requestFileNavigation);
+  if (records.length === 0) return null;
+  return (
+    <div data-testid="grovespec-retro-records" className="flex items-start gap-2 py-1 px-2 -mx-2 rounded-md">
+      <History className="w-4 h-4 text-gray-500 dark:text-gray-400 flex-shrink-0 mt-0.5" />
+      <span className="text-gray-700 dark:text-gray-200 flex-shrink-0">
+        {t('overview.grovespecDocs.retroRecords')}
+      </span>
+      <span className="flex-1" />
+      <span className="flex flex-wrap justify-end gap-x-2 gap-y-0.5">
+        {records.map((r) => (
+          <button
+            key={r.path}
+            onClick={() => openFile(projectSlug, r.path)}
+            title={r.path}
+            className="text-xs font-mono text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:underline cursor-pointer"
+          >
+            {baseName(r.path)}
+          </button>
+        ))}
+      </span>
+    </div>
+  );
 }
 
 export function GrovespecSpecDocsCard({ data, projectSlug }: GrovespecSpecDocsCardProps) {
@@ -82,29 +158,7 @@ export function GrovespecSpecDocsCard({ data, projectSlug }: GrovespecSpecDocsCa
 
       <div className="space-y-1 text-sm">
         {/* Core three documents — DocRow idiom */}
-        {coreDocs.map((doc) => (
-          <div key={doc.path} className="flex items-center gap-2 py-1 px-2 -mx-2 rounded-md">
-            {doc.exists ? (
-              <CheckCircle className="w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0" />
-            ) : (
-              <XCircle className="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0" />
-            )}
-            <span className="font-semibold text-gray-900 dark:text-white">{baseName(doc.path)}</span>
-            <span className="flex-1" />
-            {doc.exists ? (
-              <button
-                onClick={() => openFile(projectSlug, doc.path)}
-                className="text-xs font-mono text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:underline cursor-pointer truncate max-w-[55%]"
-              >
-                {doc.path}
-              </button>
-            ) : (
-              <span className="text-xs px-2 py-0.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 rounded-full">
-                {t('overview.grovespecDocs.missing')}
-              </span>
-            )}
-          </div>
-        ))}
+        <GrovespecCoreDocRows docs={coreDocs} projectSlug={projectSlug} />
 
         {/* ref/ — frozen originals; a directory, so no open action (SM Decision 9) */}
         <div className="flex items-center gap-2 py-1 px-2 -mx-2 rounded-md">
@@ -162,29 +216,7 @@ export function GrovespecSpecDocsCard({ data, projectSlug }: GrovespecSpecDocsCa
             </span>
           </div>
 
-          {/* Closed milestones — one retro record each; none yet is the normal
-              state of a first milestone, so the row is omitted. */}
-          {retroRecords.length > 0 && (
-            <div data-testid="grovespec-retro-records" className="flex items-start gap-2 py-1 px-2 -mx-2 rounded-md">
-              <History className="w-4 h-4 text-gray-500 dark:text-gray-400 flex-shrink-0 mt-0.5" />
-              <span className="text-gray-700 dark:text-gray-200 flex-shrink-0">
-                {t('overview.grovespecDocs.retroRecords')}
-              </span>
-              <span className="flex-1" />
-              <span className="flex flex-wrap justify-end gap-x-2 gap-y-0.5">
-                {retroRecords.map((r) => (
-                  <button
-                    key={r.path}
-                    onClick={() => openFile(projectSlug, r.path)}
-                    title={r.path}
-                    className="text-xs font-mono text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:underline cursor-pointer"
-                  >
-                    {baseName(r.path)}
-                  </button>
-                ))}
-              </span>
-            </div>
-          )}
+          <GrovespecRetroRecordsRow records={retroRecords} projectSlug={projectSlug} />
         </div>
       </div>
     </div>

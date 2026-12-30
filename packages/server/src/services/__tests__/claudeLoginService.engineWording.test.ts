@@ -12,9 +12,11 @@ import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { resolveBundledBinaryPath } from '../../utils/bundledBinaryModelSupport.js';
 
-/** The literal source texts behind the screen patterns (the `/login` component, claude v2.1.310). */
+/** The literal source texts behind the screen patterns (the `/login` component; re-read on claude
+ *  v2.1.357, where the success text is its own string "Login successful." — LOGIN_SUCCESS_RE only
+ *  needs those two words). */
 const ENGINE_LINES = [
-  'Login successful. Press ', // success state — "Login successful. Press Enter to continue…"
+  'Login successful.', // success state — "Login successful." (+ "Press Enter to continue…" in 2.1.310)
   'OAuth error: ', // error state — e.g. a wrong code: "OAuth error: Request failed with status code 400"
   'credentials could not be saved to ', // storage-failure state
 ];
@@ -51,10 +53,14 @@ describe('bundled engine still paints the login outcome lines the session reads 
  * (`hasCompletedOnboarding: true` in `~/.claude.json`) so the login PTY opens on the input box, not
  * on the theme picker it cannot drive. That only works while the engine skips its onboarding on
  * that field; if an engine update renames it, the mark silently stops helping (the login's stage
- * deadline then names the screen). The minified gate reads
- * `if(<cfg>.hasCompletedOnboarding&&<env>.CLAUDE_CODE_POWERUP_ONBOARDING!=="banner"&&…)return null`.
+ * deadline then names the screen). Up to 2.1.310 the minified gate was readable as source
+ * (`if(<cfg>.hasCompletedOnboarding&&<env>.CLAUDE_CODE_POWERUP_ONBOARDING!=="banner"&&…)return null`);
+ * 2.1.357 no longer carries it as matchable source, only the field's name. The behaviour itself was
+ * measured on 2.1.357 (2026-12-25): a PTY in an isolated CLAUDE_CONFIG_DIR whose .claude.json held
+ * only `hasCompletedOnboarding: true` opened on the trust prompt, then the input box — no theme
+ * picker. This guard can now only say the field still exists; re-measure on the next engine update.
  */
-const ONBOARDING_GATE_RE = /\.hasCompletedOnboarding&&[\w$]+\.CLAUDE_CODE_POWERUP_ONBOARDING!=="banner"/;
+const ONBOARDING_GATE_RE = /hasCompletedOnboarding/;
 
 function scanFor(binPath: string, re: RegExp, overlap = 256): Promise<boolean> {
   return new Promise((resolve, reject) => {

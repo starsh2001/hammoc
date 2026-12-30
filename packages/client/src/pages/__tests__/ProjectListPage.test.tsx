@@ -23,6 +23,7 @@ const mockUseDashboard = {
   totals: { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 },
   isLoading: false,
   getProjectStatus: mockGetProjectStatus,
+  isProjectStatusLoading: () => false,
 };
 
 vi.mock('../../hooks/useDashboard', () => ({
@@ -281,7 +282,7 @@ describe('ProjectListPage', () => {
       renderPage();
 
       // Only the project card badge renders "BMad" (BrandLogo no longer contains "BMad" text)
-      const bmadElements = screen.getAllByText('BMad');
+      const bmadElements = screen.getAllByText('BMad v4');
       expect(bmadElements.length).toBeGreaterThanOrEqual(1);
     });
   });

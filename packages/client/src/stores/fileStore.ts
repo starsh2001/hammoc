@@ -6,7 +6,11 @@
 import { create } from 'zustand';
 import { fileSystemApi } from '../services/api/fileSystem';
 import { ApiError } from '../services/api/client';
-import { isMarkdownPath, isHtmlPath } from '../utils/languageDetect';
+import { isMarkdownPath, isHtmlPath, isImagePath, isPdfPath, isVideoPath, isAudioPath } from '../utils/languageDetect';
+import { useImageViewerStore } from './imageViewerStore';
+import { usePdfViewerStore } from './pdfViewerStore';
+import { useMediaViewerStore } from './mediaViewerStore';
+import { useFolderRevealStore } from './folderRevealStore';
 import { usePreferencesStore } from './preferencesStore';
 import { registerUnsavedEditProbe } from '../utils/unsavedEdits';
 import i18n from '../i18n';
@@ -29,16 +33,23 @@ interface FileState {
   /**
    * Content version of the same read or save (RU-15.1 v2 #3) — the second half of
    * the stale-write guard, catching an external write that kept the mtime. Null
-   * when unknown (truncated read, older server, new file).
+   * when unknown (older server, new file).
    */
   version: string | null;
   isDirty: boolean;
   isLoading: boolean;
   isSaving: boolean;
-  isTruncated: boolean;
+  /**
+   * The open file is a large text file whose content was not loaded — the editor
+   * asks whether to open it in full, or offers it as a download like a binary file.
+   */
+  isLarge: boolean;
+  /** The open file is outside the project — the server reads it but will not save it. */
+  readOnly: boolean;
   isMarkdownPreview: boolean;
   error: string | null;
-  pendingNavigation: { projectSlug: string; path: string; targetLine?: number } | null;
+  /** What the unsaved-edits prompt would open — a file, or (`folder`) a folder in a file explorer. */
+  pendingNavigation: { projectSlug: string; path: string; targetLine?: number; folder?: true } | null;
   /** Line number to scroll to after file loads */
   targetLine: number | null;
   /** Recent files per session — keyed by sessionId, value is array of file paths (max 5) */
@@ -54,7 +65,10 @@ interface FileState {
 }
 
 interface FileActions {
-  openFileInEditor: (projectSlug: string, path: string, targetLine?: number) => Promise<void>;
+  /** `full` loads a large text file's whole text instead of stopping at the large-file prompt */
+  openFileInEditor: (projectSlug: string, path: string, targetLine?: number, options?: { full?: boolean }) => Promise<void>;
+  /** Load the open large file in full (the user chose to open it) */
+  openLargeFileInFull: () => Promise<void>;
   /**
    * Save the current buffer to disk. By default sends the tracked mtime and
    * content version so the server can reject stale writes. Pass { overwrite: true }
@@ -66,6 +80,11 @@ interface FileActions {
    */
   saveFile: (options?: { overwrite?: boolean }) => Promise<boolean>;
   requestFileNavigation: (projectSlug: string, path: string, targetLine?: number) => void;
+  /**
+   * A folder link is about to show a folder in a file explorer the editor covers: close the
+   * editor so the explorer is seen, asking first when there are unsaved edits.
+   */
+  yieldToFolderReveal: (projectSlug: string, path: string) => void;
   confirmPendingNavigation: () => void;
   cancelPendingNavigation: () => void;
   closeEditor: () => void;
@@ -99,7 +118,8 @@ const initialState: FileState = {
   isDirty: false,
   isLoading: false,
   isSaving: false,
-  isTruncated: false,
+  isLarge: false,
+  readOnly: false,
   isMarkdownPreview: false,
   error: null,
   pendingNavigation: null,
@@ -120,10 +140,25 @@ const initialState: FileState = {
 let openSeq = 0;
 let saveSeq = 0;
 
+/**
+ * A file a viewer shows — an image, a PDF, audio or video (Story BS-48) — opens in that
+ * viewer whatever asked for the editor: many screens (overview and WeaveDoc cards, harness
+ * panels, the board) open "a file" straight through the editor, and the editor can only
+ * call such a file binary. True when the file went to a viewer.
+ */
+function openInViewerInstead(projectSlug: string, path: string): boolean {
+  if (isImagePath(path)) useImageViewerStore.getState().openImageViewer(projectSlug, path);
+  else if (isPdfPath(path)) usePdfViewerStore.getState().openPdfViewer(projectSlug, path);
+  else if (isVideoPath(path) || isAudioPath(path)) useMediaViewerStore.getState().openMediaViewer(projectSlug, path);
+  else return false;
+  return true;
+}
+
 export const useFileStore = create<FileStore>((set, get) => ({
   ...initialState,
 
-  openFileInEditor: async (projectSlug, path, targetLine) => {
+  openFileInEditor: async (projectSlug, path, targetLine, options = {}) => {
+    if (openInViewerInstead(projectSlug, path)) return;
     const defaultPreview = isHtmlPath(path)
       || (isMarkdownPath(path) && usePreferencesStore.getState().preferences.markdownDefaultMode === 'preview');
     const seq = ++openSeq;
@@ -132,7 +167,8 @@ export const useFileStore = create<FileStore>((set, get) => ({
       isLoading: true,
       isSaving: false,
       error: null,
-      isTruncated: false,
+      isLarge: false,
+      readOnly: false,
       isMarkdownPreview: defaultPreview,
       content: '',
       originalContent: '',
@@ -146,7 +182,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
       fileSize: null,
     });
     try {
-      const response = await fileSystemApi.readFile(projectSlug, path);
+      const response = await fileSystemApi.readFile(projectSlug, path, { full: options.full });
       if (seq !== openSeq) return;
       if (response.isBinary) {
         set({
@@ -156,14 +192,18 @@ export const useFileStore = create<FileStore>((set, get) => ({
         });
         return;
       }
+      if (response.isLarge) {
+        set({ isLarge: true, isLoading: false, fileSize: response.size });
+        return;
+      }
       const fileContent = response.content ?? '';
       set({
         content: fileContent,
         originalContent: fileContent,
         mtime: response.mtime,
         version: response.version ?? null,
+        readOnly: response.readOnly === true,
         isLoading: false,
-        isTruncated: response.isTruncated,
         fileSize: response.size,
       });
     } catch (err) {
@@ -256,11 +296,18 @@ export const useFileStore = create<FileStore>((set, get) => ({
     });
   },
 
-  reloadFromDisk: async () => {
-    const { openFile } = get();
+  openLargeFileInFull: async () => {
+    const { openFile, targetLine } = get();
     if (!openFile) return;
-    // Reuse openFileInEditor — it resets dirty state and refreshes mtime.
-    await get().openFileInEditor(openFile.projectSlug, openFile.path);
+    await get().openFileInEditor(openFile.projectSlug, openFile.path, targetLine ?? undefined, { full: true });
+  },
+
+  reloadFromDisk: async () => {
+    const { openFile, isLarge } = get();
+    if (!openFile) return;
+    // Reuse openFileInEditor — it resets dirty state and refreshes mtime. Text on
+    // screen was already accepted in full, so a reload does not ask again.
+    await get().openFileInEditor(openFile.projectSlug, openFile.path, undefined, { full: !isLarge });
   },
 
   dismissExternalChange: () => {
@@ -276,6 +323,8 @@ export const useFileStore = create<FileStore>((set, get) => ({
   },
 
   requestFileNavigation: (projectSlug, path, targetLine) => {
+    // A viewer's file never needs the editor's unsaved edits thrown away.
+    if (openInViewerInstead(projectSlug, path)) return;
     if (get().isDirty) {
       set({ pendingNavigation: { projectSlug, path, targetLine } });
     } else {
@@ -283,8 +332,20 @@ export const useFileStore = create<FileStore>((set, get) => ({
     }
   },
 
+  yieldToFolderReveal: (projectSlug, path) => {
+    if (!get().openFile) return;
+    if (get().isDirty) set({ pendingNavigation: { projectSlug, path, folder: true } });
+    else get().closeEditor();
+  },
+
   confirmPendingNavigation: () => {
     const { pendingNavigation } = get();
+    if (pendingNavigation?.folder) {
+      get().closeEditor();
+      // Asked anew: the person may have answered after the first request went stale.
+      useFolderRevealStore.getState().requestFolderReveal(pendingNavigation.projectSlug, pendingNavigation.path);
+      return;
+    }
     if (pendingNavigation) {
       set({ pendingNavigation: null });
       get().openFileInEditor(pendingNavigation.projectSlug, pendingNavigation.path, pendingNavigation.targetLine);

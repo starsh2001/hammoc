@@ -392,8 +392,8 @@ describe('GrovespecNextStepCard', () => {
     render(<GrovespecNextStepCard data={data} projectSlug="test-slug" />);
 
     // Target the escalation row itself — the phase badge now also reads
-    // "작업 트리 검증 단계", so a loose substring match would be ambiguous.
-    expect(screen.getByText('⚠ 작업 트리 검증')).toBeInTheDocument();
+    // "스펙 트리 검증 단계", so a loose substring match would be ambiguous.
+    expect(screen.getByText('⚠ 스펙 트리 검증')).toBeInTheDocument();
   });
 
   it('renders no amber box when there is nothing blocked, gated, or escalated', () => {
@@ -452,7 +452,7 @@ describe('GrovespecNextStepCard', () => {
     });
     render(<GrovespecNextStepCard data={data} projectSlug="test-slug" />);
 
-    const gateButton = screen.getByText('grovespec verify → 작업 트리');
+    const gateButton = screen.getByText('grovespec verify → 스펙 트리');
     expect(gateButton).toBeInTheDocument();
     expect(screen.queryByText(/TASK-1/)).not.toBeInTheDocument();
 
@@ -495,9 +495,9 @@ describe('GrovespecNextStepCard — RU-04.2.1 v2', () => {
       />,
     );
 
-    expect(screen.getByText('작업 트리 확인 필요')).toBeInTheDocument();
+    expect(screen.getByText('스펙 트리 확인 필요')).toBeInTheDocument();
     expect(screen.queryByText(/초기화/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('읽을 수 없는 작업 트리 확인'));
+    fireEvent.click(screen.getByText('읽을 수 없는 스펙 트리 확인'));
     expect(vi.mocked(startSessionWithPrompt).mock.calls[0][0].prompt).toMatch(/^Read docs\/tree\.md /);
   });
 
@@ -515,7 +515,51 @@ describe('GrovespecNextStepCard — RU-04.2.1 v2', () => {
       />,
     );
 
-    expect(screen.getByTestId('grovespec-tree-awaiting-human')).toHaveTextContent('작업 트리 승인 대기');
-    expect(screen.queryByRole('button', { name: /grovespec verify|작업 트리 검증 실행/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-tree-awaiting-human')).toHaveTextContent('스펙 트리 승인 대기');
+    expect(screen.queryByRole('button', { name: /grovespec verify|스펙 트리 검증 실행/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('GrovespecNextStepCard — align and work packages (ISSUE-188)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('shows the owed hotfixes and starts their alignment ahead of node work', () => {
+    const data = buildData();
+    data.hotfixes = { owed: [{ commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', subject: 'hotfix: login crashed' }], broken: null };
+    render(<GrovespecNextStepCard data={data} projectSlug="test-slug" />);
+    const box = screen.getByTestId('grovespec-hotfixes-owed');
+    fireEvent.click(within(box).getByText('정렬을 기다리는 hotfix').closest('summary')!);
+    expect(within(box).getByRole('listitem')).toHaveTextContent('a1b2c3d · login crashed');
+    expect(screen.queryByRole('button', { name: /grovespec review → TASK-2/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /grovespec revise → hotfix 정렬/ }));
+    expect(startSessionWithPrompt).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: 'grovespec revise align a1b2c3d', origin: 'grovespec:align',
+    }));
+  });
+
+  it('offers an open work package as one step with its members and model', () => {
+    const data = buildData();
+    data.packages = { path: '.grovespec/packages.yaml', problems: [], list: [{ id: 'WP-1', model: 'sonnet', nodes: ['TASK-2', 'TASK-3'], open: true }] };
+    render(<GrovespecNextStepCard data={data} projectSlug="test-slug" />);
+    const button = screen.getByRole('button', { name: /grovespec package → WP-1/ });
+    expect(button).toHaveTextContent('TASK-2 · TASK-3 · 모델 sonnet');
+    expect(screen.queryByRole('button', { name: /→ TASK-2/ })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(startSessionWithPrompt).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: 'grovespec package WP-1', origin: 'grovespec:package:WP-1',
+    }));
+  });
+
+  it('a package ledger problem is an alert with the ledger link and a diagnosis', () => {
+    const data = buildData();
+    data.packages = { path: '.grovespec/packages.yaml', problems: ["no top-level 'packages:' list"], list: [] };
+    render(<GrovespecNextStepCard data={data} projectSlug="test-slug" />);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '.grovespec/packages.yaml' }));
+    expect(mockOpenFile).toHaveBeenCalledWith('test-slug', '.grovespec/packages.yaml');
+    fireEvent.click(screen.getByRole('button', { name: /진행 상태 문제 확인/ }));
+    expect(vi.mocked(startSessionWithPrompt).mock.calls[0][0].prompt).toContain('grovespec.mjs package');
   });
 });

@@ -148,6 +148,8 @@
       "preview": "プレビュー"
     },
     "markdownDesc": "Markdownファイルを開く際のデフォルトモードです。",
+    "largeFileThreshold": "大容量ファイルの基準",
+    "largeFileThresholdDesc": "これより大きいテキストファイルは、エディターで開く前に確認します。開かない場合はダウンロードできます。0 にすると確認せず常に開きます。空欄ならデフォルト（{{default}} MB）を使います。ファイルの内容が切り詰められることはありません。",
     "fileExplorerView": "ファイルエクスプローラーの既定表示",
     "fileExplorerOption": {
       "grid": "Finder表示",
@@ -225,7 +227,9 @@
     "cliBinaryPathDesc": "claude実行ファイルのパスを手動で指定します。空欄の場合は自動検出します。",
     "cliBinaryPathPlaceholder": "自動検出（空欄）",
     "cliPtyMirror": "claude 画面ミラー",
-    "cliPtyMirrorDesc": "CLIモードの会話中に、claudeの画面をそのまま映す読み取り専用ターミナルを表示します（既定はオン — ここでオフにできます）。新しいブラウザや再読み込み時に現在の画面へ同期されるため、どの端末でも同じ画面が表示されます。"
+    "cliPtyMirrorDesc": "CLIモードの会話中に、claudeの画面をそのまま映す読み取り専用ターミナルを表示します（既定はオン — ここでオフにできます）。新しいブラウザや再読み込み時に現在の画面へ同期されるため、どの端末でも同じ画面が表示されます。",
+    "securityOverride": "セキュリティブロックを警告後に開けるようにする",
+    "securityOverrideDesc": "セキュリティ上ブロックされるもの（HTML プレビューの分離、ネットワーク共有のパス、外部画像）について、その場で警告を表示し、その 1 件だけ開けるようにします。オフにすると警告なしでブロックだけします。"
   },
   "toast": {
     "themeChanged": "テーマが変更されました",
@@ -361,11 +365,22 @@
     "debugClientLogLevelDesc": "ブラウザコンソールのログレベルを上書き",
     "debugTestEndpoints": "テストエンドポイント",
     "debugTestEndpointsDesc": "/api/debug/* 診断ルートを有効化",
-    "nextSession": "次のセッションから適用"
+    "nextSession": "次のセッションから適用",
+    "safeRestart": {
+      "question": "どのように適用しますか?",
+      "whenIdle": "作業が終わったら適用",
+      "whenIdleDesc": "キューとランナーを待たせ、実行中の作業がすべて終わったら再起動し、その後再開します。",
+      "now": "今すぐ安全に適用",
+      "nowDesc": "実行中の会話に安全な地点で止まるよう頼み、再起動後に続けさせます。10分以内に止まらない作業は中断します。",
+      "immediate": "すぐに適用",
+      "immediateDesc": "ビルドやインストールの準備ができ次第再起動します。実行中の会話とランナーは中断されます。",
+      "immediateCuts": "実行中の会話{{conversations}}件とランナー{{runners}}件が再起動で中断されます。",
+      "immediateCutsJobs": "{{list}} も中断されます。中断されたバックアップはサーバーが戻ると再開し、アップロード済みの分から続けます。その他の作業はやり直しが必要です。"
+    }
   },
   "confirm": {
-    "serverRestart": "リビルドしてサーバーを再起動します。続行しますか？",
-    "updateVersion": "v{{version}}にアップデートしてサーバーを再起動します。続行しますか？",
+    "serverRestart": "実行中のサーバーとは別の場所でビルドし、準備ができ次第サーバーを再起動します。ビルドに失敗した場合は今のサーバーがそのまま動き続けます。続行しますか？",
+    "updateVersion": "v{{version}}を先に別の場所へインストールして確かめ、インストールでき次第サーバーを再起動します。インストールできない場合は今のバージョンがそのまま動き続けます。続行しますか？",
     "resetAllSettings": "プロジェクト設定をすべてリセットします。\n\n• すべてのエンジンオーバーライド（Claude・Codex・デフォルトエンジン）が削除されます\n• プロジェクトの非表示設定が解除されます\n\n続行しますか？",
     "codexDangerSandbox": "danger-full-access は新しい Codex セッションのファイルシステムサンドボックスをデフォルトで解除します。続行しますか？"
   },
@@ -462,11 +477,11 @@
     "permissionMode": "権限モード",
     "permissionDefaultTag": "デフォルト",
     "permissionNote": "デフォルトの権限モードは、{{settings}} > {{global}} > {{claudeGlobal}} または {{project}} で変更できます。上記のモードは Claude の会話に適用され、Codex の会話は {{codexGlobal}} の承認・サンドボックスポリシーに従います。",
-    "bmadMethod": "BMad Method連携",
+    "bmadMethod": "BMad Method v4連携",
     "bmadMethodItems": [
-      "BMad MethodはAIを活用した開発ワークフローフレームワークです",
-      "プロジェクトページの「BMadセットアップ」ボタンからBMad Coreをインストールできます",
-      "インストール後、チャット画面右下のBMadエージェントボタンから専門エージェントを素早く呼び出せます",
+      "BMad Method v4はAIを活用した開発ワークフローフレームワークです",
+      "プロジェクトページの「BMad v4セットアップ」ボタンからBMad v4 Coreをインストールできます",
+      "インストール後、チャット画面右下のBMad v4エージェントボタンから専門エージェントを素早く呼び出せます",
       "エージェント：SM（スクラムマスター）、PM（プロジェクトマネージャー）、Dev（開発者）、QA（品質保証）など"
     ],
     "keyboardShortcuts": "キーボードショートカット",
@@ -635,17 +650,19 @@
     "help": "ヘルプ",
     "about": "バージョン情報",
     "schedules": "予約",
-    "runner": "スクリプトランナー"
+    "runner": "スクリプトランナー",
+    "accessories": "アクセサリ",
+    "accessoriesG2": "G2"
   },
   "harness": {
     "lateSaveFailed": "{{file}} の最後の変更を保存できませんでした: {{message}}",
     "bmad": {
       "nav": {
-        "title": "BMad 設定"
+        "title": "BMad v4 設定"
       },
-      "title": "BMad core-config.yaml",
+      "title": "BMad v4 core-config.yaml",
       "loading": "読み込み中…",
-      "requiredKeyEmptyWarning": "このキーは BMad に必須です — 空の値で保存するとエージェントが正しく読み込まれない場合があります。",
+      "requiredKeyEmptyWarning": "このキーは BMad v4 に必須です — 空の値で保存するとエージェントが正しく読み込まれない場合があります。",
       "groupTitles": {
         "general": "一般",
         "qa": "QA",
@@ -732,7 +749,7 @@
         },
         "slashPrefix": {
           "label": "スラッシュ接頭辞",
-          "description": "BMad スラッシュコマンドの接頭辞（例: BMad → /BMad:agents:dev）。"
+          "description": "BMad v4 スラッシュコマンドの接頭辞（例: BMad → /BMad:agents:dev）。"
         }
       },
       "widgets": {
@@ -759,14 +776,14 @@
       },
       "unknownKeys": {
         "title": "不明なキー",
-        "description": "このエディタが認識しないキー（BMad スキーマ拡張またはユーザー定義キー）。保存時はそのまま保持されます。",
+        "description": "このエディタが認識しないキー（BMad v4 スキーマ拡張またはユーザー定義キー）。保存時はそのまま保持されます。",
         "readOnly": "読み取り専用 — Raw モードで編集してください。"
       },
       "raw": {
         "toggleToRaw": "Raw",
         "toggleToForm": "フォーム",
         "parseError": "YAML 構文エラー — Raw モードで修正して再試行してください。",
-        "diskParseError": "このファイルを BMad 設定として読み込めないため、フォームは使えません。ここで内容を修正して保存すると、再びフォームで開けます。",
+        "diskParseError": "このファイルを BMad v4 設定として読み込めないため、フォームは使えません。ここで内容を修正して保存すると、再びフォームで開けます。",
         "save": "保存",
         "cancel": "キャンセル",
         "discardAndSwitch": "破棄して切り替え",
@@ -1221,7 +1238,7 @@
           "description": "現在の git ブランチ名。"
         },
         "activeBmadStory": {
-          "label": "アクティブな BMad ストーリー",
+          "label": "アクティブな BMad v4 ストーリー",
           "description": "最後に変更されたストーリーファイルのタイトル＋ステータス。"
         },
         "recentCommits": {
@@ -1588,7 +1605,7 @@
         "bashExec": "!cmd",
         "pluginRoot": "${CLAUDE_PLUGIN_ROOT}"
       },
-      "bmadMirrorMarker": ".bmad-core ミラー — BMad が管理",
+      "bmadMirrorMarker": ".bmad-core ミラー — BMad v4 が管理",
       "banner": {
         "appliesNextMessage": "保存しました。次のユーザーメッセージから有効になります。",
         "paletteCount_one": "チャット / パレットで 1 件のコマンドが利用可能です。",
@@ -2259,7 +2276,7 @@
           "exportButton": "エクスポート",
           "exporting": "エクスポート中…",
           "downloadSuccess": "バンドルをダウンロードしました: {{filename}}",
-          "methodologyOwnedNote": "BMad・GroveSpec・WeaveDoc がインストール・管理するコマンドとスキル（そのフォルダー内のファイルを含む）は含めません。受け取る側のプロジェクトで方法論をインストールしてください。"
+          "methodologyOwnedNote": "BMad v4・GroveSpec・WeaveDoc がインストール・管理するコマンドとスキル（そのフォルダー内のファイルを含む）は含めません。受け取る側のプロジェクトで方法論をインストールしてください。"
         },
         "sections": {
           "claude-md": "CLAUDE.md",
@@ -2268,7 +2285,7 @@
           "agents": "エージェント",
           "hooks": "フック",
           "mcp": "MCP",
-          "bmad": "BMad 設定"
+          "bmad": "BMad v4 設定"
         },
         "secretsPolicy": {
           "excluded": "除外 (デフォルト)",
@@ -2589,7 +2606,7 @@
       "cancelling": "キャンセル中…",
       "checkingDestination": "保存先を確認しています…（最大1分）",
       "incremental": "増分 — 変更分のみアップロードします。",
-      "cancelledDetail": "スナップショットは作成されていません。キャンセル前にアップロードされたデータはリポジトリに残りますが再利用されません（Hammoc は prune を行わないため）。",
+      "cancelledDetail": "スナップショットは作成されていません。直近約 10 分より前にアップロードされたデータは次のバックアップで再利用され、そこから続きます。",
       "scope": {
         "global": "グローバル",
         "project": "プロジェクト"
@@ -2753,11 +2770,13 @@
       "disconnectConfirm": "接続を解除",
       "disconnected": "バックアップ保存先との接続を解除しました。バックアップはオフです。",
       "disconnectFailed": "バックアップ保存先との接続を解除できませんでした。",
-      "verify": "再検証"
+      "verify": "再検証",
+      "gdrive": "Google Drive",
+      "gdriveHint": "Google アカウントでログインすると、ドライブに Hammoc 専用フォルダを作ってバックアップします。Hammoc はそのフォルダの外のファイルを見ることができません。"
     },
     "connector": {
       "title": "ネットワークストレージ接続ツール",
-      "missing": "NAS への接続には小さな補助プログラム（rclone）が必要です。Hammoc が検証済みのコピーを専用フォルダにダウンロードします — クリック一回で、設定は不要です。",
+      "missing": "NAS や Google Drive への接続には小さな補助プログラム（rclone）が必要です。Hammoc が検証済みのコピーを専用フォルダにダウンロードします — クリック一回で、設定は不要です。",
       "install": "接続ツールをインストール",
       "installing": "インストール中…",
       "installed": "接続ツールはインストール済みです。"
@@ -2766,7 +2785,7 @@
       "title": "追記専用の認証情報を使ってください",
       "body": "削除権限を外したキーを発行してください（Backblaze B2 なら deleteFiles を除いたアプリケーションキーを作成します）。Hammoc はデータを削除する restic コマンドを実行しません。追記専用の認証情報なら、別経路からバケットに触れた場合でもその保証が保たれます。",
       "noGuaranteeTitle": "この保存先には削除防止の保証がありません",
-      "noGuaranteeBody": "Hammoc 自体はバックアップデータを削除しません。しかしフォルダや NAS アカウントには削除権限を除いたキーを発行する手段がないため、この場所に到達できる他のもの — この PC 上のマルウェアを含む — がバックアップを削除できます。より強い保護が必要なら、追記専用キーを使うクラウドストレージをお使いください。"
+      "noGuaranteeBody": "Hammoc 自体はバックアップデータを削除しません。しかしフォルダ・NAS アカウント・Google Drive には削除権限を除いたキーを発行する手段がないため、この場所に到達できる他のもの — この PC 上のマルウェアを含む — がバックアップを削除できます。より強い保護が必要なら、追記専用キーを使うクラウドストレージをお使いください。"
     },
     "password": {
       "title": "リポジトリパスワード",
@@ -2806,7 +2825,8 @@
       "network": "保存先に到達できませんでした。",
       "permissionDenied": "保存先への権限がありません。",
       "repoLocked": "中断された操作がリポジトリをロックしています。Hammoc はロックを自分で解除しません — 削除権限のない保存先ではロックが自動解除されないため、保存先の locks/ 配下のファイルを削除するか、ご自身で「restic unlock」を実行してください。",
-      "unknown": "不明な理由で検証に失敗しました。"
+      "unknown": "不明な理由で検証に失敗しました。",
+      "gdriveSignedOut": "Google のログインが無効になっています（アクセス解除または期限切れ）。Google にもう一度ログインしてください。"
     },
     "existingRepository": {
       "title": "この保存先にはすでにリポジトリがあります",
@@ -2821,7 +2841,7 @@
       "discover": "マシン ID を検索",
       "noCandidates": "このパスの下にマシン ID フォルダが見つかりませんでした。",
       "machineId": "マシン ID",
-      "machineIdManualHint": "保存先の hammoc/ 配下のフォルダ名（バケットコンソールまたは NAS のファイルブラウザ）",
+      "machineIdManualHint": "保存先の hammoc/ 配下のフォルダ名（バケットコンソール、NAS のファイルブラウザ、または Drive のウェブサイト）",
       "password": "リポジトリパスワード",
       "submit": "検証して再接続",
       "close": "閉じる",
@@ -2957,8 +2977,9 @@
           "forget": "保持期間外のスナップショット記録を削除対象に指定します（90d は好みに合わせて調整）。",
           "prune": "リポジトリを書き直し、実際に容量を解放します。",
           "unlock": "スケールロックを解除します（削除権限が必要）。",
-          "deleteLocks": "…または保存先の locks/ 配下のファイルを直接削除します（S3 はバケットコンソールから、NAS はファイルブラウザから）。",
-          "noLockReads": "Hammoc のスナップショット一覧・比較はロックを取得しないため、スケールロックがあっても動作し続けます。"
+          "deleteLocks": "…または保存先の locks/ 配下のファイルを直接削除します（S3 はバケットコンソールから、NAS はファイルブラウザから、Google Drive は Drive のウェブサイトから）。",
+          "noLockReads": "Hammoc のスナップショット一覧・比較はロックを取得しないため、スケールロックがあっても動作し続けます。",
+          "envGdrive": "rclone に同じ Drive フォルダを開かせます。Hammoc のログインはここでは使えないため、rclone 自身のログインを使います — 「rclone authorize drive」を実行してブラウザでログインし、出力されたトークンをプレースホルダーの位置に貼り付けてください。このログインは rclone にドライブ全体へのアクセスを与えます — 作業が終わったら Google アカウントのサードパーティ アクセス設定で解除してください。"
         }
       }
     },
@@ -2969,6 +2990,30 @@
       "hamiOffLink": "グローバル設定を開く",
       "toolsOff": "{{name}} の Hammoc ツールでバックアップがオフになっています。{{name}} の設定でオンにできます。",
       "toolsOffLink": "{{name}} を開く"
+    },
+    "gdrive": {
+      "unavailable": "この Hammoc のバージョンではまだ Google Drive に接続できません。今は別の保存先を選んでください。",
+      "account": "Google アカウント",
+      "accountUnknown": "（ログイン済み）",
+      "switchAccount": "別のアカウントでログイン",
+      "signIn": "Google でログイン",
+      "signInHint": "google.com/device に入力する短いコードを受け取ります — この端末でもスマートフォンなど別の端末でも構いません。",
+      "starting": "ログインコードを取得中…",
+      "codeInstructions": "任意の端末で下のアドレスを開き、Google にログインしてコードを入力してください。承認するとこの画面は自動で進みます。",
+      "waiting": "承認を待っています…",
+      "cancel": "キャンセル",
+      "loginError": {
+        "denied": "ログインが拒否されました。意図したものでなければもう一度お試しください。",
+        "expired": "コードが使われる前に期限切れになりました。もう一度ログインして新しいコードを受け取ってください。",
+        "failed": "Google にログインできませんでした。ネットワークを確認して再試行してください。"
+      },
+      "folder": "バックアップフォルダ",
+      "newFolder": "新しいフォルダを作成",
+      "newFolderName": "新しいフォルダ名",
+      "reconnectNeedsFolder": "再接続は既存のバックアップを引き継ぎます。新しいフォルダではなく、バックアップが入っているフォルダを選んでください。",
+      "defaultFolderName": "Hammoc Backup",
+      "folderHint": "Hammoc が作成したフォルダだけが表示されます。後で Drive でフォルダを移動したり名前を変えたりしてもバックアップは続きます。",
+      "createFolderFailed": "フォルダを作成できませんでした: {{message}}"
     }
   },
   "schedules": {
@@ -3108,5 +3153,103 @@
       "hammocToolsOverride": "Hammoc ツール",
       "sessionPermission": "この会話が記憶した権限モード"
     }
+  },
+  "g2": {
+    "intro": "Even Realities G2 グラスからこの Hammoc を使います。グラスのプラグインと Hammoc はリレーサーバーで接続し、メッセージはエンドツーエンドで暗号化されるため、リレーは内容を読めません。音声はスマートフォンから Soniox に直接送られます。",
+    "enable": "G2 グラスを使う",
+    "enableHint": "オフの間はリレーに何も接続しません。",
+    "relayStatus": "リレー接続",
+    "relayState": {
+      "off": "オフ",
+      "connecting": "接続中…",
+      "connected": "接続済み",
+      "disconnected": "切断"
+    },
+    "glassesConnected": "接続中のグラス: {{count}}",
+    "relayError": "最後のエラー: {{error}}",
+    "soniox": {
+      "title": "Soniox API キー",
+      "placeholder": "Soniox API キーを貼り付けてください",
+      "saveVerify": "確認して保存",
+      "verifying": "確認中…",
+      "saved": "保存済み(末尾 {{hint}})",
+      "check": "確認",
+      "change": "変更",
+      "remove": "削除",
+      "checkOk": "キーは有効です。",
+      "checkFailed": "キーを使えませんでした: {{error}}",
+      "savedToast": "Soniox キーを保存しました。",
+      "removedToast": "Soniox キーを削除しました。",
+      "hint": "グラスの音声入力に使います。話すたびに Hammoc が一度だけ使える一時キーを発行するため、このキー自体はこのコンピューターの外に出ません。",
+      "getKey": "Soniox コンソールでキーを取得"
+    },
+    "pairing": {
+      "title": "ペアリング",
+      "hint": "グラスのプラグインでペアリングを選び、スマートフォンのカメラでこの QR を読み取ってください。",
+      "offHint": "ペアリング後にグラスが接続できるよう、先に G2 をオンにしてください。",
+      "show": "ペアリング QR を表示",
+      "close": "閉じる",
+      "qrAlt": "G2 ペアリング QR コード",
+      "warning": "この QR はこの Hammoc の鍵です。他の人に見せず、読み取ったら閉じてください。",
+      "loadFailed": "ペアリング QR を読み込めませんでした。"
+    },
+    "reset": {
+      "title": "キー",
+      "button": "キーを作り直す",
+      "hint": "スマートフォンを紛失したときに使います。以前ペアリングしたスマートフォンは接続できなくなります。",
+      "confirmTitle": "キーを作り直しますか?",
+      "confirmMessage": "以前ペアリングしたスマートフォンは接続できなくなります。新しい QR でスマートフォンごとにペアリングし直してください。",
+      "done": "新しいキーを作りました。グラスをペアリングし直してください。"
+    },
+    "advanced": {
+      "title": "詳細",
+      "relayUrl": "リレーのアドレス",
+      "relayUrlHint": "既定値: {{url}}。自分で運用するリレーを使うときだけ変更してください。wss:// で始まる必要があり、変更後はグラスのペアリングし直しが必要です。",
+      "useDefault": "既定値を使う",
+      "invalid": "wss:// で始まるアドレスを入力してください。"
+    },
+    "toggledOn": "G2 をオンにしました。",
+    "toggledOff": "G2 をオフにしました。",
+    "saveFailed": "保存できませんでした: {{error}}",
+    "loadFailed": "G2 の設定を読み込めませんでした。"
+  },
+  "codexImageCleanup": {
+    "title": "画像クリーンアップ",
+    "description": "終わった Codex 会話の記録から、二度と使われない画像を削除してディスク容量を空けます。コンテキスト要約より前にツールが返した画像は削除され（記録画面には「削除済み」の表示が残ります）、生成画像は記録内のコピーだけを削除します（PNG はそのまま残ります）。会話はそのまま続けられます。",
+    "idleLabel": "対象",
+    "idle1": "1日以上使っていない会話",
+    "idle7": "7日以上使っていない会話",
+    "idle30": "30日以上使っていない会話",
+    "check": "確認",
+    "checking": "確認中…",
+    "candidates": "対象 {{count}} 件の会話 · {{size}}（全体 {{total}} 件 · {{totalSize}}）",
+    "skipped": "スキップ: {{list}}",
+    "skippedRecent": "最近使用 {{count}}",
+    "skippedRunning": "応答中 {{count}}",
+    "skippedForkSource": "他の会話が位置で参照 {{count}}",
+    "skippedZstd": "圧縮記録（zstd 非対応）{{count}}",
+    "historyIndex": "Codex 履歴インデックス {{size}} — 整理した会話の分だけ小さくなります。",
+    "lastBackup": "最後のバックアップ: {{when}}",
+    "noBackup": "バックアップしたことがありません。削除した画像は元に戻せません。",
+    "blocked": {
+      "backup-running": "バックアップまたは復元の実行中です。終わってから開始できます。",
+      "already-running": "クリーンアップはすでに実行中です。",
+      "sqlite-unsupported": "このサーバーの Node.js では Codex の履歴インデックスを開けません（Node.js 22.5 以降が必要です）。"
+    },
+    "start": "クリーンアップ開始",
+    "confirmTitle": "Codex の画像を整理しますか？",
+    "confirmMessage": "対象 {{count}} 件の会話から画像を削除します。削除した画像はこの PC では元に戻せません（それ以前のバックアップには残ります）。会話はそのまま続けられます。",
+    "confirmButton": "整理",
+    "progress": "整理中 {{done}}/{{total}} · {{freed}} 解放",
+    "progressIndex": "Codex 履歴インデックスを縮小中… · {{freed}} 確保",
+    "cancel": "停止",
+    "resultCompleted": "完了: {{changed}} 件の会話を整理 · {{freed}} 解放",
+    "resultCancelled": "停止: {{changed}} 件の会話を整理 · {{freed}} 解放",
+    "resultFailed": "クリーンアップ失敗: {{reason}}",
+    "resultBreakdown": "記録 {{records}} · Hammoc の画像コピー {{copies}} · Codex 履歴インデックス {{index}} · 画像 {{images}} 枚、生成画像のコピー {{generated}} 件",
+    "resultErrors": "{{count}} 件の会話は整理できず、そのまま残しました。",
+    "resultIndexDeferred": "Codex の会話が応答中だったため、Codex 履歴インデックスはそのままにしました。応答が終わってからもう一度整理すると縮小されます。",
+    "resultChanged": "{{count}} 件の会話は読み込み中に変更されたためスキップしました。",
+    "startFailed": "クリーンアップを開始できませんでした。"
   }
 }

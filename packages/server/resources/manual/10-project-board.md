@@ -1,24 +1,25 @@
 ## 10. Project Board
 
-Visual task and issue management for your projects. The board displays three card types: Issues, Stories, and Epics.
+Visual task and issue management for your projects. The board displays three card types: Issues, Stories, and Epics — on a GroveSpec 1.0 project its work packages and their works, and on a WeaveDoc project the open items waiting on you (§10.10).
 
 ### 10.1 Kanban Board
 
 The default view is a scrollable Kanban board:
 
 - **Columns** represent statuses — each with a colored top border, label, and item count badge
-- **Cards** display issues, stories, and epics with type badges: **[I]** (amber), **[S]** (blue), **[E]** (purple)
+- **Group by** (toolbar, **Status** | **Category**) — **Status** shows the status columns above. **Category** shows one column per kind of item instead: on a BMad project **Epics · Stories · Bugs · Improvements · Unclassified issues**, on a GroveSpec 1.0 project **Work packages · Works · Bugs · Improvements · Unclassified issues**, on a WeaveDoc project **Conflicts · Questions · Gaps · Human queue · Bugs · Improvements · Unclassified issues**, otherwise **Bugs · Improvements · Unclassified issues** (an **Other** column appears only for items that fit none). A category column keeps showing when it is empty. Items the status view would put in **Close** sit folded at the bottom of their category as one **Closed N** row; click it to open them. Custom order in the category view is kept apart from the status view's. The choice is remembered per project in this browser; Status is the default, except on a WeaveDoc project, which opens on Category
+- **Cards** display issues, stories, and epics with type badges: **[I]** (amber), **[S]** (blue), **[E]** (purple); a GroveSpec 1.0 project's work packages show **[P]** (purple) and their works **[W]** (blue); a WeaveDoc project's open items show **[C]** (conflict), **[Q]** (question), **[G]** (gap) or **[H]** (human queue)
 - **Horizontal scroll** — overflow columns peek from the edge. On desktop, vertical mouse wheel scrolling in empty column areas is automatically converted to horizontal scroll. The **−/+** stepper sets how many columns fit on screen (2–10, this device only)
 - **Sort mode** (toolbar) — **Newest first** (default), **Oldest first**, **By priority** (Critical → Low, then newest), or **Custom**. In Custom, drag cards up and down within a column on the desktop Kanban to arrange them; the arrangement is saved with the project and shared across devices, and cards created later appear at the top. The sort mode you pick is remembered in this browser
 - Cards never move between columns by dragging — status changes come from the card **context menu** (⋮) actions (§10.7)
 - Columns are fully customizable (see §10.11)
-- **Banners** — If older issue files lack an `ISSUE-N` id, an amber banner offers **Migrate** to renumber them. If the project's stories cannot be read (e.g. a broken `.bmad-core/core-config.yaml`), an amber notice says so and the board shows issues only
+- **Banners** — If older issue files lack an `ISSUE-N` id, an amber banner offers **Migrate** to renumber them. If the project's stories cannot be read (e.g. a broken `.bmad-core/core-config.yaml`), an amber notice says so and the board shows issues only. Likewise, if a GroveSpec 1.0 project's work packages cannot be read (GroveSpec does not answer), an amber notice says so — the project overview shows why
 
 ### 10.2 List View
 
 Switch to an accordion-style list view:
 
-- Items grouped by status column with chevron toggle
+- Items grouped by the current columns (status or category) with chevron toggle; in the category view each group ends with its **Closed N** row
 - **Item count** displayed next to each group header
 - Only **non-empty columns** are shown (empty ones are hidden)
 - On mobile, the last column auto-collapses to save space
@@ -152,11 +153,15 @@ Click the **⋮** button on any card to open the context menu. Actions vary by c
 - **View Sub-Stories** — Open a dialog showing all stories under the epic
 - **Create Next Story** — Draft the next story for this epic with the SM agent (hidden when the epic is Done)
 
+**GroveSpec work packages and works** have no menu — GroveSpec's own skills move them (§10.10).
+
 The menu supports keyboard navigation (Arrow Up/Down, Enter, Escape).
 
-**GroveSpec issue links:** on a GroveSpec project, **Continue as GroveSpec work** hands the issue to an agent instead of fixing it directly. The agent reads the issue and its attachments, then the work tree, the related Task files, and the code, and proposes the nodes the issue touches — each with the evidence (which Contract, AC, or code it meets), never on a similar title alone. It recommends one route using the installed GroveSpec skills' own rules: change a node that already passed its gate (revise), fold the issue into a node still in progress, plan new work, or say that no route applies right now. **Nothing changes until you confirm.** After you confirm, the agent runs that GroveSpec step and records the link in both directions: a `## Linked GroveSpec Nodes` section in the issue file (one node id per line, e.g. `TASK-12`), and the issue id in the Task's Change Log or the plan's intent record. Board edits never remove that section. The board does not offer a node picker — to fix a wrong link, ask the agent in the same session or edit the section yourself.
+**GroveSpec issue links:** on a GroveSpec project, **Continue as GroveSpec work** hands the issue to an agent instead of fixing it directly. The agent reads the issue and its attachments, then the spec tree, the related node files, and the code, and proposes the nodes the issue touches — each with the evidence (which Contract, AC, or code it meets), never on a similar title alone. It recommends one route using the installed GroveSpec skills' own rules: change a node that already passed its gate (revise), fold the issue into a node still in progress, plan new work, or say that no route applies right now. **Nothing changes until you confirm.** After you confirm, the agent runs that GroveSpec step and records the link in both directions: a `## Linked GroveSpec Nodes` section in the issue file (one node id per line, e.g. `TASK-12`), and the issue id in the node's Change Log or the plan's intent record. Board edits never remove that section. The board does not offer a node picker — to fix a wrong link, ask the agent in the same session or edit the section yourself.
 
-Linked issues show their node ids as chips on the card (up to three, then *+N*). The issue edit dialog lists each linked node with its name and current status, marks open recheck candidates, and shows *Not in tree* for an id the tree no longer has; click a node to open its Task file. While the GroveSpec status cannot be read, only the ids are shown.
+**On a GroveSpec 1.0 project** (§11.7) the issue file is GroveSpec's own backlog item: its `## Nodes` section (e.g. `TASK-3 · TASK-5`, written by GroveSpec) lists the nodes the problem touches — usually ones already built — so the board does not read it as linked work: these issues show no linked-node chips and no **Linked work done**, and you complete one yourself once the work package that took it is closed. **Continue as GroveSpec work** reads the project's format first and follows GroveSpec 1.0's routes — a change to behavior already built (revise), a fix that cannot wait (the hotfix lane), or leaving the issue parked for the next plan to take into a work package — again proposing nodes with evidence and changing nothing until you confirm. The link is recorded the way GroveSpec records it: `## Nodes`, and `## Linked Epic` set to the work package (`WP-N`) that takes the issue; no `## Linked GroveSpec Nodes` section is added.
+
+Linked issues show their node ids as chips on the card (up to three, then *+N*). The issue edit dialog lists each linked node with its name and current status, marks open recheck candidates, and shows *Not in tree* for an id the tree no longer has; click a node to open its node file. While the GroveSpec status cannot be read, only the ids are shown.
 
 **Completing a linked issue is always your call.** When every linked node is in the tree, is `done`, and is not an open recheck candidate, an In Progress card shows **Linked work done** and its menu gains **Complete Issue**. Finishing the nodes never changes the issue's status on its own.
 
@@ -166,7 +171,7 @@ The run engine is **only a launch parameter** — nothing about the issue or sto
 
 Cards display information based on their type:
 
-- **Type badge** — [I], [S], or [E] with color coding
+- **Type badge** — [I], [S], or [E] with color coding ([P] and [W] for GroveSpec 1.0 work packages and works; [C], [Q], [G] and [H] for WeaveDoc open items)
 - **Severity badge** — For issues only, color-coded by level
 - **Status badge** — Color-coded status indicator (stories also show QA gate badges such as QA Passed, QA Failed, etc.)
 - **Issue number prefix** — Issues now show a short `#N` prefix (e.g., `#1`, `#42`) in monospace gray immediately before the title, so a board card and a chat mention or filename like `ISSUE-42.md` can be matched at a glance. Legacy issues without an `ISSUE-N` ID do not get a prefix
@@ -177,6 +182,24 @@ Cards display information based on their type:
 - **Unrecognized status** — A card whose status matches none of the built-in badges shows its status text in a gray badge and is placed in the first column
 
 **Click behavior:** Clicking an issue opens its edit dialog, an epic opens its sub-stories dialog, and a story opens its story file in the file editor. The same card actions are available to agents through the `hammoc_board_*` tools (§12.21).
+
+**GroveSpec work packages:** on a GroveSpec 1.0 project (§11.7) the board also shows each work package (`WP-N`) as a card, like an epic, and each work of a package still in progress (`WP-N/W1`, `WP-N/W2` …) as a card, like a story — read from GroveSpec itself, the same reading as the dashboard's work packages card. A package card shows how many of its works are done; clicking it opens its works with their status (a closed package's too), and that dialog's **Open package file** opens the package file. Clicking a work opens its package file. A closed package stays in the Close column without its works as cards of their own; a dropped one is not shown. These cards are **read-only** — they have no menu and no board action or board tool changes them; GroveSpec's own skills (start, build, review, approve) move them. Their columns:
+
+| Card | Status | Badge | Default column |
+|---|---|---|---|
+| Work package | planned | To Do | To Do |
+| Work package | open | In Progress | Doing |
+| Work package | fix | Fixing | Doing |
+| Work package | review | Ready for Review | Review |
+| Work package | closed | Closed | Close |
+| Work | Todo | To Do | To Do |
+| Work | In Progress | In Progress | Doing |
+| Work | Review | Ready for Review | Review |
+| Work | Done | Done | Close |
+
+A format-1 GroveSpec project (GroveSpec 0.x) shows no package cards.
+
+**WeaveDoc open items:** on a WeaveDoc project (§11.8) the board shows, as one card each, every open conflict, every question still waiting for an answer, every open gap (a weak signal is marked as one) and every open human-queue entry (with who may rule on it: you only, human recommended, machine may rule, or no ownership tag) — read from the same mine reading as the dashboard. What has been ruled on (answered questions, accepted gaps, ruled entries, closed conflicts) is not shown; it stays in its ledger file. Records the machine could not read are not cards either — the dashboard's Open Items card counts them. All of these cards sit in the **Open** column; in the category view each kind has its own column. Clicking a card opens its **ruling dialog**: a conflict lists each candidate's claim, source and quote with the five rulings (the ones that pick a candidate sit beside it); a question shows its full text and an answer box; a gap offers **Fill** or **Accept**; a human-queue entry shows its full text and a ruling button. Each choice starts a new session with the WeaveDoc skill that records it — the board itself never writes the mine, and nothing changes until that session does. The card menu has **Rule on it** and **Open ledger file** (`conflicts.json`, `questions.md`, `gaps.md`, `verify.md` or the document's `review.md`). A ruled item leaves the board on the next reading. When the mine cannot be read, or its version gate is closed, the board says so and still shows the issues; when `conflicts.json` cannot be read, it says the open conflicts are unknown — no conflict card then does not mean no conflict.
 
 ### 10.11 Board Configuration
 
@@ -193,7 +216,7 @@ Customize the board layout via the gear icon:
 - Colors appear as the column's top border
 
 **Status Mapping:**
-- Map statuses and QA gate badges (Open, Draft, Approved, In Progress, Blocked, Ready for Review, QA Passed, QA Waived, QA Failed, QA Concerns, QA Fixed, Ready for Done, Done, Closed, Promoted) to columns
+- Map statuses and QA gate badges (Open, Draft, Approved, In Progress, Blocked, Ready for Review, QA Passed, QA Waived, QA Failed, QA Concerns, QA Fixed, Ready for Done, Done, Closed, Promoted, and GroveSpec's To Do and Fixing) to columns. A board saved before a badge existed (To Do and Fixing, or an older one such as QA Fixed) places that badge in its default column while the board still has that column
 - Statuses outside this list go to the first column (§10.10)
 
 **Reset:**

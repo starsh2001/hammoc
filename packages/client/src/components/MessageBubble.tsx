@@ -7,7 +7,7 @@ import { memo, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { HistoryMessage } from '@hammoc/shared';
 import { formatRelativeTime } from '../utils/formatters';
-import { Bot, FileText } from 'lucide-react';
+import { Bot, ChevronRight, FileText, ListChecks } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { MessageActionBar } from './MessageActionBar';
 import { MessageEditForm } from './MessageEditForm';
@@ -58,6 +58,27 @@ interface MessageBubbleProps {
   provisional?: boolean;
 }
 
+/**
+ * The server-generated runner watch report (hammoc_runner_wait) arrives as a
+ * queued user turn — the AI's input, not something the person typed. Its first
+ * line is fixed by the server's report composer; recognize it by that syntax
+ * (the same way SDK-injected task notifications are recognized) so the bubble
+ * can fold it to one line.
+ */
+const RUNNER_WATCH_REPORT_RE = /^\[Runner watch report — (COMPLETE|PARTIAL)\](?: All (\d+) watched| (\d+) of (\d+) watched)?/;
+
+export function parseRunnerWatchReport(content: string): { complete: boolean; settled?: number; total?: number } | null {
+  const m = RUNNER_WATCH_REPORT_RE.exec(content);
+  if (!m) return null;
+  const complete = m[1] === 'COMPLETE';
+  const total = m[2] ?? m[4];
+  const settled = complete ? total : m[3];
+  return {
+    complete,
+    ...(settled !== undefined && total !== undefined ? { settled: Number(settled), total: Number(total) } : {}),
+  };
+}
+
 function MessageBubbleImpl({
   message,
   isStreaming = false,
@@ -99,6 +120,80 @@ function MessageBubbleImpl({
   const isUser = message.type === 'user';
   const isBackgroundFlow = message.isBackgroundFlow === true;
   const formattedTime = formatRelativeTime(message.timestamp);
+  const runnerReport = isUser ? parseRunnerWatchReport(message.content) : null;
+  const [reportExpanded, setReportExpanded] = useState(false);
+
+  const actionBar = (
+    <MessageActionBar
+      role={isUser ? 'user' : 'assistant'}
+      content={message.content}
+      disabled={isStreaming}
+      onCopy={onCopy}
+      onEdit={onEditSubmit ? () => setIsEditing(true) : undefined}
+      isOptimistic={isOptimistic}
+      onRewind={!isOptimistic && onRewind ? () => onRewind(getBaseUuid(message.id)) : undefined}
+      isRewinding={isRewinding}
+      onSummarize={
+        !isOptimistic && onSummarize
+          ? () => onSummarize(getBaseUuid(message.id))
+          : undefined
+      }
+      isSummarizing={isSummarizing}
+      onFork={
+        !isUser && !isOptimistic && onFork
+          ? () => onFork(message.id)
+          : undefined
+      }
+      actionsLocked={actionsLocked}
+    />
+  );
+
+  // A runner watch report folds to one line by default; the full report and the
+  // usual message actions appear when it is opened.
+  if (runnerReport && !isEditing) {
+    const label = t('messageBubble.runnerWatchReport');
+    const status = runnerReport.total === undefined
+      ? undefined
+      : t(runnerReport.complete ? 'messageBubble.runnerWatchReportComplete' : 'messageBubble.runnerWatchReportPartial', {
+          settled: runnerReport.settled,
+          total: runnerReport.total,
+        });
+    return (
+      <div
+        className="flex justify-end"
+        role="listitem"
+        aria-label={t('messageBubble.ariaLabel', { role: label, time: formattedTime })}
+        data-testid="runner-watch-report"
+      >
+        <div className="max-w-[90%] md:max-w-[80%] min-w-0 rounded-lg border border-dashed border-gray-300 dark:border-surface-line bg-gray-50 dark:bg-surface-raised text-gray-600 dark:text-gray-300">
+          <button
+            type="button"
+            onClick={() => setReportExpanded((v) => !v)}
+            aria-expanded={reportExpanded}
+            title={t('messageBubble.runnerWatchReportTitle')}
+            className="flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-sm"
+          >
+            <ListChecks className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {label}
+              {status && <span className={runnerReport.complete ? '' : 'text-amber-700 dark:text-amber-300'}>{` · ${status}`}</span>}
+            </span>
+            <span className="ml-auto shrink-0 pl-2 text-xs text-gray-500 dark:text-gray-400">{formattedTime}</span>
+            <ChevronRight
+              className={`w-4 h-4 shrink-0 transition-transform ${reportExpanded ? 'rotate-90' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+          {reportExpanded && (
+            <div className="border-t border-dashed border-gray-300 dark:border-surface-line px-3 pb-2 pt-2">
+              <p className="whitespace-pre-wrap break-words text-xs text-gray-700 dark:text-gray-200">{message.content}</p>
+              <div className="flex justify-end mt-2">{actionBar}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -236,28 +331,7 @@ function MessageBubbleImpl({
               />
             )}
           </div>
-          <MessageActionBar
-            role={isUser ? 'user' : 'assistant'}
-            content={message.content}
-            disabled={isStreaming}
-            onCopy={onCopy}
-            onEdit={onEditSubmit ? () => setIsEditing(true) : undefined}
-            isOptimistic={isOptimistic}
-            onRewind={!isOptimistic && onRewind ? () => onRewind(getBaseUuid(message.id)) : undefined}
-            isRewinding={isRewinding}
-            onSummarize={
-              !isOptimistic && onSummarize
-                ? () => onSummarize(getBaseUuid(message.id))
-                : undefined
-            }
-            isSummarizing={isSummarizing}
-            onFork={
-              !isUser && !isOptimistic && onFork
-                ? () => onFork(message.id)
-                : undefined
-            }
-            actionsLocked={actionsLocked}
-          />
+          {actionBar}
         </div>
       </div>
     </div>

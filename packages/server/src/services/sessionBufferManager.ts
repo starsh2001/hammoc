@@ -142,7 +142,11 @@ export function withStoppedTurns(messages: HistoryMessage[], records: StoppedTur
     const baseId = `stopped-${sessionId}-${record.endedAt}`;
     if (out.some((m) => m.id === baseId || m.id.startsWith(`${baseId}-text-`))) continue;
     const first = out.findIndex((m) => timeOf(m) >= startMs);
-    if (first < 0) continue;
+    // The span opens on a message written DURING the turn. The first one after its start
+    // may belong to a later stretch the list begins with — an auto-compaction's boundary,
+    // when the list shows only the epoch after it — and taking that as the turn put its
+    // whole text there.
+    if (first < 0 || timeOf(out[first]) > endMs) continue;
     let end = first;
     while (end < out.length && !(startsTurn(out[end]) && timeOf(out[end]) > endMs)) end++;
     if (end === first) continue;

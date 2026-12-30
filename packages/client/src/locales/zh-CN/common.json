@@ -130,7 +130,7 @@
     "lightMode": "浅色模式",
     "darkMode": "深色模式",
     "menuLabel": "菜单",
-    "missingClaudeCommands": "未找到BMad代理配置文件（.bmad-agent）。请在您的存储库中创建代理文件以使用代理功能。",
+    "missingClaudeCommands": "未找到BMad v4代理配置文件（.bmad-agent）。请在您的存储库中创建代理文件以使用代理功能。",
     "navigateToExisting": "正在导航到已有项目。",
     "createdButMethodologyFailed": "项目已创建，但方法论安装失败：{{error}}",
     "createdButMethodologyFailedRetry": "项目已创建，但方法论安装失败：{{error}}如需重新安装，请在项目列表中此项目卡片的 ⋮ 菜单中选择“安装方法论”。",
@@ -138,7 +138,50 @@
     "installMethodology": "安装方法论",
     "methodologyInstallSuccess": "方法论已安装。",
     "methodologyInstallFailed": "方法论安装失败。",
-    "relocate": "移动位置…"
+    "relocate": "移动位置…",
+    "archive": {
+      "menu": "归档…",
+      "title": "归档项目",
+      "listTitle": "已归档项目",
+      "listButton": "已归档项目 ({{count}})",
+      "loading": "加载中…",
+      "previewFailed": "无法读取归档将包含的内容。",
+      "includes": "归档包含",
+      "includesFolder": "项目文件夹 — {{size}},{{files}} 个文件",
+      "includesRecords": "对话记录 — {{size}}(Claude {{claude}} 个,Codex {{codex}} 个)",
+      "includesRunner": "脚本运行器记录 — {{size}}",
+      "excluded": "排除 — {{size}}",
+      "excludedHint": "可由项目文件重新生成的文件夹(依赖安装、构建产物、缓存),不会被恢复。",
+      "stopsConversations": "将停止仍在回答的 {{count}} 个对话。",
+      "cancelsSchedules": "将取消此项目的 {{count}} 个定时发送。",
+      "blocked": {
+        "runner-active": "此项目中有脚本正在运行。请先停止。",
+        "self-protected": "此文件夹包含 Hammoc 本身或其数据({{path}}),无法归档。",
+        "nested-project": "此文件夹内还有另一个项目({{path}})。请先归档或删除该项目。",
+        "relocation": "此项目的位置移动正在进行或尚未完成。请先完成或撤销。",
+        "busy": "此项目已在归档或恢复中。"
+      },
+      "explain": "文件夹及其对话记录会被打包成 Hammoc 数据文件夹中的一个压缩文件。只有在重新读取并校验压缩文件之后才会删除原件。你可以随时在已归档项目中恢复。",
+      "running": "正在压缩并校验…",
+      "runningHint": "大型项目可能需要几分钟。校验完成前不会删除任何内容。",
+      "confirm": "归档",
+      "done": "已归档 {{name}} — {{size}}(原为 {{original}})。",
+      "leftBehind": "归档已完成,但以下内容无法删除(可能正在使用):{{paths}}",
+      "failed": "无法归档项目。",
+      "empty": "没有已归档的项目。",
+      "listFailed": "无法读取已归档项目。",
+      "itemMeta": "{{date}} · {{size}}(原为 {{original}})· Claude {{claude}} 个,Codex {{codex}} 个",
+      "folderLeft": "归档后无法删除项目文件夹,它仍在磁盘上。请在恢复前删除它。",
+      "restore": "恢复",
+      "restored": "已将 {{name}} 恢复到 {{path}}。",
+      "restoreFailed": "无法恢复归档。",
+      "delete": "删除",
+      "deleted": "已删除 {{name}} 的归档。",
+      "deleteFailed": "无法删除归档。",
+      "deleteTitle": "删除归档",
+      "deleteMessage": "{{name}} 的归档将被永久删除,项目及其对话记录将无法再恢复。",
+      "location": "保存位置:{{path}}"
+    }
   },
   "newProjectDialog": {
     "title": "新建项目",
@@ -192,6 +235,92 @@
     "multipleDetectedRegister": "检测到多个方法论标记（{{markers}}）。将注册为 {{active}}；注册后可在概览顶部选择要显示的仪表盘。",
     "dashboardPickerLabel": "要显示的仪表盘",
     "switchFailed": "无法切换仪表盘。"
+  },
+  "grovespecUpgrade": {
+    "offerTitle": "可升级到 GroveSpec {{to}}（当前为 {{from}}）",
+    "offerBodyMigrate": "替换运行时和技能，并把记录迁移到新格式。每一步都会提交，不会推送。",
+    "offerBody": "把运行时和技能替换为新版本并提交。不会推送。",
+    "upgrade": "升级",
+    "running": "正在升级 GroveSpec… 记录较多时需要一点时间。",
+    "confirmTitle": "升级到 GroveSpec {{to}}",
+    "confirmMessage": "将此项目的 GroveSpec 从 {{from}} 升级到 {{to}}。",
+    "confirmSwap": "运行时（.grovespec）和 grovespec-* 技能会被替换为新版本并提交。手动改过的地方也会被替换，但原内容保留在 git 历史中。",
+    "confirmMigrate": "随后由 GroveSpec 自己的 migrate（changelog → issues → packages → specs）把记录迁移到新格式，每一步各提交一次。",
+    "confirmRefusal": "如果仍有旧模式的工作在进行中，或迁移要移动的文件有未提交的更改，GroveSpec 会拒绝迁移；此时会撤销已做的全部提交，回到现在的状态。",
+    "confirmKeep": "其他文件未提交的更改保持不动，也不会推送。",
+    "doneTitle": "已升级到 GroveSpec {{to}}",
+    "doneBody": "从 {{from}} 升级，共 {{count}} 个提交。未推送。",
+    "initHint": "新版本新增的设置问题可以重新运行 init 查看（可选）。",
+    "initButton": "重新查看设置问题",
+    "refusedTitle": "未能升级 — 没有任何改动",
+    "migrationTitle": "GroveSpec 拒绝迁移记录",
+    "migrationBody": "仍有旧模式的工作在进行中。请先用当前版本（{{from}}）完成，再重新升级。下面是 GroveSpec 的输出。",
+    "finishOld": "用旧版本（{{from}}）继续完成",
+    "rolledBack": "途中做的提交已全部撤销 — 分支回到起点（{{start}}），项目仍为 GroveSpec {{from}}。",
+    "undoFailedTitle": "升级中途停止，且未能撤销",
+    "undoFailedBody": "升级从 {{start}} 开始。请在做其他操作之前先检查分支状态。",
+    "failedTitle": "未能升级",
+    "requestFailed": "请求未能送达服务器。请检查连接后重试。",
+    "noNewer": "Hammoc 内置的 GroveSpec 中没有比此项目更新的版本。",
+    "settingsTitle": "GroveSpec 版本",
+    "settingsDescription": "把此项目升级到 Hammoc 内置的较新 GroveSpec — 与仪表盘横幅上的「升级」相同。",
+    "reason": {
+      "notInstalled": "无法读取 .grovespec/VERSION，没有可升级的 GroveSpec 运行时。",
+      "upToDate": "Hammoc 内置的 GroveSpec 中没有更新的版本。",
+      "busy": "此项目中有对话、排队的链或脚本运行器正在运行。结束后再升级。",
+      "notARepository": "项目文件夹不在 git 仓库中；每一步都需要提交，因此无法升级。",
+      "noCommit": "仓库还没有提交。先创建第一个提交，再升级。",
+      "staged": "已暂存的更改会混入升级提交。请先提交或取消暂存，再升级。",
+      "dirtyRuntime": "GroveSpec 运行时或技能有未提交的更改，升级会覆盖它们。请先提交或丢弃。",
+      "dirtyRecords": "GroveSpec 迁移要移动的文件（规格、树、brief 等）有未提交的更改。请先提交或用 git stash 暂存，再重新升级。下面是 GroveSpec 的输出和相关文件。",
+      "files": "无法放置新的运行时，已恢复旧的运行时。",
+      "git": "git 步骤失败，请查看下方内容。"
+    }
+  },
+  "weavedocUpgrade": {
+    "offerTitle": "可以升级到 WeaveDoc {{to}}（当前 {{from}}）",
+    "offerTitleMigrate": "可以用 WeaveDoc {{to}} 把数据矿迁移到 schema 4",
+    "offerBody": "把运行时和技能替换为新版本并提交。不会推送。",
+    "offerBodyMigrate": "用内置运行时的 migrate v4 把数据矿从 schema 3 迁移到 schema 4（运行时和技能较旧时先替换）。每一步单独提交，不会推送。",
+    "upgrade": "升级",
+    "running": "正在升级 WeaveDoc… 数据矿较大时需要一些时间。",
+    "confirmTitle": "升级到 WeaveDoc {{to}}",
+    "confirmTitleMigrate": "把数据矿迁移到 schema 4",
+    "confirmMessage": "此项目的 WeaveDoc 将从 {{from}} 升级到 {{to}}。",
+    "confirmMessageMigrate": "用项目中已有的 WeaveDoc {{to}} 把数据矿迁移到 schema 4。",
+    "confirmSwap": "运行时（.weavedoc）和 weavedoc-* 技能将替换为新版本并提交。config.yaml 保持不变。被替换文件中的本地修改会被覆盖，但仍保留在 git 历史中。",
+    "confirmMigrate": "随后 migrate v4 把数据矿迁移到 schema 4（仅结构）并提交。备份放在 .weavedoc-migration-backup/，不会提交。",
+    "confirmRefusal": "如果因为未结束的 verify 轮次、未完成的 truth apply 或 consecrate 而被 WeaveDoc 拒绝，或迁移失败，会撤销所有已做的提交，回到现在的状态。",
+    "confirmKeep": "其他文件中未提交的修改保持不动，也不会推送。",
+    "doneTitle": "已升级到 WeaveDoc {{to}}",
+    "doneBody": "从 {{from}} 升级时创建了 {{count}} 个提交。没有推送。",
+    "doneTitleMigrate": "已把数据矿迁移到 schema 4",
+    "doneBodyMigrate": "创建了 {{count}} 个提交。没有推送。",
+    "cleanupHint": "迁移只改变结构。语义整理（待审阅的更正、等待重新裁定的配对）在 map 中继续。",
+    "cleanupButton": "继续整理",
+    "initHint": "重新运行 init 会按新版本更新 hook 和 AGENTS.md 指引块（过时时 validate 会发出警告）。",
+    "initButton": "重新运行 init",
+    "refusedTitle": "未升级 — 没有任何变化",
+    "migrationTitle": "WeaveDoc 拒绝迁移数据矿",
+    "migrationBody": "当前版本（{{from}}）上还有进行中的工作。请先完成它，然后再升级。下面是 WeaveDoc 的输出。",
+    "rolledBack": "途中创建的提交已全部撤销 — 分支回到起点（{{start}}），项目仍为 WeaveDoc {{from}}。",
+    "undoFailedTitle": "升级中途停止，且无法撤销",
+    "undoFailedBody": "升级从 {{start}} 开始。在做其他事情之前，请先检查分支状态。",
+    "failedTitle": "无法升级",
+    "requestFailed": "请求未能到达服务器。请检查连接后重试。",
+    "reason": {
+      "notInstalled": "无法读取 .weavedoc/VERSION，因此没有可升级的 WeaveDoc 运行时。",
+      "upToDate": "Hammoc 内置的 WeaveDoc 中没有更新的版本，数据矿也无需迁移。",
+      "needsBridge": "数据矿是 schema 1 或 2。只能通过固定的 bridge 运行时升到 schema 3，而 Hammoc 不包含它们 — 请按横幅中的步骤操作。",
+      "busy": "此项目中有对话、排队中的链或脚本运行器正在运行。结束后再升级。",
+      "notARepository": "项目文件夹不是 git 仓库。每一步都要提交，因此无法升级。",
+      "noCommit": "仓库还没有提交。请先创建第一个提交，然后再升级。",
+      "staged": "已暂存的修改会混入升级的提交。请先提交或取消暂存，然后再升级。",
+      "dirtyRuntime": "WeaveDoc 运行时或技能有未提交的修改，升级会覆盖它们。请先提交或丢弃。",
+      "dirtyMine": "migrate v4 要改写的数据矿文件有未提交的修改。请先提交或丢弃。",
+      "files": "无法放置新的运行时，已恢复旧的运行时。",
+      "git": "git 步骤失败。请查看下方内容。"
+    }
   },
   "directoryBrowser": {
     "title": "选择目录",
@@ -249,15 +378,15 @@
     "goToProjectList": "前往项目列表"
   },
   "overview": {
-    "bmadLabel": "BMad",
+    "bmadLabel": "BMad v4",
     "completedStatus": "已完成",
     "epicsLabel": "Epic",
     "storiesLabel": "Story",
-    "bmadLoadFailed": "加载 BMad 状态失败",
+    "bmadLoadFailed": "加载 BMad v4 状态失败",
     "staleRefreshNotice": "无法刷新最新状态。下方内容为上次成功加载的结果。",
     "gateParseErrorTitle": "QA 门禁解析错误",
     "gateParseErrorBody": "{{count}} 个门禁文件无法解析为 YAML，部分后续操作建议可能不准确。请检查以下文件的 YAML 语法：",
-    "bmadParseErrorTitle": "BMad 文件读取错误",
+    "bmadParseErrorTitle": "BMad v4 文件读取错误",
     "bmadParseErrorBody": "有 {{count}} 项无法读取或取值无效，下方状态可能不完整。请检查：",
     "totalSessions": "总会话数",
     "totalMessages": "总消息数",
@@ -281,12 +410,12 @@
     "grovespecLoadFailed": "加载 GroveSpec 状态失败",
     "grovespecNodesLabel": "节点",
     "grovespecTreeGate": {
-      "passed": "任务树已批准",
-      "awaitingApproval": "任务树待批准",
-      "inProgress": "任务树验证中",
-      "escalated": "任务树已升级",
-      "pending": "任务树未验证",
-      "hint": "在开始节点实现之前，对整个任务树进行一次验证并批准的检查点。"
+      "passed": "规格树已批准",
+      "awaitingApproval": "规格树待批准",
+      "inProgress": "规格树验证中",
+      "escalated": "规格树已升级",
+      "pending": "规格树未验证",
+      "hint": "在开始节点实现之前，对整个规格树进行一次验证并批准的检查点。"
     },
     "grovespecMilestone": {
       "current": "里程碑 {{n}}",
@@ -307,13 +436,13 @@
     "grovespecParseErrorBody": "{{count}} 个制品解析失败，因此下方状态可能不完整。请检查：",
     "grovespecVersion": {
       "mismatchTitle": "格式版本不匹配",
-      "mismatchBody": "此项目声明的格式版本为 '{{declared}}'，但此仪表板读取格式 {{supported}}。内容未被解析——这是版本边界，不是损坏的数据。请迁移项目或更新 Hammoc 后重新加载。",
+      "mismatchBody": "此项目声明的格式版本为 '{{declared}}'，但此仪表板只能读取格式 {{supported}}。内容未被解析——这是版本边界，不是损坏的数据。请迁移项目或更新 Hammoc 后重新加载。",
       "ambiguousTitle": "版本声明重复",
       "ambiguousBody": "config.yaml 顶层多次声明了 version:，格式边界不明确。内容未被解析——请只保留一个声明后重新加载。",
       "preVersioningBody": "这是版本化之前的安装（config.yaml 没有 version: 行），已按格式 {{supported}} 读取。在 config.yaml 顶层添加 'version: {{supported}}' 可使格式声明明确。"
     },
     "grovespecTree": {
-      "title": "任务树 (Grove)",
+      "title": "规格树 (Grove)",
       "viewTree": "树",
       "viewFocus": "聚焦",
       "depthBadge": "深度 {{count}}",
@@ -336,10 +465,9 @@
       "refFrozen": "ref/（冻结）"
     },
     "grovespecNode": {
-      "contract": "Contract",
-      "ac": "AC",
-      "acCount": "{{done}}/{{total}}",
       "changeLog": "Change Log",
+      "showLess": "收起",
+      "changeLogMore": "显示更早的 {{count}} 条记录",
       "reviewTitle": "审查周期",
       "kindVerify": "规格验证",
       "kindReview": "代码审查",
@@ -351,14 +479,12 @@
       "openIssues": "未解决问题",
       "nextStep": "下一步：grovespec {{step}}",
       "awaitConfirm": "已通过，但记录中仍有未解决问题 — 请先处理",
-      "loading": "正在加载任务文档…",
-      "loadError": "加载任务文档失败",
+      "loading": "正在加载节点文件…",
+      "loadError": "加载节点文件失败",
       "changeLogLoadError": "无法加载 Change Log 文件",
       "binary": "二进制文件 — 无法显示章节",
       "truncated": "文件过大 — 请打开文件查看",
-      "noFile": "该节点没有任务文件",
-      "noFixedSections": "此文档中未找到固定章节",
-      "openFile": "打开文件",
+      "noFile": "该节点没有文件",
       "evidence": {
         "title": "审查依据",
         "approvedByLabel": "判定方",
@@ -382,7 +508,7 @@
         "unresolved": "无法确认审查对象: {{reason}}",
         "notComparable": "变更范围·与当前的关系: 无法比较 — {{reason}}",
         "reason": {
-          "invalid-node": "不是任务 id 格式",
+          "invalid-node": "不是节点 id 格式",
           "not-grovespec": "无法作为 GroveSpec 项目读取",
           "no-record": "没有记录文件",
           "no-reviewed-commit": "记录中没有版本",
@@ -392,24 +518,25 @@
           "not-repo": "不是 Git 仓库",
           "shallow": "shallow clone",
           "git-unavailable": "Git 没有响应",
-          "runtime-unavailable": "判定运行时不可用"
+          "runtime-unavailable": "判定运行时不可用",
+          "no-start": "审查对象之前没有此工作包的开始提交"
         },
         "scopeTitle": "变更范围",
         "scopeHeader": "基准: 未记录 · 对象: {{sha}}",
-        "scopeNote": "以此任务 id 记录的提交 — 可能混有多个审查周期的提交，并非本次审查的精确 diff",
-        "scopeEmpty": "没有以此任务 id 记录的提交 — 需要确认范围",
+        "scopeNote": "以此节点 id 记录的提交 — 可能混有多个审查周期的提交，并非本次审查的精确 diff",
+        "scopeEmpty": "没有以此节点 id 记录的提交 — 需要确认范围",
         "currentContentNote": "文件以当前内容打开 — 不是审查时的内容",
         "currentTitle": "与当前的关系",
         "currentHead": "当前 HEAD {{sha}}",
         "currentNone": "审查之后没有变化",
-        "currentOthers": "审查之后有变更（{{changes}}），但此任务的文件没有变化 — 不判断其他文件变更的影响",
-        "currentChanged": "此任务的 {{count}} 个文件在审查之后发生变化 — 过去的审查看到的不是当前内容",
-        "currentNoScopeWith": "无法确定任务文件，无法比较 — 审查之后有变更（{{changes}}）",
-        "currentNoScopeWithout": "无法确定任务文件，无法比较 — 审查之后没有变更",
+        "currentOthers": "审查之后有变更（{{changes}}），但此节点的文件没有变化 — 不判断其他文件变更的影响",
+        "currentChanged": "此节点的 {{count}} 个文件在审查之后发生变化 — 过去的审查看到的不是当前内容",
+        "currentNoScopeWith": "无法确定节点的文件，无法比较 — 审查之后有变更（{{changes}}）",
+        "currentNoScopeWithout": "无法确定节点的文件，无法比较 — 审查之后没有变更",
         "changesCommits": "{{count}} 个提交",
         "changesDirty": "未提交的变更",
         "changesBoth": "{{count}} 个提交和未提交的变更",
-        "taskFileNote": "任务规格文件的状态会被审查·批准步骤改写，因此不参与比较",
+        "taskFileNote": "节点文件的状态会被审查·批准步骤改写，因此不参与比较",
         "testTitle": "测试运行记录",
         "testCommand": "命令",
         "testWhen": "运行时间",
@@ -428,7 +555,16 @@
         "vsTargetRunUnresolved": "无法将运行版本确认为完整的提交 id — 无法与审查对象比较",
         "vsHeadDifferent": "不是在当前版本上运行的记录",
         "vsHeadRunUnresolved": "无法将运行版本确认为完整的提交 id — 无法与当前版本比较",
-        "openLog": "打开测试日志"
+        "openLog": "打开测试日志",
+        "memberFilesNote": "成员节点的节点文件和 Change Log 文件会被审查·批准步骤改写，因此不参与比较",
+        "membersLabel": "成员节点",
+        "scopeStartHeader": "基准: 工作包开始 {{start}} · 对象: {{sha}}",
+        "scopeEmptyPackage": "从工作包开始到审查对象之间没有成员节点的提交 — 需要确认范围",
+        "scopeNotePackage": "工作包开始以来成员节点的提交（含已对齐的 hotfix） — 本次审查阅读的周期",
+        "currentNoScopeWithPackage": "无法确定工作包文件，无法比较 — 审查之后有变更（{{changes}}）",
+        "currentNoScopeWithoutPackage": "无法确定工作包文件，无法比较 — 审查之后没有变更",
+        "currentChangedPackage": "此工作包的 {{count}} 个文件在审查之后发生变化 — 过去的审查看到的不是当前内容",
+        "currentOthersPackage": "审查之后有变更（{{changes}}），但此工作包的文件没有变化 — 不判断其他文件变更的影响"
       }
     },
     "weavedocLabel": "WeaveDoc",
@@ -439,19 +575,7 @@
       "materials": "资料",
       "fullText": "全文",
       "fullTextJump": "在数据矿浏览器中只看全文卡片",
-      "verified": "已验证",
       "selected": "选择性整理的资料"
-    },
-    "weavedocDistribution": {
-      "label": "真相验证状态分布",
-      "empty": "尚无真相条目",
-      "verified": "验证有效",
-      "stale": "需要重新验证",
-      "legacy-unbound": "旧版验证记录",
-      "failed": "未通过",
-      "unrecorded": "无验证记录",
-      "unclassified": "无法分类",
-      "emptyFragments": "没有事实卡片 — 以原文作答的资料没有卡片也属正常"
     },
     "weavedocGate": {
       "passed": "已记录的未决冲突 0 项",
@@ -468,13 +592,20 @@
     "weavedocParseNoticeReattestHint": "按风险顺序重新验证 legacy-unbound 的资料，并用 attest 把每个判定绑定到当前字节。",
     "weavedocVersion": {
       "migrationTitle": "需要迁移",
-      "migrationBody": "这座数据矿使用的是较旧的 schema 版本，因此未解析其内容。请按下方列出的固定版 bridge 运行时依次迁移，然后重新打开此页面。",
+      "migrationBody": "这座数据矿使用的是较旧的 schema 版本，因此未解析其内容。请先用固定版 bridge 运行时升到 v3，再用 migrate v4 迁移到 schema 4。按下方顺序进行，然后重新打开此页面。",
       "unsupportedTitle": "不支持的版本",
       "unsupportedBody": "此仪表板无法读取这座数据矿的 schema 版本，因此未解析其内容。",
       "unknownTitle": "版本无法判读",
       "unknownBody": "未能确定数据矿的 schema 版本，因此未解析其内容。",
       "versions": "project.md {{project}} · config.yaml {{config}}",
-      "absent": "无"
+      "absent": "无",
+      "migrationBodyV3": "这座数据矿是 schema v3，而 Hammoc 的 WeaveDoc 运行时只读取 schema 4，因此什么都没有读取。如果上方出现［升级］，可以直接用 Hammoc 内置的 WeaveDoc 迁移。若要手动迁移，请在项目中安装能读取 schema 4 的 WeaveDoc 运行时（0.12.0 或更高），按顺序执行下面的步骤，然后重新打开此页面。",
+      "stepVersion": "确认运行时读取 schema 4。",
+      "stepCheck": "不写入任何内容 — 查看会迁移的内容、整理欠账和阻断项。",
+      "stepApply": "在做任何事之前先备份它要写入的每个文件（不在 Git 中的数据矿用 --backup-to）。中途停止可用同一 --apply 继续；--rollback 可恢复。",
+      "stepWorklist": "然后进行语义整理：worklist 和 weavedoc map（待审阅的更正、待重新判定的配对）。",
+      "cautionInFlight": "如果有未完成的 verify 轮次或 consecrate，请在迁移前先用旧的 bundle 完成。",
+      "cautionSeals": "迁移后，所有已 consecrate 文档的 seal 都会按设计变为 stale — 请重新 review 后再 consecrate。"
     },
     "weavedocHumanTurn": {
       "title": "需要人工确认·裁定的事项",
@@ -494,13 +625,13 @@
       "gapsLowConf": "+{{count}} 弱信号",
       "staleDocuments": "stale 文档 {{count}} 份",
       "jumpToDetail": "前往下方详情",
+      "jumpToBoard": "在看板中处理",
       "jumpToDocuments": "前往文档卡片",
-      "jumpToMaterials": "前往这些资料",
-      "jumpToParseErrors": "前往解析错误提示",
-      "displaced": "判定效力待确认 {{count}} 项 — 片段已变化，需要重新绑定或解除",
-      "displacedUnknown": "判定效力 — 无法确认",
-      "corrections": "更正范围待确认 {{count}} 项 — 无法确定对应哪一节，该资料不参与作答",
-      "correctionsUnknown": "更正范围确认 — 无法确认"
+      "currentUnknown": "当前事实 — 无法判定（{{reason}}）",
+      "truthWork": "等待审阅的事实",
+      "review": "待重新判定 {{count}}",
+      "uncurated": "待整理 {{count}}",
+      "jumpToTruths": "在事实浏览器中查看"
     },
     "weavedocMaterials": {
       "title": "资料",
@@ -514,46 +645,26 @@
       "retracted": "已撤回 — 依赖此资料的所有依据均无效",
       "openFile": "打开资料文件",
       "empty": "这座数据矿中还没有资料",
-      "legend": "每份原文: 检索就绪 · 作答方式 · 事实整理 · 转换验证。展开一行可查看 原文 → 转换稿 → 检索片段 → 关联事实。",
-      "search": {
-        "searchable": "可检索",
-        "unratified": "可检索 · 待批准",
-        "withheld": "不参与检索 (已撤回)",
-        "pending": "待转换"
-      },
-      "searchHint": {
-        "searchable": "已有转换稿，检索可以找到此资料的片段。片段在检索时计算。",
-        "unratified": "可以检索，但尚未批准，map 不会读取 (status: collected)。",
-        "withheld": "已撤回的资料，不出现在检索结果中，也不支撑任何内容 (仅供审计保留)。",
-        "pending": "位于 inbox 中的原文。gather 尚未转换，因此无法检索。"
-      },
-      "basis": {
-        "fragments": "以原文作答",
-        "truths": "仅事实卡片"
-      },
-      "basisHint": {
-        "fragments": "此资料自身的原文片段可以直接作为回答依据 (answer_basis: fragments)。",
-        "truths": "只通过事实卡片作答；原文片段仅用于查找和核对 — 没有 answer_basis 的现有资料也这样读取。"
-      },
+      "legend": "每份原文：状态 · 事实整理 · 转换验证。展开一行可查看 原文 → 转换稿 → 以它为依据的事实。",
       "curation": {
         "full": "完整提炼 · 事实 {{count}}",
         "selected": "选择性整理 · 事实 {{count}}",
         "legacy": "豁免记录 · 事实 {{count}}",
         "carded": "事实 {{count}} · 无提炼记录",
-        "not-needed": "无事实 — 以原文作答",
         "owed": "待提炼",
         "unratified": "待批准",
-        "withdrawn": "—"
+        "withdrawn": "—",
+        "cited": "被引为依据"
       },
       "curationHint": {
         "full": "有记录表明此资料的事实已全部制成事实卡片。",
         "selected": "只挑选文档或更正所需的事实制成卡片的记录。未被挑选的内容不是待办。",
         "legacy": "用户豁免了此资料的提炼 (## legacy)。",
-        "carded": "有事实卡片引用此资料，但没有提炼记录 (在有记录之前提炼)。不需要重新提炼。",
-        "not-needed": "以原文作答的资料，没有事实卡片也属正常。只有文档或更正需要时才制作卡片。",
-        "owed": "只通过卡片作答，但还没有卡片也没有提炼记录 — 由 map 提炼。",
+        "carded": "有事实卡片引用此资料，但没有提炼记录。若是在有记录之前提炼的，请记录章节或 legacy 判定；若只是更正审查引用了它，则从未提炼过，需要提炼。",
+        "owed": "运行时将其列为 map 仍需整理的资料：没有任何当前卡片的依据引用它，也没有提炼记录。",
         "unratified": "尚未批准，map 暂不读取。",
-        "withdrawn": ""
+        "withdrawn": "",
+        "cited": "没有自己的事实卡片和提炼记录，但其他卡片的依据引用了它 — 运行时不把它计为欠账。"
       },
       "conversion": {
         "verified": "已验证",
@@ -562,16 +673,22 @@
         "stale": "原本已变更",
         "legacy-unbound": "旧版验证记录"
       },
-      "attention": {
-        "pending": "判定效力待确认",
-        "unclear": "更正范围待确认"
+      "lifecycle": {
+        "unratified": "待批准",
+        "withdrawn": "已撤回",
+        "inbox": "待转换"
+      },
+      "lifecycleHint": {
+        "unratified": "尚未批准（status: collected），map 不会读取。",
+        "withdrawn": "已撤回：不作为任何依据（仅为审计保留）。",
+        "inbox": "inbox 中的原文。gather 尚未转换。"
       }
     },
     "weavedocDocuments": {
       "title": "文档",
       "countPill": "已确定 {{done}} · 起草中 {{drafting}}",
       "outputNone": "输出未确定",
-      "cited": "引用事实 {{truths}} · scope {{tags}}",
+      "cited": "引用事实 {{truths}} · 必需 {{required}} · scope {{tags}}",
       "staleLabel": "需要复查（drift）",
       "openPlan": "打开 plan 文件",
       "emptyTitle": "还没有写过文档。",
@@ -581,7 +698,8 @@
       "certain": "引用的依据已变化",
       "impactUnknown": "影响未知",
       "propagationUnknown": "无法确认传播状态。",
-      "staleReason": "重新审阅原因"
+      "staleReason": "重新审阅原因",
+      "requiredIneligible": "{{count}} 条必需事实当前不可用"
     },
     "weavedocOpen": {
       "title": "需要人来裁定的事项",
@@ -593,7 +711,6 @@
         "gaps": "缺口"
       },
       "conflictsUnknown": "无法读取 .weavedoc-state/conflicts.json，因此无法判定未解决的冲突。",
-      "conflictsEmpty": "已记录的未决冲突 0 项",
       "rulingPrompt": "裁定：",
       "ruling": {
         "keep": "保留当前值",
@@ -615,11 +732,9 @@
       "deltaConfirmItemizedHint": "在会话中逐个查看未确认的块并逐一裁定，从含判断的项目开始。",
       "deltaConfirmBlanket": "一次性批准",
       "deltaConfirmBlanketHint": "先展示整个增量，再记录一次批准 — 这等于声明你也批准了尚未读过的改动。",
-      "questionAnswer": "回答",
       "questionAnswerHint": "你写的回答会作为 user-answer 资料进入数据矿。",
       "questionAnswerPlaceholder": "写下你的回答。它不会在这里写入数据矿，而是带进会话。",
       "questionAnswerSend": "发送回答",
-      "questionAnswerCancel": "取消",
       "gapFill": "填补",
       "gapFillHint": "补上缺失的内容，走平常的流程进入数据矿。",
       "gapAccept": "接受",
@@ -633,14 +748,7 @@
       "hqVerifyState": "verify 状态",
       "hqRound": "round {{round}}",
       "hqPasses": "连续通过 {{count}}",
-      "hqGroup": {
-        "userOnly": "仅你可裁定 {{count}}",
-        "recommended": "建议人工裁定 {{count}}",
-        "machine": "机器可裁定 {{count}}",
-        "untagged": "无所有权标签 {{count}}"
-      },
       "hqUndeclaredState": "未声明的状态词 — validate 会拒绝。用户已裁定则改为 [ruled]，否则改为 [open]",
-      "hqEmpty": "这里没有未处理的条目（已裁定的条目可在 verify.md 中查看）",
       "openVerify": "打开 verify.md",
       "openVerifyLedger": "打开 verify-ledger.tsv",
       "deltaSince": "自最后一次确认 {{date}} 以来",
@@ -648,15 +756,12 @@
       "deltaCounts": "新增 {{added}} · 修改 {{edited}} · 删除 {{removed}}",
       "deltaEmpty": "没有未确认的增量",
       "openChangelog": "打开 changelog.md",
-      "questionsEmpty": "没有等待解答的问题",
       "questionsUnrecognized": "机器无法读取的记录 {{count}} 条 — 格式损坏的行",
-      "questionsAnswered": "已解答 {{count}} 条",
       "openQuestions": "打开 questions.md",
-      "gapsEmpty": "没有未解决的缺口",
       "gapsLowConf": "弱信号（conf: low）{{count}} 项",
       "gapsMalformed": "机器无法读取的记录 {{count}} 条 — 格式损坏的行",
-      "gapsAccepted": "已接受 {{count}} 项",
       "openGaps": "打开 gaps.md",
+      "openOnBoard": "在看板中处理",
       "hqNotRun": "尚无验证 — verify 未运行 (仅记录了判定)"
     },
     "weavedocMine": {
@@ -664,14 +769,12 @@
       "summary": "事实 {{truths}} · 标签 {{tags}} · 资料 {{materials}}",
       "sourcesTitle": "资料来源",
       "tagsTitle": "标签",
-      "searchPlaceholder": "搜索 claim 与正文全文…",
+      "searchPlaceholder": "在 claim、标签和含义字段中搜索…",
       "clearFilters": "清除筛选",
       "mobileFilters": "筛选（资料 {{materials}} · 标签 {{tags}}）",
       "lens": {
         "all": "全部",
         "fullText": "全文",
-        "recheck": "优先复核",
-        "unverified": "未验证",
         "conflict": "涉及冲突"
       },
       "lensConflictUnknown": "无法读取 .weavedoc-state/conflicts.json，因此无法判定哪些卡片涉及冲突。",
@@ -679,7 +782,6 @@
       "emptyMine": "这座数据矿中还没有事实",
       "emptyMineUnreadable": "存在 {{count}} 个卡片文件，但全部无法读取。请查看上方的解析失败提示。",
       "emptyFilter": "没有符合筛选条件的事实",
-      "verbatimLabel": "verbatim 原文",
       "openFile": "打开事实文件",
       "badge": {
         "asOf": "此事实所依据的有效时间点（as_of）。",
@@ -691,12 +793,10 @@
         "adopted": "由机器提出、由人接受的卡片 — 属于优先复核范围。",
         "planStage": "来源资料处于 plan 阶段 — 这并不能证明它已被执行。",
         "retractedSource": "来源资料已被撤回 — 此卡片的依据无效。",
-        "verified": "已与原始来源对照并验证（digest 一致）。",
-        "verifiedLabel": "已验证",
         "fullText": "文字本身即事实的全文工件 — 是否正确要由人来看。",
         "fullTextLabel": "全文"
       },
-      "emptyMineFragments": "没有事实卡片。以原文作答的资料即使没有卡片，也可以在上方的数据矿检索中找到。"
+      "lensJudgmentUnknown": "运行时无法判定当前事实（{{reason}}），因此无法确定哪些卡片可用、其余为何不可用。"
     },
     "harnessOnboarding": {
       "title": "此项目的 harness 尚未设置",
@@ -727,7 +827,7 @@
       "forgetFailed": "无法停止跟踪，请稍后再试。",
       "opensSession": "按下按钮会打开此会话，而不是新开一个。",
       "opensRun": "按下按钮会打开此运行，而不是新开一个。要重新运行，请先结束此运行。",
-      "loopActive": "有运行器正在运行，可能与下面的工作重叠。",
+      "loopActive": "有运行器正在运行，可能与上面的工作重叠。",
       "overlapTitle": "可能与运行器重叠",
       "overlapMessage": "正在运行的运行器可能在做同样的工作。仍要开始吗？",
       "overlapStart": "仍要开始",
@@ -742,7 +842,6 @@
       "open": "任务详情"
     },
     "weavedocSummary": {
-      "basis": "以原文作答 {{fragments}} · 仅事实卡片 {{truths}}",
       "conversionTitle": "转换验证:",
       "inbox": "待转换 {{count}}"
     },
@@ -750,8 +849,7 @@
       "steps": {
         "original": "原文",
         "converted": "转换稿",
-        "fragments": "检索片段",
-        "truths": "关联事实"
+        "truths": "以它为依据的事实"
       },
       "noOriginal": "没有原文文件 — 像对话、回答这样没有文件的资料。",
       "noOriginalMissing": "此资料文件夹中没有原文文件(source.*) — 可能已被删除或移动，或无法读取该文件夹。",
@@ -764,99 +862,191 @@
         "stale": "验证之后资料内容 (转换稿) 发生了变化 — 需要重新验证。",
         "legacy-unbound": "只有旧版验证记录，未与当前内容绑定。"
       },
-      "fragmentsNote": "每次检索都会这样切分转换稿进行计算。没有单独保存的\"片段化完成\"记录。",
-      "fragmentsTruthOnly": "此资料只通过事实卡片作答，因此片段只用于查找和核对。",
-      "fragmentsLoading": "正在计算片段…",
-      "fragmentsFailed": "无法计算片段: {{message}}",
-      "fragmentsCount": "当前片段 {{count}} 个",
-      "recompute": "重新计算",
-      "effectsUnreadable": "无法完整读取 truths/verify.md 中的裁定记录，因此目前不把这些片段中的任何一个用作回答的依据。",
-      "pending": "判定效力待确认 — {{reason}}",
-      "correctedSection": "{{by}} 的更正取代第 {{section}} 节。",
-      "correctedUnclear": "{{by}} 的更正 ({{section}}) 无法确定对应哪一节，确认之前此资料不参与作答。",
       "noTruths": "没有与此资料关联的事实卡片。",
-      "noTruthsFragments": "没有事实卡片 — 此资料以原文作答，属正常。",
-      "extracted": "从此资料提炼的事实 {{count}}",
-      "corroborating": "此资料佐证的事实 {{count}}",
       "coverageTitle": "提炼记录",
       "coverage": {
         "full": "完整提炼",
         "selected": "选择性整理 — 只把要求的事实制成了卡片",
         "legacy": "豁免记录",
         "none": "无记录"
-      }
-    },
-    "weavedocFragment": {
-      "kind": {
-        "text": "正文",
-        "table": "表格",
-        "table-row": "表格行",
-        "code": "代码",
-        "note": "备注",
-        "machine-note": "机器备注"
       },
-      "line": "L{{from}}",
-      "lineRange": "L{{from}}–{{to}}",
-      "answers": "可作为回答依据",
-      "reason": {
-        "retracted": "已撤回的资料",
-        "truthOnly": "以事实卡片作答的资料",
-        "note": "备注 — 不是依据",
-        "corrected": "已更正 ({{by}})",
-        "correctionUnclear": "更正范围待确认",
-        "displaced": "被判定排除",
-        "displacedPending": "判定效力待确认",
-        "effectsUnknown": "裁定效力未知"
-      },
-      "openAtLine": "在转换稿中打开此行",
-      "tableHeader": "表头",
-      "displacedSpan": "被判定排除的部分",
-      "said": "用户: \"{{said}}\"",
-      "currentIn": "当前值: {{id}}",
-      "machineProposed": "机器建议值 — 已由用户批准",
-      "note": "同一节的备注 (不是依据)",
-      "cards": "包含此片段的事实",
-      "conflicts": "未决冲突 {{ids}}",
-      "sameText": "相同语句也出现在: {{cites}}",
       "planStage": "计划阶段的资料",
       "origin": {
         "research": "机器检索的资料 — 并非任何人陈述",
         "conversation": "对话 — 每位说话人的话都随其本人引用",
         "user-answer": "用户回答 — 每位说话人的话都随其本人引用"
       },
-      "dated": "资料日期 {{date}}"
+      "dated": "资料日期 {{date}}",
+      "linked": "以它为主要出处的事实 {{count}}"
     },
     "weavedocRuntime": {
       "refused": {
         "not-weavedoc": "这不是 WeaveDoc 项目。",
-        "not-supported": "无法读取此数据矿的版本。",
+        "not-supported": "该数据矿不是 schema 4（v3 数据矿需要 migrate v4）或尚未初始化，因此没有读取。",
         "outside-project": "配置的位置或数据矿内的链接指向项目之外，因此不读取。",
         "config-diverges": "运行时与仪表板对配置文件中位置的读法不同(paths: 之外有同名键)，会查看其他文件夹，因此没有询问。请只在 .weavedoc/config.yaml 的 paths: 下填写位置。",
         "no-runtime": "找不到 Hammoc 随附的 WeaveDoc 运行时。",
         "invalid-request": "请求为空或格式不正确。",
         "mine-changed": "读取期间数据矿变化了两次，因此没有给出结果。请稍后重试。",
         "failed": "运行时无法作答。",
-        "conflicts-unreadable": "无法读取冲突台账（.weavedoc-state/conflicts.json），因此未进行搜索 —— 不知道是否有未解决的冲突，给出结果可能会只按无人裁定的一方作答。"
+        "conflicts-unreadable": "无法读取冲突台账（.weavedoc-state/conflicts.json），因此没有作答 — 不知道是否有未决冲突，作答可能偏向无人裁定的一方。",
+        "currency-unreadable": "无法读取重新判定台账（.weavedoc-state/currency-review.json），因此没有作答 — 不知道哪些事实在等待重新判定。",
+        "inflight-unreadable": "无法读取 truth apply 进度标记，因此没有作答 — 不知道哪些卡片正在写入。",
+        "relations-unreadable": "truths/verify.md 存在，但无法读取其 ## Adjudications 中的关系行，因此没有作答 — 否则可能在缺少一同裁定的另一方时给出事实。"
       }
     },
     "weavedocSearch": {
       "title": "数据矿检索",
-      "subtitle": "同时查找事实卡片和资料原文。每个片段都会标明现在能否作为回答依据。",
+      "subtitle": "检索当前事实。当前可用的事实就是回答；匹配到但不能作答的卡片只作为参考列出。",
       "placeholder": "输入要查找的内容后按 Enter…",
       "submit": "检索",
       "failed": "检索失败: {{message}}",
-      "summary": "事实 {{truths}} · 原文片段 {{fragments}} (来自 {{materials}} 份资料)",
-      "withheld": "已排除撤回资料的片段 {{count}} 个",
+      "summary": "可用事实 {{facts}} · {{cards}} 张卡片中匹配 {{matched}} 张",
       "lexicalOnly": "词汇检索 (仪表板不会运行嵌入命令)",
-      "noneFound": "本次检索没有找到依据。这并不表示数据矿中没有 — 请用准确的术语或其他说法再查找。",
-      "truthsTitle": "事实 — 正本",
-      "fragmentsTitle": "原文片段 — 资料中的行",
-      "conflictsTitle": "结果涉及的未决冲突 — 双方",
-      "linked": "被下方片段引用",
-      "pending": "有资料的判定效力待确认 ({{materials}}) — 那些节不参与作答。",
-      "effectsUnknown": "无法完整读取 truths/verify.md 中的裁定记录，因此目前不把任何原文片段用作回答的依据 —— 可能有无人能应用的裁定排除了某个片段。",
-      "verificationUnknown": "验证状态无法确认",
-      "recordWith": "与 {{id}} 一同以 [record] 裁定的另一方"
+      "noneFound": "本次检索没有找到当前事实。这并不表示数据矿中没有 — 请用准确的术语或其他说法再查找。",
+      "conflictsTitle": "结果涉及的未决冲突",
+      "factsTitle": "回答 — 当前可用的事实",
+      "relatedTitle": "与上方事实一同裁定的卡片",
+      "relatedVia": "[{{verdict}}] 随之一起看：",
+      "pendingTitle": "已匹配但冲突未决或待重新判定 — 仅供参考，不是回答",
+      "blockedTitle": "已匹配但不可用（已阻断、无法判定、写入中或待整理）— 仅供参考，不是回答",
+      "unknownScopeTitle": "匹配到的无目标卡片的未决冲突 — 不知道涉及哪条事实",
+      "conflictLine": "候选值 {{candidates}} 个 · 目标 {{targets}}",
+      "truncated": "显示 {{matched}} 条中的 {{shown}} 条 — 运行时截断了此列表。"
+    },
+    "weavedocCategory": {
+      "eligible": "当前可用",
+      "pending": "冲突未决",
+      "review": "待重新判定",
+      "unknown": "无法判定",
+      "inflight": "写入中",
+      "blocked": "已阻断",
+      "uncurated": "待整理",
+      "unverified": "未验证",
+      "unjudged": "未判定"
+    },
+    "weavedocCategoryHint": {
+      "eligible": "当前事实。它通过了运行时的验证、依据、时效和写入判定，可以用作回答。",
+      "pending": "有未决冲突指向这张卡片。裁定之前，双方都不会被用作回答。",
+      "review": "v4 之前的 scoped/record 配对或已变更的 revision 正等待重新判定，这是 verify 的工作；在此之前不会使用。",
+      "unknown": "判定所需的记录（台账或标记）无法读取。不会使用，也不计入其他类别。",
+      "inflight": "针对这张卡片的 truth apply 尚未完成。写入完成或取消之前不会使用。",
+      "blocked": "验证失败、依据已损坏或被撤回，或卡片无法读取。",
+      "uncurated": "依据需要复查 — 资料的 revision 已变化，或有未审阅的更正（整理欠账）。",
+      "unverified": "已记录但未验证。在 strict 权限下不会使用。",
+      "unjudged": "这张卡片没有得到运行时的判定，因此不视为可用。"
+    },
+    "weavedocCurrent": {
+      "label": "当前事实",
+      "authority": "权限：{{authority}}",
+      "headline": "{{total}} 条中 {{eligible}} 条当前可用",
+      "empty": "还没有事实",
+      "unknown": "运行时无法判定当前事实 — {{reason}}。在能够判定之前，不把任何一条计为可用。",
+      "noReason": "运行时无应答",
+      "unknownScope": "{{count}} 个未决冲突没有目标卡片 — 不知道它们涉及哪些事实"
+    },
+    "weavedocJudgment": {
+      "title": "运行时判定",
+      "cite": "引用 {{cite}}",
+      "evidence": "依据条目 {{count}} · 有效 {{live}} · 旧记录 {{legacy}}",
+      "conflicts": "未决冲突 {{ids}}",
+      "derivedFrom": "派生自 {{ids}}"
+    },
+    "weavedocEvidence": {
+      "toggle": "查看依据（原文行，供审计）",
+      "title": "依据 — 供审计的原文行，不是回答",
+      "note": "每条引文是提取这条事实的原文行及其当前状态。它不是当前事实，也绝不会被用作回答。",
+      "loading": "正在读取依据…",
+      "failed": "无法读取依据：{{message}}",
+      "grounding": "依据状态：{{state}}",
+      "unreadable": "依据文件未能完整读取 — 可能缺少条目。",
+      "empty": "没有依据条目。",
+      "reload": "重新读取"
+    },
+    "grovespecRecord": {
+      "planned": "已计划",
+      "inProgress": "进行中",
+      "built": "已实现"
+    },
+    "grovespecV2": {
+      "builtLabel": "已实现",
+      "milestoneHint": "里程碑从规划开始，直到所有工作包关闭并由回顾收尾。每个已结束的里程碑都会留下 retro-N.md 记录。",
+      "retroOwed": "该做回顾了",
+      "retroOwedHint": "所有工作包都已关闭，且自上次回顾以来有新的工作——在下一次规划之前，先做里程碑的收尾回顾。",
+      "retroBroken": "回顾状态未知",
+      "stageLabel": "阶段：{{stage}}",
+      "stageHint": "正在进行的工作包所处的阶段；若没有，则为最后关闭的工作包的阶段。",
+      "stage": {
+        "main": "主线工作",
+        "release": "发布",
+        "intent": "意图梳理",
+        "prototype": "原型",
+        "quality": "质量提升"
+      },
+      "packageCounts": "工作包 — 进行中 {{inProgress}} · 计划中 {{planned}} · 已关闭 {{closed}}",
+      "driftSummary": "{{count}} 个节点的代码在 GroveSpec 步骤之外被修改——下一次规划会让规格与之一致",
+      "runtimeProblemTitle": "GroveSpec 运行时没有响应",
+      "runtimeProblemBody": "下方的规格树和文档读取自文件。下一步、工作包、关卡和待办来自运行时，在它响应之前都是未知的——并不是为空。"
+    },
+    "grovespecNodeV2": {
+      "status": "状态",
+      "package": "工作包",
+      "noPackagePlanned": "尚未纳入工作包——下一次规划会把它打包",
+      "noPackage": "当前没有工作包包含此节点",
+      "drift": "代码在 GroveSpec 步骤之外被修改——下一次规划会让规格与之一致",
+      "driftShort": "在 GroveSpec 之外被修改",
+      "dependsOn": "依赖",
+      "dependencyMissing": "不在规格树中",
+      "dependencyNotBuilt": "尚未实现",
+      "kind": "类型",
+      "roleSkeleton": "skeleton（包含子节点）",
+      "roleFeature": "功能",
+      "originMapped": "从现有代码梳理"
+    },
+    "grovespecPackages": {
+      "title": "工作包",
+      "closedCount": "已关闭 {{closed}}/{{total}}",
+      "past": "以往的工作包",
+      "pastClosed": "已关闭 {{count}}",
+      "pastDropped": "已放弃 {{count}}",
+      "problemsTitle": "GroveSpec 无法读取的工作包文件",
+      "unknown": "在 GroveSpec 响应之前无法得知。",
+      "empty": "还没有工作包——规划时会创建。",
+      "worksDone": "工作项 {{done}}/{{total}}",
+      "model": "模型",
+      "members": "成员节点",
+      "noMembers": "没有成员节点",
+      "after": "前置工作包",
+      "works": "工作项",
+      "status": {
+        "planned": "计划中",
+        "open": "进行中",
+        "review": "审查中",
+        "fix": "修复中",
+        "closed": "已关闭",
+        "dropped": "已放弃"
+      },
+      "work": {
+        "todo": "待办",
+        "inProgress": "进行中",
+        "review": "审查",
+        "done": "完成"
+      }
+    },
+    "grovespecDocsV2": {
+      "ref": "意图记录（冻结）",
+      "refNone": "没有意图记录",
+      "packageCount": "{{count}} 个工作包",
+      "issueCount": "未解决 {{open}} / 共 {{total}}",
+      "issueFiles": "{{count}} 个问题文件",
+      "issueNone": "尚未登记问题",
+      "openBoard": "打开看板",
+      "releases": "版本",
+      "releaseKind": {
+        "inhouse": "内部",
+        "test": "测试",
+        "service": "正式服务"
+      }
     }
   },
   "epic": {
@@ -885,7 +1075,7 @@
     "fileExplore": "浏览文件",
     "refreshing": "正在更新项目状态…",
     "bmadLoop": {
-      "title": "BMad 自动推进循环",
+      "title": "BMad v4 自动推进循环",
       "runButton": "运行自动推进循环",
       "runDesc": "每个新会话执行下一步 · 最多迭代 {{max}} 次",
       "runIdle": "当前没有循环可以处理的工作",
@@ -932,31 +1122,41 @@
       "errorActionTitle": "检查回顾状态",
       "errorDesc": "无法判断本里程碑是否需要回顾。请在下一次规划前检查。"
     },
+    "grovespecAlign": {
+      "phase": "hotfix 对齐",
+      "actionTitle": "grovespec revise → 对齐 hotfix",
+      "actionDesc": "{{count}} 个 hotfix 提交先于规格改变了产品。在节点工作之前，先让负责节点的规格与当前代码一致。",
+      "hotfixesTitle": "等待对齐的 hotfix",
+      "hotfixesDesc": "在规格跟上之前，这些提交优先于节点工作。一个 align 提交即可完成对齐。"
+    },
+    "grovespecPackage": {
+      "actionDesc": "{{nodes}} · 模型 {{model}} — 一个会话完成所有关卡"
+    },
     "grovespecPhase": {
       "init": "初始化阶段",
       "plan": "计划阶段",
-      "treeGate": "任务树验证阶段",
-      "treeError": "任务树需要检查",
+      "treeGate": "规格树验证阶段",
+      "treeError": "规格树需要检查",
       "build": "构建阶段",
       "completed": "构建完成"
     },
     "grovespecReadyCount": "可着手 {{count}}",
     "startDevMoved": "Story 的状态在画面显示后已改变，因此未做任何更改或启动。正在重新读取状态。",
-    "grovespecTreeErrorTitle": "检查无法读取的任务树",
+    "grovespecTreeErrorTitle": "检查无法读取的规格树",
     "grovespecAttentionTitle": "受阻 · 等待人工决策",
     "grovespecBlockedLine": "⛓ 等待 {{ids}} 变为 done",
     "grovespecConfirmLine": "评审已通过，但记录中仍有未解决问题 — 请先处理",
     "grovespecEscalatedLine": "审查 {{round}}/{{max}}R → 已升级",
     "grovespecEscalatedNoRounds": "审查 → 已升级",
-    "grovespecTreeVerifyLabel": "任务树验证",
+    "grovespecTreeVerifyLabel": "规格树验证",
     "grovespecInitTitle": "grovespec init → 项目脚手架",
     "grovespecInitDesc": "创建 brief · conventions · tree 以启动项目",
-    "grovespecPlanTitle": "grovespec plan → 规划任务树",
-    "grovespecPlanDesc": "任务树为空 — 在 plan 会话中梳理意图并绘制完整任务树",
+    "grovespecPlanTitle": "grovespec plan → 规划规格树",
+    "grovespecPlanDesc": "规格树为空 — 在 plan 会话中梳理意图并绘制完整规格树",
     "grovespecPlanFollowupDesc": "所有节点已完成 · 搁置事项 {{count}} 项 — 该执行下一次规划了",
-    "grovespecTreeGateTitle": "grovespec verify → 任务树",
-    "grovespecTreeGateDesc": "在节点工作开始前验证并批准任务树",
-    "grovespecTreeGateFidelityDesc": "验证并批准从代码映射出的任务树是否如实反映现有代码",
+    "grovespecTreeGateTitle": "grovespec verify → 规格树",
+    "grovespecTreeGateDesc": "在节点工作开始前验证并批准规格树",
+    "grovespecTreeGateFidelityDesc": "验证并批准从代码映射出的规格树是否如实反映现有代码",
     "grovespecLoop": {
       "title": "grovespec next 循环",
       "askButton": "运行 ask 循环",
@@ -965,10 +1165,10 @@
       "autoButton": "运行 auto 循环",
       "autoDesc": "带有推荐方案的决定也代为做出 · 最多重复 {{max}} 次",
       "planNoticeTitle": "请先完成 grovespec plan",
-      "planInitialDesc": "任务树为空 — 在新会话中通过访谈制定计划",
+      "planInitialDesc": "规格树为空 — 在新会话中通过访谈制定计划",
       "planFollowupDesc": "所有节点已完成 · 搁置事项 {{count}} 项 — 该进行下一次规划了",
       "waitingTitle": "等待人工决定",
-      "waitingTree": "等待任务树批准",
+      "waitingTree": "等待规格树批准",
       "waitingSpec": "规格验证已通过，但记录中仍有未解决问题 — 请先处理",
       "ratifyBadge": "机器批准 {{count}} · 等待 ratify",
       "dialogTitle": "开始 auto 循环",
@@ -1026,15 +1226,85 @@
         "desc": "把评审结果反映到文档中"
       },
       "verify": {
-        "title": "事实卡片重新验证",
-        "desc": "让卡片与原始来源重新对齐",
-        "reason": "未验证的卡片 {{count}} 张",
-        "reasonMaterials": "需要转换验证的资料 {{count}} 份"
+        "title": "事实验证",
+        "desc": "验证卡片并处理待重新判定的项",
+        "reason": "验证未完成的卡片 {{count}} 张",
+        "reasonMaterials": "需要转换验证的资料 {{count}} 份",
+        "reasonReview": "待重新判定的卡片 {{count}} 张",
+        "reasonUnknown": "无法读取运行时判定，因此无法统计 verify 的工作量"
       },
       "gaps": {
         "title": "gaps 审计",
         "desc": "点检数据矿中缺失的碎片"
       }
+    },
+    "grovespecV2": {
+      "loopUndecided": "GroveSpec 无法决定下一步（或没有响应）——可以在下一步卡片中开始诊断。",
+      "loopBlocked": "剩余的工作包全部受阻——原因见下一步卡片中的 GroveSpec 报告。",
+      "loopPlanFollowup": "所有工作包都已关闭，且有搁置的工作——该进行下一次规划了。",
+      "phase": {
+        "tree": "规格树关卡",
+        "package": "工作包作业",
+        "waiting": "等待你的决定",
+        "blocked": "受阻",
+        "nothing": "无事可做",
+        "unreadable": "需要处理",
+        "unanswered": "没有响应"
+      },
+      "step": {
+        "start": "开始工作包 {{id}}",
+        "build": "实现工作包 {{id}}",
+        "review": "审查工作包 {{id}}",
+        "fix": "修复工作包 {{id}}",
+        "approve": "记录工作包 {{id}} 的批准",
+        "other": "工作包 {{id}} · {{step}}"
+      },
+      "stepDesc": {
+        "start": "在写代码之前确认范围和成员节点的契约——同一会话会继续完成实现和审查",
+        "build": "按已批准的契约，先写测试再实现每个工作项，然后运行工作包审查",
+        "review": "冷审查者阅读工作包的 diff——代码与规格变更一并审查",
+        "fix": "逐条关闭审查的 must-fix 项，然后把工作包交回审查",
+        "approve": "审查干净通过且无需决定——记录为机器批准，之后可以亲自查看并 ratify"
+      },
+      "model": "模型 {{model}}",
+      "headline": {
+        "tree": "验证并批准规格树",
+        "treeFidelity": "对照代码检查梳理出的规格树",
+        "align": "让 hotfix 与规格对齐",
+        "retro": "用回顾为里程碑收尾",
+        "planInitial": "规划项目并铺设规格树",
+        "planFollowup": "规划下一个里程碑",
+        "other": "运行下一步（{{kind}}）"
+      },
+      "headlineDesc": {
+        "tree": "在任何工作包开始之前，先对规格树的分解做冷验证，再由你批准",
+        "align": "{{count}} 个 hotfix 提交先于规格改变了产品——在继续工作包之前，先让规格与当前代码一致",
+        "retro": "所有工作包都已关闭——在下一次规划前横向检查整个里程碑",
+        "planInitial": "规格树是空的——在规划会话中梳理意图并铺设整棵树",
+        "planFollowup": "所有工作包都已关闭且有搁置的工作——规划时会把它们打包成工作包"
+      },
+      "diagnoseTitle": "诊断无法决定下一步的原因",
+      "planIssuesTitle": "规划搁置的问题",
+      "planIssuesDesc": "没有自动安排的工作，但还有 {{count}} 个未解决的问题——这次规划需要你来发起",
+      "waitingTitle": "等待你的决定",
+      "decision": {
+        "tree": "批准",
+        "start": "开始确认",
+        "escalation": "裁决",
+        "ratify": "ratify"
+      },
+      "ratifyTitle": "机器批准——等待你亲自查看",
+      "ratifyDesc": "一次干净通过、无需决定的审查已记录为机器批准。没有工作在等它；ratify 会记录你亲自查看过。",
+      "hotfixesDesc": "在规格跟上这些提交之前，工作包作业会等待。一个 align 提交即可全部对齐。",
+      "status": {
+        "waiting": "在你做出决定之前无法继续——请查看上方等待决定的项目。",
+        "blocked": "剩余的工作包全部受阻——受阻原因见下方 GroveSpec 报告。",
+        "nothing": "现在没有轮到的工作——所有工作包都已关闭。",
+        "unreadable": "GroveSpec 无法根据记录决定下一步——诊断对话可以找到需要修复的地方。",
+        "unanswered": "GroveSpec 没有响应，因此下一步未知——诊断对话可以找出原因。",
+        "other": "GroveSpec 的回答中没有可以在这里开始的工作——请查看下方报告。"
+      },
+      "linesTitle": "GroveSpec 报告原文"
     }
   },
   "phase": {
@@ -1086,9 +1356,8 @@
     "addStoryToEpicDesc": "在现有 Epic 中添加新 Story"
   },
   "dashboard": {
-    "representativeDecisions": "待决定 {{count}}",
+    "representativeNotifications": "通知 {{count}}",
     "representativeInProgress": "进行中 {{count}}",
-    "representativeUnread": "未读 {{count}}",
     "representativeRuns": "运行器 {{count}}",
     "summaryStatus": "仪表盘摘要",
     "projects": "项目",
@@ -1097,21 +1366,26 @@
     "terminals": "终端",
     "scripts": "运行器",
     "projectStatus": "项目状态：{{details}}",
+    "statusLoading": "正在检查状态…",
     "activeSessionsFormat": "{{active}}/{{total}} 个活跃会话",
     "activeCount": "{{count}} 个活跃",
     "terminalsFormat": "{{count}} 个终端",
     "pendingQuestionCount": "{{count}} 个等待选择",
     "unreadSessionCount": "{{count}} 个未读",
     "runnerRunningCount": "{{count}} 个运行器运行中",
-    "runnerBadge": "运行器 {{count}}"
+    "runnerPausedCount": "{{count}} 个运行器已暂停",
+    "runnerErrorPausedCount": "{{count}} 个运行器因错误停止"
   },
   "hami": {
     "tagline": "Hammoc 助理",
+    "working": "{{name}} 正在回复",
+    "workingShort": "回复中",
     "meetDescription": "一眼看清各个项目的进展，交给它的工作由它代为推进。等待你回复的审批和提问也会集中到一处。",
     "talk": "与 {{name}} 对话",
     "pastConversations": "过去的对话",
     "latest": "最近 · {{title}}",
     "cardAriaLabel": "Hammoc 助理 {{name}}",
+    "repliesBadge": "{{name}} 的未读回复 {{count}} 条",
     "openFailed": "无法打开 {{name}}，请重试。",
     "newConversation": "开始新对话",
     "newConversationHint": "笔记会延续下来，新对话也不会丢失上下文",
@@ -1177,7 +1451,7 @@
     },
     "fab": {
       "label": "打开 {{name}}",
-      "counts": "待决定 {{decisions}} · 未读 {{unread}}",
+      "counts": "通知 {{count}}",
       "talk": "和 {{name}} 说话"
     },
     "panel": {
@@ -1205,16 +1479,13 @@
     "page": {
       "back": "返回"
     },
-    "decisions": {
-      "title": "待决定",
-      "empty": "目前没有待决定的事"
+    "notifications": {
+      "title": "通知",
+      "empty": "暂无通知",
+      "details": "详情"
     },
     "unread": {
-      "title": "未读",
-      "empty": "没有新消息",
       "loadFailed": "无法加载消息。",
-      "groupUrgent": "错误·停止",
-      "groupNew": "新消息",
       "kind": {
         "conversation": "对话结束",
         "hamiReply": "{{name}} 回复",
@@ -1290,7 +1561,7 @@
         "runEnded": "运行结束",
         "hamiReply": "{{name}} 回复"
       },
-      "many": "{{count}} 条新消息",
+      "many": "{{count}} 条新通知",
       "andMore": "{{project}} 等 {{count}} 条",
       "decisions": "待决定 {{count}}",
       "open": "打开",
@@ -1364,6 +1635,8 @@
     }
   },
   "headerMenu": {
+    "reloadMcp": "重新连接 MCP",
+    "restartEngine": "重启引擎",
     "moreMenu": "更多菜单",
     "newSession": "新建会话",
     "sessionList": "会话列表",
@@ -1384,6 +1657,8 @@
     "editLabel": "编辑",
     "previewLabel": "预览",
     "saveShortcut": "Ctrl+S",
+    "readOnlyBadge": "只读",
+    "readOnlyHint": "此文件位于项目之外——可以在这里查看，但无法保存。",
     "saving": "正在保存...",
     "save": "保存",
     "close": "关闭编辑器",
@@ -1391,7 +1666,11 @@
     "loadingEditor": "正在加载编辑器...",
     "fileSaved": "文件已保存。",
     "fileSaveFailed": "文件保存失败。",
-    "fileTruncated": "此文件超出大小限制（1MB），仅显示开头部分，并以只读方式打开（无法编辑或保存）。",
+    "largeFileTitle": "大文件",
+    "largeFileMessage": "此文件大小为 {{size}}。要在编辑器中打开吗？不打开则按二进制文件处理，可以下载查看。",
+    "largeFileOpen": "打开",
+    "largeFileKeepClosed": "不打开",
+    "largeFileNotOpened": "这是大文件，尚未打开。可以下载，或在编辑器中打开。",
     "unsavedTitle": "未保存的更改",
     "unsavedCloseMessage": "您有未保存的更改。确定要关闭吗？",
     "closeWithoutSaving": "不保存并关闭",
@@ -1408,7 +1687,37 @@
     "expand": "展开",
     "readOnly": "只读",
     "editingAria": "正在编辑 {{path}}",
-    "htmlPreviewTitle": "HTML 预览"
+    "htmlPreviewTitle": "HTML 预览",
+    "htmlAccess": {
+      "button": "安全限制…",
+      "blockedData": "此页面尝试读取预览拦截的同一文件夹中的文件。",
+      "blockedOutside": "此页面尝试加载预览拦截的文件夹外文件或隐藏文件。",
+      "level": {
+        "standard": "隔离预览（标准）",
+        "data": "预览可读取同一文件夹的所有文件",
+        "outside": "预览可读取文件夹外文件和隐藏文件",
+        "full": "预览以 Hammoc 权限运行 — 隔离已关闭",
+        "secrets": "预览还可读取敏感文件（凭据、密钥）"
+      },
+      "dialogTitle": "要放宽此预览的安全限制吗？",
+      "dialogMessage": "仅对此文件生效，直到你打开其他文件。选择页面可访问的范围 — 每一级都包含上一级。",
+      "apply": "了解风险并应用",
+      "option": {
+        "standard": "标准隔离",
+        "data": "允许读取同一文件夹的数据文件",
+        "outside": "允许读取文件夹外文件和隐藏文件",
+        "full": "完全关闭隔离",
+        "secrets": "还允许读取敏感文件（凭据、密钥、Hammoc 数据）"
+      },
+      "risk": {
+        "standard": "页面只能看到自身文件夹的样式、脚本、图片和字体。",
+        "data": "页面脚本可以读取同一文件夹的所有文件（json、csv 等），并可能发送到互联网。",
+        "outside": "页面可以读取 Hammoc 能读取的任何本地文件（包括 .env、.git），并可能发送到互联网。敏感位置（SSH/GPG 密钥、AI 与云登录凭据、Hammoc 自身的数据）仍被拦截，可在下一级开放。",
+        "full": "最危险：页面以你的 Hammoc 登录身份运行，可以做 Hammoc 能做的一切 — 编辑文件、运行代理、更改设置。",
+        "secrets": "非常危险：页面还能读取 SSH 密钥、AI 与云登录凭据以及 Hammoc 自身的数据（其会话密钥可伪造长期有效的 Hammoc 登录），并发送到互联网。"
+      },
+      "blockedSecrets": "此页面尝试读取预览拦截的敏感文件（凭据、密钥、Hammoc 数据）。"
+    }
   },
   "git": {
     "initTitle": "初始化 Git 仓库",
@@ -1513,7 +1822,7 @@
     "closeTabAria": "关闭 {{name}}"
   },
   "agent": {
-    "listAria": "BMad 代理列表",
+    "listAria": "BMad v4 代理列表",
     "noAgents": "没有已注册的代理",
     "agentListAria": "代理列表",
     "groupPlanning": "规划",
@@ -1605,6 +1914,10 @@
     "resetZoom": "重置缩放",
     "loading": "正在渲染图表...",
     "renderFailed": "无法渲染图表。"
+  },
+  "mediaViewer": {
+    "close": "关闭播放器",
+    "loadFailed": "此浏览器无法播放该文件。"
   },
   "pdfViewer": {
     "prevPage": "上一页",
@@ -2311,5 +2624,53 @@
       "write-failed": "无法将 Codex 保存到磁盘。请检查剩余空间和文件夹权限后重试。",
       "unsupported-platform": "没有适用于此电脑平台的 Codex 发行版,无法安装。"
     }
+  },
+  "securityOverride": {
+    "openAnyway": "了解风险并打开",
+    "networkShare": {
+      "title": "要打开网络共享路径吗？",
+      "message": "Hammoc 不会打开网络共享路径：访问它可能会把这台电脑的 Windows 登录凭据发送给该服务器，文件也来自另一台机器。仅在信任该服务器时打开。\n\n{{target}}"
+    },
+    "externalImage": {
+      "title": "要显示外部图片吗？",
+      "message": "外部图片已被拦截：加载它会让该网站知道你在查看此内容，并由 Hammoc 服务器代为获取该地址（可能访问到服务器所在内网的地址）。仅在信任该地址时显示。\n\n{{target}}"
+    }
+  },
+  "safeRestart": {
+    "whatRebuild": "重新构建",
+    "whatUpdate": "更新到 v{{version}}",
+    "preparing": "正在单独安装{{what}}进行验证，尚未暂停任何工作。",
+    "waitingIdle": "正在运行的工作结束后，将为{{what}}重启。",
+    "waitingNow": "将为{{what}}重启。已请求正在运行的对话在安全点停下。",
+    "building": "正在构建，完成后重启服务器。",
+    "restarting": "正在重启，服务器恢复后将刷新此页面。",
+    "restarted": "服务器已重启，暂停的工作正在继续。",
+    "failed": "未能重启：{{error}}",
+    "counts": "剩余对话 {{conversations}} 个 · 运行 {{runners}} 个 · 暂留的队列项 {{queued}} 个",
+    "restartNow": "立即重启",
+    "restartNowConfirm": "立即重启吗？仍在运行的对话将被中断，重启后会通知它们继续。",
+    "cancel": "取消",
+    "dismiss": "关闭",
+    "stopTurn": "停止",
+    "state": {
+      "running": "运行中",
+      "askedToStop": "已请求停止",
+      "awaitingAnswer": "等待你的回答",
+      "runner": "运行步骤"
+    },
+    "runnerState": {
+      "pausing": "本步骤后暂停",
+      "paused": "已暂停"
+    },
+    "deadline": "到 {{time}} 仍未停下的工作会被中断，然后重启服务器。",
+    "job": {
+      "backup": "备份",
+      "restore": "恢复",
+      "relocation": "项目移动",
+      "project-archive": "项目归档",
+      "codex-image-cleanup": "Codex 图片清理"
+    },
+    "jobsWaiting": "正在等待：{{list}} — 等它结束，不会中途打断。",
+    "restartNowCutsJobs": "这也会打断 {{list}}。被打断的备份会在服务器恢复后重新开始，并从已上传的部分继续；其他工作需要重新开始。"
   }
 }

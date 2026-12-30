@@ -10,12 +10,22 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { AccountListResponse, CodexInstallState, CodexResetCreditsResponse, CodexStatusResponse } from '@hammoc/shared';
+import type {
+  AccountListResponse,
+  CodexImageCleanupPreview,
+  CodexImageCleanupState,
+  CodexInstallState,
+  CodexResetCreditsResponse,
+  CodexStatusResponse,
+} from '@hammoc/shared';
 import {
   ACCOUNT_ENGINE_TOOL_LIMITS,
   HAMMOC_ACCOUNTS_RECONCILE_TOOL,
   HAMMOC_ACCOUNT_INFO_TOOL,
   HAMMOC_CODEX_INSTALL_TOOL,
+  HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL,
+  HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL,
+  HAMMOC_CODEX_IMAGE_CLEANUP_TOOL,
   HAMMOC_CODEX_MODELS_TOOL,
   HAMMOC_CODEX_RESET_CREDIT_USE_TOOL,
   HAMMOC_CODEX_USAGE_TOOL,
@@ -63,6 +73,13 @@ const CODEX_STATUS: CodexStatusResponse = {
   platformSupported: true,
   install: { phase: 'idle' },
 };
+const CLEANUP_IDLE: CodexImageCleanupState = {
+  status: 'idle', total: 0, done: 0, changed: 0, bytesBefore: 0, bytesAfter: 0, imagesRemoved: 0, generatedStripped: 0,
+  imageCopyBytesFreed: 0, historyIndexBytesFreed: 0, skippedChanged: 0, errors: [],
+};
+const CLEANUP_PREVIEW: CodexImageCleanupPreview = {
+  idleDays: 1, candidates: 12, candidateBytes: 3e9, totalRecords: 40, totalBytes: 5e9, skipped: { recent: 28 }, backupRunning: false,
+};
 const credits = (n: number): CodexResetCreditsResponse => ({ credits: { availableCount: n, applicableCount: n, limitReached: true } });
 
 function makeDeps(over: Partial<AccountEngineToolDeps> = {}): AccountEngineToolDeps {
@@ -90,6 +107,12 @@ function makeDeps(over: Partial<AccountEngineToolDeps> = {}): AccountEngineToolD
     buildStatus: vi.fn(async () => ({ status: 'idle' })),
     diskSpace: vi.fn(async () => ({ volumes: [], warnBytes: 2 * 1024 ** 3, criticalBytes: 0.5 * 1024 ** 3 })),
     checkForUpdate: vi.fn(async () => ({ ok: true as const, currentVersion: '1.2.3', latestVersion: '1.3.0', updateAvailable: true })),
+    imageCleanup: {
+      preview: vi.fn(async (idleDays?: number) => ({ ...CLEANUP_PREVIEW, idleDays: idleDays ?? 1 })),
+      start: vi.fn(async () => ({ state: { ...CLEANUP_IDLE, status: 'running' as const, idleDays: 1 } })),
+      cancel: vi.fn(() => ({ ...CLEANUP_IDLE, status: 'running' as const })),
+      getState: vi.fn(() => CLEANUP_IDLE),
+    },
     ...over,
   };
 }
@@ -108,7 +131,7 @@ const run = (tools: Map<string, Captured>, name: string, args: Record<string, un
   tools.get(name)!.handler(args, { authInfo: { extra: { hammoc: CTX } } });
 
 describe('registration (AC 1)', () => {
-  it('registers the eight tools; the reset-credit spend is destructive with a required confirm', () => {
+  it('registers the eleven tools; the reset-credit spend is destructive with a required confirm', () => {
     const tools = capture(makeDeps());
     expect([...tools.keys()].sort()).toEqual(
       [
@@ -119,6 +142,9 @@ describe('registration (AC 1)', () => {
         HAMMOC_CODEX_USAGE_TOOL,
         HAMMOC_CODEX_RESET_CREDIT_USE_TOOL,
         HAMMOC_CODEX_INSTALL_TOOL,
+        HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL,
+        HAMMOC_CODEX_IMAGE_CLEANUP_TOOL,
+        HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL,
         HAMMOC_SERVER_STATUS_TOOL,
       ].sort(),
     );
@@ -287,5 +313,44 @@ describe('hammoc_server_status (AC 9)', () => {
     expect((await run(capture(dev), HAMMOC_SERVER_STATUS_TOOL, { checkUpdate: true })).structuredContent).toMatchObject({ update: { supported: false } });
     const down = makeDeps({ checkForUpdate: vi.fn(async () => ({ ok: false as const, reason: 'registry-error' as const })) });
     expect((await run(capture(down), HAMMOC_SERVER_STATUS_TOOL, { checkUpdate: true })).structuredContent).toMatchObject({ update: { error: expect.stringMatching(/npm/) } });
+  });
+});
+
+describe('ISSUE-196: Codex image cleanup tools', () => {
+  it('previews with the idle window and the current round state', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps), HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL, { idleDays: 7 });
+    expect(deps.imageCleanup.preview).toHaveBeenCalledWith(7);
+    expect(r.structuredContent).toMatchObject({ preview: { idleDays: 7, candidates: 12 }, state: { status: 'idle' } });
+  });
+
+  it('starts only when confirm restates the candidate count now', async () => {
+    const deps = makeDeps();
+    const stale = await run(capture(deps), HAMMOC_CODEX_IMAGE_CLEANUP_TOOL, { confirm: '11' });
+    expect(stale.isError).toBe(true);
+    expect(stale.content[0].text).toMatch(/"12"/);
+    expect(deps.imageCleanup.start).not.toHaveBeenCalled();
+    const ok = await run(capture(deps), HAMMOC_CODEX_IMAGE_CLEANUP_TOOL, { confirm: '12' });
+    expect(ok.isError).toBeUndefined();
+    expect(ok.structuredContent).toMatchObject({ state: { status: 'running' } });
+    expect(deps.imageCleanup.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses while a backup runs, without starting', async () => {
+    const deps = makeDeps();
+    deps.imageCleanup.preview = vi.fn(async () => ({ ...CLEANUP_PREVIEW, backupRunning: true, blocked: { code: 'backup-running' as const } }));
+    const r = await run(capture(deps), HAMMOC_CODEX_IMAGE_CLEANUP_TOOL, { confirm: '12' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/backup or restore is running/);
+    expect(deps.imageCleanup.start).not.toHaveBeenCalled();
+  });
+
+  it('the cleanup is destructive; cancel stops a running round', async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    expect(tools.get(HAMMOC_CODEX_IMAGE_CLEANUP_TOOL)!.config.annotations?.destructiveHint).toBe(true);
+    const r = await run(tools, HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL, {});
+    expect(deps.imageCleanup.cancel).toHaveBeenCalledTimes(1);
+    expect(r.content[0].text).toMatch(/stops after the current record/);
   });
 });

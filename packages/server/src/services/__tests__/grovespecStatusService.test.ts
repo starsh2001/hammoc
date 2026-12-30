@@ -19,7 +19,7 @@ import fs from 'fs/promises';
 import yaml from 'js-yaml';
 import type { GrovespecStatusResponse } from '@hammoc/shared';
 import { grovespecStatusService } from '../grovespecStatusService.js';
-import { newestBundledVersionDir } from '../../utils/bundledMethodology.js';
+import { grovespecRuntimeDir } from '../../utils/bundledMethodology.js';
 import {
   buildMethodologyStatus,
   getMethodologyStatusProvider,
@@ -80,7 +80,7 @@ describe('grovespecStatusService — recheck ledger (ISSUE-152)', () => {
       `    verdict: ${entry.verdict ?? "''"}`,
     ]), ''].join('\n');
   const runNext = async (auto = false) => {
-    const script = path.join((await newestBundledVersionDir('grovespec'))!, '.grovespec', 'bin', 'grovespec.mjs');
+    const script = path.join((await grovespecRuntimeDir('1'))!, '.grovespec', 'bin', 'grovespec.mjs');
     try {
       return await promisify(execFile)(process.execPath, [script, 'next', ...(auto ? ['--auto'] : [])], { cwd: root });
     } catch (e) {
@@ -572,7 +572,7 @@ describe('grovespecStatusService — malformed inputs degrade, never throw (Task
     expect(res.parseErrors).toBeUndefined(); // absence is exists:false — parseErrors are for broken files
   });
 
-  it('(h) keeps a multi-root forest whole and surfaces it as a tree error', async () => {
+  it('(h) keeps a multi-root forest whole and does not report it — the tree format sets no single root', async () => {
     await writeFiles({
       'docs/tree.md': '- TASK-1\n- TASK-2\n',
       'docs/tasks/TASK-1.md': taskFile({ id: 'TASK-1', name: 'A', role: 'feature', status: 'done', blocked_by: [], tdd: true }),
@@ -581,7 +581,7 @@ describe('grovespecStatusService — malformed inputs degrade, never throw (Task
     const res = await grovespecStatusService.getStatus(root);
     expect(res.tree.map((n) => n.id)).toEqual(['TASK-1', 'TASK-2']); // no node loss
     expect(res.derived.nodeCount).toBe(2);
-    expect(errorsBySource(res, 'tree').some((e) => e.message.includes('2 root'))).toBe(true);
+    expect(errorsBySource(res, 'tree')).toEqual([]);
   });
 
   it('(i) falls back per-key on root-escaping config paths, keeping valid custom keys', async () => {
@@ -739,14 +739,17 @@ describe('grovespecStatusService — format-version gate (FORMATS.md "The format
     expect(res.parseErrors).toBeUndefined();
   });
 
-  it('a different format number → mismatch: skeleton, contents NOT parsed, refusal named', async () => {
-    await writeFiles({ ...contentFixture, '.grovespec/config.yaml': 'version: 2\n' });
+  it('a format no reader here reads → mismatch: skeleton, contents NOT parsed, refusal named', async () => {
+    // Formats 1 (GroveSpec 0.x) and 2 (GroveSpec 1.0) each have a reader; 3 has none.
+    await writeFiles({ ...contentFixture, '.grovespec/config.yaml': 'version: 3\n' });
     const res = await grovespecStatusService.getStatus(root);
-    expect(res.formatVersion).toEqual({ state: 'mismatch', declared: '2' });
+    expect(res.formatVersion).toEqual({ state: 'mismatch', declared: '3' });
+    expect(res.format).toBeUndefined();
     expect(res.tree).toEqual([]);
     expect(res.derived.nodeCount).toBe(0);
     expect(res.specDocs.tree.exists).toBe(false); // never stat'd — bytes were not read
-    expect(errorsBySource(res, 'config').some((e) => e.message.includes("format version '2'"))).toBe(true);
+    const refusal = errorsBySource(res, 'config').find((e) => e.message.includes("format version '3'"));
+    expect(refusal?.message).toContain('reads formats 1 and 2');
   });
 
   it("a quoted '\"1\"' is a mismatch — the raw-spelling compare is the runtime's own", async () => {
@@ -1217,7 +1220,7 @@ describe('grovespecStatusService — milestone state (retro records + owed)', ()
     await git('commit', '-q', '--allow-empty', '-m', subject);
   };
   const runNext = async () => {
-    const script = path.join((await newestBundledVersionDir('grovespec'))!, '.grovespec', 'bin', 'grovespec.mjs');
+    const script = path.join((await grovespecRuntimeDir('1'))!, '.grovespec', 'bin', 'grovespec.mjs');
     try {
       return await promisify(execFile)(process.execPath, [script, 'next'], { cwd: root });
     } catch (e) {
@@ -1274,6 +1277,83 @@ describe('grovespecStatusService — milestone state (retro records + owed)', ()
     const res = await grovespecStatusService.getStatus(root);
     expect(res.milestone?.owed).toBe(false);
     expect(res.milestone?.broken).toMatch(/no readable anchor/);
+  });
+});
+
+describe('grovespecStatusService — hotfix alignment and work packages (ISSUE-188)', () => {
+  const git = (...args: string[]) =>
+    promisify(execFile)('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+  const commitAll = async (subject: string) => {
+    await git('add', '-A');
+    await git('commit', '-q', '--allow-empty', '-m', subject);
+  };
+  const runNext = async () => {
+    const script = path.join((await grovespecRuntimeDir('1'))!, '.grovespec', 'bin', 'grovespec.mjs');
+    try {
+      return await promisify(execFile)(process.execPath, [script, 'next'], { cwd: root });
+    } catch (e) {
+      return e as { stdout: string; stderr: string };
+    }
+  };
+
+  beforeEach(async () => {
+    await git('init', '-q');
+    await writeFiles({
+      '.grovespec/config.yaml': 'version: 1\n',
+      'docs/tree.md': '- TASK-1\n  - TASK-2\n  - TASK-3\n',
+      'docs/tasks/TASK-1.md': taskFile({ id: 'TASK-1', status: 'done' }),
+      'docs/tasks/TASK-2.md': taskFile({ id: 'TASK-2', status: 'approved' }),
+      'docs/tasks/TASK-3.md': taskFile({ id: 'TASK-3', status: 'approved', blocked_by: '[TASK-2]' }),
+    });
+    await commitAll('grovespec: adopt');
+  });
+
+  it('owes a hotfix exactly where the runtime next routes align, and clears on its align commit', async () => {
+    expect((await grovespecStatusService.getStatus(root)).hotfixes).toEqual({ owed: [], broken: null });
+
+    await writeFiles({ 'src/fix.txt': 'fixed\n' });
+    await commitAll('hotfix: login crashed on empty password');
+    const head = (await git('rev-parse', 'HEAD')).stdout.trim();
+    const res = await grovespecStatusService.getStatus(root);
+    expect(res.hotfixes).toEqual({
+      owed: [{ commit: head, subject: 'hotfix: login crashed on empty password' }],
+      broken: null,
+    });
+    expect((await runNext()).stdout).toContain('next: align');
+
+    await commitAll(`align ${head.slice(0, 7)}: TASK-2 spec catches up`);
+    expect((await grovespecStatusService.getStatus(root)).hotfixes).toEqual({ owed: [], broken: null });
+    expect((await runNext()).stdout).not.toContain('next: align');
+  });
+
+  it('reads the work-package ledger the runtime schedules from, and its problems', async () => {
+    expect((await grovespecStatusService.getStatus(root)).packages).toBeUndefined();
+
+    await writeFiles({
+      '.grovespec/packages.yaml': [
+        'packages:',
+        '  - id: WP-1',
+        '    model: sonnet',
+        '    nodes: TASK-2 TASK-3',
+        '    declared: 2026-12-11T00:00:00Z',
+        "    dropped: ''",
+        "    closed: ''",
+        '',
+      ].join('\n'),
+    });
+    const res = await grovespecStatusService.getStatus(root);
+    expect(res.packages).toEqual({
+      path: '.grovespec/packages.yaml',
+      problems: [],
+      list: [{ id: 'WP-1', model: 'sonnet', nodes: ['TASK-2', 'TASK-3'], open: true }],
+    });
+    expect((await runNext()).stdout).toContain('next: WP-1 (TASK-2 · TASK-3) → grovespec-package (model: sonnet)');
+
+    await writeFiles({ '.grovespec/packages.yaml': 'nothing here\n' });
+    const broken = await grovespecStatusService.getStatus(root);
+    expect(broken.packages?.problems).toEqual([expect.stringContaining("no top-level 'packages:' list")]);
+    expect(errorsBySource(broken, 'packages')).toHaveLength(1);
+    expect((await runNext()).stdout).toContain('fix the package ledger problem');
   });
 });
 

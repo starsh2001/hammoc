@@ -40,7 +40,7 @@ import { productionHomes } from './hammocSelfRoots.js';
 import { getHammocHomeRoot, getLocalBackupRoot } from './harnessPaths.js';
 import { createLogger } from './logger.js';
 import type { RelocationSettleProblem } from '@hammoc/shared';
-import { loadAgentRepoMove, unfinishedMoves, type UnfinishedMove } from '../services/agentRepoMoveBundle.js';
+import { inJournalSnapshot, loadAgentRepoMove, outsideJournalSnapshot, unfinishedMoves, type UnfinishedMove } from '../services/agentRepoMoveBundle.js';
 
 const log = createLogger('slugRecordAside');
 
@@ -167,6 +167,10 @@ interface MoveStep {
  * nothing.
  */
 async function journaledMoves(): Promise<MoveStep[]> {
+  return inJournalSnapshot(`moves\0${productionHomes().home}`, readJournaledMoves);
+}
+
+async function readJournaledMoves(): Promise<MoveStep[]> {
   let moves: Awaited<ReturnType<Awaited<ReturnType<typeof loadAgentRepoMove>>['listMoves']>>;
   try {
     moves = await (await loadAgentRepoMove()).listMoves({ home: productionHomes().home });
@@ -459,8 +463,9 @@ export async function settleForgottenMoves(_home: string, moves: UnfinishedMove[
     if (last && (last.problem.reason === 'apply-failed' || last.problem.reason === 'apply-incomplete' || Date.now() - last.at < SETTLE_RETRY_MS)) continue;
     const settle = settler;
     // Started after it is registered: whatever the settle reads sees it running and starts no other.
+    // Outside a read's shared look at the journals: the settle changes them and reads them back.
     const run = Promise.resolve()
-      .then(() => settle(m))
+      .then(() => outsideJournalSnapshot(() => settle(m)))
       .then(
         (problem) => {
           if (problem) problems.set(m.id, { problem, at: Date.now() });

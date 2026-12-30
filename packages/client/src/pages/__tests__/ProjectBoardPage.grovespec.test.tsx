@@ -29,7 +29,7 @@ vi.mock('react-router-dom', async () => {
   };
 });
 
-const board = vi.hoisted(() => ({ items: [] as BoardItem[] }));
+const board = vi.hoisted(() => ({ items: [] as BoardItem[], packageScanFailed: false }));
 vi.mock('../../hooks/useBoard', () => ({
   useBoard: () => ({
     viewMode: 'kanban',
@@ -38,7 +38,11 @@ vi.mock('../../hooks/useBoard', () => ({
     error: null,
     itemsByColumn: { Open: board.items },
     items: board.items,
+    packageScanFailed: board.packageScanFailed,
     boardConfig: DEFAULT_BOARD_CONFIG,
+    viewConfig: DEFAULT_BOARD_CONFIG,
+    grouping: 'status',
+    setGrouping: vi.fn(),
     setViewMode: vi.fn(),
     setVisibleColumns: vi.fn(),
     createIssue: vi.fn(),
@@ -65,8 +69,9 @@ vi.mock('../../services/api/board.js', () => ({
 vi.mock('../../utils/startSessionWithPrompt', () => ({
   startSessionWithPrompt: vi.fn(() => 'sess-1'),
 }));
+const openFileInEditor = vi.hoisted(() => vi.fn());
 vi.mock('../../stores/fileStore', () => ({
-  useFileStore: { getState: () => ({ openFileInEditor: vi.fn() }) },
+  useFileStore: { getState: () => ({ openFileInEditor }) },
 }));
 
 const openIssue: BoardItem = {
@@ -104,8 +109,9 @@ function makeProject(methodology: ProjectInfo['methodology']): ProjectInfo {
   };
 }
 
-function renderBoard(methodology: ProjectInfo['methodology'], items: BoardItem[]) {
+function renderBoard(methodology: ProjectInfo['methodology'], items: BoardItem[], packageScanFailed = false) {
   board.items = items;
+  board.packageScanFailed = packageScanFailed;
   useProjectStore.setState({ projects: [makeProject(methodology)] });
   return render(
     <MemoryRouter initialEntries={['/project/proj-1/board']}>
@@ -206,5 +212,53 @@ describe('ProjectBoardPage — GroveSpec issue link', () => {
     statusHook({ methodology: 'bmad', status: statusPayload('done') });
     renderBoard('grovespec', [linkedInProgress]);
     expect(screen.queryByText('연결 작업 완료')).not.toBeInTheDocument();
+  });
+});
+
+// Story BS-55: GroveSpec 1.0 work packages and works on the board
+describe('ProjectBoardPage — GroveSpec work packages', () => {
+  const pkg: BoardItem = {
+    id: 'WP-3',
+    type: 'package',
+    title: 'the totals row',
+    status: 'closed',
+    filePath: 'docs/packages/WP-3.md',
+    storyProgress: { total: 2, done: 2 },
+    works: [
+      { id: 'W1', title: 'Sum', status: 'Done' },
+      { id: 'W2', title: 'Round', status: 'Done' },
+    ],
+  };
+  const work: BoardItem = { id: 'WP-4/W1', type: 'work', title: 'Export', status: 'In Progress', filePath: 'docs/packages/WP-4.md' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    statusHook();
+  });
+
+  it("a package card opens its works — a closed one's too — and the dialog opens the package file", () => {
+    renderBoard('grovespec', [pkg]);
+    fireEvent.click(screen.getByText('the totals row'));
+    const dialog = screen.getByRole('dialog', { name: '패키지 작업 항목' });
+    expect(dialog).toHaveTextContent('Sum');
+    expect(dialog).toHaveTextContent('Round');
+    fireEvent.click(screen.getByRole('button', { name: '패키지 파일 열기' }));
+    expect(openFileInEditor).toHaveBeenCalledWith('proj-1', 'docs/packages/WP-3.md');
+    expect(screen.queryByRole('dialog', { name: '패키지 작업 항목' })).not.toBeInTheDocument();
+  });
+
+  it('a work card opens its package file', () => {
+    renderBoard('grovespec', [work]);
+    fireEvent.click(screen.getByText('Export'));
+    expect(openFileInEditor).toHaveBeenCalledWith('proj-1', 'docs/packages/WP-4.md');
+  });
+
+  it('says so when the packages could not be read, and only then', () => {
+    const { unmount } = renderBoard('grovespec', [openIssue], true);
+    expect(screen.getByTestId('board-package-scan-error')).toHaveTextContent('작업 패키지를 읽지 못해 이슈만 표시합니다.');
+    unmount();
+    renderBoard('grovespec', [openIssue]);
+    expect(screen.queryByTestId('board-package-scan-error')).not.toBeInTheDocument();
   });
 });

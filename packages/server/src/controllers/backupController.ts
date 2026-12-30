@@ -56,6 +56,7 @@ import {
   setManualBinaryPath,
 } from '../services/backupAdminService.js';
 import { createLogger } from '../utils/logger.js';
+import { GdriveAuthError, googleDriveAuthService } from '../services/googleDriveAuthService.js';
 
 const log = createLogger('backupController');
 
@@ -71,7 +72,49 @@ const destinationSecretsSchema = {
   s3AccessKeyId: z.string().optional(),
   s3SecretAccessKey: z.string().optional(),
   nasPassword: z.string().optional(),
+  /** Story BS-50: a finished Google sign-in — the server swaps it for the token it holds. */
+  gdriveLogin: z.string().optional(),
 };
+
+const gdriveFoldersSchema = z.object({ loginId: z.string().min(1).optional() });
+const gdriveCreateFolderSchema = z.object({
+  loginId: z.string().min(1).optional(),
+  name: z.string().trim().min(1).max(200),
+});
+
+/**
+ * Story BS-50: a Google Drive destination takes its account and its token from the sign-in
+ * the request names — never from the request itself. Other kinds pass through. `expired` =
+ * the named sign-in is gone (or was never finished); the person signs in again.
+ */
+function withGdriveLogin(
+  destination: BackupDestination,
+  loginId: string | undefined,
+): { destination: BackupDestination; gdriveRefreshToken?: string } | 'expired' {
+  if (destination.kind !== 'gdrive' || !loginId) return { destination };
+  const login = googleDriveAuthService.finishedLogin(loginId);
+  if (!login) return 'expired';
+  const { account: _fromRequest, ...rest } = destination;
+  return {
+    destination: { ...rest, ...(login.account ? { account: login.account } : {}) },
+    gdriveRefreshToken: login.refreshToken,
+  };
+}
+
+/** The refresh token a Drive call made by the screen runs on: a fresh sign-in, else the stored one. */
+async function gdriveTokenFor(loginId: string | undefined): Promise<string | undefined> {
+  if (loginId) return googleDriveAuthService.finishedLogin(loginId)?.refreshToken;
+  const [summary, credentials] = await Promise.all([
+    backupSettingsService.getSummary(),
+    backupSettingsService.readCredentials(),
+  ]);
+  return summary.destination?.kind === 'gdrive' ? credentials.gdriveRefreshToken : undefined;
+}
+
+function gdriveFailure(err: unknown): { ok: false; reason: GdriveAuthError['reason']; errorMessage?: string } {
+  if (err instanceof GdriveAuthError) return { ok: false, reason: err.reason, errorMessage: err.message };
+  return { ok: false, reason: 'unknown', errorMessage: err instanceof Error ? err.message : String(err) };
+}
 
 const putDestinationSchema = z.object({
   destination: destinationSchema,
@@ -353,6 +396,52 @@ const handlers = {
   },
 
   /**
+   * POST /api/backup/gdrive/login — start a Google sign-in (Story BS-50). Answers the code
+   * and address the person uses on any device; the device code stays here.
+   */
+  async startGdriveLogin(_req: Request, res: Response): Promise<void> {
+    res.json(await googleDriveAuthService.startLogin());
+  },
+
+  /** POST /api/backup/gdrive/login/:loginId/poll — where the sign-in stands. */
+  async pollGdriveLogin(req: Request, res: Response): Promise<void> {
+    res.json(await googleDriveAuthService.pollLogin(req.params.loginId));
+  },
+
+  /** DELETE /api/backup/gdrive/login/:loginId — the person cancelled the sign-in. */
+  async cancelGdriveLogin(req: Request, res: Response): Promise<void> {
+    googleDriveAuthService.cancelLogin(req.params.loginId);
+    res.json({ ok: true });
+  },
+
+  /** POST /api/backup/gdrive/folders — the backup folders Hammoc created in this Drive. */
+  async listGdriveFolders(req: Request, res: Response): Promise<void> {
+    const parsed = gdriveFoldersSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return badRequest(res, 'Invalid folders payload');
+    try {
+      const folders = await googleDriveAuthService.listFolders(await gdriveTokenFor(parsed.data.loginId));
+      res.json({ ok: true, folders });
+    } catch (err) {
+      res.json(gdriveFailure(err));
+    }
+  },
+
+  /** POST /api/backup/gdrive/folder — create a backup folder at the top of My Drive. */
+  async createGdriveFolder(req: Request, res: Response): Promise<void> {
+    const parsed = gdriveCreateFolderSchema.safeParse(req.body);
+    if (!parsed.success) return badRequest(res, 'A folder name is required');
+    try {
+      const folder = await googleDriveAuthService.createFolder(
+        await gdriveTokenFor(parsed.data.loginId),
+        parsed.data.name,
+      );
+      res.json({ ok: true, folder });
+    } catch (err) {
+      res.json(gdriveFailure(err));
+    }
+  },
+
+  /**
    * PUT /api/backup/destination
    * Save destination + credentials, then verify the round-trip immediately.
    *
@@ -366,8 +455,16 @@ const handlers = {
     const parsed = putDestinationSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, 'Invalid destination payload');
 
-    const destination = confirmedDestination(parsed.data.destination as BackupDestination);
-    if (!destination) return badRequest(res, 'An SFTP destination needs a confirmed server host key');
+    const confirmed = confirmedDestination(parsed.data.destination as BackupDestination);
+    if (!confirmed) return badRequest(res, 'An SFTP destination needs a confirmed server host key');
+    // A build without a Google OAuth client cannot sign in or refresh, so a Drive destination
+    // saved there could only ever fail — refuse it as the screen's "not available" already says.
+    if (confirmed.kind === 'gdrive' && !googleDriveAuthService.isConfigured()) {
+      return badRequest(res, 'Google Drive is not available in this build');
+    }
+    const signedIn = withGdriveLogin(confirmed, parsed.data.gdriveLogin);
+    if (signedIn === 'expired') return badRequest(res, 'The Google sign-in has expired — sign in again');
+    const destination = signedIn.destination;
     if (destination.kind === 'local') {
       const local = await checkLocalDestination(destination.path);
       if (local === 'not-directory') return badRequest(res, 'Local destination is not a directory');
@@ -380,7 +477,10 @@ const handlers = {
     const saved = await backupSettingsService.whileVerifying(async () => {
       const { generatedPassword, existingMachineIds } = await backupSettingsService.setDestination(
         destination,
-        pickSecrets(parsed.data),
+        {
+          ...pickSecrets(parsed.data),
+          ...(signedIn.gdriveRefreshToken ? { gdriveRefreshToken: signedIn.gdriveRefreshToken } : {}),
+        },
         { confirmNewIdentity: parsed.data.confirmNewIdentity === true },
       );
       // ISSUE-135: repositories already live here and none is ours — nothing was persisted,
@@ -399,6 +499,10 @@ const handlers = {
     }
 
     const { generatedPassword, verify } = saved;
+    // Persisted: the sign-in's token now lives in the credentials file only, and any token cached
+    // for a previous sign-in must not outlive it in memory.
+    if (parsed.data.gdriveLogin) googleDriveAuthService.cancelLogin(parsed.data.gdriveLogin);
+    googleDriveAuthService.forgetAccessTokens();
     const binary = await resticService.getBinaryStatus();
     const settings = await backupSettingsService.getSummary();
     // A save onto a local folder leaves no storage secret to ask for (RU-13.4 v2 #30).
@@ -502,14 +606,30 @@ const handlers = {
   async reconnect(req: Request, res: Response): Promise<void> {
     const parsed = postReconnectSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, 'Invalid reconnect payload');
-    const destination = confirmedDestination(parsed.data.destination as BackupDestination);
-    if (!destination) return badRequest(res, 'An SFTP destination needs a confirmed server host key');
+    const confirmed = confirmedDestination(parsed.data.destination as BackupDestination);
+    if (!confirmed) return badRequest(res, 'An SFTP destination needs a confirmed server host key');
+    // A build without a Google OAuth client cannot sign in or refresh, so a Drive destination
+    // saved there could only ever fail — refuse it as the screen's "not available" already says.
+    if (confirmed.kind === 'gdrive' && !googleDriveAuthService.isConfigured()) {
+      return badRequest(res, 'Google Drive is not available in this build');
+    }
+    const signedIn = withGdriveLogin(confirmed, parsed.data.gdriveLogin);
+    if (signedIn === 'expired') return badRequest(res, 'The Google sign-in has expired — sign in again');
+    // No fresh sign-in named: a Google Drive reconnect runs on the stored one, the same rule as the
+    // screen's folder calls — the form shows that sign-in as usable, so the round must use it too.
+    const gdriveRefreshToken =
+      signedIn.gdriveRefreshToken ?? (signedIn.destination.kind === 'gdrive' ? await gdriveTokenFor(undefined) : undefined);
     const result = await resticService.reconnectRepository({
-      destination,
+      destination: signedIn.destination,
       password: parsed.data.password,
       ...(parsed.data.machineId ? { machineId: parsed.data.machineId } : {}),
       ...pickSecrets(parsed.data),
+      ...(gdriveRefreshToken ? { gdriveRefreshToken } : {}),
     });
+    if (result.ok) {
+      if (parsed.data.gdriveLogin) googleDriveAuthService.cancelLogin(parsed.data.gdriveLogin);
+      googleDriveAuthService.forgetAccessTokens();
+    }
     // An adopted local repository leaves no storage secret to ask for (RU-13.4 v2 #30).
     if (result.ok && result.settings) backupSetupInputLedger.withdrawStale(result.settings);
     res.json(result);

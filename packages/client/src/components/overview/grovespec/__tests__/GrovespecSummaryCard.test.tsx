@@ -157,9 +157,9 @@ describe('GrovespecSummaryCard', () => {
   it.each([
     // Legacy record (no approved_by, pre gate-binding model): upstream keeps
     // legacy tree records open, so bare `passed` still reads approved.
-    ['passed', '작업 트리 승인됨'],
-    ['in-progress', '작업 트리 검증중'],
-    ['escalated', '작업 트리 에스컬레이트'],
+    ['passed', '스펙 트리 승인됨'],
+    ['in-progress', '스펙 트리 검증중'],
+    ['escalated', '스펙 트리 에스컬레이트'],
   ] as const)('shows the tree gate pill for tree-verify status %s', (status, label) => {
     render(
       <GrovespecSummaryCard
@@ -178,10 +178,10 @@ describe('GrovespecSummaryCard', () => {
   it.each([
     // Sealed-but-undecided: showing this as approved would claim a decision
     // nobody made — the misreport this state exists to prevent.
-    ['pending', '작업 트리 승인 대기'],
+    ['pending', '스펙 트리 승인 대기'],
     // The tree gate is human-only in every mode; machine never opens it.
-    ['machine', '작업 트리 승인 대기'],
-    ['human', '작업 트리 승인됨'],
+    ['machine', '스펙 트리 승인 대기'],
+    ['human', '스펙 트리 승인됨'],
   ] as const)('splits a passed cycle by approved_by %s', (approvedBy, label) => {
     render(
       <GrovespecSummaryCard
@@ -208,7 +208,7 @@ describe('GrovespecSummaryCard', () => {
 
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(
-      screen.queryByText(label === '작업 트리 승인됨' ? '작업 트리 승인 대기' : '작업 트리 승인됨'),
+      screen.queryByText(label === '스펙 트리 승인됨' ? '스펙 트리 승인 대기' : '스펙 트리 승인됨'),
     ).not.toBeInTheDocument();
   });
 
@@ -236,15 +236,15 @@ describe('GrovespecSummaryCard', () => {
       />,
     );
 
-    expect(screen.getByText('작업 트리 검증중')).toBeInTheDocument();
-    expect(screen.queryByText('작업 트리 승인 대기')).not.toBeInTheDocument();
-    expect(screen.queryByText('작업 트리 승인됨')).not.toBeInTheDocument();
+    expect(screen.getByText('스펙 트리 검증중')).toBeInTheDocument();
+    expect(screen.queryByText('스펙 트리 승인 대기')).not.toBeInTheDocument();
+    expect(screen.queryByText('스펙 트리 승인됨')).not.toBeInTheDocument();
   });
 
   it('shows the pending tree gate pill when no tree-verify cycle exists', () => {
     render(<GrovespecSummaryCard data={makeData()} isRefreshing={false} />);
 
-    expect(screen.getByText('작업 트리 미검증')).toBeInTheDocument();
+    expect(screen.getByText('스펙 트리 미검증')).toBeInTheDocument();
   });
 
   it('renders stacked-bar segments and legend entries only for non-zero statuses', () => {

@@ -7,11 +7,8 @@ const router = Router();
 router.get('/:projectSlug/methodology-status', methodologyStatusController.getMethodologyStatus);
 // On-demand GroveSpec review evidence (Story BS-43) — never polled
 router.get('/:projectSlug/grovespec/review-evidence/:nodeId', methodologyStatusController.getGrovespecReviewEvidence);
-// On-demand WeaveDoc runtime reads (WeaveDoc 0.11.0) — search packet and a material's fragments, never polled
+// On-demand WeaveDoc runtime reads (WeaveDoc 0.12.0) — search packet and a truth's evidence, never polled
 router.get('/:projectSlug/weavedoc/search', methodologyStatusController.searchWeavedoc);
-router.get(
-  '/:projectSlug/weavedoc/materials/:materialId/fragments',
-  methodologyStatusController.getWeavedocMaterialFragments,
-);
+router.get('/:projectSlug/weavedoc/truths/:truthId/evidence', methodologyStatusController.getWeavedocTruthEvidence);
 
 export default router;

@@ -79,11 +79,11 @@ describe('grade roster over the wire (Story 61.1 AC 1)', () => {
     expect([...HAMMOC_MCP_TOOL_GRADES.keys()].filter((n) => !listed.has(n))).toEqual([]);
   });
 
-  it('readOnlyHint === true ⇔ READ_TOOLS — exactly the 75 read tools today (RU-05.1 v2 #13 confirmation status 1 + 61.3 board 2 + 61.4 project-admin 8 + 61.5 session-tidy 3 + 61.6 conversation flow 3 + 61.7 Git reads 3 + 61.8 runner / snippet / schedule 6 + 61.9 settings / backup 10 + 61.10 harness 12 — the output style list is R2, RU-05.4 #10 — + 61.13 methodology 4 + 61.14 harness 5 + 61.15 harness 1 + 61.11 dashboard 1)', () => {
+  it('readOnlyHint === true ⇔ READ_TOOLS — exactly the 78 read tools today (RU-05.1 v2 #13 confirmation status 1 + 61.3 board 2 + 61.4 project-admin 8 + ISSUE-195 project archive 2 + ISSUE-196 Codex image-cleanup preview 1 + 61.5 session-tidy 3 + 61.6 conversation flow 3 + 61.7 Git reads 3 + 61.8 runner / snippet / schedule 6 + 61.9 settings / backup 10 + 61.10 harness 12 — the output style list is R2, RU-05.4 #10 — + 61.13 methodology 4 + 61.14 harness 5 + 61.15 harness 1 + 61.11 dashboard 1)', () => {
     const hinted = tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort();
     const reads = tools.filter((t) => classifyHammocMcpTool(t.name) === 'read').map((t) => t.name).sort();
     expect(hinted).toEqual(reads);
-    expect(hinted).toHaveLength(75);
+    expect(hinted).toHaveLength(78);
   });
 
   it('every R5 tool is destructive and requires confirm', () => {

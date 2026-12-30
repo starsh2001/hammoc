@@ -5,6 +5,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useFileStore } from '../fileStore';
+import { useMediaViewerStore } from '../mediaViewerStore';
+import { usePdfViewerStore } from '../pdfViewerStore';
+import { useImageViewerStore } from '../imageViewerStore';
 
 vi.mock('../../services/api/fileSystem', () => ({
   fileSystemApi: {
@@ -25,7 +28,7 @@ const initialState = {
   isDirty: false,
   isLoading: false,
   isSaving: false,
-  isTruncated: false,
+  isLarge: false,
   isMarkdownPreview: false,
   error: null,
   pendingNavigation: null,
@@ -48,7 +51,7 @@ describe('useFileStore', () => {
       mockedReadFile.mockResolvedValue({
         content: 'hello world',
         isBinary: false,
-        isTruncated: false,
+        isLarge: false,
         size: 11,
         mimeType: 'text/plain',
       });
@@ -67,12 +70,12 @@ describe('useFileStore', () => {
       mockedReadFile.mockResolvedValue({
         content: null,
         isBinary: true,
-        isTruncated: false,
+        isLarge: false,
         size: 1024,
         mimeType: 'application/octet-stream',
       });
 
-      await useFileStore.getState().openFileInEditor('my-project', 'image.png');
+      await useFileStore.getState().openFileInEditor('my-project', 'archive.zip');
 
       const state = useFileStore.getState();
       expect(state.error).toBe('바이너리 파일은 편집할 수 없습니다.');
@@ -89,21 +92,34 @@ describe('useFileStore', () => {
       expect(state.isLoading).toBe(false);
     });
 
-    it('TC-FS10: should set isTruncated for truncated files', async () => {
-      mockedReadFile.mockResolvedValue({
-        content: 'partial content...',
+    it('TC-FS10: a large file stops at the prompt, then opens in full, and a reload stays in full', async () => {
+      mockedReadFile.mockResolvedValueOnce({
+        content: null,
         isBinary: false,
-        isTruncated: true,
-        size: 1048577,
+        isLarge: true,
+        size: 6 * 1024 * 1024,
         mimeType: 'text/plain',
+        mtime: 'm0',
       });
 
-      await useFileStore.getState().openFileInEditor('my-project', 'large-file.txt');
+      await useFileStore.getState().openFileInEditor('my-project', 'large-file.txt', 7);
 
-      const state = useFileStore.getState();
-      expect(state.isTruncated).toBe(true);
-      expect(state.content).toBe('partial content...');
-      expect(state.isLoading).toBe(false);
+      let state = useFileStore.getState();
+      expect(mockedReadFile).toHaveBeenLastCalledWith('my-project', 'large-file.txt', { full: undefined });
+      expect(state).toMatchObject({ isLarge: true, content: '', isLoading: false, error: null, fileSize: 6 * 1024 * 1024 });
+
+      const whole = 'whole text\n'.repeat(3);
+      mockedReadFile.mockResolvedValue({
+        content: whole, isBinary: false, isLarge: false, size: whole.length, mimeType: 'text/plain', mtime: 'm1', version: 'v1',
+      });
+      await useFileStore.getState().openLargeFileInFull();
+
+      state = useFileStore.getState();
+      expect(mockedReadFile).toHaveBeenLastCalledWith('my-project', 'large-file.txt', { full: true });
+      expect(state).toMatchObject({ isLarge: false, content: whole, originalContent: whole, version: 'v1', targetLine: 7 });
+
+      await useFileStore.getState().reloadFromDisk();
+      expect(mockedReadFile).toHaveBeenLastCalledWith('my-project', 'large-file.txt', { full: true });
     });
   });
 
@@ -174,7 +190,7 @@ describe('useFileStore', () => {
   });
 
   describe('closeEditor', () => {
-    it('TC-FS9: should reset all state including isTruncated', () => {
+    it('TC-FS9: should reset all state including isLarge', () => {
       useFileStore.setState({
         openFile: { projectSlug: 'my-project', path: 'src/index.ts' },
         content: 'some content',
@@ -182,7 +198,7 @@ describe('useFileStore', () => {
         isDirty: true,
         isLoading: false,
         isSaving: false,
-        isTruncated: true,
+        isLarge: true,
         error: 'some error',
       });
 
@@ -195,7 +211,7 @@ describe('useFileStore', () => {
       expect(state.isDirty).toBe(false);
       expect(state.isLoading).toBe(false);
       expect(state.isSaving).toBe(false);
-      expect(state.isTruncated).toBe(false);
+      expect(state.isLarge).toBe(false);
       expect(state.error).toBeNull();
     });
 
@@ -212,12 +228,37 @@ describe('useFileStore', () => {
     });
   });
 
+  // Story BS-48: screens that open "a file" straight through the editor (overview and
+  // WeaveDoc cards, harness panels, the board) — a viewer's file goes to its viewer.
+  describe('a viewer file asked of the editor', () => {
+    it.each([
+      ['clip.mp4', () => useMediaViewerStore.getState().openMedia],
+      ['song.mp3', () => useMediaViewerStore.getState().openMedia],
+      ['doc.pdf', () => usePdfViewerStore.getState().openPdf],
+    ])('opens %s in its viewer, not the editor — dirty edits untouched', async (path, opened) => {
+      useMediaViewerStore.setState({ openMedia: null });
+      usePdfViewerStore.setState({ openPdf: null });
+      useFileStore.setState({ openFile: { projectSlug: 'p', path: 'a.ts' }, isDirty: true, content: 'edited' });
+      useFileStore.getState().requestFileNavigation('p', path);
+      await useFileStore.getState().openFileInEditor('p', path);
+      expect(opened()).toEqual({ projectSlug: 'p', path });
+      expect(mockedReadFile).not.toHaveBeenCalled();
+      expect(useFileStore.getState()).toMatchObject({ openFile: { path: 'a.ts' }, pendingNavigation: null, content: 'edited' });
+    });
+
+    it('opens an image in the image viewer', async () => {
+      await useFileStore.getState().openFileInEditor('p', 'shot.png');
+      expect(useImageViewerStore.getState().openImage).toMatchObject({ projectSlug: 'p', path: 'shot.png' });
+      expect(mockedReadFile).not.toHaveBeenCalled();
+    });
+  });
+
   describe('requestFileNavigation', () => {
     it('TC-FS-PN1: should call openFileInEditor directly when isDirty is false', async () => {
       mockedReadFile.mockResolvedValue({
         content: 'file content',
         isBinary: false,
-        isTruncated: false,
+        isLarge: false,
         size: 12,
         mimeType: 'text/plain',
       });
@@ -254,7 +295,7 @@ describe('useFileStore', () => {
       mockedReadFile.mockResolvedValue({
         content: 'new file content',
         isBinary: false,
-        isTruncated: false,
+        isLarge: false,
         size: 16,
         mimeType: 'text/plain',
       });
@@ -339,7 +380,7 @@ describe('useFileStore', () => {
       mockedReadFile.mockResolvedValue({
         content: '# New file',
         isBinary: false,
-        isTruncated: false,
+        isLarge: false,
         size: 10,
         mimeType: 'text/plain',
       });
@@ -402,7 +443,7 @@ describe('useFileStore', () => {
       return { promise, resolve };
     }
     const textFile = (content: string, mtime: string) =>
-      ({ content, isBinary: false, isTruncated: false, size: content.length, mimeType: 'text/plain', mtime });
+      ({ content, isBinary: false, isLarge: false, size: content.length, mimeType: 'text/plain', mtime });
 
     it('#2 a slow read of the previous file does not land under the file opened since', async () => {
       const slowA = deferred<ReturnType<typeof textFile>>();
@@ -468,7 +509,7 @@ describe('useFileStore', () => {
 
     it('a save sends the mtime and version the read returned, and keeps the ones the write returned', async () => {
       mockedReadFile.mockResolvedValueOnce({
-        content: 'v0', isBinary: false, isTruncated: false, size: 2, mimeType: 'text/plain', mtime: 'm0', version: '2:aaa',
+        content: 'v0', isBinary: false, isLarge: false, size: 2, mimeType: 'text/plain', mtime: 'm0', version: '2:aaa',
       });
       await useFileStore.getState().openFileInEditor('p', 'a.md');
       useFileStore.getState().setContent('v1');

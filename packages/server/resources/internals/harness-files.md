@@ -92,7 +92,14 @@ The guard runs server-side for commands, agents, hooks, MCP servers, output styl
 
 ## When changes take effect
 
-A follow-up turn reuses the conversation's running engine. Whatever the engine loads when it starts (`CLAUDE.md`, MCP servers, plugins, hooks) is therefore certain to apply only to an engine started after the change: a new session, or an existing one whose engine was closed (idle timeout, server restart). After an MCP, plugin or hook change, start a new session, or tell the user to.
+A follow-up turn reuses the conversation's running engine. Whatever the engine loads when it starts (`CLAUDE.md`, MCP servers, plugins, hooks) is therefore certain to apply only to an engine started after the change: a new session, or an existing one whose engine was closed (idle timeout, server restart, or a restart asked for below).
+
+To apply a change to the current conversation without a new session:
+
+- **MCP servers** — call `hammoc_session_mcp_reload` (no arguments = your own conversation). It attaches the servers configured since the engine started (user and local scope of `~/.claude.json`, approved `.mcp.json` servers) to the running engine and reconnects failed or logged-out ones; a saved OAuth login is reused. The new tools are usable from your next step in the same turn — look them up with ToolSearch.
+- **Plugins, hooks, `CLAUDE.md`** — call `hammoc_session_engine_restart`. Called for your own conversation it closes the engine after your current turn ends (the turn is not cut); the next message continues the conversation on a new engine.
+
+The user has the same two actions in the chat header's ⋮ menu (**Reload MCP**, **Restart engine**). A Codex conversation starts a fresh engine every turn, so its next message reads the settings anyway.
 
 ## Static lint (informational)
 

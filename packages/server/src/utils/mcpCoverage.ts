@@ -73,7 +73,7 @@ const PERMISSIONS_FORM =
 const HOST_FOLDER_ALT =
   'host folder writes: hammoc_project_register creates a missing folder, hammoc_project_relocate moves a registered project (decision 5)';
 const WEAVEDOC_READ_ALT =
-  "a project's WeaveDoc search and material fragments: run `weavedoc search` there or read the mine's materials and cards with the agent's own tools (find it via hammoc_project_asset_list), or ask with hammoc_project_ask (decision 5)";
+  "a project's WeaveDoc search and a truth's evidence: run `weavedoc search` / `weavedoc truth evidence` there or read the mine's cards with the agent's own tools (find it via hammoc_project_asset_list), or ask with hammoc_project_ask (decision 5)";
 // RU-05.1 v2 verify24 carry-over B: the workbench's skill-folder delete (RU-11.1.1 v2 verify29) has no MCP tool.
 const SKILL_DELETE_ALT =
   "deleting a project / user skill folder: the agent removes `.claude/skills/<name>` or `~/.claude/skills/<name>` with its own file tools; hammoc_harness_item_delete deletes commands and agents only (decision 5)";
@@ -118,6 +118,11 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'GET /api/codex-usage': tool('hammoc_codex_usage'),
   'GET /api/codex-reset-credits': { ...tool('hammoc_codex_usage'), note: 'includeResetCredits: true' },
   'POST /api/codex-reset-credits/consume': tool('hammoc_codex_reset_credit_use'),
+  // ISSUE-196: Codex image cleanup
+  'GET /api/codex/image-cleanup/preview': tool('hammoc_codex_image_cleanup_preview'),
+  'GET /api/codex/image-cleanup': tool('hammoc_codex_image_cleanup_preview'),
+  'POST /api/codex/image-cleanup': tool('hammoc_codex_image_cleanup'),
+  'POST /api/codex/image-cleanup/cancel': tool('hammoc_codex_image_cleanup_cancel'),
 
   // ── projects.ts ──
   'GET /api/projects': tool('hammoc_project_list'),
@@ -126,11 +131,15 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'GET /api/projects/methodology-bundles': tool('hammoc_project_methodology_options'),
   'POST /api/projects/:projectSlug/setup-bmad': tool('hammoc_project_methodology_install'),
   'POST /api/projects/:projectSlug/setup-methodology': tool('hammoc_project_methodology_install'),
+  'POST /api/projects/:projectSlug/grovespec-upgrade': tool('hammoc_grovespec_upgrade'),
+  'POST /api/projects/:projectSlug/weavedoc-upgrade': tool('hammoc_weavedoc_upgrade'),
   'GET /api/projects/:projectSlug/methodology-transition/preview': tool('hammoc_project_methodology_transition_preview'),
   'POST /api/projects/:projectSlug/transition-methodology': tool('hammoc_project_methodology_transition'),
   'POST /api/projects/:projectSlug/relocate/plan': tool('hammoc_project_relocate'),
   'POST /api/projects/:projectSlug/relocate': tool('hammoc_project_relocate'),
   'DELETE /api/projects/:projectSlug': tool('hammoc_project_delete'),
+  'GET /api/projects/:projectSlug/archive/preview': tool('hammoc_project_archive_preview'),
+  'POST /api/projects/:projectSlug/archive': tool('hammoc_project_archive'),
   'GET /api/projects/:projectSlug/settings': {
     ...tool('hammoc_project_settings_read'),
     gaps: [{ form: 'effectiveHammocTools / hammocToolCatalog (Hammoc tool bundles — Story 61.2)', ...tool('hammoc_harness_tool_bundles_read') }],
@@ -160,6 +169,8 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'POST /api/projects/:projectSlug/sessions/kick-all-viewers': excluded('browser-only', 'disconnects browser viewers (decision 3)'),
   'POST /api/projects/:projectSlug/sessions/:sessionId/kick-viewers': excluded('browser-only', 'disconnects browser viewers (decision 3)'),
   'POST /api/projects/:projectSlug/sessions/cleanup-phantom': tool('hammoc_session_cleanup_phantom'),
+  'POST /api/projects/:projectSlug/sessions/:sessionId/engine/mcp-reload': tool('hammoc_session_mcp_reload'),
+  'POST /api/projects/:projectSlug/sessions/:sessionId/engine/restart': tool('hammoc_session_engine_restart'),
   'DELETE /api/projects/:projectSlug/sessions/:sessionId': tool('hammoc_session_delete'),
   'GET /api/projects/:projectSlug/sessions/:sessionId/export': tool('hammoc_session_export'),
   'PATCH /api/projects/:projectSlug/sessions/:sessionId/name': tool('hammoc_session_rename'),
@@ -232,6 +243,10 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'GET /api/projects/:projectSlug/fs/read': excluded('alternative', FILES_ALT),
   'GET /api/projects/:projectSlug/fs/raw': excluded('browser-only', SERVE),
   'GET /api/projects/:projectSlug/fs/list': excluded('alternative', FILES_ALT),
+  'GET /api/projects/:projectSlug/fs/locate': excluded('browser-only', 'resolves a clicked chat link to a file or folder for the screen (Story BS-48)'),
+  'POST /api/projects/:projectSlug/fs/html-preview/revoke': excluded('browser-only', "the editor takes back a closed HTML preview's asset grant (Story BS-49)"),
+  'POST /api/projects/:projectSlug/fs/network-grant': excluded('security', "opening a network share past its block is the person's, after a warning (Story BS-49)"),
+  'GET /api/projects/:projectSlug/external-image': excluded('security', "showing an external image past the CSP is the person's, after a warning (Story BS-49)"),
   'GET /api/projects/:projectSlug/fs/tree': excluded('alternative', FILES_ALT),
   'GET /api/projects/:projectSlug/fs/search': excluded('alternative', FILES_ALT),
   'PUT /api/projects/:projectSlug/fs/write': excluded('alternative', FILES_ALT),
@@ -250,9 +265,9 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
     note: 'hammoc_project_asset_list carries the summary (documents, epics, nodes, counts); hammoc_methodology_status only the detail the summary leaves out',
   },
   'GET /api/projects/:projectSlug/grovespec/review-evidence/:nodeId': tool('hammoc_grovespec_review_evidence'),
-  // WeaveDoc 0.11.0 on-demand runtime reads (dashboard search, a material's fragments).
+  // WeaveDoc 0.12.0 on-demand runtime reads (dashboard search, a truth's evidence).
   'GET /api/projects/:projectSlug/weavedoc/search': excluded('alternative', WEAVEDOC_READ_ALT),
-  'GET /api/projects/:projectSlug/weavedoc/materials/:materialId/fragments': excluded('alternative', WEAVEDOC_READ_ALT),
+  'GET /api/projects/:projectSlug/weavedoc/truths/:truthId/evidence': excluded('alternative', WEAVEDOC_READ_ALT),
 
   // ── git.ts ──
   'GET /api/projects/:projectSlug/git/status': tool('hammoc_git_status'),
@@ -428,6 +443,11 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'POST /api/backup/binary/rescan': tool('hammoc_backup_binary_rescan'),
   'POST /api/backup/connector/install': tool('hammoc_backup_install'),
   'POST /api/backup/nas/host-key': { ...tool('hammoc_backup_set_destination'), note: 'the host-key pin flow (confirmHostKeyFingerprint)' },
+  'POST /api/backup/gdrive/login': excluded('security', 'the person signs in to their Google account on the google-drive card (BS-50) — the AI cannot sign in for them'),
+  'POST /api/backup/gdrive/login/:loginId/poll': excluded('security', 'the google-drive card waits for the person\'s Google sign-in (BS-50)'),
+  'DELETE /api/backup/gdrive/login/:loginId': excluded('security', 'the person cancels their Google sign-in on the google-drive card (BS-50)'),
+  'POST /api/backup/gdrive/folders': excluded('security', 'the person picks a folder after their Google sign-in on the google-drive card (BS-50)'),
+  'POST /api/backup/gdrive/folder': excluded('security', 'the person creates a folder in their Google Drive on the google-drive card (BS-50)'),
   'PUT /api/backup/destination': tool('hammoc_backup_set_destination'),
   'DELETE /api/backup/destination': tool('hammoc_backup_disconnect'),
   'POST /api/backup/verify': tool('hammoc_backup_verify'),
@@ -481,12 +501,34 @@ export const ROUTE_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'POST /api/relocations/:journalId/undo': tool('hammoc_project_relocate'),
   'DELETE /api/relocations/:journalId/backup': tool('hammoc_project_relocation_backup_delete'),
 
+  // ── projectArchives.ts (ISSUE-195) ──
+  'GET /api/project-archives': tool('hammoc_project_archive_list'),
+  'POST /api/project-archives/:archiveId/restore': tool('hammoc_project_archive_restore'),
+  'DELETE /api/project-archives/:archiveId': tool('hammoc_project_archive_delete'),
+
+  // ── g2.ts (ISSUE-193 — Settings › Accessories › G2) ──
+  'GET /api/g2': excluded('browser-only', 'the G2 accessory settings screen\'s own status poll (relay state, connected glasses); turning the accessory on is the person\'s'),
+  'PUT /api/g2': excluded('security', 'turning the G2 accessory on opens a remote way into this Hammoc, and the relay address decides where it leads — both are the person\'s'),
+  'POST /api/g2/soniox': excluded('security', 'the person enters their Soniox API key on the G2 settings screen'),
+  'POST /api/g2/soniox/verify': excluded('security', 'checks the person\'s saved Soniox API key on the G2 settings screen'),
+  'DELETE /api/g2/soniox': excluded('security', 'the person removes their Soniox API key on the G2 settings screen'),
+  'GET /api/g2/pairing': excluded('security', 'the pairing QR holds the E2E key that lets a phone drive this Hammoc — shown only to the person on the settings screen'),
+  'POST /api/g2/identity/reset': excluded('security', 'new pairing keys cut off every paired phone — the person\'s call on the G2 settings screen'),
+
   // ── server.ts ──
   'GET /api/server/info': tool('hammoc_server_status'),
   'POST /api/server/restart': excluded('disconnect', 'a restart cuts every conversation, the caller\'s included (decision 3)'),
   'GET /api/server/check-update': { ...tool('hammoc_server_status'), note: 'checkUpdate: true — the route\'s local-IP gate does not apply to a call from a session on this host (61.9 SM decision 7)' },
   'POST /api/server/update': excluded('disconnect', 'an update restarts the server and cuts every conversation (decision 3)'),
   'GET /api/server/build-status': tool('hammoc_server_status'),
+  // Story BS-53: the safe restart ends in a restart too — it cuts the calling conversation's turn
+  // or tells it to stop (decision 3); the plan's read only serves the screen that runs it.
+  'GET /api/server/safe-restart': excluded('disconnect', 'the plan it reads only leads to a restart, which cuts every conversation (decision 3)'),
+  'GET /api/server/safe-restart/activity': excluded('disconnect', 'counts what an immediate restart would cut — only the restart screen asks before restarting (decision 3)'),
+  'POST /api/server/safe-restart': excluded('disconnect', 'a safe restart asks every running conversation, the caller\'s included, to stop, then restarts (decision 3)'),
+  'POST /api/server/safe-restart/cancel': excluded('disconnect', 'part of the safe restart, which restarts the server (decision 3)'),
+  'POST /api/server/safe-restart/now': excluded('disconnect', 'restarts the server at once and cuts every conversation (decision 3)'),
+  'POST /api/server/safe-restart/stop-turn': excluded('disconnect', 'part of the safe restart, which restarts the server (decision 3)'),
 
   // ── config.ts ──
   'POST /api/config/api-key': excluded('security', 'saving the Anthropic API key is the person\'s (decision 3)'),
@@ -742,7 +784,7 @@ export const TOOL_BUNDLES: Readonly<Record<string, { bundle: HammocToolBundleId 
   hammoc_board_issue_delete: { bundle: 'board' },
   hammoc_board_attachment_delete: { bundle: 'board' },
   hammoc_board_issues_migrate: { bundle: 'board' },
-  // project-admin (14) — Story 61.4
+  // project-admin (21) — Story 61.4 · ISSUE-195 (project archive)
   hammoc_project_validate_path: { bundle: 'project-admin' },
   hammoc_project_browse_folders: { bundle: 'project-admin' },
   hammoc_project_methodology_options: { bundle: 'project-admin' },
@@ -752,12 +794,19 @@ export const TOOL_BUNDLES: Readonly<Record<string, { bundle: HammocToolBundleId 
   hammoc_project_methodology_transition_preview: { bundle: 'project-admin' },
   hammoc_project_relocation_list: { bundle: 'project-admin' },
   hammoc_project_methodology_install: { bundle: 'project-admin' },
+  hammoc_grovespec_upgrade: { bundle: 'project-admin' },
+  hammoc_weavedoc_upgrade: { bundle: 'project-admin' },
   hammoc_project_settings_update: { bundle: 'project-admin' },
   hammoc_project_permission_settings_update: { bundle: 'project-admin' },
   hammoc_project_methodology_transition: { bundle: 'project-admin' },
   hammoc_project_delete: { bundle: 'project-admin' },
   hammoc_project_relocation_backup_delete: { bundle: 'project-admin' },
-  // session-tidy (12) — Story 61.5
+  hammoc_project_archive_preview: { bundle: 'project-admin' },
+  hammoc_project_archive_list: { bundle: 'project-admin' },
+  hammoc_project_archive: { bundle: 'project-admin' },
+  hammoc_project_archive_restore: { bundle: 'project-admin' },
+  hammoc_project_archive_delete: { bundle: 'project-admin' },
+  // session-tidy (14) — Story 61.5 · ISSUE-192 (the engine's MCP reload / restart)
   hammoc_session_export: { bundle: 'session-tidy' },
   hammoc_task_output: { bundle: 'session-tidy' },
   hammoc_chain_list: { bundle: 'session-tidy' },
@@ -770,6 +819,8 @@ export const TOOL_BUNDLES: Readonly<Record<string, { bundle: HammocToolBundleId 
   hammoc_chain_clear: { bundle: 'session-tidy' },
   hammoc_session_delete: { bundle: 'session-tidy' },
   hammoc_session_cleanup_phantom: { bundle: 'session-tidy' },
+  hammoc_session_mcp_reload: { bundle: 'session-tidy' },
+  hammoc_session_engine_restart: { bundle: 'session-tidy' },
   // conversation-flow (9) — Story 61.5 (permission mode) · Story 61.6 · Story 61.12 (fork)
   hammoc_session_permission_mode: { bundle: 'conversation-flow' },
   hammoc_session_send: { bundle: 'conversation-flow' },
@@ -799,6 +850,9 @@ export const TOOL_BUNDLES: Readonly<Record<string, { bundle: HammocToolBundleId 
   hammoc_codex_usage: { bundle: 'settings' },
   hammoc_codex_reset_credit_use: { bundle: 'settings' },
   hammoc_codex_install: { bundle: 'settings' },
+  hammoc_codex_image_cleanup_preview: { bundle: 'settings' },
+  hammoc_codex_image_cleanup: { bundle: 'settings' },
+  hammoc_codex_image_cleanup_cancel: { bundle: 'settings' },
   hammoc_server_status: { bundle: 'settings' },
   hammoc_backup_binary_path: { bundle: 'settings' },
   // harness (44) — Story 61.10 · 61.14 · 61.15

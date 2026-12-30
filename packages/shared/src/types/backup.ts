@@ -53,6 +53,11 @@ export interface BackupBinaryStatus {
    * because every status envelope already carries it.
    */
   connectorInstalled?: boolean;
+  /**
+   * Story BS-50: whether this build carries a Google OAuth client, i.e. whether a Google
+   * Drive sign-in can start at all. Rides here for the same reason as `connectorInstalled`.
+   */
+  gdriveAvailable?: boolean;
 }
 
 /**
@@ -66,7 +71,25 @@ export interface BackupBinaryStatus {
 export type BackupDestination =
   | { kind: 'local'; path: string }
   | { kind: 's3'; endpoint: string; region?: string; bucket: string; prefix?: string }
-  | BackupNasDestination;
+  | BackupNasDestination
+  | BackupGdriveDestination;
+
+/**
+ * Story BS-50: a folder in the owner's Google Drive, reached through the rclone connector's
+ * `drive` backend under the `drive.file` scope — Hammoc sees only folders and files it
+ * created itself, never the rest of the Drive.
+ *
+ * The folder is held by its Drive ID, not its name: the owner may move or rename it in the
+ * Drive web UI and backups carry on. `folderName` and `account` are display-only, captured
+ * when the destination was saved. The OAuth refresh token is NOT here (secrets never are).
+ */
+export interface BackupGdriveDestination {
+  kind: 'gdrive';
+  folderId: string;
+  folderName: string;
+  /** The Google account's e-mail address, as Drive reported it at sign-in. */
+  account?: string;
+}
 
 /**
  * Story BS-23: a network storage reached through the rclone connector.
@@ -115,6 +138,48 @@ export type BackupNasHostKeyResponse =
   | { ok: true; hostKey: BackupNasHostKey }
   | { ok: false; reason: 'network' | 'unknown'; errorMessage?: string };
 
+/** Story BS-50: a top-level Drive folder Hammoc created (the only kind `drive.file` sees). */
+export interface BackupGdriveFolder {
+  id: string;
+  name: string;
+}
+
+/**
+ * POST /api/backup/gdrive/login — start a Google sign-in (device authorization flow). The
+ * person opens `verificationUrl` on any device and types `userCode`; the screen then polls
+ * with `loginId`. The device code itself stays on the server.
+ */
+export type BackupGdriveLoginStartResponse =
+  | { ok: true; loginId: string; userCode: string; verificationUrl: string; expiresAt: number; intervalMs: number }
+  | { ok: false; reason: 'not-configured' | 'network' | 'unknown'; errorMessage?: string };
+
+/** POST /api/backup/gdrive/login/:loginId/poll — where the sign-in stands. */
+export type BackupGdriveLoginPollResponse =
+  | { state: 'pending' }
+  | { state: 'done'; account?: string; folders: BackupGdriveFolder[] }
+  | { state: 'denied' | 'expired' | 'unknown-login' }
+  | { state: 'failed'; reason: 'network' | 'unknown'; errorMessage?: string };
+
+/**
+ * POST /api/backup/gdrive/folders (list) and /api/backup/gdrive/folder (create). `loginId`
+ * names a finished sign-in not saved yet; absent = the sign-in stored with the destination.
+ */
+export interface BackupGdriveFoldersRequest {
+  loginId?: string;
+}
+export interface BackupGdriveCreateFolderRequest {
+  loginId?: string;
+  name: string;
+}
+export type BackupGdriveFoldersResponse =
+  | { ok: true; folders: BackupGdriveFolder[] }
+  | { ok: false; reason: BackupGdriveFailure; errorMessage?: string };
+export type BackupGdriveCreateFolderResponse =
+  | { ok: true; folder: BackupGdriveFolder }
+  | { ok: false; reason: BackupGdriveFailure; errorMessage?: string };
+/** Why a Drive call made by the server itself failed. */
+export type BackupGdriveFailure = 'not-configured' | 'signed-out' | 'network' | 'unknown';
+
 /**
  * Connection methods offered for `nas`. SMB is deliberately absent: it has not been measured
  * against a real share (BS-23 AC14 — rclone cannot serve SMB, so no local stand-in exists),
@@ -124,7 +189,7 @@ export const BACKUP_NAS_PROTOCOLS = ['ftp', 'sftp', 'webdav'] as const;
 export type BackupNasProtocol = (typeof BACKUP_NAS_PROTOCOLS)[number];
 
 /** Backup destination kinds, for exhaustive switches and zod unions. */
-export const BACKUP_DESTINATION_KINDS = ['local', 's3', 'nas'] as const;
+export const BACKUP_DESTINATION_KINDS = ['local', 's3', 'nas', 'gdrive'] as const;
 export type BackupDestinationKind = (typeof BACKUP_DESTINATION_KINDS)[number];
 
 /**
@@ -296,6 +361,12 @@ export type BackupVerifyFailureReason =
    * an unplugged disk or an unmounted share, never a cue to create a new one.
    */
   | 'repository-missing'
+  /**
+   * Story BS-50: Google refused the stored sign-in (revoked, expired, or none stored) — the
+   * owner signs in again. Judged by the server before restic starts: through the connector a
+   * refused token only shows up as restic retrying HTTP 500s.
+   */
+  | 'gdrive-signed-out'
   | 'unknown';
 
 export interface BackupVerifyResult {
@@ -734,6 +805,8 @@ export interface BackupReconnectRequest {
   s3SecretAccessKey?: string;
   /** The NAS account password (Story BS-23) — a storage login, not the repository password. */
   nasPassword?: string;
+  /** Story BS-50: a finished Google sign-in to store with this destination (never the token). */
+  gdriveLogin?: string;
 }
 
 /**
@@ -939,6 +1012,7 @@ export type BackupMaintenanceStepId =
   | 'env-password'
   | 'env-s3-keys'
   | 'env-nas'
+  | 'env-gdrive'
   | 'forget'
   | 'prune'
   | 'unlock'
@@ -1045,7 +1119,7 @@ export type BackupSetupStep = (typeof BACKUP_SETUP_STEPS)[number];
  * What a secret-input card asks for. A closed set on purpose: the AI chooses which card to
  * show, never where its secret goes — the destination is the one already saved.
  */
-export const BACKUP_SETUP_INPUT_KINDS = ['storage-credentials', 'repository-password'] as const;
+export const BACKUP_SETUP_INPUT_KINDS = ['storage-credentials', 'repository-password', 'google-drive'] as const;
 export type BackupSetupInputKind = (typeof BACKUP_SETUP_INPUT_KINDS)[number];
 
 /** A pending secret-input request, bound to one chat session. Server memory only. */

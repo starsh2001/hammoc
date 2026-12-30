@@ -30,7 +30,7 @@ describe('HtmlPreview (RU-12.2 v2 #22)', () => {
 
     const form = container.querySelector('form')!;
     expect(form.getAttribute('action')).toBe('/api/projects/demo/fs/html-preview');
-    expect(submitted.at(-1)).toEqual({ content: "<link href='./style.css'>", path: 'site/index.html' });
+    expect(submitted.at(-1)).toEqual({ content: "<link href='./style.css'>", path: 'site/index.html', access: 'standard', previewId: expect.stringMatching(/^hammoc-html-preview-/) });
   });
 
   // RU-12.2 v2 verify12 new-A: a reused iframe may have renamed itself (window.name) inside the

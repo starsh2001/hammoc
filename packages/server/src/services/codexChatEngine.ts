@@ -26,7 +26,7 @@ import {
 } from './codexAppServerClient.js';
 import { codexCliService, parseCodexRateLimits } from './codexCliService.js';
 import { sessionService } from './sessionService.js';
-import { readCodexTurnToolCalls, type CodexRecordedToolCall } from './codexHistoryParser.js';
+import { answerWithheldNotice, readCodexTurnToolCalls, type CodexRecordedToolCall } from './codexHistoryParser.js';
 import { projectService } from './projectService.js';
 import { preferencesService } from './preferencesService.js';
 import { codexImageRefFromBase64, codexImageRefFromDataUrl, codexImageRefFromFile } from '../utils/codexImageRef.js';
@@ -79,6 +79,8 @@ interface CodexItem {
   phase?: string; // agentMessage: 'final_answer' | 'commentary' …
   /** agentMessage: 'async' marks a non-blocking question (request_user_input_async). */
   delivery?: string | null;
+  /** agentMessage (0.177+): `display.mode` hide / block withholds the answer — see answerWithheldNotice. */
+  moderation?: unknown;
   /** agentMessage (delivery 'async'): the question payload ([observed] 0.159.3 {title, options?: string[]}). */
   questions?: Array<{ title?: string; options?: string[] | null }> | null;
   command?: string; // commandExecution
@@ -207,6 +209,8 @@ export interface CodexChatEngineDeps {
   resolveMaxAgentThreads?: (cwd: string) => Promise<number | undefined>;
   /** Whether Codex asks without waiting (`codexAsyncQuestions`); false = questions wait for their answer. */
   resolveAsyncQuestions?: () => Promise<boolean>;
+  /** The spawn override giving Windows a sandbox when the user's Codex config names none (undefined = none). */
+  resolveWindowsSandboxOverride?: (cwd: string | undefined) => Promise<string | undefined>;
   /** BS-38: the context builder's `additionalContext` for a new thread (null = none / failed). */
   resolveSessionStartContext?: (cwd: string) => Promise<string | null>;
   /** BS-38: deployed Hammoc-owned Codex skill folders, one per skill. */
@@ -375,6 +379,8 @@ export class CodexChatEngine implements ChatEngine {
         ?? ((cwd) => projectService.getEffectiveCodexMaxAgentThreads(cwd)),
       resolveAsyncQuestions: deps.resolveAsyncQuestions
         ?? (async () => (await preferencesService.readPreferences()).codexAsyncQuestions === true),
+      resolveWindowsSandboxOverride: deps.resolveWindowsSandboxOverride
+        ?? (async (cwd) => (process.platform === 'win32' ? codexCliService.windowsSandboxOverride(cwd) : undefined)),
       // Lazy imports: both services sit in the harness/MCP module graph, which
       // reaches back into the websocket handler that constructs this engine.
       resolveSessionStartContext: deps.resolveSessionStartContext
@@ -638,9 +644,17 @@ export class CodexChatEngine implements ChatEngine {
       log.warn('codex question mode unresolved — questions wait for their answer', err);
       return false;
     });
+    // A write sandbox on Windows needs `windows.sandbox` in Codex's config; without one Codex
+    // silently runs it read-only. Named on the spawn only when the user's config names none
+    // (codexCliService.windowsSandboxOverride) — their config.toml stays untouched.
+    const windowsSandbox = await this.deps.resolveWindowsSandboxOverride(this.workingDirectory).catch((err) => {
+      log.warn('codex Windows sandbox unresolved — none named for this turn', err);
+      return undefined;
+    });
     const configOverrides = [
       ...(maxAgentThreads !== undefined ? [`agents.max_concurrent_threads_per_session=${maxAgentThreads}`] : []),
       ...(asyncQuestions ? [] : [`features.${BLOCKING_QUESTION_FEATURE}=true`, 'suppress_unstable_features_warning=true']),
+      ...(windowsSandbox ? [windowsSandbox] : []),
     ];
 
     // The account this turn's process authenticates as — it reads the credential once at start.
@@ -1170,6 +1184,12 @@ export class CodexChatEngine implements ChatEngine {
             callbacks.onCompact?.({ trigger: compactOnly ? 'manual' : 'auto', preTokens: 0 });
           } else if (item.type === 'agentMessage' && isAsyncQuestion(item) && canUseTool) {
             askAsync(item);
+          } else if (item.type === 'agentMessage' && answerWithheldNotice(item.moderation)) {
+            // The engine marked this answer hidden or blocked (0.177+): it is not the
+            // turn's answer, and the notice stands in its place. Text already streamed is
+            // replaced by the turn-end canonical, which the history parser builds the same way.
+            agentDeltas.delete(item.id);
+            callbacks.onEngineNotice?.(answerWithheldNotice(item.moderation)!);
           } else if (item.type === 'agentMessage' && typeof item.text === 'string') {
             agentTexts.push(item.text);
           } else if (isToolItem(item)) {

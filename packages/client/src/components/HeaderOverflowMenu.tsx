@@ -10,7 +10,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useOverlayEscape } from '../hooks/useOverlayEscape';
 import { useTranslation } from 'react-i18next';
-import { MoreVertical, History, Plus, FolderOpen, GitBranch, Terminal, RefreshCw, Settings, Download, CalendarClock, ListFilter, Check, NotebookPen, Maximize2, Minimize2 } from 'lucide-react';
+import { MoreVertical, History, Plus, FolderOpen, GitBranch, Terminal, RefreshCw, Settings, Download, CalendarClock, ListFilter, Check, NotebookPen, Maximize2, Minimize2, Plug, Power } from 'lucide-react';
 
 interface HeaderOverflowMenuProps {
   onShowSessions?: () => void;
@@ -38,6 +38,10 @@ interface HeaderOverflowMenuProps {
   /** Narrow/Wide layout entry (BS-47) — absent = item not rendered. */
   onToggleLayout?: () => void;
   layoutWide?: boolean;
+  /** ISSUE-192: attach newly configured MCP servers to the running engine — absent = item not rendered. */
+  onReloadMcp?: () => void;
+  /** ISSUE-192: restart the conversation's engine — absent = item not rendered. */
+  onRestartEngine?: () => void;
 }
 
 export function HeaderOverflowMenu({
@@ -61,6 +65,8 @@ export function HeaderOverflowMenu({
   intermediateStepsHidden = false,
   onToggleLayout,
   layoutWide = false,
+  onReloadMcp,
+  onRestartEngine,
 }: HeaderOverflowMenuProps) {
   const { t: tSettings } = useTranslation('settings');
   const { t } = useTranslation('common');
@@ -152,6 +158,16 @@ export function HeaderOverflowMenu({
     onToggleLayout?.();
     setIsOpen(false);
   }, [onToggleLayout]);
+
+  const handleReloadMcp = useCallback(() => {
+    onReloadMcp?.();
+    setIsOpen(false);
+  }, [onReloadMcp]);
+
+  const handleRestartEngine = useCallback(() => {
+    onRestartEngine?.();
+    setIsOpen(false);
+  }, [onRestartEngine]);
 
   const itemClass =
     'w-full flex items-center gap-3 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-surface-subtle transition-colors';
@@ -345,6 +361,32 @@ export function HeaderOverflowMenu({
             >
               <NotebookPen className="w-4 h-4" aria-hidden="true" />
               {t('hami.note', { name: assistantName })}
+            </button>
+          )}
+
+          {/* ISSUE-192: apply MCP / harness changes to the running engine */}
+          {onReloadMcp && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleReloadMcp}
+              className={itemClass}
+              data-testid="header-menu-reload-mcp"
+            >
+              <Plug className="w-4 h-4" aria-hidden="true" />
+              {t('headerMenu.reloadMcp')}
+            </button>
+          )}
+          {onRestartEngine && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleRestartEngine}
+              className={itemClass}
+              data-testid="header-menu-restart-engine"
+            >
+              <Power className="w-4 h-4" aria-hidden="true" />
+              {t('headerMenu.restartEngine')}
             </button>
           )}
 

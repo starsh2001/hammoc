@@ -14,6 +14,8 @@ interface KanbanBoardProps extends CardActionCallbacks {
   visibleColumns?: number;
   /** Present only in custom sort mode — enables within-column card dragging */
   onReorder?: (columnId: string, fromIndex: number, toIndex: number) => void;
+  /** Category view: each column's closed items, folded under it (Story BS-56). */
+  closedByColumn?: Record<string, BoardItem[]>;
 }
 
 /** Pixel amount of the next column to "peek" into view */
@@ -24,6 +26,7 @@ export function KanbanBoard({
   boardConfig,
   visibleColumns,
   onReorder,
+  closedByColumn,
   onQuickFix,
   onPromote,
   onEdit,
@@ -40,6 +43,7 @@ export function KanbanBoard({
   onCommitAndComplete,
   onGrovespecIssue,
   getGrovespecLinks,
+  onOpenWeavedocLedger,
   onCardClick,
 }: KanbanBoardProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -106,6 +110,7 @@ export function KanbanBoard({
             items={itemsByColumn[col.id] || []}
             style={columnStyle}
             onReorder={onReorder}
+            closedItems={closedByColumn?.[col.id]}
             onQuickFix={onQuickFix}
             onPromote={onPromote}
             onEdit={onEdit}
@@ -122,6 +127,7 @@ export function KanbanBoard({
             onCommitAndComplete={onCommitAndComplete}
             onGrovespecIssue={onGrovespecIssue}
             getGrovespecLinks={getGrovespecLinks}
+            onOpenWeavedocLedger={onOpenWeavedocLedger}
             onCardClick={onCardClick}
           />
         ))}

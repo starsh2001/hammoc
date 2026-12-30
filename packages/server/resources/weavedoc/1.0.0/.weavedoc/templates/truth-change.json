@@ -1,0 +1,15 @@
+{
+  "key": "user:t001:create",
+  "reason": "계약서 제7조의 위약금 조항",
+  "ops": [
+    {
+      "op": "put",
+      "truth": "t001",
+      "expect": "absent",
+      "card": { "claim": "위약금은 계약 금액의 10%다", "tags": ["위약"], "provenance": "stated" },
+      "evidence": [
+        { "role": "primary", "material": "m001", "location": "제7조", "quote": "제7조 위약금은 10%로 한다." }
+      ]
+    }
+  ]
+}

@@ -94,13 +94,13 @@ describe('renderCapabilityGuide', () => {
     for (const id of HAMMOC_TOOL_BUNDLE_IDS) expect(BUNDLE_GISTS[id].trim(), id).not.toBe('');
   });
 
-  it('five columns by grade — R3 under "settings (narrowing ok)", R4 under "Bypass only", R5 under "confirm"', () => {
-    expect(GUIDE_COLUMNS.map(([, label]) => label)).toEqual(['read', 'change', 'settings (narrowing ok)', 'Bypass only', 'confirm']);
+  it('five columns by grade — R3 under "settings", R4 under "Bypass only", R5 under "confirm"', () => {
+    expect(GUIDE_COLUMNS.map(([, label]) => label)).toEqual(['read', 'change', 'settings', 'Bypass only', 'confirm']);
     const cols = parseTools(renderCapabilityGuide(ALL));
     const byLabel = (label: string) => [...cols.values()].flatMap((c) => c.get(label) ?? []);
     const grade = (t: string) => HAMMOC_MCP_TOOL_GRADES.get(t);
-    expect(byLabel('settings (narrowing ok)').length).toBeGreaterThan(0);
-    expect(byLabel('settings (narrowing ok)').every((t) => grade(t) === 'R3')).toBe(true);
+    expect(byLabel('settings').length).toBeGreaterThan(0);
+    expect(byLabel('settings').every((t) => grade(t) === 'R3')).toBe(true);
     expect(byLabel('Bypass only').every((t) => grade(t) === 'R4')).toBe(true);
     expect(byLabel('confirm').every((t) => grade(t) === 'R5')).toBe(true);
     expect(byLabel('read').every((t) => grade(t) === 'R1' || grade(t) === 'existing')).toBe(true);

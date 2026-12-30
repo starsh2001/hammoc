@@ -90,13 +90,9 @@ If Claude's responses are timing out:
 3. The timer counts silence, not total length — it resets on every bit of activity and pauses while Hammoc waits for your answer, so raise it only if long silent steps get cut off. It applies to Claude turns only; Codex turns are not timed out
 4. If the `CHAT_TIMEOUT_MS` environment variable is set, it overrides the UI setting and locks the dropdown (shown with an indicator)
 
-### 16.9 Large file warning
+### 16.9 Large files
 
-Files over 1 MB display a truncation warning. Consider:
-
-- Using the terminal to view large files
-- Opening in an external editor
-- Breaking large files into smaller ones
+Opening a text file over the large-file size (5 MB by default — **Settings › Global Settings › Large file size**) asks whether to load it. Very large files (hundreds of MB) can make the browser tab slow or run out of memory, especially on a phone — choose **Keep closed** and download the file, or view it from the terminal.
 
 ### 16.10 Data locations
 
@@ -115,6 +111,7 @@ If you need to find or back up your data:
 | Web Push VAPID keys | `~/.hammoc/vapid-keys.json` |
 | Web Push subscriptions | `~/.hammoc/push-subscriptions.json` |
 | TLS certificates | `~/.hammoc/key.pem`, `~/.hammoc/cert.pem` |
+| G2 glasses settings | `~/.hammoc/g2.json` (backed up); its Soniox key and relay keys in `~/.hammoc/g2-credentials.json` (never backed up) — §13.29 |
 | Manual shards (synced) | `~/.hammoc/docs/manual/` and `~/.hammoc/docs/.manual-version` (auto-synced from the npm package on server boot; agents read these via the absolute path embedded in the system prompt) |
 | Internals docs (synced) | `~/.hammoc/docs/internals/` (agent-only mechanism reference; also re-synced when the package version changes) |
 | Managed Codex copy | `~/.hammoc/bin/codex/<version>/` (older versions are removed automatically) |

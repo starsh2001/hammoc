@@ -17,67 +17,9 @@
  *  #parseHumanQueue, #computeDerived]
  */
 
-import type { WeavedocConfig } from '@hammoc/shared';
-
-// ---------------------------------------------------------------------------
-// Artifact paths
-// ---------------------------------------------------------------------------
-
-/**
- * The artifacts this dashboard can open. `config.paths` relocates FOUR
- * directories and nothing else, so catalog / questions / gaps stay at the mine
- * root and `.weavedoc-state/` is a fixed literal that config never moves.
- */
-export type WeavedocArtifactKind =
-  | 'catalog'
-  | 'questions'
-  | 'gaps'
-  | 'verify'
-  | 'verifyLedger'
-  | 'changelog'
-  | 'coverage'
-  | 'intakeLedger'
-  | 'conflicts';
-
-/** Spellings transcribed verbatim from the server constants — never reworded. */
-const CATALOG_FILE = 'catalog.md';
-const QUESTIONS_FILE = 'questions.md';
-const GAPS_FILE = 'gaps.md';
-const VERIFY_FILE = 'verify.md';
-const VERIFY_LEDGER_FILE = 'verify-ledger.tsv';
-const CHANGELOG_FILE = 'changelog.md';
-const COVERAGE_FILE = 'coverage.md';
-const INTAKE_LEDGER_FILE = 'intake-ledger.tsv';
-const CONFLICTS_FILE = '.weavedoc-state/conflicts.json';
-
-/**
- * `config.paths` arrives ALREADY resolved and normalized by the server
- * (contract defaults applied, escaping entries rejected, trailing slash
- * removed), so the client only joins — it never re-interprets a location.
- */
-export function weavedocArtifactPath(config: WeavedocConfig, kind: WeavedocArtifactKind): string {
-  switch (kind) {
-    case 'catalog':
-      return CATALOG_FILE;
-    case 'questions':
-      return QUESTIONS_FILE;
-    case 'gaps':
-      return GAPS_FILE;
-    case 'verify':
-      return `${config.paths.truths}/${VERIFY_FILE}`;
-    case 'verifyLedger':
-      return `${config.paths.truths}/${VERIFY_LEDGER_FILE}`;
-    case 'changelog':
-      return `${config.paths.truths}/${CHANGELOG_FILE}`;
-    case 'coverage':
-      return `${config.paths.truths}/${COVERAGE_FILE}`;
-    case 'intakeLedger':
-      return `${config.paths.materials}/${INTAKE_LEDGER_FILE}`;
-    case 'conflicts':
-      // Machine state is root-fixed: config relocates directories, not this.
-      return CONFLICTS_FILE;
-  }
-}
+// Artifact paths — Story BS-57: moved to @hammoc/shared (the board's WeaveDoc cards name their
+// ledger files on the server); re-exported here so the dashboard keeps its import path.
+export { weavedocArtifactPath, type WeavedocArtifactKind } from '@hammoc/shared';
 
 // ---------------------------------------------------------------------------
 // Sections and jumps
@@ -114,28 +56,16 @@ export interface WeavedocOpenFocus {
 }
 
 /**
- * Which materials a jump to the materials card opens — the rows carrying that
- * attention chip: a ruling whose span moved (`pending`), or a correction that
- * resolves to no single section (`unclear`). Same reason for living here as
- * `WeavedocOpenFocus`.
- */
-export interface WeavedocMaterialsFocus {
-  attention: 'pending' | 'unclear';
-  nonce: number;
-}
-
-/**
- * The human-turn rows point at the five sections, the documents card, the
- * materials card (the two 0.11.0 effect rows — the materials their chips flag),
- * and the parse-error alert (those two rows when unknown — the diagnostic there
- * says why the runtime could not answer).
+ * The human-turn rows point at the five sections, the documents card, and the
+ * truth browser opened on one of the runtime's categories — the review work
+ * schema 4 adds (`review`: awaiting re-judgment, `uncurated`: grounding to look
+ * at).
  */
 export type WeavedocJumpTarget =
   | WeavedocOpenSection
   | 'documents'
-  | 'materialsPending'
-  | 'materialsUnclear'
-  | 'parseErrors';
+  | 'truthsReview'
+  | 'truthsUncurated';
 
 // ---------------------------------------------------------------------------
 // Partitions — Story 61.13: moved to @hammoc/shared (the methodology tools act on the same

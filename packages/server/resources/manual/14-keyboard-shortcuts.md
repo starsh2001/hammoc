@@ -80,6 +80,12 @@ Note: These shortcuts are disabled when an input or textarea is focused.
 | `←` / `→` | Previous / next page |
 | `ESC` | Close PDF viewer |
 
+### Media Player
+
+| Shortcut | Action |
+|----------|--------|
+| `ESC` | Close media player (playback stops) |
+
 ### Terminal
 
 | Shortcut | Action |

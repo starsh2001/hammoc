@@ -58,7 +58,7 @@ Access sessions without leaving the chat:
 - See session previews and status — each row shows the engine badge, unread dot, name tag, status dot, an "Awaiting selection" badge while a question waits, message count, time and the runner badge; the current session has a blue left bar. A search box filters by name, ID or first prompt
 - **Side toggle** — Move the panel to the left or right side using the button in the panel header
 - **Open in full tab** — A maximize button in the panel header jumps to the corresponding full project tab. The Sessions, Files, Git and Terminal panels share this button
-- **Hami tab** — While the assistant is on, a fifth tab named after Hami (orb icon) holds Hami's to-decide, unread and runners lists and an input that hands Hami a new job (§5.8). It has no full-tab button; open it with the Hami button or **Alt+H**. Turning the assistant off removes the tab (an open Hami tab switches to Sessions)
+- **Hami tab** — While the assistant is on, a fifth tab named after Hami (orb icon) holds Hami's notifications and runners lists and an input that hands Hami a new job (§5.8). It has no full-tab button; open it with the Hami button or **Alt+H**. Turning the assistant off removes the tab (an open Hami tab switches to Sessions)
 - **Mobile swipe** — Swipe inward from the screen edge to open, swipe back toward the edge to close. The header's panel button, the swipe and the panel opening by default on a PC all reopen the tab you used last, the Hami tab included
 
 ### 3.6 Session Export (Markdown)

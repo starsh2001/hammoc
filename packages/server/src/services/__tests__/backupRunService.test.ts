@@ -177,6 +177,57 @@ describe('backupRunService', () => {
     throw new Error(`run never settled — status=${service.getState().status}`);
   };
 
+  describe('a round cut by a restart or crash starts again at boot (ISSUE-197)', () => {
+    const mark = () => path.join(home, '.hammoc', 'backup-in-progress.json');
+    const exists = async (p: string) => fs.access(p).then(() => true, () => false);
+
+    it('a running round leaves its mark; a cancel removes it, so nothing starts again', async () => {
+      await makeReady();
+      backupScript = { ...backupScript, hold: true };
+      expect((await service.start()).started).toBe(true);
+      expect(JSON.parse(await fs.readFile(mark(), 'utf-8'))).toMatchObject({ trigger: 'manual' });
+
+      service.cancel();
+      await settled();
+      expect(await exists(mark())).toBe(false);
+      expect(await service.resumeInterrupted()).toBe(false);
+      expect(backupSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('a finished round removes its mark', async () => {
+      await makeReady();
+      await service.start();
+      await settled();
+      expect(service.getState().status).toBe('succeeded');
+      expect(await exists(mark())).toBe(false);
+    });
+
+    it('a mark left behind starts the round again with its trigger — a first backup too, the person agreed already', async () => {
+      await makeReady();
+      listResult = { ok: true, snapshots: [], raw: { code: 0, stdout: '[]', stderr: '' } };
+      await write(mark(), JSON.stringify({ trigger: 'schedule', startedAt: 1 }));
+
+      expect(await service.resumeInterrupted()).toBe(true);
+      await settled();
+      expect(service.getState()).toMatchObject({ status: 'succeeded', trigger: 'schedule', incremental: false });
+      expect(await exists(mark())).toBe(false);
+    });
+
+    it('a round that cannot start again is tried once — the mark is gone either way', async () => {
+      await write(mark(), JSON.stringify({ trigger: 'manual' }));
+      // Not ready (no destination): refused.
+      expect(await service.resumeInterrupted()).toBe(false);
+      expect(await exists(mark())).toBe(false);
+      expect(backupSpy).not.toHaveBeenCalled();
+    });
+
+    it('no mark: nothing starts', async () => {
+      await makeReady();
+      expect(await service.resumeInterrupted()).toBe(false);
+      expect(backupSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe('project config roots (Story 60.1)', () => {
     it('skips the representative residence — the global `representative` entry already holds it', async () => {
       vi.spyOn(projectService, 'scanProjects').mockResolvedValue([

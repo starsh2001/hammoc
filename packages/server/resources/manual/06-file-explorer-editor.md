@@ -2,7 +2,7 @@
 
 ### 6.1 File Explorer
 
-Access the file explorer from the sidebar tab. Toggle between views with the toolbar button:
+Access the file explorer from the sidebar tab. Toggle between views with the toolbar button. Clicking a file opens it in its viewer — text in the editor (§6.2), images in the image viewer (§6.4), PDFs in the PDF viewer (§6.6), video and audio in the media player (§6.7). A folder link clicked in a chat or document opens this tab at that folder (§2.3):
 
 **Grid View (Finder-style, default)**
 - Icon-based card display with folder/file icons
@@ -47,9 +47,9 @@ Click any text file to open it in the built-in editor:
 - **Save** — `Ctrl+S` / `Cmd+S` or the save button
 - **Close** — `Escape` key or the X button
 - **Unsaved changes warning** — Confirmation dialog prevents accidental data loss
-- **File size limit** — Files over 1MB are truncated and read-only
+- **Large files** — A text file over the large-file size (5 MB by default) is never cut: the editor asks whether to open it. **Open** loads the whole file for editing and saving; **Keep closed** treats it like a binary file and offers a **Download** button (and an **Open** button if you change your mind). Smaller files open directly. Change the size in **Settings › Global Settings › Large file size** (in MB; 0 = always open without asking)
 - **Files outside the project** — A local file outside the project (for example a path from another repository shown in a chat) opens for viewing; saving it is refused — only files inside the project can be written
-- **Binary files** — When a binary file is opened (executables, archives, etc.), the editor body shows the file's human-readable size (e.g., `104 B`, `5.0 MB`) together with a **Download** button for direct download. Images open in the image viewer (§6.4) and PDFs in the PDF viewer (§6.6) instead
+- **Binary files** — When a binary file is opened (executables, archives, etc.), the editor body shows the file's human-readable size (e.g., `104 B`, `5.0 MB`) together with a **Download** button for direct download. Images open in the image viewer (§6.4), PDFs in the PDF viewer (§6.6) and video and audio files in the media player (§6.7) instead — from every place that opens files, including the overview and WeaveDoc cards, the harness panels and the board; your unsaved edits in the editor are not touched
 
 **External change detection**
 
@@ -75,6 +75,19 @@ For `.html` / `.htm` files:
 - The preview runs in a sandboxed frame isolated from the app; external resources (fonts, CDN scripts, images) are allowed so the page renders as intended
 - Relative references (`./style.css`, `images/logo.png`) load from the HTML file's own folder and the folders under it, read-only, through a short-lived link (about 15 minutes) made for that preview — files outside that folder, and hidden files and folders inside it (names starting with `.`, such as `.env` or `.git/`), are not reachable from the preview. The page's own scripts can load stylesheets, scripts, fonts and images from that folder but cannot read the contents of other files there
 - Links open in a new browser tab instead of navigating inside the preview frame; in-page links (`#section`) scroll within the preview
+- Pages that use `localStorage` or `sessionStorage` work: the preview gives them a stand-in that lasts only while the preview is open
+
+**Security limits** — With **Open past security blocks after a warning** on (the default, §13.28), a thin bar above the preview shows the current isolation level — **Isolated preview (standard)** — and, when the page tried to read something the preview blocks, says what ("This page tried to read files of its folder that the preview blocks", "…files outside its folder or hidden files…", "…sensitive files (credentials, keys, Hammoc data)…"). **Security limits…** on the bar opens a dialog to loosen the isolation for this file only, until you open another file. Each level includes the one above it, and each states its risk:
+
+| Level | What the page may do |
+|-------|----------------------|
+| **Standard isolation** | Only its own folder's styles, scripts, images and fonts (the default) |
+| **Read data files in its folder** | Its scripts can read every file in its folder (json, csv…) — and could send them to the internet |
+| **Read files outside its folder and hidden files** | Any local file Hammoc can read, including `.env` and `.git`. Sensitive places stay blocked |
+| **Also read sensitive files (credentials, keys, Hammoc data)** | Also SSH/GPG keys, AI and cloud sign-ins, registry and git-host credentials, and Hammoc's own data. Very dangerous: Hammoc's session secret could be used to forge a lasting sign-in |
+| **Turn isolation off** | Most dangerous: the page runs as Hammoc itself, with your sign-in, and can do anything Hammoc can — edit files, run agents, change settings |
+
+Pick a level and **Apply (I understand the risk)**; the preview reloads at that level. Closing the file, opening another one or turning the switch off returns to standard isolation. With the switch off, the bar is not shown and the preview always stays isolated
 
 ### 6.4 Image Viewer
 
@@ -100,7 +113,8 @@ Access files without leaving the chat:
 - **Recently opened** files appear at the top (max 5 per session)
 - Search and navigate the file tree
 - **Next to the search box** — **Show hidden files** toggle, **Open in OS explorer** (localhost only) and **Refresh file list**: the tree does not follow changes on disk by itself; the refresh button re-reads it, so files a conversation, git or a methodology switch created or removed show up without closing the panel
-- Click to open in the editor overlay
+- Click to open in the editor overlay (images, PDFs, video and audio open in their viewers)
+- **Folder links** — Clicking a folder link in the conversation opens this tab with that folder and its parents expanded, the folder highlighted and scrolled into view (the search box is cleared)
 - **Open in full tab** — The maximize button in the panel header jumps to the full Files tab (see §3.5)
 
 ### 6.6 PDF Viewer
@@ -113,3 +127,14 @@ Click any `.pdf` file — in the file explorer, the quick file panel, or search 
 - **Close** — `Escape` key or the X button
 
 PDFs render in-app with no browser plugin. (Previously PDFs fell through to the generic binary-file view with only a size readout and Download button.)
+
+### 6.7 Media Player
+
+Click a video or audio file — a link in a chat or document, the file explorer, the quick file panel — to play it in a fullscreen player, without downloading it first:
+
+- **Video** — `.mp4`, `.m4v`, `.webm`, `.mov`, `.ogv`, fitted to the screen (plays inline on phones)
+- **Audio** — `.mp3`, `.m4a`, `.aac`, `.wav`, `.ogg`, `.oga`, `.opus`, `.flac`, shown with a music icon and the file name
+- Playback starts right away, with the browser's own controls (play/pause, seek, volume, fullscreen); seeking jumps straight to that point without loading the whole file
+- **Download** in the header downloads the original file
+- **Close** — the X button, `Escape` or the browser's Back; playback stops when the player closes
+- A file the browser cannot decode (for example an unsupported codec) shows "This file can't be played in this browser." with a **Download** button. Other formats, such as `.mkv` or `.avi`, open as binary files with a Download button (§6.2)

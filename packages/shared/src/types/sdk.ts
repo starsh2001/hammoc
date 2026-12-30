@@ -407,8 +407,9 @@ const NATIVE_1M_MODELS = ['claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7',
  * `claude-haiku-5-5` both report a 1,000,000 context window, no usage-credit gate.
  *
  * The bare aliases are in: the engine dependency is pinned to an exact version, and
- * that binary's model table maps `opus` to claude-opus-5-5, `sonnet` to
- * claude-sonnet-5-5 and `haiku` to claude-haiku-5-5 (2.1.310 binary) — so an alias resolves
+ * that binary's model table maps `opus` to claude-opus-5-6, `sonnet` to
+ * claude-sonnet-5-6 and `haiku` to claude-haiku-5-5 (2.1.357 binary; Opus 5.6 / Sonnet 5.6
+ * both report a 1,000,000 window, measured 2026-12-23) — so an alias resolves
  * to a Claude 5.x model whose 1M is included, not to an older one. `sonnet` used to be excluded on the theory that it might land
  * on Sonnet 4.6 and trip a "usage credits required for 1M context" gate; the pinned
  * table disproves that, and leaving it out meant "Latest Sonnet" quietly ran at 200K

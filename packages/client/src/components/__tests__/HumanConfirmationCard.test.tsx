@@ -180,6 +180,58 @@ describe('HumanConfirmationCards', () => {
     await settle();
     expect(screen.queryByTestId('confirmation-card')).toBeNull();
   });
+
+  // An ended card's result line is a passing word, not a standing notice above the input.
+  it('a card already ended when the conversation opens is not drawn; an open one still is', async () => {
+    api.list.mockResolvedValue({
+      sessionId: SESSION,
+      cards: [card({ id: 'old', status: 'approved' }), card({ id: 'new' })],
+    });
+    renderCards();
+    await settle();
+    expect(screen.queryByTestId('confirmation-card-ended')).toBeNull();
+    expect(screen.getAllByTestId('confirmation-card')).toHaveLength(1);
+
+    // A reconnect read does not retire a card that ended while the conversation was open.
+    act(() => listeners['confirmation:cards']({ sessionId: SESSION, cards: [card({ id: 'old', status: 'approved' }), card({ id: 'new', status: 'denied' })] }));
+    expect(screen.getByTestId('confirmation-card-ended').getAttribute('data-status')).toBe('denied');
+    api.list.mockResolvedValue({ sessionId: SESSION, cards: [card({ id: 'old', status: 'approved' }), card({ id: 'new', status: 'denied' })] });
+    listeners.connect(undefined);
+    await settle();
+    expect(screen.getAllByTestId('confirmation-card-ended')).toHaveLength(1);
+  });
+
+  it('the entry read retires the cards it saw ended even when a newer push wins', async () => {
+    let answer!: (state: HumanConfirmationState) => void;
+    api.list.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    renderCards();
+    act(() => listeners['confirmation:cards']({ sessionId: SESSION, cards: [card({ id: 'old', status: 'approved' })] }));
+    answer({ sessionId: SESSION, cards: [card({ id: 'old', status: 'approved' })] });
+    await settle();
+    expect(screen.queryByTestId('confirmation-card-ended')).toBeNull();
+  });
+
+  it('a card that ends while the conversation is open stays until the next turn starts', async () => {
+    api.list.mockResolvedValue({ sessionId: SESSION, cards: [card()] });
+    const view = (isStreaming: boolean) => (
+      <MemoryRouter>
+        <HumanConfirmationCards sessionId={SESSION} isStreaming={isStreaming} />
+      </MemoryRouter>
+    );
+    const { rerender, container } = render(view(true));
+    await settle();
+    // Answered during the turn that raised it — the result shows through that turn's end.
+    act(() => listeners['confirmation:cards']({ sessionId: SESSION, cards: [card({ status: 'approved' })] }));
+    expect(screen.getByTestId('confirmation-card-ended')).toBeTruthy();
+    rerender(view(false));
+    expect(screen.getByTestId('confirmation-card-ended')).toBeTruthy();
+    // The next turn starts → the line goes; a card raised after that still shows.
+    rerender(view(true));
+    expect(container.innerHTML).toBe('');
+    act(() => listeners['confirmation:cards']({ sessionId: SESSION, cards: [card({ status: 'approved' }), card({ id: 'card-2' })] }));
+    expect(screen.getAllByTestId('confirmation-card')).toHaveLength(1);
+    expect(screen.queryByTestId('confirmation-card-ended')).toBeNull();
+  });
 });
 
 describe('HumanConfirmationCardView', () => {

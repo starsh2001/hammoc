@@ -157,6 +157,8 @@ function makeEngine(client: FakeCodexClient, deps: ConstructorParameters<typeof 
       resolveBundledSkillDirs: async () => [],
       // RU-08 v2 #51: the real lookup searches the Codex home on disk.
       resolveRolloutPath: async () => null,
+      // The real resolver spawns the engine to read its config on Windows.
+      resolveWindowsSandboxOverride: async () => undefined,
       ...deps,
     }
   );
@@ -1981,6 +1983,7 @@ describe('CodexChatEngine', () => {
       async function runWithLimit(
         resolveMaxAgentThreads: (cwd: string) => Promise<number | undefined>,
         resolveAsyncQuestions: () => Promise<boolean> = async () => false,
+        resolveWindowsSandboxOverride: (cwd: string | undefined) => Promise<string | undefined> = async () => undefined,
       ) {
         const client = new FakeCodexClient();
         const clientFactory = vi.fn(() => client);
@@ -1991,6 +1994,7 @@ describe('CodexChatEngine', () => {
             resolveBinary: () => 'C:\npm\codex.cmd',
             resolveMaxAgentThreads,
             resolveAsyncQuestions,
+            resolveWindowsSandboxOverride,
             resolveSessionStartContext: async () => null,
             resolveBundledSkillDirs: async () => [],
           },
@@ -2024,6 +2028,19 @@ describe('CodexChatEngine', () => {
       it('async questions leave the blocking-question feature off', async () => {
         const { opts } = await runWithLimit(async () => 5, async () => true);
         expect(opts.configOverrides).toEqual(['agents.max_concurrent_threads_per_session=5']);
+      });
+
+      it('names the Windows sandbox on the spawn when the resolver gives one, for the working folder', async () => {
+        const resolve = vi.fn(async () => 'windows.sandbox="unelevated"');
+        const { opts } = await runWithLimit(async () => undefined, async () => false, resolve);
+        expect(resolve).toHaveBeenCalledWith('D:\work');
+        expect(opts.configOverrides).toEqual([...WAIT_FOR_ANSWERS, 'windows.sandbox="unelevated"']);
+      });
+
+      it('a Windows sandbox read failure names none instead of failing the turn', async () => {
+        const { response, opts } = await runWithLimit(async () => undefined, async () => false, async () => { throw new Error('spawn'); });
+        expect(opts.configOverrides).toEqual(WAIT_FOR_ANSWERS);
+        expect(response.isError).toBe(false);
       });
 
       it('an unreadable question mode keeps questions waiting for their answer', async () => {
@@ -2971,6 +2988,26 @@ describe('CodexChatEngine', () => {
       expect(lines).toHaveLength(3);
       expect(lines[0]).toContain(`session ${THREAD}: target=hammoc_chain_push status=approved risk=low userAuthorization=high durationMs=4039`);
       expect(lines.join('\n')).not.toContain('RATIONALE-TEXT');
+    });
+
+    it('puts a notice in place of an answer the engine withheld, and leaves it out of the turn\'s answer (0.177.4 moderation)', async () => {
+      const client = new FakeCodexClient();
+      const agent = (id: string, text: string, moderation?: unknown) => ({
+        threadId: THREAD, turnId: TURN,
+        item: { type: 'agentMessage', id, text, phase: 'final_answer', ...(moderation !== undefined && { moderation }) },
+      });
+      client.afterRequest = (method) => {
+        if (method !== 'turn/start') return;
+        client.emit('item/agentMessage/delta', { threadId: THREAD, turnId: TURN, itemId: 'msg_a', delta: 'WITHHELD' });
+        client.emit('item/completed', agent('msg_a', 'WITHHELD-TEXT', { moderated: true, display: { mode: 'block', reason: { kind: 'cyber' }, version: 1 } }));
+        client.emit('item/completed', agent('msg_b', 'shown', { moderated: true, display: { mode: 'show', trustedContacts: {}, version: 1 } }));
+        client.emit('turn/completed', { threadId: THREAD, turn: { id: TURN, status: 'completed', error: null } });
+      };
+      const onEngineNotice = vi.fn();
+      const response = await makeEngine(client).sendMessageWithCallbacks('x', { onEngineNotice }, {});
+      expect(onEngineNotice.mock.calls.map((c) => c[0])).toEqual([{ kind: 'answer_withheld', mode: 'block', reason: 'cyber' }]);
+      expect(response.content).toBe('shown');
+      expect(response.content).not.toContain('WITHHELD');
     });
 
     it('summarizes every reviewed action kind in one bounded line (BS-44)', () => {

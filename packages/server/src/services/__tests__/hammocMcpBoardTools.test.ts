@@ -250,6 +250,80 @@ describe('hammoc_board_list', () => {
     expect(clean.content[0].text).not.toMatch(/could not be read/);
   });
 
+  it('a GroveSpec 1.0 board lists its packages and works as read-only rows; a runtime that does not answer is named (Story BS-55)', async () => {
+    const issue = board()[0];
+    const pkg: BoardItem = {
+      id: 'WP-1', type: 'package', title: 'Totals', status: 'fix', filePath: '.grovespec/packages/WP-1.md', updatedAt: 9,
+      storyProgress: { total: 2, done: 1 }, works: [{ id: 'W1', title: 'Sum', status: 'Done' }, { id: 'W2', title: 'Round', status: 'In Progress' }],
+    };
+    const works: BoardItem[] = [
+      { id: 'WP-1/W1', type: 'work', title: 'Sum', status: 'Done', filePath: '.grovespec/packages/WP-1.md', updatedAt: 9 },
+      { id: 'WP-1/W2', type: 'work', title: 'Round', status: 'In Progress', filePath: '.grovespec/packages/WP-1.md', updatedAt: 9 },
+    ];
+    const deps = makeDeps({
+      resolveMethodology: vi.fn(async () => 'grovespec' as const),
+      getBoard: vi.fn(async () => ({ items: [issue, pkg, ...works] })),
+    });
+    const tools = capture(deps);
+    const packages = await run(tools, HAMMOC_BOARD_LIST_TOOL, { type: 'package' });
+    const [row] = packages.structuredContent!.items as Array<Record<string, unknown>>;
+    expect(row).toMatchObject({
+      id: 'WP-1', type: 'package', badge: 'fixing', column: 'Doing', file: '.grovespec/packages/WP-1.md', storyProgress: { total: 2, done: 1 }, actions: [],
+    });
+    const workRows = (await run(tools, HAMMOC_BOARD_LIST_TOOL, { type: 'work' })).structuredContent!.items as Array<Record<string, unknown>>;
+    expect(workRows.map((r) => [r.id, r.badge, r.column, r.actions])).toEqual([
+      ['WP-1/W1', 'done', 'Close', []],
+      ['WP-1/W2', 'in-progress', 'Doing', []],
+    ]);
+    // A card action on a package is refused before anything changes or starts.
+    const refused = await run(tools, HAMMOC_BOARD_CARD_ACTION_TOOL, { itemId: 'WP-1', action: 'quick-fix' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/It offers no card action now/);
+    expect(deps.updateStoryStatus).not.toHaveBeenCalled();
+    expect(deps.hubCreate).not.toHaveBeenCalled();
+
+    const message = 'status --json failed (exit 1)';
+    const unread = makeDeps({ getBoard: vi.fn(async () => ({ items: [issue], packageScanError: { message } })) });
+    const res = await run(capture(unread), HAMMOC_BOARD_LIST_TOOL, {});
+    expect(res.structuredContent).toMatchObject({ total: 1, packageScanError: { message } });
+    expect(res.content[0].text).toContain(`Its work packages could not be read: ${message}.`);
+    expect(packages.structuredContent!.packageScanError).toBeUndefined();
+    expect(packages.content[0].text).not.toMatch(/could not be read/);
+  });
+
+  it('lists WeaveDoc open items with their ledger file and the action id that rules on them (Story BS-57)', async () => {
+    const item: BoardItem = {
+      id: 'weavedoc-conflict:c-001', type: 'weavedoc', title: 'Ships in May | Ships in June', status: 'open', updatedAt: 9,
+      weavedoc: { kind: 'conflict', file: '.weavedoc-state/conflicts.json' },
+    };
+    const deps = makeDeps({ resolveMethodology: vi.fn(async () => 'weavedoc' as const), getBoard: vi.fn(async () => ({ items: [item] })) });
+    const tools = capture(deps);
+    const res = await run(tools, HAMMOC_BOARD_LIST_TOOL, { type: 'weavedoc' });
+    const [row] = res.structuredContent!.items as Array<Record<string, unknown>>;
+    expect(row).toMatchObject({
+      id: 'weavedoc-conflict:c-001', type: 'weavedoc', badge: 'open', column: 'Open', actions: [],
+      file: '.weavedoc-state/conflicts.json', weavedocKind: 'conflict', methodologyActionId: 'weavedoc-conflict:c-001',
+    });
+    const refused = await run(tools, HAMMOC_BOARD_CARD_ACTION_TOOL, { itemId: 'weavedoc-conflict:c-001', action: 'quick-fix' });
+    expect(refused.isError).toBe(true);
+    expect(deps.hubCreate).not.toHaveBeenCalled();
+
+    const unread = makeDeps({
+      resolveMethodology: vi.fn(async () => 'weavedoc' as const),
+      getBoard: vi.fn(async () => ({ items: [], weavedocScanError: { message: 'runtime timed out' }, weavedocConflictsUnknown: true as const })),
+    });
+    const notice = await run(capture(unread), HAMMOC_BOARD_LIST_TOOL, {});
+    expect(notice.structuredContent).toMatchObject({ weavedocScanError: { message: 'runtime timed out' }, weavedocConflictsUnknown: true });
+    expect(notice.content[0].text).toContain('Its WeaveDoc items could not be read: runtime timed out.');
+    expect(notice.content[0].text).toContain('the open-conflict count is unknown, not zero');
+  });
+
+  it('the type filter takes the GroveSpec kinds and nothing outside the board vocabulary', () => {
+    const list = capture(makeDeps()).get(HAMMOC_BOARD_LIST_TOOL)!.config.inputSchema!;
+    for (const v of ['issue', 'story', 'epic', 'package', 'work', 'weavedoc']) expect(list.type.safeParse(v).success).toBe(true);
+    expect(list.type.safeParse('task').success).toBe(false);
+  });
+
   it("another project's board is reference material; unknown slugs and unbound callers are refused", async () => {
     const deps = makeDeps();
     const tools = capture(deps);

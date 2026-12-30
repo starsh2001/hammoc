@@ -88,7 +88,7 @@ describe('QuickFileExplorer — expanded folders across a search (RU-12.1.1 v2 v
     await expandDocsThenSearch();
     fireEvent.click(screen.getByRole('button', { name: /README\.md/ }));
 
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'README.md');
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'README.md', undefined);
     await waitFor(() => expect(screen.getByRole('tree')).toBeInTheDocument());
     await waitFor(() => expect(docsRow()).toHaveAttribute('aria-expanded', 'true'));
   });

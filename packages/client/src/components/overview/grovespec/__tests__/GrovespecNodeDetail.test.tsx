@@ -8,7 +8,7 @@
  * no act() warnings.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { FileReadResponse, GrovespecReviewCycle, GrovespecReviewEvidence, GrovespecTreeNode } from '@hammoc/shared';
 import { GrovespecNodeDetail } from '../GrovespecNodeDetail';
@@ -24,11 +24,11 @@ vi.mock('../../../../services/api/fileSystem.js', () => ({
 }));
 
 const mockRequestFileNavigation = vi.fn();
-vi.mock('../../../../stores/fileStore.js', () => ({
-  useFileStore: (
-    selector: (state: { requestFileNavigation: (slug: string, path: string) => void }) => unknown,
-  ) => selector({ requestFileNavigation: mockRequestFileNavigation }),
-}));
+vi.mock('../../../../stores/fileStore.js', () => {
+  const state = { requestFileNavigation: (...args: unknown[]) => mockRequestFileNavigation(...args) };
+  // getState: a Markdown link in a Change Log entry opens through the store directly.
+  return { useFileStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) };
+});
 
 const mockGetEvidence = vi.fn();
 vi.mock('../../../../services/api/methodologyStatus.js', () => ({
@@ -41,7 +41,7 @@ function fileResponse(content: string | null, opts?: Partial<FileReadResponse>):
   return {
     content,
     isBinary: content === null,
-    isTruncated: false,
+    isLarge: false,
     size: content?.length ?? 0,
     mimeType: 'text/markdown',
     mtime: '2026-07-23T00:00:00Z',
@@ -101,6 +101,10 @@ function renderDetail(
   );
 }
 
+/** The Change Log as shown: one Markdown list item per entry, in document order. */
+const logLines = () =>
+  within(screen.getByTestId('grovespec-change-log')).getAllByRole('listitem').map((li) => li.textContent);
+
 const CHANGELOG_PATH = 'docs/tasks/changelog/TASK-5.md';
 const notFound = () => new ApiError(404, 'FILE_NOT_FOUND', 'File not found');
 
@@ -119,47 +123,74 @@ beforeEach(() => {
 });
 
 describe('GrovespecNodeDetail — body sections', () => {
-  it('fetches the task file and renders Contract verbatim, the AC checklist with counts, and the Change Log', async () => {
+  it('fetches the task file and renders the Change Log as Markdown — never the Contract or the AC', async () => {
     renderDetail();
 
-    expect(await screen.findByText('takes: raw rows gives: panel model', { collapseWhitespace: true })).toBeInTheDocument();
+    expect(await screen.findByTestId('grovespec-change-log')).toBeInTheDocument();
     expect(mockReadFile).toHaveBeenCalledWith('test-slug', 'docs/tasks/TASK-5.md');
 
-    expect(screen.getByText('Contract')).toBeInTheDocument();
-    expect(screen.getByText('1/2')).toBeInTheDocument(); // AC done/total
-    expect(screen.getByText('renders')).toBeInTheDocument();
-    expect(screen.getByText('filters')).toBeInTheDocument();
-    expect(screen.getByText('2026-07-20')).toBeInTheDocument();
-    expect(screen.getByText('detailed')).toBeInTheDocument();
+    // The Contract and the AC are read in the editor, not on the card (owner decision 2026-12-28).
+    expect(screen.queryByText('Contract')).not.toBeInTheDocument();
+    expect(screen.queryByText(/raw rows|panel model/)).not.toBeInTheDocument();
+    expect(screen.queryByText('AC')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^(renders|filters|1\/2)$/)).not.toBeInTheDocument();
+    expect(logLines()).toEqual(['2026-07-20 — detailed']);
+    expect(within(screen.getByTestId('grovespec-change-log')).getByText('2026-07-20').tagName).toBe('STRONG');
   });
 
-  it('degrades to the no-fixed-sections notice with an open-file action for legacy bodies', async () => {
-    mockReadFile.mockResolvedValue(fileResponse('## 개요\n한국어 헤더 문서\n## 약속\n프로즈'));
+  it('renders an entry\'s own Markdown', async () => {
+    mockFiles(fileResponse('## Change Log\n- 2026-07-21 — split `parseRows` out of **panel**'));
     renderDetail();
 
-    expect(await screen.findByText(/이 문서에 고정 섹션이 없습니다/)).toBeInTheDocument();
+    const log = await screen.findByTestId('grovespec-change-log');
+    expect(within(log).getByText('parseRows').tagName).toBe('CODE');
+    expect(within(log).getByText('panel').tagName).toBe('STRONG');
+    expect(logLines()).toEqual(['2026-07-21 — split parseRows out of panel']);
+  });
 
-    screen.getByRole('button', { name: '파일 열기' }).click();
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-slug', 'docs/tasks/TASK-5.md');
+  it('opens a link in an entry in this project', async () => {
+    mockFiles(fileResponse('## Change Log\n- 2026-07-22 — moved to [rows.ts](src/rows.ts)'));
+    renderDetail();
+
+    fireEvent.click(within(await screen.findByTestId('grovespec-change-log')).getByRole('link', { name: 'rows.ts' }));
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-slug', 'src/rows.ts', undefined);
+  });
+
+  it('has no open button of its own — the focus header\'s file icon opens the node file', async () => {
+    renderDetail();
+    await screen.findByTestId('grovespec-change-log');
+
+    expect(screen.queryByTitle('docs/tasks/TASK-5.md')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '스펙 열기' })).not.toBeInTheDocument();
+  });
+
+  it('shows no body for a file without a Change Log section (a legacy header)', async () => {
+    mockReadFile.mockResolvedValue(fileResponse('## 개요\n한국어 헤더 문서\n## 변경 이력\n- 2026-01-01 — 옛 기록'));
+    renderDetail();
+
+    await waitFor(() => expect(screen.queryByLabelText('노드 파일 로드 중…')).not.toBeInTheDocument());
+    expect(mockReadFile).toHaveBeenCalledTimes(1); // no Change Log section → no Change Log file to read
+    expect(screen.queryByText('Change Log')).not.toBeInTheDocument();
+    expect(screen.queryByText(/옛 기록|한국어 헤더/)).not.toBeInTheDocument();
   });
 
   it('shows the error notice when the fetch fails', async () => {
     mockReadFile.mockRejectedValue(new Error('boom'));
     renderDetail();
 
-    expect(await screen.findByText('작업 문서를 불러오지 못했습니다')).toBeInTheDocument();
+    expect(await screen.findByText('노드 파일을 불러오지 못했습니다')).toBeInTheDocument();
   });
 
-  it('shows the binary and truncated notices instead of sections', async () => {
+  it('shows the binary and large-file notices instead of sections', async () => {
     mockReadFile.mockResolvedValue(fileResponse(null));
     const { unmount } = renderDetail();
     expect(await screen.findByText('바이너리 파일 — 섹션을 표시할 수 없습니다')).toBeInTheDocument();
     unmount();
 
-    mockReadFile.mockResolvedValue(fileResponse(FULL_DOC, { isTruncated: true }));
+    mockReadFile.mockResolvedValue(fileResponse(null, { isLarge: true, isBinary: false }));
     renderDetail();
     expect(await screen.findByText('파일이 너무 큽니다 — 파일을 열어 확인하세요')).toBeInTheDocument();
-    expect(screen.queryByText('Contract')).not.toBeInTheDocument();
+    expect(screen.queryByText('Change Log')).not.toBeInTheDocument();
   });
 
   it('renders only the no-file notice for the body when filePath is absent — reviews and next step still render', () => {
@@ -168,7 +199,7 @@ describe('GrovespecNodeDetail — body sections', () => {
     ]);
 
     expect(mockReadFile).not.toHaveBeenCalled();
-    expect(screen.getByText('이 노드의 작업 파일이 없습니다')).toBeInTheDocument();
+    expect(screen.getByText('이 노드의 파일이 없습니다')).toBeInTheDocument();
     expect(screen.getByText('스펙 검증')).toBeInTheDocument();
     expect(screen.getByText('다음 스텝: grovespec grow')).toBeInTheDocument();
   });
@@ -178,8 +209,6 @@ describe('GrovespecNodeDetail — body sections', () => {
 // in its Change Log section; the entries live in changelog/TASK-N.md.
 describe('GrovespecNodeDetail — Change Log file (GroveSpec v0.28.0)', () => {
   const LINKED_DOC = [
-    '## Contract',
-    'gives: panel model',
     '## Change Log',
     '<!-- The entries live in their own file, changelog/TASK-5.md beside this one -->',
     '- [changelog/TASK-5.md](changelog/TASK-5.md)',
@@ -190,9 +219,8 @@ describe('GrovespecNodeDetail — Change Log file (GroveSpec v0.28.0)', () => {
     mockFiles(fileResponse(LINKED_DOC), fileResponse(CHANGELOG_FILE));
     renderDetail();
 
-    expect(await screen.findByText('implemented')).toBeInTheDocument();
-    expect(screen.getByText('sketched')).toBeInTheDocument();
-    expect(screen.getByText('2026-11-01')).toBeInTheDocument();
+    await screen.findByTestId('grovespec-change-log');
+    expect(logLines()).toEqual(['2026-11-01 — sketched', '2026-11-03 — implemented']);
     expect(screen.queryByText(/changelog\/TASK-5\.md/)).not.toBeInTheDocument();
     expect(mockReadFile).toHaveBeenCalledWith('test-slug', CHANGELOG_PATH);
   });
@@ -201,8 +229,8 @@ describe('GrovespecNodeDetail — Change Log file (GroveSpec v0.28.0)', () => {
     mockFiles(fileResponse(LINKED_DOC));
     renderDetail();
 
-    expect(await screen.findByText('gives: panel model')).toBeInTheDocument();
-    expect(screen.getByText('Change Log')).toBeInTheDocument();
+    expect(await screen.findByText('Change Log')).toBeInTheDocument();
+    expect(screen.queryByTestId('grovespec-change-log')).not.toBeInTheDocument();
     expect(screen.queryByText(/changelog\/TASK-5\.md/)).not.toBeInTheDocument();
     expect(screen.queryByText('Change Log 파일을 불러오지 못했습니다')).not.toBeInTheDocument();
   });
@@ -212,16 +240,16 @@ describe('GrovespecNodeDetail — Change Log file (GroveSpec v0.28.0)', () => {
     renderDetail();
 
     expect(await screen.findByText('Change Log 파일을 불러오지 못했습니다')).toBeInTheDocument();
-    expect(screen.getByText('gives: panel model')).toBeInTheDocument(); // the rest of the body still shows
+    expect(screen.getByText('Change Log')).toBeInTheDocument(); // under its own label
+    expect(screen.queryByTestId('grovespec-change-log')).not.toBeInTheDocument();
   });
 
   it('reads an unmoved section first and a Change Log file a step started early after it', async () => {
     mockFiles(fileResponse(FULL_DOC), fileResponse(CHANGELOG_FILE));
     renderDetail();
 
-    expect(await screen.findByText('implemented')).toBeInTheDocument();
-    const texts = screen.getAllByText(/^(detailed|sketched|implemented)$/).map((el) => el.textContent);
-    expect(texts).toEqual(['detailed', 'sketched', 'implemented']);
+    await screen.findByTestId('grovespec-change-log');
+    expect(logLines()).toEqual(['2026-07-20 — detailed', '2026-11-01 — sketched', '2026-11-03 — implemented']);
   });
 });
 
@@ -271,7 +299,7 @@ describe('GrovespecNodeDetail — review cycles (status-response source)', () =>
   it('omits the review section entirely when the node has no cycles', async () => {
     renderDetail();
 
-    await screen.findByText('Contract');
+    await screen.findByTestId('grovespec-change-log');
     expect(screen.queryByText('리뷰 사이클')).not.toBeInTheDocument();
   });
 });
@@ -331,13 +359,13 @@ describe('GrovespecNodeDetail — next-step hint (display only)', () => {
 
   it('shows no hint for done and for out-of-enum statuses', async () => {
     const { unmount } = renderDetail(makeNode({ status: 'done' }));
-    await screen.findByText('Contract');
+    await screen.findByTestId('grovespec-change-log');
     expect(screen.queryByText(/다음 스텝/)).not.toBeInTheDocument();
     expect(screen.queryByText(/이슈가 남아 있음/)).not.toBeInTheDocument();
     unmount();
 
     renderDetail(makeNode({ status: 'in-progress' }));
-    await screen.findByText('Contract');
+    await screen.findByTestId('grovespec-change-log');
     expect(screen.queryByText(/다음 스텝/)).not.toBeInTheDocument();
   });
 });
@@ -346,7 +374,7 @@ describe('GrovespecNodeDetail — unresolved blocked_by line', () => {
   it('spells out the unresolved blockers the mobile ⛓ badge collapses to a count', async () => {
     renderDetail(makeNode({ status: 'sketch' }), [], ['TASK-8', 'TASK-11']);
 
-    await screen.findByText('Contract'); // settle the async body fetch first
+    await screen.findByTestId('grovespec-change-log'); // settle the async body fetch first
     // Reuses the next-step card's blocked-line phrasing (ko: "⛓ {{ids}} done 대기").
     expect(screen.getByText('⛓ TASK-8, TASK-11 done 대기')).toBeInTheDocument();
   });
@@ -354,7 +382,7 @@ describe('GrovespecNodeDetail — unresolved blocked_by line', () => {
   it('omits the blocked line when there are no unresolved blockers', async () => {
     renderDetail();
 
-    await screen.findByText('Contract');
+    await screen.findByTestId('grovespec-change-log');
     expect(screen.queryByText(/done 대기/)).not.toBeInTheDocument();
   });
 });
@@ -362,16 +390,15 @@ describe('GrovespecNodeDetail — unresolved blocked_by line', () => {
 describe('GrovespecNodeDetail — stale response discipline', () => {
   it('drops the stale first response when the focus moves before it resolves', async () => {
     let resolveFirst: (value: FileReadResponse) => void = () => {};
-    mockReadFile
-      .mockImplementationOnce(
-        () =>
-          new Promise<FileReadResponse>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      )
-      .mockImplementationOnce(() =>
-        Promise.resolve(fileResponse('## Contract\nsecond node contract')),
-      );
+    mockReadFile.mockImplementation((_slug: string, path: string) => {
+      if (path.includes('/changelog/')) return Promise.reject(notFound());
+      if (path === 'docs/tasks/TASK-1.md') {
+        return new Promise<FileReadResponse>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve(fileResponse('## Change Log\n- 2026-07-21 — second node entry'));
+    });
 
     const { rerender } = renderDetail(makeNode({ id: 'TASK-1', filePath: 'docs/tasks/TASK-1.md' }));
     rerender(
@@ -382,14 +409,13 @@ describe('GrovespecNodeDetail — stale response discipline', () => {
       />,
     );
 
-    expect(await screen.findByText('second node contract')).toBeInTheDocument();
+    await screen.findByTestId('grovespec-change-log');
+    expect(logLines()).toEqual(['2026-07-21 — second node entry']);
 
     // The first (stale) response resolves late — it must not clobber the view.
-    resolveFirst(fileResponse('## Contract\nstale first contract'));
-    await waitFor(() => {
-      expect(screen.queryByText('stale first contract')).not.toBeInTheDocument();
-      expect(screen.getByText('second node contract')).toBeInTheDocument();
-    });
+    resolveFirst(fileResponse('## Change Log\n- 2026-07-20 — stale first entry'));
+    await waitFor(() => expect(mockReadFile).toHaveBeenCalledWith('test-slug', 'docs/tasks/changelog/TASK-1.md'));
+    await waitFor(() => expect(logLines()).toEqual(['2026-07-21 — second node entry']));
   });
 });
 
@@ -467,7 +493,7 @@ describe('GrovespecNodeDetail — review evidence (Story BS-43)', () => {
 
   it('adds no commit evidence to a spec (verify) cycle', async () => {
     renderDetail(makeNode({ status: 'approved' }), [cycle({ kind: 'verify', status: 'passed', recordPath: 'x.verify.yaml' })]);
-    await screen.findByText('Contract');
+    await screen.findByTestId('grovespec-change-log');
     expect(screen.queryByText('검토 근거')).toBeNull();
   });
 
@@ -479,9 +505,9 @@ describe('GrovespecNodeDetail — review evidence (Story BS-43)', () => {
     expect(mockGetEvidence).toHaveBeenCalledTimes(1);
     expect(mockGetEvidence).toHaveBeenCalledWith('test-slug', 'TASK-5');
     expect(screen.getByText(/여러 검토 주기의 커밋이 섞일 수 있어/)).toBeInTheDocument();
-    expect(screen.getByText('이 작업의 파일 1개가 검토 이후 바뀜 — 과거 검토는 지금 내용을 본 것이 아님')).toBeInTheDocument();
+    expect(screen.getByText('이 노드의 파일 1개가 검토 이후 바뀜 — 과거 검토는 지금 내용을 본 것이 아님')).toBeInTheDocument();
     expect(screen.getByText('현재 HEAD abcdef0')).toBeInTheDocument();
-    expect(screen.getByText(/작업 명세 파일은 검토·승인 단계가 상태를 고쳐 쓰므로/)).toBeInTheDocument();
+    expect(screen.getByText(/노드 파일은 검토·승인 단계가 상태를 고쳐 쓰므로/)).toBeInTheDocument();
     expect(screen.getByText(/파일은 지금 내용으로 열립니다/)).toBeInTheDocument();
     // outside the project → text, not a button
     expect(screen.getByText('../shared/util.ts').closest('button')).toBeNull();
@@ -499,26 +525,26 @@ describe('GrovespecNodeDetail — review evidence (Story BS-43)', () => {
   it.each([
     ['nothing moved', { commitsSince: 0, dirty: false, changedFiles: [] }, undefined, '검토 이후 바뀐 것 없음'],
     ['others moved', { commitsSince: 3, dirty: false, changedFiles: [] }, undefined,
-      '검토 이후 변경(커밋 3개)이 있지만 이 작업의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음'],
+      '검토 이후 변경(커밋 3개)이 있지만 이 노드의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음'],
     ['only uncommitted', { commitsSince: 0, dirty: true, changedFiles: [] }, undefined,
-      '검토 이후 변경(미커밋 변경)이 있지만 이 작업의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음'],
+      '검토 이후 변경(미커밋 변경)이 있지만 이 노드의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음'],
     ['no task files, later commits', { commitsSince: 2, dirty: false, changedFiles: [] }, { commits: [], files: [] },
-      '작업 파일을 정할 수 없어 비교 불가 — 검토 이후 변경(커밋 2개) 있음'],
+      '노드의 파일을 정할 수 없어 비교 불가 — 검토 이후 변경(커밋 2개) 있음'],
     ['no task files, nothing later', { commitsSince: 0, dirty: false, changedFiles: [] }, { commits: [], files: [] },
-      '작업 파일을 정할 수 없어 비교 불가 — 검토 이후 변경 없음'],
+      '노드의 파일을 정할 수 없어 비교 불가 — 검토 이후 변경 없음'],
     // The task file is left out of the comparison, so it alone is no comparison set.
     ['only the task file, later commits', { commitsSince: 2, dirty: false, changedFiles: [] },
       { commits: [{ commit: RC, subject: 'TASK-5: spec only' }], files: [{ repoPath: 'docs/tasks/TASK-5.md', path: 'docs/tasks/TASK-5.md' }] },
-      '작업 파일을 정할 수 없어 비교 불가 — 검토 이후 변경(커밋 2개) 있음'],
+      '노드의 파일을 정할 수 없어 비교 불가 — 검토 이후 변경(커밋 2개) 있음'],
   ])('relation to now: %s', async (_label, current, scope, line) => {
     mockGetEvidence.mockResolvedValue(evidence({ current, ...(scope && { scope }) }));
     renderDetail(makeNode({ status: 'done' }), [sealed()]);
     expand();
     expect(await screen.findByText(ko(line))).toBeInTheDocument();
     if (scope) {
-      if (scope.commits.length === 0) expect(screen.getByText('이 작업 id 로 기록된 커밋 없음 — 범위 확인 필요')).toBeInTheDocument();
+      if (scope.commits.length === 0) expect(screen.getByText('이 노드 id 로 기록된 커밋 없음 — 범위 확인 필요')).toBeInTheDocument();
       expect(screen.queryByText('검토 이후 바뀐 것 없음')).toBeNull();
-      expect(screen.queryByText(/이 작업의 파일은 바뀌지 않음/)).toBeNull();
+      expect(screen.queryByText(/이 노드의 파일은 바뀌지 않음/)).toBeNull();
     }
   });
 
@@ -588,7 +614,7 @@ describe('GrovespecNodeDetail — review evidence (Story BS-43)', () => {
     renderDetail(makeNode({ status: 'done' }), [sealed()]);
     expand();
     expect(await screen.findByText(/근거를 불러오지 못했습니다/)).toBeInTheDocument();
-    expect(screen.getByText('Contract')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-change-log')).toBeInTheDocument();
     expect(screen.getByText('코드 리뷰')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByText('기준: 기록되지 않음 · 대상: f39dff8')).toBeInTheDocument();
@@ -642,5 +668,64 @@ describe('GrovespecNodeDetail — review evidence (Story BS-43)', () => {
     }
     const text = document.body.textContent ?? '';
     for (const forbidden of ['검증 실패', '무효', '통과함', '유효함']) expect(text).not.toContain(forbidden);
+  });
+});
+
+// Story BS-55: a long Change Log folds to its newest entries.
+describe('GrovespecNodeDetail — a long Change Log folds (Story BS-55)', () => {
+  const LONG_DOC = [
+    '## Contract',
+    ['line 1', 'line 2', 'line 3', 'line 4', 'line 5', 'line 6'].join('\n'),
+    '## AC',
+    ...Array.from({ length: 7 }, (_, i) => `- [ ] criterion ${i + 1}`),
+    '## Change Log',
+    ...Array.from({ length: 5 }, (_, i) => `- 2026-11-0${i + 1} — entry ${i + 1}`),
+  ].join('\n');
+
+  /** Any node file reads as `doc`; no Change Log file exists. */
+  function mockDoc(doc: string) {
+    mockReadFile.mockImplementation((_slug: string, path: string) =>
+      path.includes('/changelog/') ? Promise.reject(notFound()) : Promise.resolve(fileResponse(doc)),
+    );
+  }
+  const renderFormat = (format: '1' | '2', node = makeNode()) =>
+    render(<GrovespecNodeDetail node={node} reviews={[]} projectSlug="test-slug" format={format} />);
+
+  it.each(['1', '2'] as const)('format %s: the newest three entries — the rest behind "more", and back', async (format) => {
+    mockDoc(LONG_DOC);
+    renderFormat(format);
+
+    await screen.findByTestId('grovespec-change-log');
+    // The Contract and the AC stay in the editor.
+    expect(screen.queryByText(/line 1|criterion/)).not.toBeInTheDocument();
+    expect(logLines()).toEqual(['2026-11-03 — entry 3', '2026-11-04 — entry 4', '2026-11-05 — entry 5']);
+
+    fireEvent.click(screen.getByRole('button', { name: '이전 기록 2개 더 보기' }));
+    expect(logLines()).toHaveLength(5);
+    expect(logLines()[0]).toBe('2026-11-01 — entry 1');
+
+    fireEvent.click(screen.getByRole('button', { name: '접기' }));
+    expect(logLines()).toHaveLength(3);
+  });
+
+  it('starts folded again on another node', async () => {
+    mockDoc(LONG_DOC);
+    const { rerender } = renderFormat('2');
+    fireEvent.click(await screen.findByRole('button', { name: '이전 기록 2개 더 보기' }));
+    expect(logLines()).toHaveLength(5);
+
+    rerender(
+      <GrovespecNodeDetail node={makeNode({ id: 'TASK-6', filePath: 'docs/tasks/TASK-6.md' })} reviews={[]} projectSlug="test-slug" format="2" />,
+    );
+    await waitFor(() => expect(mockReadFile).toHaveBeenCalledWith('test-slug', 'docs/tasks/TASK-6.md'));
+    expect(await screen.findByRole('button', { name: '이전 기록 2개 더 보기' })).toBeInTheDocument();
+    expect(logLines()).toHaveLength(3);
+  });
+
+  it('offers no "more" for sections within their limits', async () => {
+    mockDoc(FULL_DOC);
+    renderFormat('2');
+    await screen.findByTestId('grovespec-change-log');
+    expect(screen.queryByRole('button', { name: /더 보기|접기/ })).not.toBeInTheDocument();
   });
 });

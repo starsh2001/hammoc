@@ -661,3 +661,68 @@ describe('getGrovespecMilestone', () => {
       .toEqual({ number: 2, closed: true });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Hotfix alignment and work packages (GroveSpec 0.29.0 / 0.30.0, ISSUE-188)
+// ---------------------------------------------------------------------------
+
+describe('computeGrovespecNextSteps — align and work packages (ISSUE-188)', () => {
+  const building = (extra: Partial<GrovespecStatusResponse>): GrovespecStatusResponse => ({
+    ...makeResponse({
+      tree: [node('TASK-1', 'root', 'done', {
+        children: [
+          node('TASK-2', 'auth', 'approved'),
+          node('TASK-3', 'session', 'approved', { blockedBy: ['TASK-2'] }),
+          node('TASK-4', 'billing', 'draft'),
+        ],
+      })],
+      derived: { nodeCount: 4, progress: { done: 1, total: 4 }, actionableIds: ['TASK-2', 'TASK-4'] },
+    }),
+    ...extra,
+  });
+  const HOTFIX = { commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', subject: 'hotfix: login crashed' };
+  const WP = { path: '.grovespec/packages.yaml', problems: [], list: [{ id: 'WP-1', model: 'sonnet', nodes: ['TASK-2', 'TASK-3'], open: true }] };
+
+  it('an owed hotfix routes align ahead of every node step', () => {
+    const res = computeGrovespecNextSteps(building({ hotfixes: { owed: [HOTFIX], broken: null } }));
+    expect(res.phase).toBe('align');
+    expect(res.recommendations).toEqual([
+      { kind: 'align', hotfixes: [HOTFIX], skillCommand: 'grovespec revise align a1b2c3d' },
+    ]);
+  });
+
+  it('an armed recheck still goes first, as in runtime next', () => {
+    const res = computeGrovespecNextSteps(building({
+      hotfixes: { owed: [HOTFIX], broken: null },
+      recheck: { state: 'armed', path: '.grovespec/candidates.yaml', open: [], armed: [{ node: 'TASK-1', from: 'TASK-2', need: 'x', declared: '', closed: '', verdict: '' }], waiting: [], broken: null, waitProblems: [] },
+    }));
+    expect(res.phase).toBe('recheck');
+  });
+
+  it('an unreadable hotfix history and a package ledger problem are diagnoses, not node work', () => {
+    const align = computeGrovespecNextSteps(building({ hotfixes: { owed: [], broken: 'git log failed' } }));
+    expect(align.phase).toBe('align-error');
+    expect(align.recommendations).toEqual([expect.objectContaining({ kind: 'align-error' })]);
+    expect(align.recommendations[0]).not.toHaveProperty('filePath');
+
+    const pkg = computeGrovespecNextSteps(building({ packages: { ...WP, problems: ['.grovespec/packages.yaml  entry 1  model is empty'] } }));
+    expect(pkg.phase).toBe('package-error');
+    expect(pkg.recommendations).toEqual([expect.objectContaining({ kind: 'package-error', filePath: '.grovespec/packages.yaml' })]);
+  });
+
+  it('offers an open package once in place of its members, and a member blocked by a fellow member is not blocked', () => {
+    const res = computeGrovespecNextSteps(building({ packages: WP }));
+    expect(res.phase).toBe('build');
+    expect(res.recommendations).toEqual([
+      { kind: 'package', packageId: 'WP-1', model: 'sonnet', nodeIds: ['TASK-2', 'TASK-3'], skillCommand: 'grovespec package WP-1' },
+      expect.objectContaining({ kind: 'node', nodeId: 'TASK-4', step: 'verify' }),
+    ]);
+    expect(res.blocked).toEqual([]);
+  });
+
+  it('a closed or dropped package leaves its nodes to run one by one', () => {
+    const res = computeGrovespecNextSteps(building({ packages: { ...WP, list: [{ ...WP.list[0], open: false }] } }));
+    expect(res.recommendations.map((r) => r.kind)).toEqual(['node', 'node']);
+    expect(res.blocked).toEqual([expect.objectContaining({ nodeId: 'TASK-3', unresolvedIds: ['TASK-2'] })]);
+  });
+});

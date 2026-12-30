@@ -73,6 +73,8 @@ import {
   HAMMOC_BOARD_ISSUES_MIGRATE_TOOL,
 } from '../hammocMcpBoardTools.js';
 import {
+  HAMMOC_GROVESPEC_UPGRADE_TOOL,
+  HAMMOC_WEAVEDOC_UPGRADE_TOOL,
   HAMMOC_PROJECT_BROWSE_FOLDERS_TOOL,
   HAMMOC_PROJECT_COMMANDS_LIST_TOOL,
   HAMMOC_PROJECT_DELETE_TOOL,
@@ -82,6 +84,11 @@ import {
   HAMMOC_PROJECT_PERMISSION_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL,
   HAMMOC_PROJECT_RELOCATION_LIST_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_LIST_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL,
   HAMMOC_PROJECT_SETTINGS_READ_TOOL,
   HAMMOC_PROJECT_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_TRANSITION_PREVIEW_TOOL,
@@ -102,6 +109,8 @@ import {
   HAMMOC_SESSION_DELETE_TOOL,
   HAMMOC_SESSION_CLEANUP_PHANTOM_TOOL,
   HAMMOC_SESSION_PERMISSION_MODE_TOOL,
+  HAMMOC_SESSION_MCP_RELOAD_TOOL,
+  HAMMOC_SESSION_ENGINE_RESTART_TOOL,
 } from '../hammocMcpSessionTidyTools.js';
 import {
   HAMMOC_SESSION_SEND_TOOL,
@@ -153,6 +162,9 @@ import {
   HAMMOC_CODEX_USAGE_TOOL,
   HAMMOC_CODEX_RESET_CREDIT_USE_TOOL,
   HAMMOC_CODEX_INSTALL_TOOL,
+  HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL,
+  HAMMOC_CODEX_IMAGE_CLEANUP_TOOL,
+  HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL,
   HAMMOC_SERVER_STATUS_TOOL,
 } from '../hammocMcpAccountEngineTools.js';
 import {
@@ -251,9 +263,11 @@ const SESSION_TIDY_TOOLS = [
   HAMMOC_SESSION_DELETE_TOOL,
   HAMMOC_SESSION_CLEANUP_PHANTOM_TOOL,
   HAMMOC_SESSION_PERMISSION_MODE_TOOL,
+  HAMMOC_SESSION_MCP_RELOAD_TOOL,
+  HAMMOC_SESSION_ENGINE_RESTART_TOOL,
 ];
 
-// Story 61.4 — the fourteen project-admin tools.
+// Story 61.4 — the fourteen project-admin tools; Story BS-52 adds the GroveSpec upgrade, Story BS-54 the WeaveDoc upgrade.
 const PROJECT_ADMIN_TOOLS = [
   HAMMOC_PROJECT_VALIDATE_PATH_TOOL,
   HAMMOC_PROJECT_BROWSE_FOLDERS_TOOL,
@@ -264,11 +278,18 @@ const PROJECT_ADMIN_TOOLS = [
   HAMMOC_PROJECT_TRANSITION_PREVIEW_TOOL,
   HAMMOC_PROJECT_RELOCATION_LIST_TOOL,
   HAMMOC_PROJECT_METHODOLOGY_INSTALL_TOOL,
+  HAMMOC_GROVESPEC_UPGRADE_TOOL,
+  HAMMOC_WEAVEDOC_UPGRADE_TOOL,
   HAMMOC_PROJECT_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_PERMISSION_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_TRANSITION_TOOL,
   HAMMOC_PROJECT_DELETE_TOOL,
   HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_LIST_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL,
 ];
 import { preferencesService } from '../preferencesService.js';
 import { HAMMOC_PROJECT_ASK_TOOL } from '../hammocMcpProjectAskTools.js';
@@ -468,13 +489,13 @@ describe('Hammoc MCP endpoint (Story 40.1)', () => {
   // Story 58.1 project_asset_list = 25; Story 58.2 project_ask = 26; Story BS-35
   // project_relocate = 27; Story BS-39 backup setup tools = 34; Story 60.3 session_start +
   // overview = 36; Story 61.3 board tools = 45; Story 61.4 project-admin tools = 59; Story 61.5
-  // session-tidy + permission mode = 72; Story 61.6 conversation flow = 79; Story 61.7 Git reads = 82; Story 61.8 runner / snippet / schedule = 100; Story 61.9 settings / account / engine / backup = 125; Story 61.10 harness workbench = 153; Story 61.12 fork = 154; Story 61.13 methodology = 159; Story 61.14 harness code-run / guard surface = 173; Story 61.15 transcript retention = 175; Story 61.11 dashboard status = 176; RU-05.1 v2 #13 confirmation status = 177; RU-13.4 v2 #29 backup disconnect = 178 — listed
+  // session-tidy + permission mode = 72; Story 61.6 conversation flow = 79; Story 61.7 Git reads = 82; Story 61.8 runner / snippet / schedule = 100; Story 61.9 settings / account / engine / backup = 125; Story 61.10 harness workbench = 153; Story 61.12 fork = 154; Story 61.13 methodology = 159; Story 61.14 harness code-run / guard surface = 173; Story 61.15 transcript retention = 175; Story 61.11 dashboard status = 176; RU-05.1 v2 #13 confirmation status = 177; RU-13.4 v2 #29 backup disconnect = 178; ISSUE-192 engine MCP reload / restart = 180; Story BS-52 GroveSpec upgrade = 181; Story BS-54 WeaveDoc upgrade = 182; ISSUE-195 project archive = 187; ISSUE-196 Codex image cleanup = 190 — listed
   // under the all-features selection, as the standard one hides the three R5 board tools and
   // the project-admin bundle)
   // + the FIRST array-typed arg schema of Epic 40 (z.array serialization + content roundtrip),
   // covered deterministically (every call below stops at a validation judgment BEFORE any
   // side effect).
-  it('lists all one hundred seventy-eight tools with chain_push args (incl. the array) serialized to JSON Schema', async () => {
+  it('lists all one hundred ninety tools with chain_push args (incl. the array) serialized to JSON Schema', async () => {
     // The all-features selection (Story 61.3, AC 11): the server reads the global default per call.
     const realPrefs = preferencesService.getEffectivePreferences.bind(preferencesService);
     vi.spyOn(preferencesService, 'getEffectivePreferences').mockImplementation(async () => ({
@@ -582,6 +603,9 @@ describe('Hammoc MCP endpoint (Story 40.1)', () => {
           HAMMOC_CODEX_USAGE_TOOL,
           HAMMOC_CODEX_RESET_CREDIT_USE_TOOL,
           HAMMOC_CODEX_INSTALL_TOOL,
+          HAMMOC_CODEX_IMAGE_CLEANUP_PREVIEW_TOOL,
+          HAMMOC_CODEX_IMAGE_CLEANUP_TOOL,
+          HAMMOC_CODEX_IMAGE_CLEANUP_CANCEL_TOOL,
           HAMMOC_SERVER_STATUS_TOOL,
           HAMMOC_BACKUP_BINARY_PATH_TOOL,
           HAMMOC_BACKUP_SNAPSHOTS_TOOL,

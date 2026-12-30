@@ -14,7 +14,8 @@
  * - Incomplete code block handling during streaming
  */
 
-import { memo, useMemo, useCallback, useState } from 'react';
+import { memo, useMemo, useCallback, useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import type { ImgHTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImageOff } from 'lucide-react';
@@ -24,11 +25,10 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { CodeBlock } from './CodeBlock';
 import { useThrottle } from '../hooks/useThrottle';
-import { useFileStore } from '../stores/fileStore';
-import { useImageViewerStore } from '../stores/imageViewerStore';
-import { usePdfViewerStore } from '../stores/pdfViewerStore';
 import { useMessageStore } from '../stores/messageStore';
-import { isImagePath, isPdfPath } from '../utils/languageDetect';
+import { openLinkTarget } from '../utils/fileOpenUtils';
+import { usePreferencesStore } from '../stores/preferencesStore';
+import { askSecurityOverride } from '../stores/securityOverrideStore';
 
 /**
  * Check if a URL is an external link (not a relative file path).
@@ -36,9 +36,112 @@ import { isImagePath, isPdfPath } from '../utils/languageDetect';
  * Non-external: relative paths like "src/app.ts", "./README.md", "docs/guide.md"
  */
 function isExternalUrl(href: string): boolean {
+  // `//host/x` is a network share path here, not a protocol-relative web URL — a chat
+  // links files, and such a link opens nothing useful in a new tab (Story BS-48).
   return /^(?:https?|mailto|tel|ftp|data|javascript|blob|wss?):/i.test(href)
-    || href.startsWith('//')
     || href.startsWith('#');
+}
+
+/**
+ * A Windows folder link ending in a backslash — `[x](src\utils\)`, `[x](<D:\a b\>)` —
+ * would not parse: markdown reads `\)` / `\>` as an escaped closer, so the link never
+ * ends and shows as text. Such a trailing backslash is doubled (an escaped backslash,
+ * which the link keeps as one) outside code, so the link stays a link (Story BS-48).
+ * Code is left as written: fenced blocks (``` or ~~~, three or more, closed by a fence of
+ * the same character at least as long), indented blocks (four spaces or a tab after a
+ * blank line), and inline code (a backtick run closed by a run of the same length, across
+ * lines within a paragraph).
+ */
+function keepTrailingBackslashInLinks(markdown: string): string {
+  // Empty content (a card with no text yet) passes through, as the parser takes it.
+  if (!markdown || (!markdown.includes('\\)') && !markdown.includes('\\>'))) return markdown;
+  const odd = (run: string) => run.length % 2 === 1;
+  const fixLinks = (text: string) => text
+    .replace(/\]\(([^()\s<>]*?)(\\+)\)/g, (m, pre: string, run: string) => (odd(run) ? `](${pre}${run}\\)` : m))
+    .replace(/\]\(<([^<>\n]*?)(\\+)>\)/g, (m, pre: string, run: string) => (odd(run) ? `](<${pre}${run}\\>)` : m));
+  /** Prose with its inline code spans kept as they are. */
+  const fixProse = (text: string) => {
+    let out = '';
+    let i = 0;
+    while (i < text.length) {
+      const open = text.indexOf('`', i);
+      if (open < 0) break;
+      let runEnd = open;
+      while (text[runEnd] === '`') runEnd++;
+      const run = runEnd - open;
+      // The closing run: the same number of backticks, not part of a longer run.
+      let close = -1;
+      for (let j = text.indexOf('`', runEnd); j >= 0; j = text.indexOf('`', j)) {
+        let k = j;
+        while (text[k] === '`') k++;
+        if (k - j === run) { close = j; break; }
+        j = k;
+      }
+      if (close < 0) { out += fixLinks(text.slice(i, runEnd)); i = runEnd; continue; }
+      out += fixLinks(text.slice(i, open)) + text.slice(open, close + run);
+      i = close + run;
+    }
+    return out + fixLinks(text.slice(i));
+  };
+
+  const lines = markdown.split('\n');
+  const out: string[] = [];
+  let prose: string[] = [];
+  const flush = () => {
+    if (prose.length) out.push(fixProse(prose.join('\n')));
+    prose = [];
+  };
+  let fence: { char: string; length: number } | null = null;
+  let previousBlank = true;
+  let inIndented = false;
+  for (const line of lines) {
+    if (fence) {
+      out.push(line);
+      const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (close && close[1][0] === fence.char && close[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (open) {
+      flush();
+      out.push(line);
+      fence = { char: open[1][0], length: open[1].length };
+      previousBlank = false;
+      inIndented = false;
+      continue;
+    }
+    const blank = line.trim() === '';
+    if (!blank && /^( {4}|\t)/.test(line) && (previousBlank || inIndented)) {
+      flush();
+      out.push(line);
+      inIndented = true;
+      previousBlank = false;
+      continue;
+    }
+    if (inIndented && blank) {
+      out.push(line);
+      previousBlank = true;
+      continue;
+    }
+    inIndented = false;
+    prose.push(line);
+    previousBlank = blank;
+  }
+  flush();
+  return out.join('\n');
+}
+
+/**
+ * A `file:` URL as the path it names (Story BS-48): `file:///D:/x` → `D:/x`,
+ * `file:///home/x` and `file://localhost/home/x` → `/home/x`, `file://host/share/x` →
+ * `//host/share/x` (a network share). Anything else is returned as is.
+ */
+function fileUrlToPath(href: string): string {
+  const m = href.match(/^file:\/\/([^/]*)(\/.*)?$/i);
+  if (!m) return href;
+  const [, host, rest = '/'] = m;
+  if (host && host.toLowerCase() !== 'localhost') return `//${host}${rest}`;
+  return /^\/[A-Za-z]:/.test(rest) ? rest.slice(1) : rest;
 }
 
 /**
@@ -57,13 +160,16 @@ function stripWindowsDriveSlash(path: string): string {
  * nothing. No real scheme is a single letter, so admitting single-letter
  * "schemes" lets drive paths through and nothing else.
  */
-const WINDOWS_DRIVE_PATH = /^[A-Za-z]:\//;
+// Either separator: `D:\repo\x` arrives with its backslashes percent-encoded (`D:%5Crepo`).
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:(?:\/|\\|%5C)/i;
+const FILE_URL = /^file:\/\//i;
 const DRIVE_LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'];
 const sanitizeSchema = {
   ...defaultSchema,
   protocols: {
     ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.href ?? []), ...DRIVE_LETTERS],
+    // `file:` links name local files (Story BS-48); the click opens them in Hammoc.
+    href: [...(defaultSchema.protocols?.href ?? []), ...DRIVE_LETTERS, 'file'],
     src: [...(defaultSchema.protocols?.src ?? []), ...DRIVE_LETTERS],
   },
 };
@@ -78,13 +184,14 @@ function urlTransform(url: string): string {
   if (sessionMatch) {
     return sessionMatch[1] + sessionMatch[2].replace(/#/g, '%23');
   }
-  if (WINDOWS_DRIVE_PATH.test(url)) return url;
+  if (WINDOWS_DRIVE_PATH.test(url) || FILE_URL.test(url)) return url;
   return defaultUrlTransform(url);
 }
 
 /** An absolute path — a drive path (D:/x, D:\x) or a rooted one (/home/x) — names its file on its own. */
 function isAbsolutePath(path: string): boolean {
-  return /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('/') || path.startsWith('\\');
+  // `~`, `~/x`: the server's home folder (Story BS-48) — never under a document's folder.
+  return /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('/') || path.startsWith('\\') || /^~([/\\]|$)/.test(path);
 }
 
 /** The root an absolute base folder starts from — a drive (D:/), a UNC share (//) or `/` — or '' for a relative one. */
@@ -107,7 +214,13 @@ function resolvePath(basePath: string, relative: string): string {
   const resolved: string[] = [];
   for (const p of parts) {
     if (p === '.' || p === '') continue;
-    if (p === '..') { resolved.pop(); continue; }
+    if (p === '..') {
+      // Climbing above a relative base keeps the step (`docs` + `../../x` → `../x`, which the
+      // server resolves from the project root); an absolute base stops at its root.
+      if (resolved.length > 0 && resolved[resolved.length - 1] !== '..') resolved.pop();
+      else if (!root) resolved.push('..');
+      continue;
+    }
     resolved.push(p);
   }
   return root + resolved.join('/');
@@ -320,35 +433,75 @@ function MarkdownImage({
   src,
   alt,
   imgProps,
+  projectSlug,
 }: {
   src?: string;
   alt?: string;
   imgProps: ImgHTMLAttributes<HTMLImageElement>;
+  projectSlug?: string | null;
 }) {
   const { t } = useTranslation('chat');
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  if (src !== undefined && failedSrc === src) {
+  // BS-49: an external image the app's CSP blocks may be shown through the server's relay,
+  // after a warning — only with the security-override switch on. The relay answers only this
+  // screen's own request (a header an `<img>` elsewhere cannot send), so the image is fetched
+  // here and shown from a local object URL.
+  const overrideOn = usePreferencesStore((s) => s.preferences.securityOverrideEnabled !== false);
+  const [relayed, setRelayed] = useState<{ for: string; url: string } | null>(null);
+  useEffect(() => () => { if (relayed) URL.revokeObjectURL(relayed.url); }, [relayed]);
+  const relayedSrc = relayed && relayed.for === src ? relayed.url : null;
+  const shownSrc = relayedSrc ?? src;
+  const relay = async (address: string) => {
+    if (!projectSlug || !(await askSecurityOverride('externalImage', address))) return;
+    try {
+      const res = await fetch(`/api/projects/${projectSlug}/external-image?url=${encodeURIComponent(address)}`, {
+        headers: { 'X-Hammoc-Relay': '1' },
+        credentials: 'same-origin',
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+        throw new Error(body?.error?.message ?? t('messageBubble.imageLoadFailed'));
+      }
+      setRelayed({ for: address, url: URL.createObjectURL(await res.blob()) });
+    } catch (err) {
+      toast.error((err as Error).message || t('messageBubble.imageLoadFailed'));
+    }
+  };
+  if (shownSrc !== undefined && failedSrc === shownSrc) {
     const reason = t('messageBubble.imageLoadFailed');
+    const canRelay = overrideOn && !relayedSrc && !!projectSlug && !!src && /^https?:\/\//i.test(src);
     return (
-      <span
-        role="img"
-        aria-label={alt ? `${alt} — ${reason}` : reason}
-        title={reason}
-        className="text-gray-500 dark:text-gray-400 [overflow-wrap:anywhere]"
-        data-testid="markdown-image-failed"
-      >
-        <ImageOff size="1em" aria-hidden="true" className="inline-block align-[-0.125em] mr-1" />
-        {alt || reason}
+      <span className="[overflow-wrap:anywhere]">
+        <span
+          role="img"
+          aria-label={alt ? `${alt} — ${reason}` : reason}
+          title={reason}
+          className="text-gray-500 dark:text-gray-400"
+          data-testid="markdown-image-failed"
+        >
+          <ImageOff size="1em" aria-hidden="true" className="inline-block align-[-0.125em] mr-1" />
+          {alt || reason}
+        </span>
+        {canRelay && (
+          <button
+            type="button"
+            className="ml-2 text-xs text-red-600 dark:text-red-400 hover:underline"
+            data-testid="markdown-image-relay"
+            onClick={() => { void relay(src); }}
+          >
+            {t('markdown.showExternalImage')}
+          </button>
+        )}
       </span>
     );
   }
   return (
     <img
-      src={src}
+      src={shownSrc}
       alt={alt ?? ''}
       className="max-w-full h-auto rounded"
       {...imgProps}
-      onError={() => { if (src !== undefined) setFailedSrc(src); }}
+      onError={() => { if (shownSrc !== undefined) setFailedSrc(shownSrc); }}
     />
   );
 }
@@ -385,7 +538,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
   // Process content for incomplete code blocks during streaming
   const processedContent = useMemo(() => {
-    if (!isStreaming) return throttledContent;
+    if (!isStreaming) return keepTrailingBackslashInLinks(throttledContent);
 
     // Check for unclosed code blocks
     const codeBlockPattern = /```/g;
@@ -393,10 +546,10 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
     // If odd number of ```, add closing ```
     if (matches.length % 2 !== 0) {
-      return throttledContent + '\n```';
+      return keepTrailingBackslashInLinks(throttledContent + '\n```');
     }
 
-    return throttledContent;
+    return keepTrailingBackslashInLinks(throttledContent);
   }, [throttledContent, isStreaming]);
 
   // Memoize components object to prevent unnecessary re-renders
@@ -443,6 +596,10 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           // Decode first to get the raw file path so fileSystemApi doesn't double-encode.
           let decoded: string;
           try { decoded = decodeURIComponent(href); } catch { decoded = href; }
+          decoded = fileUrlToPath(decoded);
+          // Markdown reads `\\server\share` as an escaped backslash and leaves one: a
+          // link opening with a single backslash is that network share (Story BS-48).
+          if (/^\\(?!\\)/.test(decoded)) decoded = `\\${decoded}`;
           // Parse line-number fragment: #L42 or #L42-L51 (only at end of href).
           // Plain '#' in filenames (e.g. "report_#03.md") must not be treated as a fragment.
           const fragmentMatch = decoded.match(/#(L\d+(?:-L\d+)?)$/);
@@ -473,14 +630,10 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                 // into that project and relative to that document.
                 const projectSlug = propProjectSlug ?? useMessageStore.getState().currentProjectSlug;
                 if (!projectSlug) return;
-                const target = resolvePath(basePath, filePath);
-                if (isImagePath(target)) {
-                  useImageViewerStore.getState().openImageViewer(projectSlug, target);
-                } else if (isPdfPath(target)) {
-                  usePdfViewerStore.getState().openPdfViewer(projectSlug, target);
-                } else {
-                  useFileStore.getState().requestFileNavigation(projectSlug, target, targetLine);
-                }
+                // A trailing slash marks a folder link; resolving against a base folder drops it.
+                const resolved = resolvePath(basePath, filePath);
+                const target = /[\\/]$/.test(filePath) && !/[\\/]$/.test(resolved) ? `${resolved}/` : resolved;
+                void openLinkTarget(projectSlug, target, targetLine);
               }}
               className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
               title={t('markdown.openFile', { href })}
@@ -611,7 +764,14 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
             src = `/api/projects/${slug}/fs/raw?path=${encodeURIComponent(resolved)}`;
           }
         }
-        return <MarkdownImage src={src} alt={alt} imgProps={imgProps} />;
+        return (
+          <MarkdownImage
+            src={src}
+            alt={alt}
+            imgProps={imgProps}
+            projectSlug={propProjectSlug ?? useMessageStore.getState().currentProjectSlug}
+          />
+        );
       },
 
       // Horizontal rule

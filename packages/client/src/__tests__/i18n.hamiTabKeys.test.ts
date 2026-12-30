@@ -22,7 +22,8 @@ const CASES: Array<{ key: string; vars?: Record<string, string | number> }> = [
   ...['relocating', 'engine', 'other'].map((k) => ({ key: `hami.tab.error.${k}`, vars: { name: 'Mo' } })),
   { key: 'hami.window.label', vars: { name: 'Mo' } },
   { key: 'hami.fab.label', vars: { name: 'Mo' } },
-  { key: 'hami.fab.counts', vars: { decisions: 3, unread: 7 } },
+  { key: 'hami.fab.counts', vars: { count: 1 } },
+  { key: 'hami.fab.counts', vars: { count: 10 } },
   { key: 'hami.fab.talk', vars: { name: 'Mo' } },
   // Only Hami's reply names the assistant.
   ...HAMI_BUBBLE_KINDS.map((k) => ({ key: `hami.bubble.kind.${k}`, ...(k === 'hamiReply' ? { vars: { name: 'Mo' } } : {}) })),

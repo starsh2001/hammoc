@@ -3,10 +3,10 @@
  * [Source: Story 45.3 - Task 1.3]
  *
  * Pure derivations, so no DOM: filtering, lens definitions, highlight splitting,
- * badge contract order and the source palette. The two definitions that are
- * easy to get quietly wrong get their own cases — `unverified` EXCLUDING
- * `legacy-unbound` (it has to be the same three-value set the offer card uses)
- * and the conflict lens honouring only the ids it was handed.
+ * badge contract order and the source palette. The definitions that are easy
+ * to get quietly wrong get their own cases — a category lens reading the
+ * runtime's category verbatim (an unjudged card is in none) and the conflict
+ * lens honouring only the ids it was handed.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -16,13 +16,13 @@ import {
   WEAVEDOC_LENSES,
   filterWeavedocTruths,
   highlightSegments,
+  isCategoryLens,
   sourceColor,
   truthBadges,
-  truthMatchesBody,
   truthMatchesLens,
   type WeavedocMineFilters,
 } from '../weavedocMine';
-import { makeWeavedocMaterial, makeWeavedocTruth } from '../../test-utils/weavedocFixtures';
+import { makeWeavedocJudgment, makeWeavedocMaterial, makeWeavedocTruth } from '../../test-utils/weavedocFixtures';
 
 const NO_CONFLICTS = new Set<string>();
 
@@ -35,8 +35,13 @@ function ids(truths: WeavedocTruth[]): string[] {
 }
 
 describe('weavedocMine · lenses', () => {
-  it('exposes the five lenses in chip order', () => {
-    expect(WEAVEDOC_LENSES).toEqual(['all', 'fullText', 'recheck', 'unverified', 'conflict']);
+  it('exposes the lenses in chip order — every runtime category between full-text and conflict', () => {
+    expect(WEAVEDOC_LENSES).toEqual([
+      'all', 'fullText',
+      'eligible', 'pending', 'review', 'unknown', 'inflight', 'blocked', 'uncurated', 'unverified',
+      'conflict',
+    ]);
+    expect(WEAVEDOC_LENSES.filter(isCategoryLens)).toHaveLength(8);
   });
 
   it('matches fullText on the display heuristic flag', () => {
@@ -44,24 +49,23 @@ describe('weavedocMine · lenses', () => {
     expect(truthMatchesLens(makeWeavedocTruth('t2'), 'fullText', NO_CONFLICTS)).toBe(false);
   });
 
-  it('matches recheck on adopted and derived only', () => {
-    const provenances = ['adopted', 'derived', 'stated', 'invented-value'];
-    const matched = provenances.filter((provenance) =>
-      truthMatchesLens(makeWeavedocTruth('t1', { provenance }), 'recheck', NO_CONFLICTS),
-    );
+  it("matches a category lens on the runtime's category verbatim", () => {
+    const usable = makeWeavedocTruth('t1');
+    const review = makeWeavedocTruth('t2', { judgment: makeWeavedocJudgment({ category: 'review' }) });
 
-    expect(matched).toEqual(['adopted', 'derived']);
+    expect(truthMatchesLens(usable, 'eligible', NO_CONFLICTS)).toBe(true);
+    expect(truthMatchesLens(review, 'eligible', NO_CONFLICTS)).toBe(false);
+    expect(truthMatchesLens(review, 'review', NO_CONFLICTS)).toBe(true);
+    expect(truthMatchesLens(usable, 'review', NO_CONFLICTS)).toBe(false);
   });
 
-  it('treats stale, failed and unrecorded as unverified but exempts legacy-unbound', () => {
-    // The same three-value set Story 45.2's verify offer uses. A fourth value
-    // here would make the offer promise cards this lens cannot show.
-    const verifications = ['stale', 'failed', 'unrecorded', 'verified', 'legacy-unbound'] as const;
-    const matched = verifications.filter((verification) =>
-      truthMatchesLens(makeWeavedocTruth('t1', { verification }), 'unverified', NO_CONFLICTS),
-    );
+  it('puts a card the runtime did not judge in no category lens — absent is never eligible', () => {
+    const unjudged = makeWeavedocTruth('t1', { judgment: undefined });
 
-    expect(matched).toEqual(['stale', 'failed', 'unrecorded']);
+    for (const lens of WEAVEDOC_LENSES.filter(isCategoryLens)) {
+      expect(truthMatchesLens(unjudged, lens, NO_CONFLICTS)).toBe(false);
+    }
+    expect(truthMatchesLens(unjudged, 'all', NO_CONFLICTS)).toBe(true);
   });
 
   it('matches conflict only against the id set it was handed', () => {
@@ -82,7 +86,7 @@ describe('weavedocMine · lenses', () => {
 describe('weavedocMine · filterWeavedocTruths', () => {
   const truths = [
     makeWeavedocTruth('t1', { source: 'm001', tags: ['음악', '가사'], claim: '야시장 가사 전문' }),
-    makeWeavedocTruth('t2', { source: 'm002', tags: ['음악'], claim: 'SUNO 원칙', body: '본문 A' }),
+    makeWeavedocTruth('t2', { source: 'm002', tags: ['음악'], claim: 'SUNO 원칙', asOf: '2026-03', assumptions: ['정책 불변'] }),
     makeWeavedocTruth('t3', { source: 'm001', tags: ['세하'], claim: '캐릭터', fullText: true }),
     makeWeavedocTruth('t4', { tags: [], claim: '출처 없는 카드' }),
   ];
@@ -121,10 +125,18 @@ describe('weavedocMine · filterWeavedocTruths', () => {
     expect(ids(sliced)).toEqual(['t1']);
   });
 
-  it('searches id, claim and body', () => {
+  it('searches the id and the meaning fields: claim, as_of, assumptions', () => {
     expect(ids(filterWeavedocTruths(truths, filters({ query: 't3' }), NO_CONFLICTS))).toEqual(['t3']);
     expect(ids(filterWeavedocTruths(truths, filters({ query: 'SUNO' }), NO_CONFLICTS))).toEqual(['t2']);
-    expect(ids(filterWeavedocTruths(truths, filters({ query: '본문 A' }), NO_CONFLICTS))).toEqual(['t2']);
+    expect(ids(filterWeavedocTruths(truths, filters({ query: '2026-03' }), NO_CONFLICTS))).toEqual(['t2']);
+    expect(ids(filterWeavedocTruths(truths, filters({ query: '정책 불변' }), NO_CONFLICTS))).toEqual(['t2']);
+  });
+
+  it('searches a non-stated provenance word, never "stated"', () => {
+    const cards = [makeWeavedocTruth('t1', { provenance: 'derived' }), makeWeavedocTruth('t2')];
+
+    expect(ids(filterWeavedocTruths(cards, filters({ query: 'derived' }), NO_CONFLICTS))).toEqual(['t1']);
+    expect(ids(filterWeavedocTruths(cards, filters({ query: 'stated' }), NO_CONFLICTS))).toEqual([]);
   });
 
   it('ignores case and surrounding whitespace in the query', () => {
@@ -133,10 +145,8 @@ describe('weavedocMine · filterWeavedocTruths', () => {
     ]);
   });
 
-  it('does not search the tag strings', () => {
-    // Tags are filtered with chips; letting them match the free-text box would
-    // return rows whose visible text never contains the query.
-    expect(ids(filterWeavedocTruths(truths, filters({ query: '세하' }), NO_CONFLICTS))).toEqual([]);
+  it('searches the tag strings too — the row highlights them, so the hit is visible', () => {
+    expect(ids(filterWeavedocTruths(truths, filters({ query: '세하' }), NO_CONFLICTS))).toEqual(['t3']);
   });
 
   it('combines the lens with the other axes', () => {
@@ -147,20 +157,6 @@ describe('weavedocMine · filterWeavedocTruths', () => {
     );
 
     expect(ids(sliced)).toEqual(['t3']);
-  });
-});
-
-describe('weavedocMine · truthMatchesBody', () => {
-  const truth = makeWeavedocTruth('t1', { claim: '가사 전문', body: '첫 줄\n둘째 줄' });
-
-  it('is false for an empty query', () => {
-    expect(truthMatchesBody(truth, '   ')).toBe(false);
-  });
-
-  it('is true only when the body itself carries the query', () => {
-    expect(truthMatchesBody(truth, '둘째')).toBe(true);
-    // Present in the claim, absent from the body — no auto-expand.
-    expect(truthMatchesBody(truth, '가사 전문')).toBe(false);
   });
 });
 
@@ -193,7 +189,7 @@ describe('weavedocMine · highlightSegments', () => {
   });
 
   it('reconstructs the original text exactly, newlines included', () => {
-    // Hard constraint 4: the verbatim body renders through this splitter, so
+    // Hard constraint 4: the mine's text renders through this splitter, so
     // the split has to be lossless.
     const body = '  첫 줄\n\n  둘째 줄  ';
     const joined = highlightSegments(body, '줄')
@@ -217,7 +213,6 @@ describe('weavedocMine · truthBadges', () => {
     const truth = makeWeavedocTruth('t1', {
       asOf: '2026-08-01',
       provenance: 'adopted',
-      verification: 'verified',
       fullText: true,
       source: 'm001',
     });
@@ -228,7 +223,6 @@ describe('weavedocMine · truthBadges', () => {
       'adopted',
       'planStage',
       'retractedSource',
-      'verified',
       'fullText',
     ]);
   });

@@ -58,12 +58,17 @@ export function compareBundleVersionsDesc(a: string, b: string): number {
  * version directory is there.
  */
 export async function newestBundledVersionDir(bundleDir: string): Promise<string | null> {
+  return (await bundledVersionDirs(bundleDir))[0] ?? null;
+}
+
+/** Every bundled version directory of a methodology, newest first ([] when none). */
+export async function bundledVersionDirs(bundleDir: string): Promise<string[]> {
   const dir = path.join(RESOURCES_ROOT, bundleDir);
   let entries: string[];
   try {
     entries = await fs.readdir(dir);
   } catch {
-    return null;
+    return [];
   }
   const versions: string[] = [];
   for (const entry of entries) {
@@ -74,5 +79,45 @@ export async function newestBundledVersionDir(bundleDir: string): Promise<string
     }
   }
   versions.sort(compareBundleVersionsDesc);
-  return versions.length > 0 ? path.join(dir, versions[0]) : null;
+  return versions.map((v) => path.join(dir, v));
+}
+
+/** A version directory's format never changes while it exists (the name is the version). */
+const bundleFormats = new Map<string, string | null>();
+
+/**
+ * The GroveSpec format a bundled runtime reads — the top-level `version:` of its
+ * config template (`.grovespec/templates/config.yaml`), which moves with the
+ * runtime's FORMAT constant (FORMATS.md "The format version"). A template
+ * without the line reads as format 1, like a project without one. Null when the
+ * template cannot be read.
+ */
+export async function grovespecBundleFormat(versionDir: string): Promise<string | null> {
+  const known = bundleFormats.get(versionDir);
+  if (known !== undefined) return known;
+  let format: string | null;
+  try {
+    const text = await fs.readFile(path.join(versionDir, '.grovespec', 'templates', 'config.yaml'), 'utf-8');
+    const line = text.replace(/^\uFEFF/, '').split(/\r?\n/).find((l) => /^version[ \t]*:/.test(l));
+    format = line === undefined ? '1' : line.replace(/^version[ \t]*:/, '').replace(/[ \t]#.*$/, '').trim() || '1';
+  } catch {
+    format = null;
+  }
+  bundleFormats.set(versionDir, format);
+  return format;
+}
+
+/**
+ * The newest bundled GroveSpec runtime that reads `format` — every project is
+ * read by a runtime of its own format, so Hammoc keeps the newest bundle of
+ * each format a release shipped. A format no bundle reads (a project newer than
+ * this Hammoc) gets the newest bundle, which refuses it in its own words. Null
+ * when nothing is bundled.
+ */
+export async function grovespecRuntimeDir(format: string): Promise<string | null> {
+  const dirs = await bundledVersionDirs('grovespec');
+  for (const dir of dirs) {
+    if ((await grovespecBundleFormat(dir)) === format) return dir;
+  }
+  return dirs[0] ?? null;
 }

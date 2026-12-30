@@ -8,10 +8,13 @@
  * Pressing the button (a click or a touch — owner request 2026-10-22; the hover hint
  * it replaces never showed on a phone) pops a menu bubble beside it instead: to
  * decide · unread · runs with their counts, and "talk to Hami", each opening the tab
- * there. While the tab is open, the press closes it.
+ * there (to decide and unread are one "notifications" row since 2026-12-23). While
+ * the tab is open, the press closes it. A bubble's tap goes to its conversation (one
+ * piece of news) or opens the notifications (several).
  *
  * Looks: calm (dark tile, cyan bell, thin border) · something waiting (the cyan
- * avatar tile with a white count badge) — never translucent. The page places it
+ * avatar tile with a white count badge) — never translucent. While one of Hami's
+ * conversations has a turn in progress a light runs round the tile (2026-12-24). The page places it
  * and fades the button group while its content scrolls (useScrollActivity).
  *
  * Where it shows is the page's call (not on the Hami screen, the project list, the
@@ -22,19 +25,19 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ClipboardCheck, Inbox, ListOrdered, MessageSquare, type LucideIcon } from 'lucide-react';
+import { Bell, ListOrdered, MessageSquare, type LucideIcon } from 'lucide-react';
 import { resolveAssistantEnabled } from '@hammoc/shared';
 import { usePreferencesStore } from '../../stores/preferencesStore';
 import { useFileStore } from '../../stores/fileStore';
 import { useDashboardStore } from '../../stores/dashboardStore';
-import { useRepresentativeSummary } from '../../hooks/useRepresentativeSummary';
+import { useHamiWorking, useRepresentativeSummary } from '../../hooks/useRepresentativeSummary';
 import { useRepresentativeName } from '../../hooks/useRepresentativeName';
 import { useHamiAlertStore } from '../../stores/hamiAlertStore';
 import { isHamiOpen, openHami, toggleHami, type HamiBranch, type HamiCounts, type HamiSurface } from '../../stores/hamiTabStore';
 import { useClickOutside } from '../../hooks/useClickOutside';
 import { useOverlayEscape } from '../../hooks/useOverlayEscape';
-import { HamiBubble } from './HamiBubble';
-import { HamiAvatar } from './HamiAvatar';
+import { HamiBubble, useOpenHamiAlert } from './HamiBubble';
+import { HamiAvatar, HamiWorkingRing } from './HamiAvatar';
 import { hamiRunsCount } from './HamiNewsChips';
 
 /**
@@ -97,8 +100,7 @@ interface HamiFloatingButtonProps {
 }
 
 const MENU_ROWS: Array<{ branch: HamiBranch; title: string; Icon: LucideIcon }> = [
-  { branch: 'decisions', title: 'hami.decisions.title', Icon: ClipboardCheck },
-  { branch: 'unread', title: 'hami.unread.title', Icon: Inbox },
+  { branch: 'notifications', title: 'hami.notifications.title', Icon: Bell },
   { branch: 'runs', title: 'hami.runs.title', Icon: ListOrdered },
 ];
 
@@ -110,7 +112,8 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
   const decisions = summary?.decisions ?? 0;
   const unread = summary?.unread ?? 0;
   const total = decisions + unread;
-  const bubble = useHamiAlertStore((s) => (s.current?.target === 'bubble' ? s.current : null));
+  const working = useHamiWorking(summary);
+  const bubble =useHamiAlertStore((s) => (s.current?.target === 'bubble' ? s.current : null));
   const [menuOpen, setMenuOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useClickOutside(rootRef, () => setMenuOpen(false));
@@ -125,6 +128,7 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
   // News on this screen pops a bubble here, not a small alert.
   useEffect(() => useHamiAlertStore.getState().registerButton(), []);
 
+  const openAlert = useOpenHamiAlert();
   const countsRef = useRef<HamiCounts>({ decisions, unread });
   countsRef.current = { decisions, unread };
   const toggle = useCallback(() => {
@@ -165,10 +169,10 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
 
   if (keyboardUp) return null;
 
-  const counts = total > 0 ? t('hami.fab.counts', { decisions, unread }) : '';
-  const label = counts ? `${t('hami.fab.label', { name })} · ${counts}` : t('hami.fab.label', { name });
+  const counts = total > 0 ? t('hami.fab.counts', { count: total }) : '';
+  const label = [t('hami.fab.label', { name }), working ? t('hami.working', { name }) : '', counts].filter(Boolean).join(' · ');
 
-  const menuCounts: Record<HamiBranch, number> = { decisions, unread, runs: hamiRunsCount(summary) };
+  const menuCounts: Record<HamiBranch, number> = { notifications: total, runs: hamiRunsCount(summary) };
   const menuRow = 'flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-sky-500/10 focus:outline-none focus-visible:bg-sky-500/10';
 
   return (
@@ -176,7 +180,7 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
       {bubble && !menuOpen && (
         <HamiBubble
           alerts={bubble.alerts}
-          onOpen={() => { useHamiAlertStore.getState().dismiss(); toggle(); }}
+          onOpen={() => { setMenuOpen(false); openAlert(bubble.alerts, surface, countsRef.current); }}
           onClose={() => useHamiAlertStore.getState().dismiss()}
         />
       )}
@@ -230,7 +234,9 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
           total > 0 ? 'shadow-lg shadow-sky-400/50 ring-2 ring-sky-300/80' : 'shadow-md'
         }`}
       >
-        <HamiAvatar className="w-full! h-full! rounded-2xl!" />
+        <HamiWorkingRing working={working} className="h-full w-full">
+          <HamiAvatar className="w-full! h-full! rounded-2xl!" />
+        </HamiWorkingRing>
         {total > 0 && (
           <span
             className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-gray-900 text-[10px] font-bold flex items-center justify-center border-2 border-white dark:border-surface-page"

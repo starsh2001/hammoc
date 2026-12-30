@@ -1,5 +1,19 @@
 # Hammoc 랜딩페이지와 상세 가이드
 
+## 독립 공개용 홈페이지
+
+[홈페이지](home/index.html) · [English](home/en.html) · [한국어](home/ko.html) · [Privacy Policy / 개인정보처리방침](home/privacy.html)
+
+처음 방문하면 브라우저의 표시 언어와 관계없이 영어로 열린다. 상단 언어 메뉴에서 선택한 언어는 이 브라우저의 로컬 저장소에 기억한다. `en.html`과 `ko.html`은 각각 해당 언어로 바로 열리는 주소다. 정책 페이지는 하나의 주소에서 선택한 언어를 표시하며, JavaScript를 끈 경우 영어와 한국어 본문을 차례로 제공한다.
+
+이 홈페이지는 기존 소개 사이트와 별개로 배포할 수 있다. `node scripts/serve-manual-site.mjs --host 127.0.0.1` 실행 후 `http://127.0.0.1:8766/home/`에서 확인한다. 공개할 때는 `home/` 안의 파일과 `assets/`만 정적 호스트에 올린다. 하위 경로를 사용한다면 홈페이지 주소는 `/`로 끝나도록 설정한다.
+
+Google OAuth에 사용할 때는 소유권을 확인한 도메인에서 홈페이지와 `privacy.html`을 로그인 없이 열 수 있게 하고, 홈페이지에서 연결한 정책 주소와 Google 동의 화면의 정책 주소를 일치시킨다. [Google 브랜드 확인 요건](https://support.google.com/cloud/answer/13464321)
+
+영어 홈페이지의 원본은 `home/index.html`, 한국어 원본은 `home/ko.html`이다. 한국어 정책은 `home/privacy.html`에서, 영어 정책은 루트의 `PRIVACY.md`에서 편집한다. 두 언어의 내용과 수정일을 함께 확인한다. 배포 전에 `node scripts/build-manual-site.mjs --home-only`로 영문 정책과 기존 영문 주소용 사본 `home/en.html`을 갱신한다. 일반 매뉴얼 빌드도 같은 작업을 수행한다.
+
+## 기존 소개와 상세 가이드
+
 영문·한국어 Hammoc 소개와 GroveSpec·WeaveDoc 전용 페이지, 한국어 상세 가이드 16개 장, 전체 영문 레퍼런스 17개 장을 제공하는 독립 정적 사이트입니다.
 
 Hammoc은 Claude나 Codex와 제품을 개발하고 관리하는 **도구**입니다. “제품은 내 뜻대로. 개발은 AI와 함께.”를 중심으로 도구 정의, 실제 개발 화면과 사례, 엔진 선택, 선택 가능한 방법론, PC·모바일 사용과 설치를 설명합니다. 두 엔진 중 하나만 사용하거나 함께 사용할 수 있으며 역할은 고정되어 있지 않습니다. 실제 프로젝트의 작업 환경은 **워크스페이스**라고 씁니다. 용어 정책은 `.claude/docs/ui-glossary.md`에 기록되어 있습니다.

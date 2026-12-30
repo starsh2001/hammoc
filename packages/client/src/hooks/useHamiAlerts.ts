@@ -28,10 +28,9 @@ import { usePreferencesStore } from '../stores/preferencesStore';
 import { useProjectStore } from '../stores/projectStore';
 import { useFileStore } from '../stores/fileStore';
 import { useHamiAlertStore, HAMI_BUBBLE_MS } from '../stores/hamiAlertStore';
-import { openHami } from '../stores/hamiTabStore';
 import { decisionAlerts, filterAlerts, newNewsAlerts, resolveHamiBubbles, type DecisionCounts, type HamiAlert } from '../utils/hamiBubbles';
 import { useSoftKeyboardUp } from '../components/representative/HamiFloatingButton';
-import { useHamiAlertText } from '../components/representative/HamiBubble';
+import { useHamiAlertText, useOpenHamiAlert } from '../components/representative/HamiBubble';
 import { CHAT_ROUTE, useIsHamiScreen } from './useIsHamiScreen';
 
 const TOAST_ID = 'hami-alert';
@@ -161,14 +160,17 @@ export function useHamiAlerts(enabled: boolean): void {
     };
   }, [enabled]);
 
-  // The small alert: the same words as the bubble, with [Open] — Hami's tab on this screen.
+  // The small alert: the same words as the bubble, with [Open] — the bubble's tap: the one
+  // piece of news's conversation, or the notifications on this screen.
   // Drawn once per arrival (the group changes), not again when names or language change.
-  const wordsRef = useRef({ alertText, t });
-  wordsRef.current = { alertText, t };
+  const openAlert = useOpenHamiAlert();
+  const wordsRef = useRef({ alertText, t, openAlert });
+  wordsRef.current = { alertText, t, openAlert };
   useEffect(() => {
     if (!enabled || !group || group.target !== 'toast') return;
-    const { alertText: describe, t: tr } = wordsRef.current;
-    const text = describe(group.alerts);
+    const { alertText: describe, t: tr, openAlert } = wordsRef.current;
+    const { alerts } = group;
+    const text = describe(alerts);
     toast(text.head, {
       id: TOAST_ID,
       description: text.line,
@@ -176,9 +178,8 @@ export function useHamiAlerts(enabled: boolean): void {
       action: {
         label: tr('hami.bubble.open'),
         onClick: () => {
-          useHamiAlertStore.getState().dismiss();
           const surface = matchPath(CHAT_ROUTE, liveRef.current.pathname) ? 'panel' : 'window';
-          openHami(surface, countsRef.current, { raised: useFileStore.getState().openFile !== null });
+          openAlert(alerts, surface, countsRef.current, { raised: useFileStore.getState().openFile !== null });
         },
       },
       onDismiss: () => useHamiAlertStore.getState().dismiss(),

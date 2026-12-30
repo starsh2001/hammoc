@@ -16,6 +16,18 @@
     "schedulePrompt": "このセッションに予約",
     "sessionIdPending": "初回送信時にID発行"
   },
+  "engineControl": {
+    "mcpAdded": "MCP サーバーを接続しました: {{names}}",
+    "mcpNothingNew": "新しく接続する MCP サーバーはありません",
+    "mcpReconnected": "再接続: {{names}}",
+    "mcpRemoved": "設定から外れたサーバーを切り離しました: {{names}}",
+    "mcpFailed": "接続できませんでした: {{names}}",
+    "mcpPerTurn": "この会話はメッセージごとにエンジンを新しく起動するため、変更した MCP 設定は次のメッセージから反映されます。",
+    "noEngine": "この会話で動いているエンジンはありません。次のメッセージが現在の設定で新しいエンジンを起動します。",
+    "restartClosed": "エンジンを終了しました。次のメッセージから新しいエンジンで続きます。",
+    "restartScheduled": "現在のターンが終わるとエンジンを再起動します。",
+    "requestFailed": "リクエストに失敗しました。もう一度お試しください。"
+  },
   "schedule": {
     "createSuccess": "予約を作成しました"
   },
@@ -310,7 +322,11 @@
     "imageAttached": "ファイル添付済み",
     "imageLoadFailed": "画像を読み込めませんでした",
     "imageUnreadableByCodex": "Codex はこの画像を処理できませんでした",
-    "taskNotificationTitle": "SDK が挿入した <task-notification> メッセージ（例: Bash run_in_background の結果）への応答"
+    "taskNotificationTitle": "SDK が挿入した <task-notification> メッセージ（例: Bash run_in_background の結果）への応答",
+    "runnerWatchReport": "ランナー監視レポート",
+    "runnerWatchReportComplete": "{{total}} 件すべて終了",
+    "runnerWatchReportPartial": "監視期限切れ · {{total}} 件中 {{settled}} 件終了",
+    "runnerWatchReportTitle": "監視中のランナーが止まるとサーバーが自動で送るレポート — クリックで全文を表示"
   },
   "streamingMessage": {
     "ariaLabel": "{{assistantName}}が応答中です",
@@ -467,7 +483,10 @@
     }
   },
   "markdown": {
-    "openFile": "ファイルを開く：{{href}}"
+    "openFile": "ファイルを開く：{{href}}",
+    "folderOutsideProjects": "このフォルダーはどのプロジェクトにも属さないため、ファイルエクスプローラーで表示できません：{{path}}",
+    "networkPathNotOpened": "ネットワーク共有のパスはセキュリティのため開きません：{{path}}",
+    "showExternalImage": "外部画像を表示"
   },
   "effort": {
     "label": "努力",
@@ -735,7 +754,13 @@
       "credentialsSaved": "[バックアップ設定] カードでストレージのサインイン情報を入力し、接続の確認に成功しました。続けてください。",
       "credentialsFailed": "[バックアップ設定] カードでストレージのサインイン情報を入力しましたが、接続の確認に失敗しました(理由: {{reason}})。原因を調べてください。",
       "passwordStored": "[バックアップ設定] リポジトリのパスワードを安全な場所に保管し、カードで確認しました。続けてください。",
-      "skipped": "[バックアップ設定] 入力カードをスキップしました。"
+      "skipped": "[バックアップ設定] 入力カードをスキップしました。",
+      "googleDriveSaved": "[バックアップ設定] カードで Google Drive にログインしてバックアップフォルダを保存し、接続確認に成功しました。次のステップに進んでください。"
+    },
+    "gdrive": {
+      "title": "バックアップ設定 — Google Drive",
+      "why": "Google にログインしてから、バックアップを置くフォルダを選ぶか新しく作ってください。Hammoc はそのフォルダだけを扱い、ログイン情報は AI に渡りません。",
+      "connectorMissing": "ストレージ接続ツールがまだインストールされていません — AI が次にインストールするか、設定 › バックアップからインストールできます。"
     }
   },
   "engineNotice": {
@@ -743,6 +768,9 @@
     "modelFallback": "応答拒否でモデル切替 · {{from}} → {{to}}",
     "modelRefusal": "モデルが応答を拒否 · {{model}}",
     "modelSwitch": "モデル変更 · {{model}}",
+    "answerHidden": "CodexがOpenAIの安全ポリシーに基づきこの回答を非表示にしました。つらい状況にある場合は、お近くの相談窓口や信頼できる人に連絡してください。",
+    "answerBlocked": "CodexがOpenAIの安全ポリシーに基づきこの回答をブロックしました",
+    "answerBlockedCyber": "CodexがOpenAIのサイバーセキュリティポリシーに基づきこの回答をブロックしました",
     "handoff": "このメッセージは{{to}}の新しい会話に移りました",
     "handoffOpen": "開く",
     "autoReview": "自動レビュー {{status}} — {{target}}",
@@ -853,17 +881,24 @@
       "hammoc_board_attachment_delete": "ボードの課題の添付ファイルを削除",
       "hammoc_board_issues_migrate": "古いボード課題ファイルを移行",
       "hammoc_project_methodology_install": "プロジェクトに方法論をインストール",
+      "hammoc_grovespec_upgrade": "プロジェクトの GroveSpec をアップグレード",
+      "hammoc_weavedoc_upgrade": "プロジェクトの WeaveDoc をアップグレード",
       "hammoc_project_settings_update": "プロジェクトの一般設定を変更",
       "hammoc_project_permission_settings_update": "プロジェクトの権限設定を変更",
       "hammoc_project_methodology_transition": "プロジェクトの方法論を切り替え",
       "hammoc_project_delete": "プロジェクトを削除",
       "hammoc_project_relocation_backup_delete": "プロジェクト移動の取り消し用バックアップを削除",
+      "hammoc_project_archive": "プロジェクトをアーカイブ",
+      "hammoc_project_archive_restore": "アーカイブ済みプロジェクトを復元",
+      "hammoc_project_archive_delete": "プロジェクトのアーカイブを削除",
       "hammoc_session_rename": "会話の名前を変更",
       "hammoc_session_pin": "会話のピン留め・解除",
       "hammoc_session_mark_all_read": "プロジェクトの会話をすべて既読にする",
       "hammoc_task_kill": "バックグラウンドタスクを停止",
       "hammoc_chain_reorder": "会話の待機中プロンプトを並べ替え",
       "hammoc_session_permission_mode": "会話の権限モードを変更",
+      "hammoc_session_mcp_reload": "会話のエンジンに新しい MCP サーバーを接続",
+      "hammoc_session_engine_restart": "会話のエンジンを再起動",
       "hammoc_chain_remove": "会話のプロンプトキューから項目を削除",
       "hammoc_chain_clear": "会話のプロンプトキューを空にする",
       "hammoc_session_delete": "会話を削除",
@@ -908,7 +943,7 @@
       "hammoc_harness_output_style_apply": "出力スタイルを適用",
       "hammoc_harness_output_styles_list": "出力スタイルの一覧と適用中のスタイルを見る",
       "hammoc_harness_gitignore_local_pattern": "プロジェクトのローカルハーネスファイルを git から除外",
-      "hammoc_harness_bmad_config_update": "BMad プロジェクトの core-config.yaml を変更",
+      "hammoc_harness_bmad_config_update": "BMad v4 プロジェクトの core-config.yaml を変更",
       "hammoc_harness_tokenizer_set": "観測用の近似トークナイザーを設定",
       "hammoc_harness_lint_rules_update": "ハーネスの Lint ルールのオン・オフ",
       "hammoc_harness_permissions_update": "Claude Code 設定ファイルの権限ルールを変更",
@@ -928,7 +963,9 @@
       "hammoc_harness_mcp_server_delete": "MCP サーバーを削除",
       "hammoc_harness_transcript_retention_set": "Claude の会話記録の保持期間を変更",
       "hammoc_methodology_action_run": "方法論ダッシュボードの操作を実行",
-      "hammoc_schedule_create": "プロンプト予約を作成"
+      "hammoc_schedule_create": "プロンプト予約を作成",
+      "hammoc_codex_image_cleanup": "終わった Codex 会話の記録から古い画像を削除",
+      "hammoc_codex_image_cleanup_cancel": "実行中の Codex 画像クリーンアップを停止"
     },
     "screens": {
       "account": "設定 — アカウント設定",
@@ -941,14 +978,18 @@
       "snippets": "設定 — ハーネス ワークベンチ — スニペット",
       "project-settings": "プロジェクト設定",
       "methodology-install": "プロジェクト一覧 — 方法論をインストール",
+      "grovespec-upgrade": "GroveSpec ダッシュボード — アップグレードのバナー",
+      "weavedoc-upgrade": "WeaveDoc ダッシュボード — アップグレードのバナー",
       "relocation-backup": "プロジェクト一覧 — プロジェクトカードの ⋮ 場所を移動… ダイアログ（バックアップを削除）",
+      "project-archives": "プロジェクト一覧 — アーカイブ済みプロジェクト画面(削除)",
       "settings-file": "設定ファイルそのもの（権限ルールを編集する Hammoc の画面はありません）",
       "schedules": "設定 — 予約",
       "permission-mode-selector": "会話画面 — 会話の権限モードの選択",
       "global-settings": "設定 — グローバル設定",
       "global-permissions": "設定 — グローバル設定（権限・安全）",
       "cli-path": "設定 — 詳細設定 — Claude CLI のパス",
-      "notifications": "設定 — 通知"
+      "notifications": "設定 — 通知",
+      "codex-image-cleanup": "設定 — Codex グローバル設定 — 画像クリーンアップ"
     },
     "runLevel": {
       "title": "実行レベルを選んでください",
@@ -967,10 +1008,8 @@
     "answerInConversationValues": "長い値が含まれています。値を読めるその会話で答えてください。"
   },
   "decisions": {
-    "openConversation": "会話へ移動",
     "untitled": "無題の会話",
     "runnerOwned": "ランナーが実行中",
-    "askedAt": "{{time}}に依頼",
     "omitted": "ほか {{count}} 件",
     "answerInConversation": "この依頼は元の会話で回答してください。",
     "precedingTruncated": "冒頭のみ表示しています。全文は会話を開いて確認してください。"

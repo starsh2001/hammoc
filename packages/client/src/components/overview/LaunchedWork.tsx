@@ -130,23 +130,33 @@ function LaunchedWorkNote({
 }
 
 /**
- * Notes under a button. `opens` = this is the button's own work, so the button
- * opens it (said once under the notes). Nothing when nothing is going.
+ * Notes under a button (or under a card's buttons). `opens` = this is the
+ * button's own work, so the button opens it; `overlap` = a loop going that the
+ * buttons above may overlap. Either is said once under the notes, so every box
+ * reads the same way. Nothing when nothing is going.
  */
 export function LaunchedWorkNotes({
   projectSlug,
   work,
   opens = false,
+  overlap = false,
   onForget,
 }: {
   projectSlug: string;
   work: readonly LaunchedWork[] | null;
   opens?: boolean;
+  overlap?: boolean;
   onForget?: (sessionId: string) => void;
 }) {
   const { t } = useTranslation('common');
   if (!work || work.length === 0) return null;
-  const hint = opens ? (work[0].kind === 'run' ? t('overview.launched.opensRun') : t('overview.launched.opensSession')) : null;
+  const hint = opens
+    ? work[0].kind === 'run'
+      ? t('overview.launched.opensRun')
+      : t('overview.launched.opensSession')
+    : overlap
+      ? t('overview.launched.loopActive')
+      : null;
   return (
     <div className="mt-1 space-y-1 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-500/40 dark:bg-amber-500/10">
       {work.map((w) => (

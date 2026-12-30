@@ -32,21 +32,21 @@ export const TOOL_NAME_PREFIX = 'hammoc_';
 
 /** One line per bundle: what it is for (short — the whole guide has a size budget). */
 export const BUNDLE_GISTS: Readonly<Record<HammocToolBundleId, string>> = {
-  'status-read': 'what is going on: projects, conversations, usage',
-  delegate: 'hand work to a project: start, queue, stop, ask',
+  'status-read': 'projects, conversations, usage',
+  delegate: "start, queue, stop or ask a project's work",
   runner: 'runner scripts and runs',
-  schedule: 'scheduled prompts and the auto-resume judgment',
+  schedule: 'scheduled prompts, auto-resume judgment',
   snippet: 'prompt snippets',
   backup: 'backup setup, runs, snapshots',
-  'project-create-move': 'register a project folder, move a project',
-  board: 'project board issues and story cards',
-  'session-tidy': 'tidy conversations: rename, pin, export, queue, delete',
-  'methodology-read': 'methodology dashboards and their next steps',
+  'project-create-move': 'register or move a project',
+  board: 'board issues and story cards',
+  'session-tidy': 'rename, pin, export, queue, delete, reload MCP, restart engine',
+  'methodology-read': 'methodology dashboards, next steps',
   'conversation-flow': 'steer another conversation: send, branch, fork, rewind',
-  'project-admin': 'project settings, methodology, delete',
+  'project-admin': 'project settings, methodology, archive, delete',
   'git-read': "any project's Git status, history, branches (no diffs)",
-  settings: 'global settings, notifications, accounts, engines, server',
-  harness: 'harness workbench: CLAUDE.md, skills, hooks, MCP, plugins',
+  settings: 'global settings, notifications, accounts, engines',
+  harness: 'CLAUDE.md, skills, hooks, MCP, plugins',
 };
 
 type Column = 'read' | 'change' | 'settings' | 'bypass' | 'confirm';
@@ -55,7 +55,7 @@ type Column = 'read' | 'change' | 'settings' | 'bypass' | 'confirm';
 export const GUIDE_COLUMNS: ReadonlyArray<readonly [Column, string]> = [
   ['read', 'read'],
   ['change', 'change'],
-  ['settings', 'settings (narrowing ok)'],
+  ['settings', 'settings'],
   ['bypass', 'Bypass only'],
   ['confirm', 'confirm'],
 ];
@@ -98,7 +98,7 @@ export function renderCapabilityGuide(
   out.push(
     '# What you can do in Hammoc',
     '',
-    'Hammoc rewrites this file when your tool bundles change; a tool not listed at the end is off.',
+    'Hammoc rewrites this file when your tool bundles change; an unlisted tool is off.',
     '',
     // RU-05.1 v2 verify11 A: tool descriptions default to "this project" / the calling session's
     // project — for Hami that is the residence, which the project list leaves out, so say so up
@@ -110,15 +110,15 @@ export function renderCapabilityGuide(
     '## Permission rules',
     '',
     "- Never beyond this conversation's own permission (mode / Codex sandbox): a Plan or read-only one only reads, in any project.",
-    '- settings (narrowing ok): widening needs a Bypass conversation.',
+    '- settings: narrowing ok; widening needs a Bypass conversation.',
     '- Bypass only: code that runs or guards — hooks, MCP servers, plugins, context builder, executable paths.',
     '- confirm: deletes or undoes; pass `confirm` restating the target. Never your own conversation or project.',
-    "- A tool's description has its exact threshold (some settings tools are always Bypass only; some confirm tools also need Bypass).",
+    "- A tool's description has its exact threshold (some settings tools are Bypass only; some confirm tools need Bypass too).",
     "- With a person behind you, refusals for Bypass, running work, another project's chat or a stopped run become cards.",
     '',
     "## The person's part",
     '',
-    'No tool does these; say where to do them:',
+    'No tool does these; say where:',
     '',
     '- Security (Settings): Hammoc sign-in and password, Claude / Codex accounts, API keys, Telegram target, backup password.',
     '- Decisions: answering approval / question / confirmation cards (that conversation), approving Codex hooks or trusting a project (harness workbench), accepting a file changed outside Hammoc (where it shows), restoring a backup (Backup).',

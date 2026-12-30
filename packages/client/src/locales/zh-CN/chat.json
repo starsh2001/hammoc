@@ -16,6 +16,18 @@
     "schedulePrompt": "为此会话预约",
     "sessionIdPending": "首次发送时分配 ID"
   },
+  "engineControl": {
+    "mcpAdded": "已连接 MCP 服务器：{{names}}",
+    "mcpNothingNew": "没有需要新连接的 MCP 服务器",
+    "mcpReconnected": "已重新连接 {{names}}",
+    "mcpRemoved": "已断开 {{names}}（已不在设置中）",
+    "mcpFailed": "无法连接 {{names}}",
+    "mcpPerTurn": "此对话每条消息都会启动新引擎，因此更改的 MCP 设置从下一条消息起生效。",
+    "noEngine": "此对话没有正在运行的引擎。下一条消息会用当前设置启动新引擎。",
+    "restartClosed": "引擎已关闭。下一条消息将在新引擎上继续。",
+    "restartScheduled": "当前回合结束后将重启引擎。",
+    "requestFailed": "请求失败，请重试。"
+  },
   "schedule": {
     "createSuccess": "预约已创建"
   },
@@ -310,7 +322,11 @@
     "imageAttached": "已附加文件",
     "imageLoadFailed": "图片加载失败",
     "imageUnreadableByCodex": "Codex 无法处理这张图片",
-    "taskNotificationTitle": "对 SDK 注入的 <task-notification> 消息（例如 Bash run_in_background 结果）的回复"
+    "taskNotificationTitle": "对 SDK 注入的 <task-notification> 消息（例如 Bash run_in_background 结果）的回复",
+    "runnerWatchReport": "运行器监视报告",
+    "runnerWatchReportComplete": "{{total}} 个全部结束",
+    "runnerWatchReportPartial": "监视超时 · {{total}} 个中 {{settled}} 个已结束",
+    "runnerWatchReportTitle": "所监视的运行器停止时服务器自动发送的报告 — 点击查看全文"
   },
   "streamingMessage": {
     "ariaLabel": "{{assistantName}} 正在回复",
@@ -467,7 +483,10 @@
     }
   },
   "markdown": {
-    "openFile": "打开文件：{{href}}"
+    "openFile": "打开文件：{{href}}",
+    "folderOutsideProjects": "此文件夹不属于任何项目，无法在文件资源管理器中显示：{{path}}",
+    "networkPathNotOpened": "出于安全考虑，不会打开网络共享路径：{{path}}",
+    "showExternalImage": "显示外部图片"
   },
   "effort": {
     "label": "强度",
@@ -735,7 +754,13 @@
       "credentialsSaved": "[备份设置] 我已在卡片中输入存储登录信息，连接检查成功。请继续。",
       "credentialsFailed": "[备份设置] 我已在卡片中输入存储登录信息，但连接检查失败（原因：{{reason}}）。请排查。",
       "passwordStored": "[备份设置] 我已将仓库密码保存在安全的地方，并在卡片中确认。请继续。",
-      "skipped": "[备份设置] 我跳过了输入卡片。"
+      "skipped": "[备份设置] 我跳过了输入卡片。",
+      "googleDriveSaved": "[备份设置] 我已在卡片中登录 Google Drive 并保存了备份文件夹，连接检查成功。请继续下一步。"
+    },
+    "gdrive": {
+      "title": "备份设置 — Google Drive",
+      "why": "登录 Google 后，选择或新建存放备份的文件夹。Hammoc 只能看到该文件夹，登录信息不会交给 AI。",
+      "connectorMissing": "存储连接工具尚未安装 — AI 会接着安装，也可以在 设置 › 备份 中安装。"
     }
   },
   "engineNotice": {
@@ -743,6 +768,9 @@
     "modelFallback": "响应被拒，切换模型 · {{from}} → {{to}}",
     "modelRefusal": "模型拒绝响应 · {{model}}",
     "modelSwitch": "模型已切换 · {{model}}",
+    "answerHidden": "Codex 根据 OpenAI 安全政策隐藏了此回答。如果你正经历困难，请联系当地的心理危机热线或你信任的人。",
+    "answerBlocked": "Codex 根据 OpenAI 安全政策屏蔽了此回答",
+    "answerBlockedCyber": "Codex 根据 OpenAI 网络安全政策屏蔽了此回答",
     "handoff": "此消息已转到 {{to}} 的新对话",
     "handoffOpen": "打开",
     "autoReview": "自动审查 {{status}} — {{target}}",
@@ -853,17 +881,24 @@
       "hammoc_board_attachment_delete": "删除看板问题的附件",
       "hammoc_board_issues_migrate": "迁移旧版看板问题文件",
       "hammoc_project_methodology_install": "为项目安装方法论",
+      "hammoc_grovespec_upgrade": "升级项目的 GroveSpec",
+      "hammoc_weavedoc_upgrade": "升级项目的 WeaveDoc",
       "hammoc_project_settings_update": "更改项目的常规设置",
       "hammoc_project_permission_settings_update": "更改项目的权限设置",
       "hammoc_project_methodology_transition": "切换项目的方法论",
       "hammoc_project_delete": "删除项目",
       "hammoc_project_relocation_backup_delete": "删除项目移动的撤销备份",
+      "hammoc_project_archive": "归档项目",
+      "hammoc_project_archive_restore": "恢复已归档项目",
+      "hammoc_project_archive_delete": "删除项目归档",
       "hammoc_session_rename": "重命名对话",
       "hammoc_session_pin": "置顶或取消置顶对话",
       "hammoc_session_mark_all_read": "将项目的对话全部标为已读",
       "hammoc_task_kill": "停止后台任务",
       "hammoc_chain_reorder": "调整对话中等待提示的顺序",
       "hammoc_session_permission_mode": "更改对话的权限模式",
+      "hammoc_session_mcp_reload": "将新配置的 MCP 服务器连接到对话引擎",
+      "hammoc_session_engine_restart": "重启对话引擎",
       "hammoc_chain_remove": "从对话的提示队列中移除一项",
       "hammoc_chain_clear": "清空对话的提示队列",
       "hammoc_session_delete": "删除对话",
@@ -908,7 +943,7 @@
       "hammoc_harness_output_style_apply": "应用输出样式",
       "hammoc_harness_output_styles_list": "列出输出样式及当前应用的样式",
       "hammoc_harness_gitignore_local_pattern": "将项目的本地 Harness 文件排除在 git 之外",
-      "hammoc_harness_bmad_config_update": "更改 BMad 项目的 core-config.yaml",
+      "hammoc_harness_bmad_config_update": "更改 BMad v4 项目的 core-config.yaml",
       "hammoc_harness_tokenizer_set": "设置可观测性近似分词器",
       "hammoc_harness_lint_rules_update": "开启或关闭 Harness Lint 规则",
       "hammoc_harness_permissions_update": "更改 Claude Code 设置文件的权限规则",
@@ -928,7 +963,9 @@
       "hammoc_harness_mcp_server_delete": "删除 MCP 服务器",
       "hammoc_harness_transcript_retention_set": "更改 Claude 对话记录的保留时长",
       "hammoc_methodology_action_run": "执行方法论仪表板操作",
-      "hammoc_schedule_create": "创建提示预约"
+      "hammoc_schedule_create": "创建提示预约",
+      "hammoc_codex_image_cleanup": "从已结束的 Codex 对话记录中删除旧图片",
+      "hammoc_codex_image_cleanup_cancel": "停止正在进行的 Codex 图片清理"
     },
     "screens": {
       "account": "设置 — 账户设置",
@@ -941,14 +978,18 @@
       "snippets": "设置 — Harness 工作台 — 代码片段",
       "project-settings": "项目设置",
       "methodology-install": "项目列表 — 安装方法论",
+      "grovespec-upgrade": "GroveSpec 仪表板 — 升级横幅",
+      "weavedoc-upgrade": "WeaveDoc 仪表板 — 升级横幅",
       "relocation-backup": "项目列表 — 项目卡片的 ⋮ 移动位置… 对话框（删除备份）",
+      "project-archives": "项目列表 — 已归档项目窗口(删除)",
       "settings-file": "设置文件本身（Hammoc 没有编辑权限规则的界面）",
       "schedules": "设置 — 预约",
       "permission-mode-selector": "对话界面 — 对话的权限模式选择器",
       "global-settings": "设置 — 全局设置",
       "global-permissions": "设置 — 全局设置（权限与安全）",
       "cli-path": "设置 — 高级设置 — Claude CLI 路径",
-      "notifications": "设置 — 通知"
+      "notifications": "设置 — 通知",
+      "codex-image-cleanup": "设置 — Codex 全局设置 — 图片清理"
     },
     "runLevel": {
       "title": "请选择此运行的级别",
@@ -967,10 +1008,8 @@
     "answerInConversationValues": "其中包含较长的值 — 请在可以阅读它的那个对话中回答。"
   },
   "decisions": {
-    "openConversation": "前往对话",
     "untitled": "无标题对话",
     "runnerOwned": "由运行器执行中",
-    "askedAt": "{{time}}请求",
     "omitted": "另有 {{count}} 项",
     "answerInConversation": "请在该对话中回答此请求。",
     "precedingTruncated": "仅显示开头，前往对话查看全文。"

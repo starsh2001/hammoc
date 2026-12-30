@@ -12,8 +12,10 @@ import { fileSystemController } from '../controllers/fileSystemController.js';
 
 const router = Router();
 
-// Write body size limit: 5MB (default 100KB is too small for file editing)
-const largeBodyParser = express.json({ limit: '5mb' });
+// Write body size limit: the editor saves any text file the user chose to open in full,
+// however large (the read side never cuts it), so the body limit sits above what a
+// JavaScript string can hold instead of at an editor-sized number.
+const largeBodyParser = express.json({ limit: '1gb' });
 
 // File upload middleware: 10MB per file, max 10 files
 // Uses disk storage to avoid holding large buffers in memory
@@ -54,13 +56,22 @@ function handleUpload(req: Request, res: Response, next: NextFunction) {
   });
 }
 
-// HTML preview echo (returns posted content as text/html with relaxed CSP)
-router.post('/:projectSlug/fs/html-preview', express.urlencoded({ extended: false, limit: '5mb' }), fileSystemController.htmlPreview);
+// HTML preview echo (returns posted content as text/html with relaxed CSP). The editor posts
+// the whole text it holds — a file opened in full can be tens of MB (inlined media) — so the
+// limit follows the write side's. An over-limit body would come back as a JSON 413 under the
+// app-wide `frame-ancestors 'none'`, which the browser shows in the preview frame only as
+// "localhost refused to connect".
+router.post('/:projectSlug/fs/html-preview', express.urlencoded({ extended: false, limit: '1gb' }), fileSystemController.htmlPreview);
 
 // Read routes (Story 11.1)
 router.get('/:projectSlug/fs/read', fileSystemController.readFile);
 router.get('/:projectSlug/fs/raw', fileSystemController.readFileRaw);
 router.get('/:projectSlug/fs/list', fileSystemController.listDirectory);
+router.get('/:projectSlug/fs/locate', fileSystemController.locatePath);
+// Story BS-49: openings past a security block, after the person's warning dialog.
+router.post('/:projectSlug/fs/network-grant', express.json(), fileSystemController.grantNetworkPath);
+router.post('/:projectSlug/fs/html-preview/revoke', express.json(), fileSystemController.revokeHtmlPreview);
+router.get('/:projectSlug/external-image', fileSystemController.relayExternalImage);
 router.get('/:projectSlug/fs/tree', fileSystemController.listDirectoryTree);
 router.get('/:projectSlug/fs/search', fileSystemController.searchFiles);
 

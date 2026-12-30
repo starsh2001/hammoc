@@ -9,7 +9,7 @@
  * index is null and every link reads 'unknown' (ISSUE-124 principle).
  */
 
-import type { GrovespecStatusResponse, GrovespecTreeNode } from '@hammoc/shared';
+import { isGrovespecV2, type GrovespecAnyStatusResponse, type GrovespecTreeNode } from '@hammoc/shared';
 
 interface IndexedNode {
   name: string;
@@ -23,6 +23,8 @@ export interface GrovespecLinkIndex {
   openRecheck: Set<string>;
   /** False when the recheck ledger could not be read — completion can't be confirmed. */
   recheckReadable: boolean;
+  /** The status a finished node carries: `done` (format 1), the record status `built` (format 2). */
+  doneStatus: string;
 }
 
 export type LinkedNodeState =
@@ -32,7 +34,7 @@ export type LinkedNodeState =
 
 export interface IssueLinkStatus {
   nodes: LinkedNodeState[];
-  /** Every linked node is in the tree, done, and not an open recheck candidate. */
+  /** Every linked node is in the tree, done (format 2: built), and not an open recheck candidate. */
   complete: boolean;
 }
 
@@ -41,7 +43,7 @@ export interface IssueLinkStatus {
  * or the format gate kept the tree unread (`mismatch`/`ambiguous` → the empty
  * skeleton would otherwise turn every link into "not in tree").
  */
-export function buildGrovespecLinkIndex(data: GrovespecStatusResponse | null): GrovespecLinkIndex | null {
+export function buildGrovespecLinkIndex(data: GrovespecAnyStatusResponse | null): GrovespecLinkIndex | null {
   if (!data) return null;
   const gate = data.formatVersion?.state;
   if (gate === 'mismatch' || gate === 'ambiguous') return null;
@@ -55,10 +57,12 @@ export function buildGrovespecLinkIndex(data: GrovespecStatusResponse | null): G
   };
   walk(data.tree);
 
+  // Format 2 keeps no recheck ledger: a node's record status is the whole answer.
+  if (isGrovespecV2(data)) return { nodes, openRecheck: new Set(), recheckReadable: true, doneStatus: 'built' };
   const recheck = data.recheck;
   const recheckReadable = !!recheck && recheck.state !== 'broken';
   const openRecheck = new Set(recheckReadable ? recheck.open.map((c) => c.node) : []);
-  return { nodes, openRecheck, recheckReadable };
+  return { nodes, openRecheck, recheckReadable, doneStatus: 'done' };
 }
 
 /** Undefined when the issue has no links; otherwise per-node state + completion. */
@@ -77,6 +81,6 @@ export function resolveIssueLinks(
   });
   const complete =
     index.recheckReadable &&
-    nodes.every((n) => n.kind === 'present' && n.status === 'done' && !n.recheckOpen);
+    nodes.every((n) => n.kind === 'present' && n.status === index.doneStatus && !n.recheckOpen);
   return { nodes, complete };
 }

@@ -8,11 +8,14 @@ import { ChevronDown } from 'lucide-react';
 import type { BoardItem, BoardConfig } from '@hammoc/shared';
 import { BoardCard } from './BoardCard';
 import type { CardActionCallbacks } from './BoardCard';
+import { ClosedFold } from './ClosedFold';
 
 interface BoardListViewProps extends CardActionCallbacks {
   itemsByColumn: Record<string, BoardItem[]>;
   boardConfig: BoardConfig;
   isMobile?: boolean;
+  /** Category view: each section's closed items, folded at its end (Story BS-56). */
+  closedByColumn?: Record<string, BoardItem[]>;
 }
 
 function getInitialExpanded(isMobile: boolean, config: BoardConfig): Set<string> {
@@ -29,23 +32,8 @@ export function BoardListView({
   itemsByColumn,
   boardConfig,
   isMobile = false,
-  onQuickFix,
-  onPromote,
-  onEdit,
-  onClose,
-  onReopen,
-  onDelete,
-  onWorkflowAction,
-  onValidateAndFixAction,
-  onValidateOnlyAction,
-  onViewEpicStories,
-  onCreateNextStory,
-  onRequestQAReview,
-  onIssueStatusChange,
-  onCommitAndComplete,
-  onGrovespecIssue,
-  getGrovespecLinks,
-  onCardClick,
+  closedByColumn,
+  ...callbacks
 }: BoardListViewProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
     () => getInitialExpanded(isMobile, boardConfig),
@@ -74,8 +62,9 @@ export function BoardListView({
     });
   };
 
+  // A section shows when it holds anything — open cards or, in the category view, closed ones.
   const visibleColumns = boardConfig.columns.filter(
-    (col) => (itemsByColumn[col.id]?.length ?? 0) > 0,
+    (col) => (itemsByColumn[col.id]?.length ?? 0) + (closedByColumn?.[col.id]?.length ?? 0) > 0,
   );
 
   return (
@@ -114,28 +103,9 @@ export function BoardListView({
             {isExpanded && (
               <div className="p-2 space-y-2">
                 {items.map((item) => (
-                  <BoardCard
-                    key={item.id}
-                    item={item}
-                    onQuickFix={onQuickFix}
-                    onPromote={onPromote}
-                    onEdit={onEdit}
-                    onClose={onClose}
-                    onReopen={onReopen}
-                    onDelete={onDelete}
-                    onWorkflowAction={onWorkflowAction}
-                    onValidateAndFixAction={onValidateAndFixAction}
-                    onValidateOnlyAction={onValidateOnlyAction}
-                    onViewEpicStories={onViewEpicStories}
-                    onCreateNextStory={onCreateNextStory}
-                    onRequestQAReview={onRequestQAReview}
-                    onIssueStatusChange={onIssueStatusChange}
-                    onCommitAndComplete={onCommitAndComplete}
-                    onGrovespecIssue={onGrovespecIssue}
-                    getGrovespecLinks={getGrovespecLinks}
-                    onCardClick={onCardClick}
-                  />
+                  <BoardCard key={item.id} item={item} {...callbacks} />
                 ))}
+                <ClosedFold columnId={col.id} items={closedByColumn?.[col.id]} callbacks={callbacks} />
               </div>
             )}
           </div>

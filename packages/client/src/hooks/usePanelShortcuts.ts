@@ -9,13 +9,20 @@
  * nothing while the terminal is not accessible (Story 17.5; unknown access = open).
  */
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePanelStore } from '../stores/panelStore';
 import type { QuickPanelType } from '../stores/panelStore';
 import { useTerminalStore } from '../stores/terminalStore';
 
-export function usePanelShortcuts() {
+/**
+ * @param asShownPanel the panel a requested type is actually shown as on this page — the Hami
+ *   screen shows every type as its one panel, so Alt+2–4 must toggle THAT panel (open → close),
+ *   not ask for a type that is turned back into it and so never closes.
+ */
+export function usePanelShortcuts(asShownPanel: (panel: QuickPanelType) => QuickPanelType = (panel) => panel) {
   const togglePanel = usePanelStore((s) => s.togglePanel);
+  const asShownRef = useRef(asShownPanel);
+  asShownRef.current = asShownPanel;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -45,7 +52,7 @@ export function usePanelShortcuts() {
         e.preventDefault();
         if (panelType === 'terminal'
           && useTerminalStore.getState().terminalAccess?.allowed === false) return;
-        togglePanel(panelType);
+        togglePanel(asShownRef.current(panelType));
       }
     };
 

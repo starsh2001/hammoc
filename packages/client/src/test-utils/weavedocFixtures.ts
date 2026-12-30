@@ -8,32 +8,41 @@
  * added.)
  *
  * `makeGateBlockedWeavedocStatus` matters most: it reproduces what the server
- * ACTUALLY returns for a non-v3 mine, which is the version skeleton PLUS the
+ * ACTUALLY returns for a mine that is not schema 4, which is the version skeleton PLUS the
  * gate verdict pushed into `parseErrors`. "Gate blocked with no parse errors"
  * is a state the provider cannot produce, so hand-rolling that fixture would
  * test a payload that never reaches a browser — and would miss the duplicate
- * `VER-*` display that a real v2 mine shows on the first open.
+ * `VER-*` display that a real v3 mine shows on the first open.
+ *
+ * `currentTruths` defaults to a judged mine whose counts follow the truths
+ * passed in (each truth's `judgment.category`, unjudged truths counted nowhere),
+ * so a test that only cares about cards gets a consistent runtime account; a
+ * test about the account itself passes `currentTruths` (or `categoryCounts`).
  */
 
-import type {
-  WeavedocChangelog,
-  WeavedocChangelogBlock,
-  WeavedocConflict,
-  WeavedocDerived,
-  WeavedocDocument,
-  WeavedocEffects,
-  WeavedocGap,
-  WeavedocIntake,
-  WeavedocMachineState,
-  WeavedocMaterial,
-  WeavedocMineVersion,
-  WeavedocParseError,
-  WeavedocPropagation,
-  WeavedocQuestion,
-  WeavedocStatus,
-  WeavedocTruth,
-  WeavedocVerification,
-  WeavedocVerifyState,
+import {
+  WEAVEDOC_TRUTH_CATEGORIES,
+  type WeavedocChangelog,
+  type WeavedocChangelogBlock,
+  type WeavedocConflict,
+  type WeavedocCurrentTruths,
+  type WeavedocDerived,
+  type WeavedocDocument,
+  type WeavedocGap,
+  type WeavedocIntake,
+  type WeavedocListSummary,
+  type WeavedocMachineState,
+  type WeavedocMaterial,
+  type WeavedocMineVersion,
+  type WeavedocParseError,
+  type WeavedocPropagation,
+  type WeavedocQuestion,
+  type WeavedocStatus,
+  type WeavedocTruth,
+  type WeavedocTruthCategory,
+  type WeavedocTruthJudgment,
+  type WeavedocVerification,
+  type WeavedocVerifyState,
 } from '@hammoc/shared';
 
 type Counts = WeavedocDerived['counts'];
@@ -45,7 +54,6 @@ export interface WeavedocStatusOverrides {
   counts?: Partial<Counts>;
   openItems?: Partial<Omit<OpenItems, 'humanQueueOpen'>>;
   humanQueueOpen?: Partial<OpenItems['humanQueueOpen']>;
-  truthVerification?: Partial<VerificationCounts>;
   documents?: WeavedocDocument[];
   lastConfirmed?: string | null;
   parseErrors?: WeavedocParseError[];
@@ -73,13 +81,17 @@ export interface WeavedocStatusOverrides {
   questions?: WeavedocQuestion[];
   gaps?: WeavedocGap[];
   intake?: Partial<Record<WeavedocIntake, number>>;
-  /** WeaveDoc 0.11.0 — originals waiting in the inbox, runtime-read effects and propagation. */
+  /** WeaveDoc 0.11.0 — originals waiting in the inbox and propagation. */
   inbox?: string[];
-  effects?: Partial<WeavedocEffects>;
   propagation?: Partial<WeavedocPropagation>;
   materialVerification?: Partial<VerificationCounts>;
   coverage?: Partial<WeavedocDerived['coverage']>;
-  answerableMaterialIds?: string[];
+  /** WeaveDoc 0.12.0 — the runtime's account. Replaces the derived default whole. */
+  currentTruths?: WeavedocCurrentTruths;
+  /** Overrides on the derived default's category counts (the truths still set the rest). */
+  categoryCounts?: Partial<Record<WeavedocTruthCategory, number>>;
+  /** Overrides on the derived default's summary (authority, unknownScope …). */
+  summary?: Partial<WeavedocListSummary>;
 }
 
 function zeroVerification(): VerificationCounts {
@@ -99,6 +111,7 @@ export function makeWeavedocDocument(
     docId,
     ...(status !== undefined && { status }),
     citedTruths: [],
+    requiredTruths: [],
     scopeTags: [],
     outputMode: 'single',
     planPath: `documents/${docId}/plan.md`,
@@ -124,9 +137,26 @@ export function makeWeavedocConflict(
 }
 
 /**
- * A minimal truth card. `source` is deliberately absent from the defaults: a
- * card with no usable source is a real state (the server drops it from
- * `truthsBySource`), so tests that need one say so.
+ * The runtime's judgment of one card. Defaults to a usable card; `category`
+ * other than `eligible` gets a matching blocker unless one is given.
+ */
+export function makeWeavedocJudgment(partial: Partial<WeavedocTruthJudgment> = {}): WeavedocTruthJudgment {
+  const category = partial.category ?? 'eligible';
+  const eligible = partial.eligible ?? category === 'eligible';
+  return {
+    category,
+    eligible,
+    axes: { V: 'verified', S: 'ok', C: 'settled', W: 'clean' },
+    blockers: eligible ? [] : [`C:${category}`],
+    ...partial,
+  };
+}
+
+/**
+ * A minimal truth card, judged usable by default. `source` is deliberately
+ * absent from the defaults: a card with no usable source is a real state (the
+ * server drops it from `truthsBySource`), so tests that need one say so. Pass
+ * `judgment: undefined` for a card the runtime did not judge.
  */
 export function makeWeavedocTruth(id: string, partial: Partial<WeavedocTruth> = {}): WeavedocTruth {
   return {
@@ -134,11 +164,39 @@ export function makeWeavedocTruth(id: string, partial: Partial<WeavedocTruth> = 
     claim: `${id} claim`,
     tags: [],
     provenance: 'stated',
-    body: `${id} body`,
     filePath: `truths/${id}.md`,
     fullText: false,
-    verification: 'unrecorded',
+    judgment: makeWeavedocJudgment(),
     ...partial,
+  };
+}
+
+function zeroCategories(): Record<WeavedocTruthCategory, number> {
+  return Object.fromEntries(WEAVEDOC_TRUTH_CATEGORIES.map((c) => [c, 0])) as Record<WeavedocTruthCategory, number>;
+}
+
+/** The runtime's account, judged whole, with counts taken from the truths' own judgments. */
+function judgedCurrentTruths(truths: readonly WeavedocTruth[], overrides: WeavedocStatusOverrides): WeavedocCurrentTruths {
+  const counts = zeroCategories();
+  for (const truth of truths) {
+    const category = truth.judgment?.category as WeavedocTruthCategory | undefined;
+    if (category !== undefined && category in counts) counts[category] += 1;
+  }
+  Object.assign(counts, overrides.categoryCounts);
+  return {
+    state: 'ok',
+    warnings: [],
+    summary: {
+      authority: 'standard',
+      total: Object.values(counts).reduce((sum, n) => sum + n, 0),
+      counts,
+      byTag: [],
+      conflicts: 0,
+      unknownScope: 0,
+      materials: { live: 0, unmapped: 0, unmappedIds: [], unmappedTruncated: false, cardedWithoutRecord: 0 },
+      fingerprint: 'fixture',
+      ...overrides.summary,
+    },
   };
 }
 
@@ -152,8 +210,6 @@ export function makeWeavedocMaterial(
     filePath: `materials/${id}.md`,
     intake: 'undeclared',
     verification: 'unrecorded',
-    // A material older than WeaveDoc 0.11.0 has no answer_basis: it answers through its cards.
-    answerBasis: 'truths',
     originals: [],
     ...partial,
   };
@@ -161,11 +217,12 @@ export function makeWeavedocMaterial(
 
 export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): WeavedocStatus {
   const documents = overrides.documents ?? [];
+  const truths = overrides.truths ?? [];
   return {
     mineVersion: {
       state: 'supported',
-      projectVersion: 3,
-      configVersion: 3,
+      projectVersion: 4,
+      configVersion: 4,
       ...overrides.mineVersion,
     },
     config: {
@@ -177,10 +234,10 @@ export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): Wea
       },
     },
     project: { exists: true, roles: [], requiredTags: [] },
-    truths: overrides.truths ?? [],
+    truths,
     materials: overrides.materials ?? [],
     inbox: overrides.inbox ?? [],
-    effects: { state: 'none', displaced: [], corrections: [], malformedLines: [], ...overrides.effects },
+    currentTruths: overrides.currentTruths ?? judgedCurrentTruths(truths, overrides),
     propagation: {
       state: 'not-applicable',
       owed: false,
@@ -213,8 +270,6 @@ export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): Wea
         materials: 0,
         documents: documents.length,
         fullText: 0,
-        verifiedBound: 0,
-        fragmentsBasis: 0,
         ...overrides.counts,
       },
       coverage: { full: 0, selected: 0, ...overrides.coverage },
@@ -227,8 +282,6 @@ export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): Wea
         gapsMalformed: 0,
         unconfirmedDeltaBlocks: 0,
         staleDocuments: 0,
-        pendingDisplacements: 0,
-        correctionsToCheck: 0,
         propagationOwed: false,
         ...overrides.openItems,
         humanQueueOpen: {
@@ -240,7 +293,6 @@ export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): Wea
         },
       },
       verification: {
-        truths: { ...zeroVerification(), ...overrides.truthVerification },
         materials: { ...zeroVerification(), ...overrides.materialVerification },
       },
       provenance: {},
@@ -255,7 +307,6 @@ export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): Wea
       tagFrequency: overrides.tagFrequency ?? [],
       truthsBySource: overrides.truthsBySource ?? [],
       unminedMaterialIds: overrides.unminedMaterialIds ?? [],
-      answerableMaterialIds: overrides.answerableMaterialIds ?? [],
       conflictInvolvedTruthIds: overrides.conflictInvolvedTruthIds ?? [],
     },
     ...(overrides.parseErrors && { parseErrors: overrides.parseErrors }),
@@ -263,24 +314,31 @@ export function makeWeavedocStatus(overrides: WeavedocStatusOverrides = {}): Wea
 }
 
 /**
- * What an older (pre-0.11.0) server sends: the same payload with none of the
- * WeaveDoc 0.11.0 fields. A client built after them meets this until that
- * server restarts, so every card must read the absence as the empty value.
+ * What an older server sends: the same payload with none of the optional fields
+ * added since WeaveDoc 0.11.0 (inbox, propagation, coverage, originals) and no
+ * runtime account (`currentTruths`, judgments, `requiredTruths`). A client
+ * built after them meets this until that server restarts, so every card must
+ * read the absence as the empty — or, for the runtime's account, unknown — value.
  */
-export function makePre011WeavedocStatus(overrides: WeavedocStatusOverrides = {}): WeavedocStatus {
+export function makeOlderServerWeavedocStatus(overrides: WeavedocStatusOverrides = {}): WeavedocStatus {
   const status = makeWeavedocStatus(overrides);
   delete status.inbox;
-  delete status.effects;
   delete status.propagation;
+  delete status.currentTruths;
   delete status.derived.coverage;
-  delete status.derived.answerableMaterialIds;
-  delete status.derived.counts.fragmentsBasis;
-  delete status.derived.openItems.pendingDisplacements;
-  delete status.derived.openItems.correctionsToCheck;
   delete status.derived.openItems.propagationOwed;
+  status.truths = status.truths.map((truth) => {
+    const old = { ...truth };
+    delete old.judgment;
+    return old;
+  });
+  status.documents = status.documents.map((doc) => {
+    const old = { ...doc } as Partial<WeavedocDocument>;
+    delete old.requiredTruths;
+    return old as WeavedocDocument;
+  });
   status.materials = status.materials.map((material) => {
     const old = { ...material };
-    delete old.answerBasis;
     delete old.originals;
     return old;
   });
@@ -291,13 +349,14 @@ export function makePre011WeavedocStatus(overrides: WeavedocStatusOverrides = {}
 const GATE_STATE: Record<NonNullable<WeavedocMineVersion['code']>, WeavedocMineVersion['state']> = {
   'VER-V1-BRIDGE': 'migration-required',
   'VER-V2-UPGRADE': 'migration-required',
+  'VER-V3-MIGRATE': 'migration-required',
   'VER-FUTURE': 'unsupported',
   'VER-DISAGREE': 'unsupported',
   'VER-NOT-INT': 'unknown',
 };
 
 /**
- * What a non-v3 mine actually looks like on the wire: the version verdict, a
+ * What a mine that is not schema 4 actually looks like on the wire: the version verdict, a
  * fully zeroed `derived` (content was never parsed), `conflicts: null` from the
  * fail-closed machine state — and the gate verdict ALSO carried as a
  * `parseErrors` row, exactly as `weavedocStatusService.getStatus` emits it.
@@ -312,8 +371,8 @@ export function makeGateBlockedWeavedocStatus(
       code,
       // `??` would be wrong here: `null` is a MEANINGFUL version value
       // (VER-NOT-INT reports an unreadable field as null), not an omission.
-      projectVersion: versions.projectVersion === undefined ? 2 : versions.projectVersion,
-      configVersion: versions.configVersion === undefined ? 2 : versions.configVersion,
+      projectVersion: versions.projectVersion === undefined ? 3 : versions.projectVersion,
+      configVersion: versions.configVersion === undefined ? 3 : versions.configVersion,
     },
     openItems: { conflicts: null },
     parseErrors: [
@@ -330,5 +389,7 @@ export function makeGateBlockedWeavedocStatus(
   status.machineState = { conflictsState: 'unknown', conflicts: [], idSequencesPresent: false };
   status.changelog = { exists: false, lastConfirmed: null, unconfirmedBlocks: [] };
   status.verify = { exists: false, humanQueue: [] };
+  // A closed gate gets no runtime account (the type: "absent on a closed version gate").
+  delete status.currentTruths;
   return status;
 }

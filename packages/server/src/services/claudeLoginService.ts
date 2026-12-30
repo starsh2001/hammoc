@@ -62,8 +62,11 @@ const credentialsDir = (): string => path.dirname(claudeCredentialsPath());
 // ── Detection patterns (verified against claude v2.1.181 — see file header) ──
 
 /** Trust prompt shown for an untrusted cwd — on first use of {@link claudeLoginCwd} it always is
- *  (RU-06.1 v2 verify9 new-1). Accepted before `/login` is injected. */
-export const LOGIN_TRUST_PROMPT_RE = /Is this a project you created or one you trust\?/i;
+ *  (RU-06.1 v2 verify9 new-1). Accepted before `/login` is injected. The headline changed with
+ *  claude 2.1.357 (SDK 0.3.357): "Is this a project you created or one you trust?" became
+ *  "Trust this folder?" (measured 2026-12-25 on a PTY in an untrusted folder; the choices and
+ *  their order — "No, exit" selected first — did not). Both are matched. */
+export const LOGIN_TRUST_PROMPT_RE = /Is this a project you created or one you trust\?|Trust this folder\?/i;
 
 /** The trust prompt's accepting choice. claude v2.1.310 lists "No, exit" FIRST with the cursor on
  *  it, so Enter alone exits the engine; the session moves the cursor to this row first. */
@@ -84,8 +87,11 @@ export function claudeLoginCwd(): string {
 /** The login-method selection menu anchor ("Select login method:" above the 3 numbered options). */
 export const LOGIN_METHOD_PROMPT_RE = /Select login method:/i;
 
-/** The OAuth authorize URL start anchor (the full URL is de-wrapped from the raw stream). */
-export const OAUTH_URL_RE = /https:\/\/claude\.com\/cai\/oauth\/authorize\?/;
+/** The OAuth authorize URL start anchor (the full URL is de-wrapped from the raw stream). Up to
+ *  claude 2.1.310 the long `https://claude.com/cai/oauth/authorize?…` URL; 2.1.357 prints a short
+ *  `https://claude.ai/oauth/authorize?z-<token>` on one line instead (measured 2026-12-25 on a PTY,
+ *  the same link also sent as an OSC 8 hyperlink, which stripAnsi drops). Both are matched. */
+export const OAUTH_URL_RE = /https:\/\/claude\.com\/cai\/oauth\/authorize\?|https:\/\/claude\.ai\/oauth\/authorize\?/;
 
 /** The code-entry prompt the CLI shows once the OAuth URL is displayed. */
 export const LOGIN_CODE_PROMPT_RE = /Paste code here if prompted/i;
@@ -150,9 +156,13 @@ function stripAnsi(s: string): string {
     .replace(/[\x00-\x09\x0b-\x1f]/g, '');
 }
 
-/** True when the settled grid shows the untrusted-cwd trust prompt. */
+/**
+ * True when the settled grid shows the untrusted-cwd trust prompt — by its headline, or by its
+ * accepting choice alone, so a reworded headline (as in 2.1.357) can no longer let `/login` +
+ * Enter fall into the prompt and confirm the preselected "No, exit".
+ */
 export function detectTrustPrompt(gridText: string): boolean {
-  return LOGIN_TRUST_PROMPT_RE.test(gridText);
+  return LOGIN_TRUST_PROMPT_RE.test(gridText) || LOGIN_TRUST_YES_RE.test(gridText);
 }
 
 /**

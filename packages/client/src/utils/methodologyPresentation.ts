@@ -27,7 +27,7 @@ export interface MethodologyBadge {
 
 const METHODOLOGY_BADGES: Partial<Record<Methodology, MethodologyBadge>> = {
   bmad: {
-    label: 'BMad',
+    label: 'BMad v4',
     colorClass: 'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200',
   },
   grovespec: {

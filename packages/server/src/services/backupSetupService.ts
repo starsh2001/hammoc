@@ -20,7 +20,7 @@ import type {
   BackupSetupStep,
   BackupVerifyResult,
 } from '@hammoc/shared';
-import { backupSettingsService } from './backupSettingsService.js';
+import { backupSettingsService, destinationNeedsConnector } from './backupSettingsService.js';
 import { resticService } from './resticService.js';
 import { resticInstallService, rcloneInstallService, type ResticInstallResult } from './resticInstallService.js';
 import { getIO } from '../handlers/websocket.js';
@@ -46,7 +46,7 @@ export function nextBackupSetupStep(
 ): BackupSetupStep {
   if (!binary.installed || binary.versionSupported !== true) return 'install-restic';
   if (!summary.destination) return 'choose-destination';
-  if (summary.destination.kind === 'nas' && binary.connectorInstalled !== true) return 'install-connector';
+  if (destinationNeedsConnector(summary.destination) && binary.connectorInstalled !== true) return 'install-connector';
   if (!summary.hasCredentials) return 'enter-credentials';
   if (summary.lastVerifiedAt === undefined) return 'verify';
   if (!summary.passwordAcknowledged) return 'store-repository-password';
@@ -77,6 +77,9 @@ const setupInputNoticeKey = (requestId: string) => `backup-setup-input:${request
 
 /** Whether a card of `kind` still has its premise: a saved destination that needs that secret. */
 function setupInputStillApplies(kind: BackupSetupInputKind, summary: Pick<BackupSettingsSummary, 'destination'>): boolean {
+  // Story BS-50: the Google Drive card CHOOSES the destination (sign-in, folder, save) — it
+  // needs none saved, so no settings write takes it down; the person resolves it.
+  if (kind === 'google-drive') return true;
   if (!summary.destination) return false;
   return !(kind === 'storage-credentials' && summary.destination.kind === 'local');
 }

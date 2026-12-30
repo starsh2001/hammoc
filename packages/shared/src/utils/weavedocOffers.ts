@@ -40,9 +40,8 @@ import { WEAVEDOC_DOC_STATUSES, type WeavedocStatus } from '../types/weavedocSta
  *  - empty       — nothing in the mine at all → gather materials first
  *  - extracting  — materials are in but no truth cards yet, and a material
  *                  still owes extraction → map
- *  - mine-ready  — the mine can answer (truths exist, or every material answers
- *                  from its own lines — 0.11.0), no documents yet → plan the
- *                  first document
+ *  - mine-ready  — truths exist (or no material owes extraction), no documents
+ *                  yet → plan the first document
  *  - documenting — everything else; the primary offer follows the least
  *                  progressed non-done document
  */
@@ -82,19 +81,33 @@ export interface WeavedocOffer {
   primary?: boolean;
   /**
    * The count of work actually waiting behind a conditional offer — unmined
-   * materials for `map`, unverified cards for `verify`, originals waiting in the
-   * inbox for `gather`. The card renders it as the reason this offer is up ("N
-   * materials with no truth extracted yet"), which is why an offer with no
-   * waiting work is absent rather than shown with a zero. Undefined on the
-   * primary (its reason is the phase) and on the always-available `gaps` audit
-   * (a truth-bearing mine can always be swept).
+   * materials for `map`, cards whose verification the runtime does not count as
+   * settled for `verify`, originals waiting in the inbox for `gather`. The card
+   * renders it as the reason this offer is up ("N materials with no truth
+   * extracted yet"), which is why an offer with no waiting work is absent rather
+   * than shown with a zero. Undefined on the primary (its reason is the phase)
+   * and on the always-available `gaps` audit (a truth-bearing mine can always be
+   * swept).
    */
   reasonCount?: number;
   /**
    * `verify` only: live materials whose conversion verification is unrecorded,
-   * stale or failed — the conversion a fragments-basis answer leans on.
+   * stale or failed.
    */
   reasonMaterials?: number;
+  /**
+   * `verify` only: cards the runtime holds in `review` — a pre-v4 scoped/record
+   * pair or a revision change awaiting re-judgment (schema 4 currency). That is
+   * verify's work even when every card's verification (V) is settled.
+   */
+  reasonReview?: number;
+  /**
+   * `verify` only: the runtime's judgment of the current truths could not be read
+   * (`status.currentTruths` unknown or absent), so neither the verification debt
+   * nor the re-judgment queue can be counted. The offer stays up rather than let
+   * missing numbers read as "nothing to verify".
+   */
+  judgmentUnknown?: boolean;
   /**
    * `map` only: a propagation run is owed (0.11.0, map's propagation-only
    * action) — the number of documents it would mark for re-review. Set on any
@@ -112,6 +125,14 @@ export interface WeavedocOffersResult {
 /** Primary + at most three conditional offers; anything past this is trimmed off the tail. */
 const MAX_OFFERS = 4;
 
+/**
+ * The runtime's V-axis words that need no verify pass (`truth-model.mjs`
+ * eligibility: `verified`, and `carried` — carried over from a v3 verification
+ * at migration). Every other word (`unverified`, `failed`, `unknown`, or one the
+ * runtime adds later) is verify's work.
+ */
+const SETTLED_VERIFICATION: ReadonlySet<string> = new Set(['verified', 'carried']);
+
 /** The next step a non-done document is waiting for. `stale` re-runs the fidelity gate. */
 const DOC_NEXT_OFFER: Record<string, WeavedocOfferKey> = {
   planned: 'write',
@@ -128,11 +149,11 @@ function detectPhase(status: WeavedocStatus): WeavedocPhase {
   const { truths, materials, documents } = status.derived.counts;
   if (truths === 0 && materials === 0) return 'empty';
   // No cards is "extracting" only while extraction is owed — and what is owed is
-  // the extraction ledger's to say, never the card count: coverage records a
-  // material as done with zero cards (every element skipped with a reason, a
-  // selected map that needed none), and a material that answers from its own
-  // lines owes none at all (0.11.0). The server's unmined list already reads
-  // both, so it alone decides.
+  // the runtime's material-debt list to say, never the card count (handoff §3:
+  // map completion is not a card count): coverage records a material as done
+  // with zero cards (every element skipped with a reason, a selected map that
+  // needed none). The server's unmined list carries that judgment, so it alone
+  // decides.
   if (truths === 0 && status.derived.unminedMaterialIds.length > 0) return 'extracting';
   if (documents === 0) return 'mine-ready';
   return 'documenting';
@@ -242,9 +263,9 @@ export function computeWeavedocOffers(status: WeavedocStatus): WeavedocOffersRes
   if (inbox > 0 && !has('gather')) {
     offers.push({ key: 'gather', skillCommand: 'weavedoc gather', reasonCount: inbox });
   }
-  // `map` rides the server's unmined count — materials no truth cites by either
-  // axis, fragments-basis materials never among them — not the raw material
-  // total, so a fully-extracted mine drops it; owed propagation brings it back.
+  // `map` rides the server's unmined count — the runtime's material cleanup
+  // debt (`list` summary.materials.unmapped) — not the raw material total, so a
+  // fully-extracted mine drops it; owed propagation brings it back.
   if ((unmined > 0 || propagationDocuments !== undefined) && !has('map')) {
     offers.push({
       key: 'map',
@@ -253,16 +274,29 @@ export function computeWeavedocOffers(status: WeavedocStatus): WeavedocOffersRes
       ...mapReasons,
     });
   }
-  const unverified =
-    verification.truths.unrecorded + verification.truths.stale + verification.truths.failed;
+  // `verify` (handoff §3): its work is the verification debt — cards whose V the
+  // runtime does not count as settled — AND the currency re-judgments it holds in
+  // `review`, which stay verify's work even when V debt is zero. Both numbers are
+  // the runtime's words read verbatim, never re-derived. When the runtime's
+  // judgment could not be read, the offer stays up and says so: an absent number
+  // is not a zero.
+  const currentTruths = status.currentTruths;
+  const judged = currentTruths?.state === 'ok' && currentTruths.summary !== undefined;
+  const unverified = status.truths.filter(
+    (truth) => truth.judgment !== undefined && !SETTLED_VERIFICATION.has(truth.judgment.axes.V),
+  ).length;
+  const review = judged ? (currentTruths.summary?.counts.review ?? 0) : 0;
+  const judgmentUnknown = !judged && counts.truths > 0;
   const unverifiedMaterials =
     verification.materials.unrecorded + verification.materials.stale + verification.materials.failed;
-  if (unverified > 0 || unverifiedMaterials > 0) {
+  if (unverified > 0 || review > 0 || unverifiedMaterials > 0 || judgmentUnknown) {
     offers.push({
       key: 'verify',
       skillCommand: 'weavedoc verify',
       reasonCount: unverified,
+      ...(review > 0 && { reasonReview: review }),
       ...(unverifiedMaterials > 0 && { reasonMaterials: unverifiedMaterials }),
+      ...(judgmentUnknown && { judgmentUnknown: true }),
     });
   }
   // `gaps` is the one always-available offer: sweeping a truth-bearing mine for

@@ -5,10 +5,11 @@
  * Real i18n resources (ko forced by the test setup); fileStore and useIsMobile
  * are mocked, following the GrovespecTreeCard idiom.
  *
- * The load-bearing case is `conflictsState: 'unknown'`: the involved-id list is
- * structurally empty there, so an ordinary "no results" rendering would state
- * that no card is caught in a conflict — a claim nobody established. That case
- * asserts the ABSENCE of the count line and the empty-result text, which is the
+ * The load-bearing cases are the two unknown states: `conflictsState: 'unknown'`
+ * (the involved-id list is structurally empty) and an unjudged mine
+ * (`currentTruths` unknown — no card carries a category). An ordinary "no
+ * results" rendering would state a claim nobody established, so both cases
+ * assert the ABSENCE of the count line and the empty-result text, which is the
  * only way to catch the failure mode.
  *
  * The census fixture deliberately sets `counts.truths` (4) higher than the
@@ -16,13 +17,14 @@
  * rows the browser can draw rather than the file count.
  */
 
-import { render, screen, fireEvent, within, act } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { WeavedocStatus } from '@hammoc/shared';
 
 import { WeavedocMineBrowser } from '../WeavedocMineBrowser';
 import type { WeavedocMineFocus } from '../../../../utils/weavedocMine';
 import {
+  makeWeavedocJudgment,
   makeWeavedocMaterial,
   makeWeavedocStatus,
   makeWeavedocTruth,
@@ -46,26 +48,21 @@ const TRUTHS = [
     source: 'm001',
     tags: ['음악'],
     claim: '야시장 가사 전문',
-    body: '네온이 흐르는 골목\n첫 줄',
-    location: '§5.3 야시장',
     fullText: true,
-    verification: 'verified',
   }),
   makeWeavedocTruth('t2', {
     source: 'm002',
     tags: ['세하'],
     claim: 'SUNO 핵심 원칙',
-    body: 'clean dry vocals 는 항상 포함한다',
+    assumptions: ['clean dry vocals 기준'],
     provenance: 'adopted',
-    verification: 'stale',
+    judgment: makeWeavedocJudgment({ category: 'review', blockers: ['C:review'] }),
   }),
   makeWeavedocTruth('t3', {
     source: 'm001',
     tags: ['음악', '세하'],
     claim: '캐릭터 설정 방침',
-    body: '본문 셋',
-    // legacy-unbound is an exempted state — it must NOT land in `unverified`.
-    verification: 'legacy-unbound',
+    judgment: makeWeavedocJudgment({ category: 'uncurated', blockers: ['S:check'] }),
   }),
 ];
 
@@ -104,9 +101,6 @@ const visibleIds = () =>
 
 const searchBox = () => screen.getByPlaceholderText(/claim/);
 
-/** Let the auto-expansion catch up with the query (it waits for typing to pause). */
-const settle = () => act(() => { vi.advanceTimersByTime(300); });
-
 describe('WeavedocMineBrowser', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -116,8 +110,8 @@ describe('WeavedocMineBrowser', () => {
   it('renders the header summary from the server rollup', () => {
     renderBrowser();
 
-    expect(screen.getByText('데이터 마인 — 진실 브라우저')).toBeInTheDocument();
-    expect(screen.getByText('진실 4 · 태그 2 · 자료 2')).toBeInTheDocument();
+    expect(screen.getByText('원천 — 사실 브라우저')).toBeInTheDocument();
+    expect(screen.getByText('사실 4 · 태그 2 · 자료 2')).toBeInTheDocument();
   });
 
   describe('sidebar', () => {
@@ -204,22 +198,26 @@ describe('WeavedocMineBrowser', () => {
 
       expect(screen.getByTestId('weavedoc-lens-all')).toHaveTextContent('전체3');
       expect(screen.getByTestId('weavedoc-lens-fullText')).toHaveTextContent('전문1');
-      expect(screen.getByTestId('weavedoc-lens-recheck')).toHaveTextContent('재확인 우선1');
+      expect(screen.getByTestId('weavedoc-lens-eligible')).toHaveTextContent('지금 사용 가능1');
+      expect(screen.getByTestId('weavedoc-lens-review')).toHaveTextContent('재판정 대기1');
+      expect(screen.getByTestId('weavedoc-lens-uncurated')).toHaveTextContent('정리 필요1');
       expect(screen.getByTestId('weavedoc-lens-conflict')).toHaveTextContent('충돌 관련1');
     });
 
-    it('excludes legacy-unbound cards from the unverified lens', () => {
+    it('shows "usable now" always and every other category only once a card carries it', () => {
       renderBrowser();
 
-      fireEvent.click(screen.getByTestId('weavedoc-lens-unverified'));
-
-      expect(screen.getByTestId('weavedoc-lens-unverified')).toHaveTextContent('미검증1');
-      expect(visibleIds()).toEqual(['t2']);
+      expect(screen.getByTestId('weavedoc-lens-eligible')).toBeInTheDocument();
+      // No card is blocked or pending — no row of zero chips.
+      expect(screen.queryByTestId('weavedoc-lens-blocked')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('weavedoc-lens-pending')).not.toBeInTheDocument();
     });
 
     it.each([
       ['fullText', ['t1']],
-      ['recheck', ['t2']],
+      ['eligible', ['t1']],
+      ['review', ['t2']],
+      ['uncurated', ['t3']],
       ['conflict', ['t2']],
     ])('slices the list with the %s lens', (lens, expected) => {
       renderBrowser();
@@ -227,6 +225,24 @@ describe('WeavedocMineBrowser', () => {
       fireEvent.click(screen.getByTestId(`weavedoc-lens-${lens}`));
 
       expect(visibleIds()).toEqual(expected);
+    });
+
+    it("says the category lenses are unknown, with the runtime's reason, when the mine was not judged", () => {
+      renderBrowser({
+        truths: TRUTHS.map((truth) => ({ ...truth, judgment: undefined })),
+        currentTruths: { state: 'unknown', reason: 'conflicts-unreadable', warnings: [] },
+      });
+
+      expect(screen.getByTestId('weavedoc-lens-eligible')).toHaveTextContent('지금 사용 가능?');
+      expect(screen.queryByTestId('weavedoc-lens-review')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('weavedoc-lens-eligible'));
+
+      expect(screen.getByTestId('weavedoc-mine-judgment-unknown')).toHaveTextContent('conflicts-unreadable');
+      // Never drawn as "0 usable".
+      expect(screen.queryByTestId('weavedoc-mine-count')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('weavedoc-mine-empty-filter')).not.toBeInTheDocument();
+      expect(screen.queryAllByTestId(/^weavedoc-truth-t/)).toHaveLength(0);
     });
 
     it('says the conflict lens is unknown instead of drawing it as empty', () => {
@@ -260,61 +276,32 @@ describe('WeavedocMineBrowser', () => {
   });
 
   describe('search', () => {
-    beforeEach(() => {
-      vi.useFakeTimers();
-    });
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it('auto-expands a row whose verbatim body matches and highlights the hit', () => {
+    it('matches the meaning fields and highlights the hit in the claim, leaving the row collapsed', () => {
       renderBrowser();
 
-      fireEvent.change(searchBox(), { target: { value: 'vocals' } });
-      settle();
-
-      expect(visibleIds()).toEqual(['t2']);
-      const body = screen.getByTestId('weavedoc-truth-body-t2');
-      expect(body).toBeInTheDocument();
-      expect(within(body).getByText('vocals')).toBeInTheDocument();
-    });
-
-    it('leaves a claim-only match collapsed', () => {
-      renderBrowser();
-
-      fireEvent.change(searchBox(), { target: { value: '야시장 가사' } });
+      fireEvent.change(searchBox(), { target: { value: '야시장' } });
 
       expect(visibleIds()).toEqual(['t1']);
-      expect(screen.queryByTestId('weavedoc-truth-body-t1')).not.toBeInTheDocument();
+      expect(within(screen.getByTestId('weavedoc-truth-t1')).getByText('야시장')).toBeInTheDocument();
+      // Schema-4 cards have no body: nothing auto-expands on a search.
+      expect(screen.queryByTestId('weavedoc-truth-detail-t1')).not.toBeInTheDocument();
     });
 
-    it('drops the manual expansion override when the query changes', () => {
+    it('finds a card by an assumption it declares', () => {
       renderBrowser();
 
       fireEvent.change(searchBox(), { target: { value: 'vocals' } });
-      settle();
-      // Collapse the auto-expanded row by hand…
-      fireEvent.click(screen.getByTestId('weavedoc-truth-t2'));
-      expect(screen.queryByTestId('weavedoc-truth-body-t2')).not.toBeInTheDocument();
 
-      // …then search again: the new search takes authority back.
-      fireEvent.change(searchBox(), { target: { value: 'clean dry' } });
-      settle();
-      expect(screen.getByTestId('weavedoc-truth-body-t2')).toBeInTheDocument();
-    });
-
-    it('filters on every keystroke but expands bodies only once typing pauses (RU-04.2.2 v2 #5)', () => {
-      renderBrowser();
-
-      // A one-letter needle hits nearly every body; expanding them all on that
-      // keystroke is what froze the input on a real mine.
-      fireEvent.change(searchBox(), { target: { value: 'v' } });
-      fireEvent.change(searchBox(), { target: { value: 'vocals' } });
       expect(visibleIds()).toEqual(['t2']);
-      expect(screen.queryByTestId('weavedoc-truth-body-t2')).not.toBeInTheDocument();
+    });
 
-      settle();
-      expect(screen.getByTestId('weavedoc-truth-body-t2')).toBeInTheDocument();
+    it('finds cards by a tag and highlights the tag', () => {
+      renderBrowser();
+
+      fireEvent.change(searchBox(), { target: { value: '세하' } });
+
+      expect(visibleIds()).toEqual(['t2', 't3']);
+      expect(screen.getByTestId('weavedoc-truth-t3').querySelector('mark')).toHaveTextContent('세하');
     });
   });
 
@@ -342,7 +329,7 @@ describe('WeavedocMineBrowser', () => {
         counts: { truths: 0, tags: 0, materials: 2, fullText: 0 },
       });
 
-      expect(screen.getByTestId('weavedoc-mine-empty')).toHaveTextContent('아직 진실이 없습니다');
+      expect(screen.getByTestId('weavedoc-mine-empty')).toHaveTextContent('아직 사실이 없습니다');
       expect(screen.queryByTestId('weavedoc-mine-empty-filter')).not.toBeInTheDocument();
     });
 
@@ -362,7 +349,7 @@ describe('WeavedocMineBrowser', () => {
 
       fireEvent.change(searchBox(), { target: { value: '존재하지 않는 문자열' } });
       const empty = screen.getByTestId('weavedoc-mine-empty-filter');
-      expect(empty).toHaveTextContent('조건에 맞는 진실이 없습니다');
+      expect(empty).toHaveTextContent('조건에 맞는 사실이 없습니다');
 
       fireEvent.click(within(empty).getByRole('button'));
       expect(visibleIds()).toEqual(['t1', 't2', 't3']);
@@ -409,7 +396,8 @@ describe('WeavedocMineBrowser', () => {
       const { rerender } = renderBrowser();
 
       fireEvent.click(screen.getByTestId('weavedoc-source-m002'));
-      fireEvent.change(searchBox(), { target: { value: 'vocals' } });
+      fireEvent.change(searchBox(), { target: { value: 'SUNO' } });
+      fireEvent.click(screen.getByTestId('weavedoc-truth-t2'));
       scrollSpy.mockClear();
 
       rerender(
@@ -425,6 +413,17 @@ describe('WeavedocMineBrowser', () => {
       expect(searchBox()).toHaveValue('');
       expect(scrollSpy).toHaveBeenCalledTimes(1);
       scrollSpy.mockRestore();
+    });
+
+    it("lands on a runtime category — the human turn's review rows", () => {
+      const { rerender } = renderBrowser();
+
+      rerender(
+        <WeavedocMineBrowser data={makeMine()} projectSlug="test-slug" focus={{ lens: 'review', nonce: 1 }} />,
+      );
+
+      expect(visibleIds()).toEqual(['t2']);
+      expect(screen.getByTestId('weavedoc-lens-review').className).toContain('bg-violet-500');
     });
 
     it('re-runs on a repeated request because the nonce changed', () => {

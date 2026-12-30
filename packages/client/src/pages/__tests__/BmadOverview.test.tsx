@@ -156,7 +156,7 @@ describe('BmadOverview', () => {
 
     render(<BmadOverview />);
 
-    expect(screen.getByText('BMad')).toBeInTheDocument();
+    expect(screen.getByText('BMad v4')).toBeInTheDocument();
     expect(screen.getByTestId('project-dashboard-page')).toBeInTheDocument();
   });
 
@@ -167,7 +167,7 @@ describe('BmadOverview', () => {
     render(<BmadOverview />);
 
     expect(screen.getByTestId('project-dashboard-page')).toBeInTheDocument();
-    expect(screen.queryByText('BMad')).not.toBeInTheDocument();
+    expect(screen.queryByText('BMad v4')).not.toBeInTheDocument();
   });
 
   // TC-BD-3: Loading shows BMad skeleton without blocking base dashboard
@@ -223,7 +223,7 @@ describe('BmadOverview', () => {
     render(<BmadOverview />);
 
     // BMad badge
-    expect(screen.getByText('BMad')).toBeInTheDocument();
+    expect(screen.getByText('BMad v4')).toBeInTheDocument();
 
     // Document status section (mocked DocumentStatusCard)
     expect(screen.getByText('문서 현황')).toBeInTheDocument();
@@ -252,7 +252,7 @@ describe('BmadOverview', () => {
     render(<BmadOverview />);
 
     const notice = screen.getByTestId('bmad-read-notice');
-    expect(notice).toHaveTextContent('BMad 파일 읽기 오류');
+    expect(notice).toHaveTextContent('BMad v4 파일 읽기 오류');
     expect(notice).toHaveTextContent('docs/qa/gates');
     expect(notice).toHaveTextContent('could not be read (EACCES)');
   });

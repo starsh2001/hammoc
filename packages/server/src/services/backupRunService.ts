@@ -9,7 +9,10 @@
  * change is pushed to all sockets — the queue runner's shape, reused wholesale.
  *
  * It is **not persisted**, also like the queue: a server restart means the child process died,
- * so `idle` is the honest answer. The two things that genuinely have to outlive the process are
+ * so `idle` is the honest answer. One mark does outlive it (ISSUE-197): a backup round leaves
+ * `~/.hammoc/backup-in-progress.json` while it runs, and the next boot starts a round again
+ * when a restart or crash cut it — restic reuses what the cut round already recorded, so the
+ * new round carries on rather than starting over. The two things that genuinely have to outlive the process are
  * elsewhere — the last-success timestamp is Story 49.3's, and the round's plan report lives
  * inside the snapshot itself, because 49.4 needs it for a snapshot the owner picks later rather
  * than for whichever round happened last.
@@ -26,6 +29,7 @@
  */
 
 import fs from 'node:fs/promises';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type {
@@ -52,6 +56,7 @@ import {
   REDACTIONS,
   FILE_LIST_FILENAME,
   PLAN_REPORT_FILENAME,
+  BACKUP_IN_PROGRESS_MARKER,
   type BackupPlan,
   type BackupRedactionJob,
 } from '../utils/backupPlan.js';
@@ -276,6 +281,8 @@ const RETRYABLE_BY_REASON: Record<BackupRunFailureReason, boolean> = {
   network: true,
   unknown: true,
   'credentials-rejected': false,
+  // Story BS-50: only signing in again fixes it.
+  'gdrive-signed-out': false,
   'bucket-missing': false,
   'permission-denied': false,
   'repo-locked': false,
@@ -1664,6 +1671,7 @@ class BackupRunService {
       progress: { errorCount: 0 },
       report: input.report,
     };
+    this.markInProgress(input.trigger);
     this.broadcast(true);
   }
 
@@ -1700,6 +1708,8 @@ class BackupRunService {
     /** The key of a successful backup round — see recordRunOutcome and the round-finished listener. */
     repository?: BackupRoundKey;
   }): Promise<void> {
+    // Whatever ended — success, failure, a cancel — nothing is left to carry on (ISSUE-197).
+    this.clearInProgressMark();
     this.state = {
       ...(input.withoutRound
         ? { trigger: input.withoutRound.trigger, report: this.state.report }
@@ -1820,6 +1830,54 @@ class BackupRunService {
       this.deps.isSameMachineSnapshot ??
       backupSettingsService.isSnapshotFromThisMachine.bind(backupSettingsService)
     );
+  }
+
+  /**
+   * ISSUE-197: start the backup round a restart or crash cut, once, at boot. The mark goes
+   * first, so a round that cannot start now (a destination still unreachable) is reported like
+   * any failed attempt and is not tried again on every boot. The person agreed to this round
+   * already, a first backup included.
+   */
+  async resumeInterrupted(): Promise<boolean> {
+    let mark: { trigger?: unknown };
+    try {
+      mark = JSON.parse(readFileSync(this.inProgressMarkPath(), 'utf-8')) as { trigger?: unknown };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        log.warn(`backup in-progress mark unreadable, ignored: ${err instanceof Error ? err.message : String(err)}`);
+        this.clearInProgressMark();
+      }
+      return false;
+    }
+    this.clearInProgressMark();
+    const trigger: BackupRunTrigger = mark.trigger === 'schedule' ? 'schedule' : 'manual';
+    log.info('a backup round was cut by the last shutdown — starting it again');
+    const result = await this.start({ trigger, acknowledgeFirstBackup: true });
+    if (!result.started) log.warn(`the cut backup round did not start again${result.rejected ? ` (${result.rejected})` : ''}`);
+    return result.started;
+  }
+
+  private inProgressMarkPath(): string {
+    return path.join(this.homeDir(), '.hammoc', BACKUP_IN_PROGRESS_MARKER);
+  }
+
+  private markInProgress(trigger: BackupRunTrigger): void {
+    try {
+      const file = this.inProgressMarkPath();
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ trigger, startedAt: Date.now() }), 'utf-8');
+    } catch (err) {
+      // Only the carry-on after a cut is lost — the round itself runs as before.
+      log.warn(`backup in-progress mark not written: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private clearInProgressMark(): void {
+    try {
+      rmSync(this.inProgressMarkPath(), { force: true });
+    } catch (err) {
+      log.warn(`backup in-progress mark not removed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private homeDir(): string {

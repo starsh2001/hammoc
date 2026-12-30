@@ -1,16 +1,17 @@
 /**
- * WeaveDoc 0.11.0 display rules across the overview cards
- * [Source: WeaveDoc 0.11.0 support — the material-centric dashboard]
+ * WeaveDoc display rules across the overview cards (0.11.0 → 0.12.0 schema 4)
+ * [Source: WeaveDoc 0.11.0 support — the material-centric dashboard; WeaveDoc 0.12.0 current truths]
  *
- * One file for the rules the 0.11.0 contract added to cards that already had
- * their own suites, so the new semantics read together:
+ * One file for the rules the 0.11.0 and schema-4 contracts added to cards that
+ * already had their own suites, so the semantics read together:
  *  - the zero conflict count is RECORDED open conflicts, never "no conflicts";
- *  - a mine whose materials answer from their own lines is complete with zero
- *    cards, and says so instead of reading empty as unfinished;
  *  - conversion verification keeps its four states apart;
- *  - a ruling whose span moved, a correction with no single section, owed
- *    propagation and a document's re-review reason all surface — and an
- *    unknown answer stays unknown;
+ *  - the runtime's review work (re-judgments, cleanup) surfaces on the human
+ *    turn, and an account the runtime could not give stays unknown — never zero;
+ *  - the schema-3 answer-from-source displays (answer basis, moved rulings,
+ *    unclear corrections) are gone;
+ *  - owed propagation, a document's re-review reason and its required facts all
+ *    surface;
  *  - a verify.md that is `not-run` reads as "no verification yet".
  */
 
@@ -23,12 +24,12 @@ import { WeavedocDocumentsCard } from '../WeavedocDocumentsCard';
 import { WeavedocOpenItemsCard } from '../WeavedocOpenItemsCard';
 import {
   makeWeavedocDocument,
+  makeWeavedocJudgment,
   makeWeavedocMaterial,
   makeWeavedocStatus,
+  makeWeavedocTruth,
 } from '../../../../test-utils/weavedocFixtures';
-import { curationOf, searchReadiness, truthsByMaterial } from '../../../../utils/weavedocMaterials';
-import { fragmentReasons, runtimeVerification } from '../../../../utils/weavedocFragments';
-import { makeWeavedocTruth } from '../../../../test-utils/weavedocFixtures';
+import { curationOf, materialLifecycle, truthsByMaterial } from '../../../../utils/weavedocMaterials';
 
 vi.mock('../../../../stores/fileStore.js', () => ({
   useFileStore: (selector: (state: { requestFileNavigation: () => void }) => unknown) =>
@@ -39,7 +40,7 @@ vi.mock('react-router-dom', async () => ({
   useNavigate: () => vi.fn(),
 }));
 
-describe('summary card (0.11.0)', () => {
+describe('summary card', () => {
   it('words zero as recorded open conflicts, never as no conflicts', () => {
     render(<WeavedocSummaryCard data={makeWeavedocStatus({ openItems: { conflicts: 0 } })} isRefreshing={false} />);
 
@@ -47,11 +48,11 @@ describe('summary card (0.11.0)', () => {
     expect(screen.queryByText(/충돌 없음/)).not.toBeInTheDocument();
   });
 
-  it('splits the materials by answer basis and keeps the conversion states apart', () => {
+  it('keeps the conversion states apart and shows no answer-basis split', () => {
     render(
       <WeavedocSummaryCard
         data={makeWeavedocStatus({
-          counts: { materials: 5, fragmentsBasis: 3, truths: 2 },
+          counts: { materials: 5, truths: 2 },
           materialVerification: { verified: 1, unrecorded: 2, failed: 1, stale: 1 },
           inbox: ['next.pdf'],
         })}
@@ -59,7 +60,7 @@ describe('summary card (0.11.0)', () => {
       />,
     );
 
-    expect(screen.getByTestId('weavedoc-summary-basis')).toHaveTextContent('원문 답변 3 · 진실 전용 2');
+    expect(screen.queryByTestId('weavedoc-summary-basis')).not.toBeInTheDocument();
     const conversion = screen.getByTestId('weavedoc-summary-conversion');
     expect(conversion).toHaveTextContent('검증됨 1');
     expect(conversion).toHaveTextContent('미검증 2');
@@ -67,96 +68,57 @@ describe('summary card (0.11.0)', () => {
     expect(conversion).toHaveTextContent('원본 변경 1');
     expect(screen.getByTestId('weavedoc-summary-inbox')).toHaveTextContent('변환 대기 1');
   });
-
-  it('reads zero cards as normal when the materials answer from their own lines', () => {
-    render(
-      <WeavedocSummaryCard data={makeWeavedocStatus({ counts: { materials: 2, fragmentsBasis: 2 } })} isRefreshing={false} />,
-    );
-
-    expect(screen.getByTestId('weavedoc-distribution-empty')).toHaveTextContent('카드가 없어도 정상');
-  });
 });
 
-describe('human-turn card (0.11.0)', () => {
-  it('lists rulings whose span moved, with their materials', () => {
-    render(
-      <WeavedocHumanTurnCard
-        data={makeWeavedocStatus({
-          openItems: { pendingDisplacements: 1 },
-          effects: {
-            state: 'ok',
-            displaced: [{ key: 'k1', state: 'pending', material: 'm002', sides: 'm002 §3', date: '2026-11-08' }],
-          },
-        })}
-      />,
-    );
-
-    expect(screen.getByTestId('weavedoc-human-displaced')).toHaveTextContent('판정 효력 확인 1건');
-    expect(screen.getByTestId('weavedoc-human-displaced')).toHaveTextContent('m002');
-  });
-
-  it('keeps an unknown effect state visible as unknown, not as zero', () => {
-    render(<WeavedocHumanTurnCard data={makeWeavedocStatus({ openItems: { pendingDisplacements: null } })} />);
-
-    expect(screen.getByTestId('weavedoc-human-displaced')).toHaveTextContent('확인 불가');
-  });
-
-  it('lists corrections with no single section on a material that answers from its lines', () => {
-    render(
-      <WeavedocHumanTurnCard
-        data={makeWeavedocStatus({
-          materials: [makeWeavedocMaterial('m001', { answerBasis: 'fragments', status: 'converted' })],
-          openItems: { correctionsToCheck: 1 },
-          effects: { state: 'ok', corrections: [{ target: 'm001', by: 'm004', section: '§9', scope: 'needs-check' }] },
-        })}
-      />,
-    );
-
-    expect(screen.getByTestId('weavedoc-human-corrections')).toHaveTextContent('정정 범위 확인 1건');
-    expect(screen.getByTestId('weavedoc-human-corrections')).toHaveTextContent('m004 → m001');
-  });
-
-  it('keeps corrections it cannot judge visible as unknown — a target the dashboard could not list', () => {
-    render(
-      <WeavedocHumanTurnCard
-        data={makeWeavedocStatus({
-          openItems: { pendingDisplacements: 0, correctionsToCheck: null },
-          effects: { state: 'ok', corrections: [{ target: 'm010', by: 'm002', section: '§99', scope: 'needs-check' }] },
-        })}
-      />,
-    );
-
-    expect(screen.getByTestId('weavedoc-human-corrections')).toHaveTextContent('정정 범위 확인 — 확인 불가');
-  });
-
-  // RU-04.2.2 v2 verify6 신규-D: every row of this card is a jump; the two effect
-  // rows were the only counted ones with nowhere to go.
-  it('jumps from the moved-ruling and unclear-correction rows to the materials they name', () => {
+describe('human-turn card (schema 4)', () => {
+  it("lists the runtime's review work — re-judgments and cleanup — and jumps to each in the browser", () => {
     const onJump = vi.fn();
     render(
       <WeavedocHumanTurnCard
-        data={makeWeavedocStatus({
-          materials: [makeWeavedocMaterial('m001', { answerBasis: 'fragments', status: 'converted' })],
-          openItems: { pendingDisplacements: 1, correctionsToCheck: 1 },
-          effects: {
-            state: 'ok',
-            displaced: [{ key: 'k1', state: 'pending', material: 'm002', sides: 'm002 §3', date: '2026-11-08' }],
-            corrections: [{ target: 'm001', by: 'm004', section: '§9', scope: 'needs-check' }],
-          },
-        })}
+        data={makeWeavedocStatus({ categoryCounts: { review: 3, uncurated: 2 } })}
         onJump={onJump}
       />,
     );
 
-    fireEvent.click(within(screen.getByTestId('weavedoc-human-displaced')).getByRole('button'));
-    expect(onJump).toHaveBeenLastCalledWith('materialsPending');
-    fireEvent.click(within(screen.getByTestId('weavedoc-human-corrections')).getByRole('button'));
-    expect(onJump).toHaveBeenLastCalledWith('materialsUnclear');
-    expect(onJump).toHaveBeenCalledTimes(2);
+    const row = screen.getByTestId('weavedoc-human-truthWork');
+    expect(row).toHaveTextContent('검토를 기다리는 사실');
+    fireEvent.click(within(row).getByRole('button', { name: '재판정 대기 3' }));
+    expect(onJump).toHaveBeenLastCalledWith('truthsReview');
+    fireEvent.click(within(row).getByRole('button', { name: '정리 필요 2' }));
+    expect(onJump).toHaveBeenLastCalledWith('truthsUncurated');
+  });
+
+  it('omits the review row when the runtime counts no review work', () => {
+    render(<WeavedocHumanTurnCard data={makeWeavedocStatus({ questions: [], openItems: { questions: 1 } })} />);
+
+    expect(screen.queryByTestId('weavedoc-human-truthWork')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('weavedoc-human-current')).not.toBeInTheDocument();
+  });
+
+  it("keeps an account the runtime could not give visible as unknown, with its reason — not as zero", () => {
+    render(
+      <WeavedocHumanTurnCard
+        data={makeWeavedocStatus({
+          currentTruths: { state: 'unknown', reason: 'relations-unreadable', message: '## Adjudications missing', warnings: [] },
+        })}
+      />,
+    );
+
+    const row = screen.getByTestId('weavedoc-human-current');
+    expect(row).toHaveTextContent('현재 사실 — 판정 불가 (relations-unreadable)');
+    expect(row).toHaveTextContent('## Adjudications missing');
+    expect(screen.queryByTestId('weavedoc-human-truthWork')).not.toBeInTheDocument();
+  });
+
+  it('carries no moved-ruling or unclear-correction rows any more', () => {
+    render(<WeavedocHumanTurnCard data={makeWeavedocStatus({ categoryCounts: { review: 1 } })} />);
+
+    expect(screen.queryByTestId('weavedoc-human-displaced')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('weavedoc-human-corrections')).not.toBeInTheDocument();
   });
 });
 
-describe('documents card (0.11.0)', () => {
+describe('documents card', () => {
   it("prints a stale document's re-review reason", () => {
     render(
       <WeavedocDocumentsCard
@@ -221,6 +183,43 @@ describe('documents card (0.11.0)', () => {
     expect(screen.getByTestId('weavedoc-propagation-unknown')).toBeInTheDocument();
     expect(screen.queryByTestId('weavedoc-propagation-owed')).not.toBeInTheDocument();
   });
+
+  it('counts the required facts beside the cited ones, and the ones the runtime holds back', () => {
+    const truths = [
+      makeWeavedocTruth('t001'),
+      makeWeavedocTruth('t002', { judgment: makeWeavedocJudgment({ category: 'review' }) }),
+    ];
+    render(
+      <WeavedocDocumentsCard
+        data={makeWeavedocStatus({
+          truths,
+          // `t2` spells t002 — one id, as the server reads it; t009 is not a card at all.
+          documents: [makeWeavedocDocument('d1', 'drafting', { citedTruths: ['t001'], requiredTruths: ['t001', 't2', 't009'] })],
+        })}
+        projectSlug="test-slug"
+      />,
+    );
+
+    expect(screen.getByTestId('weavedoc-document-d1')).toHaveTextContent('인용 사실 1 · 필수 3 · scope 0');
+    const held = screen.getByTestId('weavedoc-document-required-ineligible-d1');
+    expect(held).toHaveTextContent('필수 사실 2개 지금 사용 불가');
+    expect(held).toHaveAttribute('title', 't2, t009');
+  });
+
+  it('claims nothing about required facts while the runtime judgment is unknown', () => {
+    render(
+      <WeavedocDocumentsCard
+        data={makeWeavedocStatus({
+          truths: [makeWeavedocTruth('t001', { judgment: undefined })],
+          currentTruths: { state: 'unknown', reason: 'currency-unreadable', warnings: [] },
+          documents: [makeWeavedocDocument('d1', 'drafting', { requiredTruths: ['t001'] })],
+        })}
+        projectSlug="test-slug"
+      />,
+    );
+
+    expect(screen.queryByTestId('weavedoc-document-required-ineligible-d1')).not.toBeInTheDocument();
+  });
 });
 
 describe('open-items card (0.11.0)', () => {
@@ -231,86 +230,43 @@ describe('open-items card (0.11.0)', () => {
         projectSlug="test-slug"
       />,
     );
-    // Section bodies are collapsed by default — open the queue's.
-    fireEvent.click(screen.getByTestId('weavedoc-open-toggle-humanQueue'));
-
+    // The queue's line carries the verify state (Story BS-57: one line per axis, nothing folded).
     expect(screen.getByTestId('weavedoc-verify-state')).toHaveTextContent('검증 없음');
     expect(screen.getByTestId('weavedoc-verify-state')).not.toHaveTextContent('round');
   });
 });
 
-describe('material and fragment derivations (0.11.0)', () => {
+describe('material derivations (schema 4)', () => {
   const status = makeWeavedocStatus({ unminedMaterialIds: ['m002'] });
 
-  it('never reads a fragments-basis material with no cards as owed', () => {
-    const material = makeWeavedocMaterial('m001', { answerBasis: 'fragments', status: 'converted' });
-    expect(curationOf(material, status, undefined)).toBe('not-needed');
+  it("reads owed work off the runtime's material-debt list", () => {
     expect(curationOf(makeWeavedocMaterial('m002', { status: 'converted' }), status, undefined)).toBe('owed');
+    // Not owed, no record, no card of its own: another card's evidence cites it.
+    expect(curationOf(makeWeavedocMaterial('m001', { status: 'converted' }), status, undefined)).toBe('cited');
+    expect(curationOf(makeWeavedocMaterial('m003', { status: 'collected' }), status, undefined)).toBe('unratified');
   });
 
   it('takes the coverage record over everything else, and the selected mode as its own state', () => {
-    const material = makeWeavedocMaterial('m003', { answerBasis: 'fragments', coverage: { mode: 'selected', lines: [] } });
+    const material = makeWeavedocMaterial('m002', { coverage: { mode: 'selected', lines: [] } });
     expect(curationOf(material, status, undefined)).toBe('selected');
   });
 
-  it('counts both card axes per material', () => {
+  it('reads a material with grounded cards and no record as carded, not owed', () => {
+    expect(curationOf(makeWeavedocMaterial('m002'), status, [makeWeavedocTruth('t1', { source: 'm002' })])).toBe('carded');
+  });
+
+  it('joins cards by source or by primary citation, once each, in canonical id form', () => {
     const map = truthsByMaterial([
       makeWeavedocTruth('t1', { source: 'm001' }),
-      makeWeavedocTruth('t2', { source: 'm002', corroboratedBy: ['m001'] }),
+      makeWeavedocTruth('t2', { judgment: makeWeavedocJudgment({ cite: { material: 'm1', title: null, location: null } }) }),
+      makeWeavedocTruth('t3', { source: 'm001', judgment: makeWeavedocJudgment({ cite: { material: 'm001', title: null, location: null } }) }),
     ]);
-    expect(map.get('m001')?.extracted.map((t) => t.id)).toEqual(['t1']);
-    expect(map.get('m001')?.corroborating.map((t) => t.id)).toEqual(['t2']);
+    expect(map.get('m001')?.map((t) => t.id)).toEqual(['t1', 't2', 't3']);
   });
 
-  it('withholds a retracted material and marks a collected one as unratified', () => {
-    expect(searchReadiness(makeWeavedocMaterial('m1', { status: 'retracted' }))).toBe('withheld');
-    expect(searchReadiness(makeWeavedocMaterial('m2', { status: 'collected' }))).toBe('unratified');
-    expect(searchReadiness(makeWeavedocMaterial('m3', { status: 'converted' }))).toBe('searchable');
-  });
-
-  it("names a fragment's reasons from the runtime's effect, and a partial displacement as none", () => {
-    expect(
-      fragmentReasons({ mayAnswer: false, labels: ['truth-only material'], displaced: [], correctedBy: [], needsCheck: false }),
-    ).toEqual(['truthOnly']);
-    expect(
-      fragmentReasons({ mayAnswer: false, labels: ['corrected by m003'], displaced: [], correctedBy: ['m003'], needsCheck: false }),
-    ).toEqual(['corrected']);
-    // A displaced span shorter than the fragment leaves the rest answering.
-    expect(
-      fragmentReasons({
-        mayAnswer: true,
-        labels: ['displaced k1'],
-        displaced: [{ key: 'k1', text: 'x', by: null, said: 'y' }],
-        correctedBy: [],
-        needsCheck: false,
-      }),
-    ).toEqual([]);
-    expect(
-      fragmentReasons({
-        mayAnswer: false,
-        labels: ['displaced k1'],
-        displaced: [{ key: 'k1', text: 'x', by: null, said: 'y' }],
-        correctedBy: [],
-        needsCheck: false,
-      }),
-    ).toEqual(['displaced']);
-    // Rulings not read whole, or a line no one can parse: the effect itself is unknown (WeaveDoc 0.11.0 tag).
-    for (const label of ['rulings unreadable — current effect unknown', 'a ruling line is malformed — current effect unknown']) {
-      expect(
-        fragmentReasons({ mayAnswer: false, labels: [label, 'displaced k1'], displaced: [{ key: 'k1', text: 'x', by: null, said: 'y' }], correctedBy: [], needsCheck: false }),
-      ).toEqual(['effectsUnknown']);
-      // RU-04.2.2 v2 verify16 신규-B (#28): a truth-only material answers nothing
-      // whatever the rulings say, so the unknown effect is not its reason.
-      expect(
-        fragmentReasons({ mayAnswer: false, labels: [label, 'truth-only material'], displaced: [], correctedBy: [], needsCheck: false }),
-      ).toEqual(['truthOnly']);
-    }
-  });
-
-  it("maps the packet's verification words onto the status vocabulary", () => {
-    expect(runtimeVerification('verified (digest-bound)')).toBe('verified');
-    expect(runtimeVerification('stale (changed since verified)')).toBe('stale');
-    expect(runtimeVerification('unverified')).toBe('unrecorded');
-    expect(runtimeVerification('unknown (ledger unreadable)')).toBeNull();
+  it('names only the lifecycle states that are not simply live', () => {
+    expect(materialLifecycle(makeWeavedocMaterial('m1', { status: 'retracted' }))).toBe('withdrawn');
+    expect(materialLifecycle(makeWeavedocMaterial('m2', { status: 'collected' }))).toBe('unratified');
+    expect(materialLifecycle(makeWeavedocMaterial('m3', { status: 'converted' }))).toBe('live');
   });
 });

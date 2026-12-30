@@ -7,6 +7,7 @@
 
 import path from 'path';
 import { isWithin, realTargetOf } from '../utils/pathContainment.js';
+import { isGrantedNetworkShare } from '../utils/networkShareGrants.js';
 
 /**
  * Validates a path for read-only access.
@@ -27,7 +28,9 @@ export function validateReadPath(projectRoot: string, requestedPath: string): st
     throw err;
   }
 
-  // Block UNC/device paths (\\server\share, //server/share, \\?\...) to prevent network access
+  // Block UNC/device paths (\\server\share, //server/share, \\?\...) to prevent network access —
+  // except a share path the person opened after a warning (BS-49, networkShareGrants).
+  if (isGrantedNetworkShare(requestedPath)) return path.win32.normalize(requestedPath.replace(/\//g, '\\'));
   if (requestedPath.startsWith('\\\\') || requestedPath.startsWith('//')) {
     const err = new Error('Invalid path: UNC paths are not allowed');
     (err as NodeJS.ErrnoException).code = 'PATH_TRAVERSAL';

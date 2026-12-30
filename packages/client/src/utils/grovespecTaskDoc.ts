@@ -1,16 +1,15 @@
 /**
- * GroveSpec task-document body parsing (Epic 42, Story 42.4)
+ * GroveSpec node-file Change Log parsing (Epic 42, Story 42.4)
  *
- * Client-side parser for the fixed body sections of tasks/TASK-N.md. The
- * FORMATS.md contract pins the section headers ("Headers and field names are
- * fixed and English"; order: Overview · Requirements · Contract · AC ·
- * Subtasks · Change Log) — the node detail consumes only Contract / AC /
- * Change Log (epic AC2, SM Decision 3), so everything else is left untouched.
+ * Client-side parser for the Change Log section of a node file (tasks/TASK-N.md;
+ * specs/SPEC-N.md in GroveSpec 1.0). The FORMATS.md contract pins the section
+ * headers ("Headers and field names are fixed and English"). The node detail
+ * shows only the Change Log — the rest of the file (Contract, AC, …) is read in
+ * the editor (owner decision 2026-12-28, Story BS-55) — so nothing else is parsed.
  *
- * Matching is exact (`## ` prefix stripped + trimmed) against 'Contract' /
- * 'AC' / 'Change Log'. Legacy documents with translated headers therefore
- * produce zero or partial matches — that is the intended degrade input, not
- * an error (hasFixedSections=false renders the "no fixed sections" notice).
+ * Matching is exact (`## ` prefix stripped + trimmed) against 'Change Log'. A
+ * legacy document with a translated header has no Change Log here: the card
+ * shows no history, and the editor shows the file.
  *
  * Section splitting reuses the shared `splitMarkdownByH2` (fence-aware, Story
  * 29.1). Its fence tracker only knows backtick/tilde fences — NOT the leading
@@ -21,25 +20,12 @@
  * document is parsed as-is (no information loss).
  *
  * Since GroveSpec v0.28.0 a node's Change Log entries live in a file of their
- * own (`<tasks>/changelog/TASK-N.md`) and the section keeps one link line to
+ * own (`<tasks>/changelog/TASK-N.md` — `<specs>/changelog/SPEC-N.md` in 1.0) and the section keeps one link line to
  * it (FORMATS.md "Change Log"); the node detail reads that file too and joins
  * the two through `resolveGrovespecChangeLog`.
  */
 
 import { splitMarkdownByH2 } from '@hammoc/shared';
-
-/**
- * One AC item. The bundled task template writes AC as plain `- ` items, never
- * ticked (the spec seal covers AC), with indented sub-items under a claim
- * (FORMATS.md "`AC`: plain `- ` items … an existing `[ ]`/`[x]` still reads").
- */
-export interface GrovespecAcItem {
-  /** Tick state of a `- [ ]` / `- [x]` item; null for a plain `- ` item. */
-  checked: boolean | null;
-  text: string;
-  /** The item's indented sub-items (the fixture, the edge), verbatim. */
-  details?: string[];
-}
 
 export interface GrovespecChangeLogEntry {
   /** ISO date when the entry matched `- YYYY-MM-DD — text`; absent otherwise. */
@@ -48,10 +34,10 @@ export interface GrovespecChangeLogEntry {
 }
 
 export interface GrovespecTaskDoc {
-  /** Contract section body verbatim (prose + deferral markers), null when absent. */
-  contract: string | null;
-  acItems: GrovespecAcItem[] | null;
-  /** The section's own entries — the link line to the node's Change Log file excluded. */
+  /**
+   * The section's own entries — the link line to the node's Change Log file excluded;
+   * null when the file has no Change Log section.
+   */
   changeLog: GrovespecChangeLogEntry[] | null;
   /**
    * The section links the node's Change Log file (GroveSpec v0.28.0): the file
@@ -59,8 +45,6 @@ export interface GrovespecTaskDoc {
    * first and the file's follow (`resolveGrovespecChangeLog`).
    */
   changeLogLinked: boolean;
-  /** True when at least one of the three fixed sections matched. */
-  hasFixedSections: boolean;
 }
 
 /**
@@ -80,15 +64,12 @@ function stripFrontmatter(raw: string): string {
   return raw;
 }
 
-// The runtime's list grammar (core.mjs LIST_MARKER): `-`/`*`/`+` or `1.`/`1)`,
-// then an optional `[ ]`/`[x]`/`[X]` box.
-const AC_ITEM_LINE = /^(\s*)(?:[-*+]|\d+[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.*)$/;
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
 const CHANGE_LOG_LINE = /^- (\d{4}-\d{2}-\d{2}) — (.*)$/;
 // The runtime's link line (source-evidence.mjs LINK_LINE) and what may follow
 // it for it to stand alone: a blank line, another item, a heading, a fence or
 // the section's end — never a line that continues it.
-const CHANGE_LOG_LINK_LINE = /^- \[[^\]]*\]\(changelog\/TASK-[0-9]+\.md\)[ \t]*$/;
+const CHANGE_LOG_LINK_LINE = /^- \[[^\]]*\]\(changelog\/(?:SPEC|TASK)-[0-9]+\.md\)[ \t]*$/;
 const LINK_BREAK_LINE = /^(?:[-+*]|[0-9]+[.)])[ \t]|^#{1,6}[ \t]/;
 const INDENTED_CODE_LINE = /^(?: {4}|\t)/;
 
@@ -110,36 +91,6 @@ function visibleNextLine(line: string): string {
     if (close < 0) return kept;
     at = close + 3;
   }
-}
-
-/**
- * Column-0 list items are AC items (ticked, or plain as the bundled template
- * writes them); indented list items belong to the item above. Lines inside a
- * code fence are an example, never an item — the section split is
- * fence-aware, so the items are too.
- */
-function parseAcItems(body: string): GrovespecAcItem[] {
-  const items: GrovespecAcItem[] = [];
-  let fence: string | null = null;
-  for (const line of body.split('\n')) {
-    const f = FENCE_LINE.exec(line);
-    if (f) {
-      if (fence === null) fence = f[1][0];
-      else if (f[1][0] === fence) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const m = AC_ITEM_LINE.exec(line);
-    if (!m) continue;
-    const [, indent, box, text] = m;
-    if (indent === '') {
-      items.push({ checked: box === undefined ? null : box !== ' ', text });
-    } else if (items.length > 0) {
-      const parent = items[items.length - 1];
-      parent.details = [...(parent.details ?? []), box === undefined ? text : `[${box}] ${text}`];
-    }
-  }
-  return items;
 }
 
 /**
@@ -192,12 +143,12 @@ function parseChangeLog(
   return { entries, linked };
 }
 
-/** The entries of a node's Change Log file (`# TASK-N · Change Log`, then the entries). */
+/** The entries of a node's Change Log file (`# SPEC-N · Change Log`, then the entries). */
 export function parseGrovespecChangeLogFile(raw: string): GrovespecChangeLogEntry[] {
   return parseChangeLog(raw).entries;
 }
 
-/** The node's Change Log file, beside its Task: `<tasks>/changelog/TASK-N.md`. */
+/** The node's Change Log file, beside it: `<dir>/changelog/<id>.md`. */
 export function grovespecChangeLogPath(taskFilePath: string): string {
   const slash = taskFilePath.lastIndexOf('/');
   return `${taskFilePath.slice(0, slash + 1)}changelog/${taskFilePath.slice(slash + 1)}`;
@@ -218,34 +169,16 @@ export function resolveGrovespecChangeLog(
 }
 
 /**
- * Parse the three fixed body sections the node detail displays. Absent
- * sections yield null fields; a matched-but-empty section stays non-null so
- * presence and content are distinguishable.
+ * Parse the node file's (first) Change Log section — null when absent; a
+ * matched-but-empty section stays an empty list, so presence and content are
+ * distinguishable.
  */
 export function parseGrovespecTaskDoc(raw: string): GrovespecTaskDoc {
-  const sections = splitMarkdownByH2(stripFrontmatter(raw));
-
-  let contract: string | null = null;
-  let acItems: GrovespecAcItem[] | null = null;
-  let changeLog: GrovespecChangeLogEntry[] | null = null;
-  let changeLogLinked = false;
-
-  for (const section of sections) {
-    const heading = section.heading.replace(/^##\s+/, '').trim();
-    if (heading === 'Contract' && contract === null) {
-      contract = section.body;
-    } else if (heading === 'AC' && acItems === null) {
-      acItems = parseAcItems(section.body);
-    } else if (heading === 'Change Log' && changeLog === null) {
-      ({ entries: changeLog, linked: changeLogLinked } = parseChangeLog(section.body, true));
+  for (const section of splitMarkdownByH2(stripFrontmatter(raw))) {
+    if (section.heading.replace(/^##\s+/, '').trim() === 'Change Log') {
+      const { entries, linked } = parseChangeLog(section.body, true);
+      return { changeLog: entries, changeLogLinked: linked };
     }
   }
-
-  return {
-    contract,
-    acItems,
-    changeLog,
-    changeLogLinked,
-    hasFixedSections: contract !== null || acItems !== null || changeLog !== null,
-  };
+  return { changeLog: null, changeLogLinked: false };
 }

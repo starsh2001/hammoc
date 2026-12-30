@@ -293,6 +293,31 @@ describe('GrovespecTreeCard — focus view', () => {
     expect(screen.queryByText('auth module')).not.toBeInTheDocument();
   });
 
+  // jsdom does not lay out, so this pins the structure, as the tree view's test above does.
+  it('scrolls the header and its children sideways together, like the tree view (owner decision 2026-12-28)', () => {
+    renderCard();
+    fireEvent.click(screen.getByText('dashboard'));
+
+    const header = screen.getByTestId('grovespec-focus-header');
+    const children = screen.getAllByTestId('grovespec-focus-child');
+    const scroller = header.parentElement;
+    expect(scroller).toHaveClass('overflow-x-auto');
+    for (const row of [header, ...children]) {
+      expect(scroller).toContainElement(row);
+      // The badge and marks no longer squeeze the name: the row grows into the scroll instead.
+      expect(row).toHaveClass('min-w-min', 'whitespace-nowrap');
+      const name = within(row).getByTestId('grovespec-tree-row-name');
+      expect(name).toHaveClass('w-24', 'max-w-max', 'basis-[content]');
+      expect(name.firstElementChild).toHaveClass('block', 'truncate');
+    }
+    expect(within(header).getByText('깊이 2')).toHaveClass('flex-shrink-0');
+
+    // A drill-in gets a fresh scroller — the new rows start at the left edge.
+    fireEvent.click(within(children[0]).getByText('panel'));
+    expect(screen.getByText('깊이 3')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-focus-header').parentElement).not.toBe(scroller);
+  });
+
   it('re-focuses an ancestor from the breadcrumb', () => {
     renderCard();
     fireEvent.click(screen.getByText('panel'));

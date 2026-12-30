@@ -50,6 +50,7 @@ const RUN_REASON_KEY: Record<BackupRunFailureReason, string> = {
   network: 'backup.verify.network',
   'permission-denied': 'backup.verify.permissionDenied',
   'repo-locked': 'backup.verify.repoLocked',
+  'gdrive-signed-out': 'backup.verify.gdriveSignedOut',
   // The verify line names verification; a backup round is not one.
   unknown: 'backup.unknownFailure',
   // The one reason that exists only on the execution axis: our redaction left a secret behind,

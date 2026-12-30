@@ -8,6 +8,7 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { BoardItem, BoardColumnConfig } from '@hammoc/shared';
 import { BoardCard } from './BoardCard';
 import type { CardActionCallbacks } from './BoardCard';
+import { ClosedFold } from './ClosedFold';
 
 interface KanbanColumnProps extends CardActionCallbacks {
   columnConfig: BoardColumnConfig;
@@ -20,6 +21,8 @@ interface KanbanColumnProps extends CardActionCallbacks {
    * own DragDropContext — drops outside it are cancelled by the library.
    */
   onReorder?: (columnId: string, fromIndex: number, toIndex: number) => void;
+  /** Category view: this column's closed items, folded under its cards (Story BS-56). */
+  closedItems?: BoardItem[];
 }
 
 export function KanbanColumn({
@@ -27,6 +30,7 @@ export function KanbanColumn({
   items,
   style,
   onReorder,
+  closedItems,
   onQuickFix,
   onPromote,
   onEdit,
@@ -43,6 +47,7 @@ export function KanbanColumn({
   onCommitAndComplete,
   onGrovespecIssue,
   getGrovespecLinks,
+  onOpenWeavedocLedger,
   onCardClick,
 }: KanbanColumnProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -95,6 +100,7 @@ export function KanbanColumn({
     onCommitAndComplete,
     onGrovespecIssue,
     getGrovespecLinks,
+    onOpenWeavedocLedger,
     onCardClick,
   };
 
@@ -144,6 +150,7 @@ export function KanbanColumn({
                   </Draggable>
                 ))}
                 {provided.placeholder}
+                <ClosedFold columnId={columnConfig.id} items={closedItems} callbacks={cardCallbacks} />
               </div>
             )}
           </Droppable>
@@ -153,6 +160,7 @@ export function KanbanColumn({
           {items.map((item) => (
             <BoardCard key={item.id} item={item} {...cardCallbacks} />
           ))}
+          <ClosedFold columnId={columnConfig.id} items={closedItems} callbacks={cardCallbacks} />
         </div>
       )}
     </div>

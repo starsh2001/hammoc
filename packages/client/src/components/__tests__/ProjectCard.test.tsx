@@ -58,13 +58,13 @@ describe('ProjectCard', () => {
   it('shows BMad badge for BMad projects', () => {
     render(<ProjectCard project={mockProject} onClick={vi.fn()} />);
 
-    expect(screen.getByText('BMad')).toBeInTheDocument();
+    expect(screen.getByText('BMad v4')).toBeInTheDocument();
   });
 
   it('does not show BMad badge for non-BMad projects', () => {
     render(<ProjectCard project={nonBmadProject} onClick={vi.fn()} />);
 
-    expect(screen.queryByText('BMad')).not.toBeInTheDocument();
+    expect(screen.queryByText('BMad v4')).not.toBeInTheDocument();
   });
 
   it('shows GroveSpec badge for grovespec projects (Epic 43 generalization)', () => {
@@ -82,7 +82,7 @@ describe('ProjectCard', () => {
     render(<ProjectCard project={nonBmadProject} onClick={vi.fn()} />);
 
     expect(screen.queryByText('GroveSpec')).not.toBeInTheDocument();
-    expect(screen.queryByText('BMad')).not.toBeInTheDocument();
+    expect(screen.queryByText('BMad v4')).not.toBeInTheDocument();
   });
 
   it('calls onClick with projectSlug when clicked', () => {
@@ -357,7 +357,7 @@ describe('ProjectCard', () => {
 
       // The active name comes from `methodology` (the effective value backing the
       // badge), not from the marker list.
-      expect(screen.getByText('복수 방법론 감지 · 활성 BMad')).toBeInTheDocument();
+      expect(screen.getByText('복수 방법론 감지 · 활성 BMad v4')).toBeInTheDocument();
     });
 
     it('shows no warning for a project without the field', () => {

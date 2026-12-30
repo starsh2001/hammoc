@@ -53,6 +53,7 @@ import {
   nasRepositoryKey,
 } from '../utils/backupNasRemote.js';
 import { resolveLossThresholds } from '../utils/backupLossDetection.js';
+import { buildGdriveRepositoryPath, gdriveRepositoryKey } from '../utils/backupGdriveRemote.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('backupSettingsService');
@@ -206,6 +207,7 @@ const RESTORED_SETTINGS_FIELDS: Record<keyof BackupSettingsFile, 'snapshot' | 'l
  */
 export function repositoryKey(destination: BackupDestination, machineId: string): string {
   if (destination.kind === 'nas') return nasRepositoryKey(destination, machineId);
+  if (destination.kind === 'gdrive') return gdriveRepositoryKey(destination, machineId);
   const repository = buildRepositoryPath(destination, machineId);
   return destination.kind === 'local' && process.platform === 'win32'
     ? repository.toLowerCase()
@@ -219,6 +221,8 @@ export interface BackupCredentialsFile {
   s3SecretAccessKey?: string;
   /** Story BS-23: the NAS account password, plaintext (rclone's obscured form is derived per call). */
   nasPassword?: string;
+  /** Story BS-50: the Google OAuth refresh token (access tokens are memory-only). */
+  gdriveRefreshToken?: string;
 }
 
 /**
@@ -241,7 +245,7 @@ export interface BackupRoundKey {
 /** The destination-specific secrets a save or reconnect may carry. */
 export type BackupDestinationSecrets = Pick<
   BackupCredentialsFile,
-  's3AccessKeyId' | 's3SecretAccessKey' | 'nasPassword'
+  's3AccessKeyId' | 's3SecretAccessKey' | 'nasPassword' | 'gdriveRefreshToken'
 >;
 
 /** Raised when a persisted file exists but cannot be parsed. Never swallowed — see readSettings. */
@@ -264,6 +268,7 @@ export class BackupSettingsCorruptError extends Error {
  * - `local` → `<path>/hammoc/<machineId>`
  * - `s3`    → `s3:<endpoint>/<bucket>[/<prefix>]/hammoc/<machineId>`
  * - `nas`   → `rclone:<fixed remote>:[<path>/]hammoc/<machineId>` (Story BS-23)
+ * - `gdrive` → `rclone:<fixed remote>:hammoc/<machineId>` under the chosen folder (Story BS-50)
  *
  * The endpoint's scheme is kept as typed. restic reads a scheme-less `s3:host/…` as HTTPS and
  * only `s3:http://host/…` as plain HTTP (observed on 0.19.1), so stripping `http://` would make
@@ -274,6 +279,7 @@ export function buildRepositoryPath(destination: BackupDestination, machineId: s
     return path.join(destination.path, 'hammoc', machineId);
   }
   if (destination.kind === 'nas') return buildNasRepositoryPath(destination, machineId);
+  if (destination.kind === 'gdrive') return buildGdriveRepositoryPath(machineId);
   const endpoint = destination.endpoint.replace(/\/+$/, '');
   const prefix = destination.prefix?.replace(/^\/+|\/+$/g, '');
   const segments = [endpoint, destination.bucket, ...(prefix ? [prefix] : []), 'hammoc', machineId];
@@ -343,7 +349,16 @@ export function hasRequiredCredentials(
     return Boolean(credentials.s3AccessKeyId && credentials.s3SecretAccessKey);
   }
   if (destination.kind === 'nas') return Boolean(credentials.nasPassword);
+  if (destination.kind === 'gdrive') return Boolean(credentials.gdriveRefreshToken);
   return true;
+}
+
+/**
+ * Does restic reach this destination through the connector (rclone)? NAS (Story BS-23) and
+ * Google Drive (Story BS-50) do; without the connector every call to them fails.
+ */
+export function destinationNeedsConnector(destination: BackupDestination | undefined): boolean {
+  return destination?.kind === 'nas' || destination?.kind === 'gdrive';
 }
 
 /**
@@ -360,7 +375,7 @@ export function isBackupReady(summary: BackupSettingsSummary, binary: BackupBina
     binary.installed &&
     binary.versionSupported === true &&
     Boolean(summary.destination) &&
-    (summary.destination?.kind !== 'nas' || binary.connectorInstalled === true) &&
+    (!destinationNeedsConnector(summary.destination) || binary.connectorInstalled === true) &&
     summary.hasCredentials &&
     summary.passwordAcknowledged &&
     typeof summary.lastVerifiedAt === 'number'
@@ -496,6 +511,7 @@ function secretsUnusedBy(kind: BackupDestination['kind']): Partial<BackupCredent
   return {
     ...(kind !== 's3' ? { s3AccessKeyId: erase, s3SecretAccessKey: erase } : {}),
     ...(kind !== 'nas' ? { nasPassword: erase } : {}),
+    ...(kind !== 'gdrive' ? { gdriveRefreshToken: erase } : {}),
   };
 }
 

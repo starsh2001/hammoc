@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import type { RepresentativeSummary } from '@hammoc/shared';
 import { getSocket } from '../services/socket';
 import { representativeApi } from '../services/api/representative';
+import { useProjectStore } from '../stores/projectStore';
 
 export function useRepresentativeSummary(): RepresentativeSummary | undefined {
   const [summary, setSummary] = useState<RepresentativeSummary>();
@@ -51,4 +52,22 @@ export function useRepresentativeSummary(): RepresentativeSummary | undefined {
   }, []);
 
   return summary;
+}
+
+/**
+ * Hami at work (2026-12-24): the residence's share of the summary's running conversations.
+ * The server splits them by project without knowing which is Hami's (Epic 66 decision 14);
+ * the screen knows the residence from the project list. The keys are the server's slug
+ * comparison keys — lower-cased on a Windows server — so both spellings are tried.
+ */
+export function isHamiWorking(summary: RepresentativeSummary | undefined, residenceSlug: string | undefined): boolean {
+  const counts = summary?.conversationsByProject;
+  if (!counts || !residenceSlug) return false;
+  return (counts[residenceSlug] ?? counts[residenceSlug.toLowerCase()] ?? 0) > 0;
+}
+
+/** isHamiWorking with the residence read from the project list. */
+export function useHamiWorking(summary: RepresentativeSummary | undefined): boolean {
+  const residenceSlug = useProjectStore((s) => s.projects.find((p) => p.isRepresentativeResidence)?.projectSlug);
+  return isHamiWorking(summary, residenceSlug);
 }

@@ -8,6 +8,7 @@ import {
   getCodexResetCredits,
   consumeCodexResetCredit,
 } from '../controllers/cliController.js';
+import { codexImageCleanupController } from '../controllers/codexImageCleanupController.js';
 
 const router = Router();
 
@@ -55,5 +56,14 @@ router.get('/codex-reset-credits', getCodexResetCredits);
  * never be reachable by navigation/prefetch.
  */
 router.post('/codex-reset-credits/consume', consumeCodexResetCredit);
+
+/**
+ * ISSUE-196: Codex image cleanup — preview (read only), the round's state, start (background,
+ * 202 with the first frame; 409 when blocked) and cancel.
+ */
+router.get('/codex/image-cleanup/preview', codexImageCleanupController.preview);
+router.get('/codex/image-cleanup', codexImageCleanupController.state);
+router.post('/codex/image-cleanup', codexImageCleanupController.start);
+router.post('/codex/image-cleanup/cancel', codexImageCleanupController.cancel);
 
 export default router;

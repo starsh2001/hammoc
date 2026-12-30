@@ -132,6 +132,50 @@ describe('grovespecReviewEvidenceService — target and scope', () => {
     expect(ev.current).toEqual({ commitsSince: 1, dirty: false, changedFiles: [] });
   });
 
+  it('a hotfix an align commit tied to the node joins its scope; an untied one does not (GroveSpec 0.29.0)', async () => {
+    await write({ '.grovespec/config.yaml': 'version: 1\n', 'docs/tree.md': '- TASK-1\n', 'docs/tasks/TASK-1.md': task('approved') });
+    await commitAll('init: grovespec');
+    await write({ 'src/a.ts': 'export const a = 1;\n', 'docs/tasks/TASK-1.md': task('done') });
+    await commitAll('TASK-1: implement');
+    await write({ 'src/hot.ts': 'export const hot = 1;\n' });
+    const tied = await commitAll('hotfix: demo crash');
+    await write({ 'src/other.ts': 'export const other = 1;\n' });
+    const untied = await commitAll('hotfix: unrelated');
+    await write({ 'docs/tasks/changelog/TASK-1.md': '# TASK-1 · Change Log\n\n- hotfix aligned.\n' });
+    await commitAll(`align ${tied.slice(0, 7)}: TASK-1 catches up`);
+    await write({ 'docs/tasks/TASK-1.md': task('implemented') });
+    const rc = await commitAll('TASK-1: rework');
+    await write({ '.grovespec/review/TASK-1.review.yaml': record({ rc }) });
+    await commitAll('review TASK-1: pass');
+    await write({ 'src/hot.ts': 'export const hot = 2;\n', 'src/other.ts': 'export const other = 2;\n' });
+    await commitAll('hand edit');
+    const ev = await evidence();
+    expect(ev.scope?.commits.map((c) => c.commit)).toContain(tied);
+    expect(ev.scope?.commits.map((c) => c.commit)).not.toContain(untied);
+    expect(ev.current?.changedFiles).toEqual([{ repoPath: 'src/hot.ts', path: 'src/hot.ts' }]);
+  });
+
+  it('an open work package\'s member task files are gate state, not "changed" (GroveSpec 0.30.0)', async () => {
+    const member = `---\nid: TASK-2\nstatus: approved\n---\n\n## Contract\ny\n`;
+    const ledger = (closed: string) =>
+      `packages:\n  - id: WP-1\n    model: 'opus'\n    nodes: TASK-1 TASK-2\n    declared: 2026-12-11T00:00:00.000Z\n    dropped: ''\n    closed: ${closed}\n`;
+    await write({
+      '.grovespec/config.yaml': 'version: 1\n', 'docs/tree.md': '- TASK-1\n- TASK-2\n',
+      'docs/tasks/TASK-1.md': task('approved'), 'docs/tasks/TASK-2.md': member,
+      '.grovespec/packages.yaml': ledger("''"),
+    });
+    await commitAll('init: grovespec');
+    await write({ 'src/a.ts': 'export const a = 1;\n', 'docs/tasks/TASK-1.md': task('implemented'), 'docs/tasks/TASK-2.md': member.replace('approved', 'implemented') });
+    const rc = await commitAll('TASK-1: implement');
+    await write({ 'docs/tasks/TASK-2.md': member.replace('approved', 'done'), '.grovespec/review/TASK-1.review.yaml': record({ rc }) });
+    await commitAll('approve TASK-2: taken');
+    expect((await evidence()).current?.changedFiles).toEqual([]);
+    // Once the package closes, the other member's file is an ordinary changed file again.
+    await write({ '.grovespec/packages.yaml': ledger('2026-12-11T01:00:00.000Z') });
+    await commitAll('package closed');
+    expect((await evidence()).current?.changedFiles).toEqual([{ repoPath: 'docs/tasks/TASK-2.md', path: 'docs/tasks/TASK-2.md' }]);
+  });
+
   it('reports a committed change to a task file after the review', async () => {
     await reviewedFixture();
     await write({ 'src/a.ts': 'export const a = 2;\n' });

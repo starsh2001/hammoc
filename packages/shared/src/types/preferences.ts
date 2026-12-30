@@ -57,6 +57,12 @@ export interface UserPreferences {
   // The assistant (Hami) as a whole (BS-47): off hides its entry points and stops
   // the residence from being created. Read through resolveAssistantEnabled — absent → on.
   assistantEnabled?: boolean;
+  // Story BS-49: a security block met while opening something (HTML preview isolation,
+  // a network share, an external image) offers a warning dialog that opens that one
+  // thing. On unless set to `false` (owner 2026-12-23: block by default, let the warning
+  // open it); `false` → blocked with no dialog. The server reads it before opening
+  // anything. Not settable through the Hammoc MCP settings tools.
+  securityOverrideEnabled?: boolean;
   // Story 63.5: which kinds of Hami news pop a bubble (or, on a screen without Hami's
   // button, a small toast). Absent, or a kind left out → on. Types only here — the
   // screen reads it, the server stores and checks it.
@@ -335,6 +341,10 @@ export interface UserPreferences {
   // (resolveDiskSpaceThresholds); a change applies at once.
   diskSpaceWarnGb?: number;
   diskSpaceCriticalGb?: number;
+  // Text files larger than this many MB (absent = LARGE_FILE_THRESHOLD_MB_DEFAULT)
+  // open only after the editor asks; 0 = never ask, always open. The file is
+  // never cut either way. Read by the file read API on every read.
+  largeFileThresholdMb?: number;
 }
 
 /** @deprecated See UserPreferences.permissionSyncPolicy — retained for legacy migration only. */
@@ -422,6 +432,10 @@ export function isValidClaudeTurnLimit(key: ClaudeTurnLimitKey, value: unknown):
  * upper bound), whole numbers only where `integer`, plus an `off` value
  * outside the range that means "this bound is disabled".
  */
+/** Large text file prompt threshold (UserPreferences.largeFileThresholdMb): default and ceiling, in MB. */
+export const LARGE_FILE_THRESHOLD_MB_DEFAULT = 5;
+export const LARGE_FILE_THRESHOLD_MB_MAX = 1024;
+
 export interface NumericPreferenceRange {
   min: number;
   max?: number;
@@ -438,6 +452,7 @@ export type NumericPreferenceKey =
   | 'chainMaxItems'
   | 'diskSpaceWarnGb'
   | 'diskSpaceCriticalGb'
+  | 'largeFileThresholdMb'
   | 'transientAutoRetryLimit'
   | 'codexMaxAgentThreads';
 
@@ -460,6 +475,8 @@ export const NUMERIC_PREFERENCE_RANGES: Readonly<Record<NumericPreferenceKey, Nu
   chainMaxItems: { min: CHAIN_MAX_ITEMS_MIN, max: CHAIN_MAX_ITEMS_MAX, integer: true },
   diskSpaceWarnGb: { min: 0, max: DISK_SPACE_GB_MAX, integer: false },
   diskSpaceCriticalGb: { min: 0, max: DISK_SPACE_GB_MAX, integer: false },
+  // 0 = never ask. The ceiling is about what a browser tab can hold as one text.
+  largeFileThresholdMb: { min: 0, max: LARGE_FILE_THRESHOLD_MB_MAX, integer: false },
   // 0 = unlimited.
   transientAutoRetryLimit: { min: 0, integer: true },
   codexMaxAgentThreads: { min: CODEX_MAX_AGENT_THREADS_RANGE.min, max: CODEX_MAX_AGENT_THREADS_RANGE.max, integer: true },
@@ -510,6 +527,12 @@ export function resolveChatTimeoutMs(value: unknown): number {
   return isFiniteNumber(value) && value >= min && value <= max! ? value : DEFAULT_PREFERENCES.chatTimeoutMs;
 }
 
+/** Large-file prompt threshold in effect (MB): clamped to its range; 0 = never ask; unset/non-numeric = the default. */
+export function resolveLargeFileThresholdMb(value: unknown): number {
+  if (!isFiniteNumber(value)) return LARGE_FILE_THRESHOLD_MB_DEFAULT;
+  return Math.min(LARGE_FILE_THRESHOLD_MB_MAX, Math.max(0, value));
+}
+
 /** Consecutive transient-retry cap in effect: a whole number ≥ 1, or null = unlimited (absent, 0, below 1, non-numeric). */
 export function resolveTransientAutoRetryLimit(value: unknown): number | null {
   return isFiniteNumber(value) && value >= 1 ? Math.floor(value) : null;
@@ -540,6 +563,13 @@ export type HamiBubbleKind = 'decision' | 'conversationEnded' | 'errorStopped' |
 export function resolveAssistantEnabled(prefs: Pick<UserPreferences, 'assistantEnabled'>): boolean {
   return prefs.assistantEnabled !== false;
 }
+
+/**
+ * BS-49: how far an HTML preview is let out of its isolation — each level includes the
+ * one before. A level above `standard` goes through only while `securityOverrideEnabled`
+ * is not `false` (types only here: the server and the screen each read the flag).
+ */
+export type HtmlPreviewAccess = 'standard' | 'data' | 'outside' | 'secrets' | 'full';
 
 /** API response type — includes server-only metadata */
 export interface PreferencesApiResponse extends UserPreferences {

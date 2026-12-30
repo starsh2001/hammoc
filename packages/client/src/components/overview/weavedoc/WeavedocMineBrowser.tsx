@@ -1,10 +1,11 @@
 /**
- * WeavedocMineBrowser - the data mine's truth browser (Epic 45, Story 45.3)
+ * WeavedocMineBrowser - the data mine's truth browser (Epic 45, Story 45.3; WeaveDoc 0.12.0 schema 4)
  *
  * The epic's hero card: hundreds of truths sliced by source, tag, lens and
- * free-text search, with any row expandable into the verbatim body a person has
- * to read with their own eyes. Observe / navigate only — nothing here writes a
- * WeaveDoc artifact (Epic 45 hard constraint 1).
+ * free-text search over each card's meaning fields, with any row expandable into
+ * the runtime's judgment and, on request, the evidence it rests on. Observe /
+ * navigate only — nothing here writes a WeaveDoc artifact (Epic 45 hard
+ * constraint 1).
  *
  * Four things this card refuses to do, each for a reason that already cost
  * somebody something:
@@ -14,11 +15,14 @@
  *    the sidebar counts stay GLOBAL while filters are active — a source count
  *    that shrank with the filter would contradict the summary card above it.
  *    The only numbers computed here describe the current slice.
- *  - It never folds an unknown conflict state into an empty result. When
+ *  - It never folds an unknown state into an empty result. When
  *    `.weavedoc-state/conflicts.json` is unreadable the involved-id list is
  *    structurally empty, so the conflict lens would silently claim "no card is
  *    involved in a conflict" — the exact false claim Stories 45.1 and 45.2 built
  *    a three-state gate to prevent. That lens shows `?` and renders a notice.
+ *    The category lenses follow the same rule: while the runtime's judgment of
+ *    the current truths is unknown no card carries a category, so "usable now"
+ *    shows `?` and a notice with the runtime's reason, never zero.
  *  - It never truncates the list. No cap, no pagination, no virtualization
  *    (SM Decision 7): a cut list reads as "I have seen everything". A HEIGHT
  *    limit is the opposite move and is used freely — the two sidebar containers
@@ -31,17 +35,14 @@
  *    failed to parse. A denominator the list can never reach reads as "rows went
  *    missing"; that divergence is the parseErrors banner's job to explain.
  *
- * Row expansion is owned here rather than by the row: a body search match
- * auto-expands, and that rule has to see the query and every row at once. A
- * manual toggle overrides the automatic state until the query changes, at which
- * point the new search takes authority again — otherwise a row collapsed during
- * an earlier search stays collapsed inside results it now matches.
+ * Row expansion is owned here rather than by the row, so a jump that lands on a
+ * clean slice also lands with every row closed. Schema-4 cards have no body, so
+ * nothing auto-expands on a search: the match is in the claim, the tags or the
+ * meaning fields the row already shows.
  *
- * The auto-expansion follows the query only once typing pauses. Every search
- * passes through its first letter, and a one-letter needle hits nearly every
- * body: expanding them all on that keystroke renders the whole mine's verbatim
- * text (hundreds of KB, tens of thousands of elements) between two key presses.
- * The filter itself still follows each keystroke — collapsed rows are cheap.
+ * The category lenses: "usable now" (`eligible`) is always on the chip row; every
+ * other category appears once a card carries it (or while it is the active
+ * lens), so a clean mine is not a row of zero chips.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -53,23 +54,21 @@ import { useIsMobile } from '../../../hooks/useIsMobile';
 import {
   WEAVEDOC_LENSES,
   filterWeavedocTruths,
+  isCategoryLens,
   sourceColor,
-  truthMatchesBody,
   truthMatchesLens,
   type WeavedocLens,
   type WeavedocMineFocus,
 } from '../../../utils/weavedocMine.js';
 import { WeavedocTruthRow } from './WeavedocTruthRow.js';
+import { useCategoryLabel } from './WeavedocJudgment.js';
 
 interface WeavedocMineBrowserProps {
   data: WeavedocStatus;
   projectSlug: string;
-  /** Jump request from the human-turn card's full-text row (SM Decision 8). */
+  /** Jump request — the summary's full-text cell, the human turn's review rows (SM Decision 8). */
   focus?: WeavedocMineFocus | null;
 }
-
-/** Quiet time after the last keystroke before body matches auto-expand. */
-const AUTO_EXPAND_DELAY_MS = 250;
 
 const chipClass = (active: boolean) =>
   `text-xs px-3 py-1 rounded-full border transition-colors cursor-pointer ${
@@ -80,6 +79,7 @@ const chipClass = (active: boolean) =>
 
 export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBrowserProps) {
   const { t } = useTranslation('common');
+  const categoryLabel = useCategoryLabel();
   const isMobile = useIsMobile();
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -87,14 +87,13 @@ export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBr
   const [tags, setTags] = useState<ReadonlySet<string>>(() => new Set());
   const [lens, setLens] = useState<WeavedocLens>('all');
   const [query, setQuery] = useState('');
-  /** The query the auto-expansion follows — `query` once typing pauses. */
-  const [expandQuery, setExpandQuery] = useState('');
-  /** id → the user's explicit expansion choice; absent = follow the search. */
-  const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const { counts, tagFrequency, truthsBySource, conflictInvolvedTruthIds } = data.derived;
   const conflictUnknown = data.machineState.conflictsState === 'unknown';
+  // Absent (an older server, or a closed gate) is unknown too — never "no category".
+  const judgmentUnknown = data.currentTruths?.state !== 'ok';
   const conflictIds = useMemo(
     () => new Set(conflictInvolvedTruthIds),
     [conflictInvolvedTruthIds],
@@ -123,32 +122,22 @@ export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBr
     return out;
   }, [data.truths, conflictIds]);
 
-  useEffect(() => {
-    if (query === '') {
-      setExpandQuery(''); // clearing has nothing to render — no reason to wait
-      return;
-    }
-    const timer = setTimeout(() => setExpandQuery(query), AUTO_EXPAND_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [query]);
-
   const sourceMax = Math.max(1, ...truthsBySource.map((row) => row.count));
   const filtersActive = source !== null || tags.size > 0 || lens !== 'all' || query !== '';
   // The conflict lens is not computable, so nothing about it is displayable —
   // including a result count of zero.
   const conflictBlocked = lens === 'conflict' && conflictUnknown;
-
-  const changeQuery = (next: string) => {
-    setQuery(next);
-    // The freshest search always wins over stale manual toggles.
-    setOverrides(new Map());
-  };
+  const judgmentBlocked = isCategoryLens(lens) && judgmentUnknown;
+  const shownLenses = WEAVEDOC_LENSES.filter(
+    (candidate) =>
+      !isCategoryLens(candidate) || candidate === 'eligible' || candidate === lens || (!judgmentUnknown && lensCounts[candidate] > 0),
+  );
 
   const clearFilters = () => {
     setSource(null);
     setTags(new Set());
     setLens('all');
-    changeQuery('');
+    setQuery('');
   };
 
   const toggleTag = (tag: string) => {
@@ -174,7 +163,7 @@ export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBr
     setSource(null);
     setTags(new Set());
     setQuery('');
-    setOverrides(new Map());
+    setExpanded(new Set());
     cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [focus]);
 
@@ -330,29 +319,44 @@ export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBr
         <div className="min-w-0">
           <input
             value={query}
-            onChange={(e) => changeQuery(e.target.value)}
+            onChange={(e) => setQuery(e.target.value)}
             placeholder={t('overview.weavedocMine.searchPlaceholder')}
             aria-label={t('overview.weavedocMine.searchPlaceholder')}
             className="w-full bg-white dark:bg-surface-sunken border border-gray-300 dark:border-surface-line rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:border-violet-400 mb-2"
           />
 
           <div className="flex flex-wrap gap-1.5 mb-3">
-            {WEAVEDOC_LENSES.map((candidate) => (
+            {shownLenses.map((candidate) => (
               <button
                 key={candidate}
                 data-testid={`weavedoc-lens-${candidate}`}
                 onClick={() => setLens(candidate)}
                 className={chipClass(lens === candidate)}
               >
-                {t(`overview.weavedocMine.lens.${candidate}`)}
+                {isCategoryLens(candidate) ? categoryLabel(candidate) : t(`overview.weavedocMine.lens.${candidate}`)}
                 <span className="opacity-60 ml-1">
-                  {candidate === 'conflict' && conflictUnknown ? '?' : lensCounts[candidate]}
+                  {(candidate === 'conflict' && conflictUnknown) || (isCategoryLens(candidate) && judgmentUnknown)
+                    ? '?'
+                    : lensCounts[candidate]}
                 </span>
               </button>
             ))}
           </div>
 
-          {conflictBlocked ? (
+          {judgmentBlocked ? (
+            <div
+              data-testid="weavedoc-mine-judgment-unknown"
+              className="rounded-lg border border-gray-300 dark:border-surface-line bg-gray-100/60 dark:bg-surface-sunken px-4 py-6 flex items-start gap-2"
+            >
+              <HelpCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-gray-500 dark:text-gray-400" />
+              <p className="text-xs text-gray-600 dark:text-gray-300 break-words">
+                {t('overview.weavedocMine.lensJudgmentUnknown', {
+                  reason: data.currentTruths?.reason ?? t('overview.weavedocCurrent.noReason'),
+                })}
+                {data.currentTruths?.message !== undefined && ` (${data.currentTruths.message})`}
+              </p>
+            </div>
+          ) : conflictBlocked ? (
             <div
               data-testid="weavedoc-mine-conflict-unknown"
               className="rounded-lg border border-gray-300 dark:border-surface-line bg-gray-100/60 dark:bg-surface-sunken px-4 py-6 flex items-start gap-2"
@@ -390,9 +394,7 @@ export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBr
                     data-testid="weavedoc-mine-empty"
                     className="text-sm text-gray-500 dark:text-gray-300 py-4"
                   >
-                    {/* 0.11.0: a mine whose materials answer from their own lines
-                        is usable with no cards — say where its answers live. */}
-                    {t((counts.fragmentsBasis ?? 0) > 0 ? 'overview.weavedocMine.emptyMineFragments' : 'overview.weavedocMine.emptyMine')}
+                    {t('overview.weavedocMine.emptyMine')}
                   </p>
                 )
               ) : visible.length === 0 ? (
@@ -415,25 +417,27 @@ export function WeavedocMineBrowser({ data, projectSlug, focus }: WeavedocMineBr
                   data-testid="weavedoc-mine-list"
                   className="space-y-1.5 max-h-[70vh] overflow-y-auto pr-1"
                 >
-                  {visible.map((truth) => {
-                    const expanded =
-                      overrides.get(truth.id) ?? truthMatchesBody(truth, expandQuery);
-                    return (
-                      <WeavedocTruthRow
-                        key={truth.id}
-                        truth={truth}
-                        sourceMaterial={
-                          truth.source === undefined ? undefined : materialsById.get(truth.source)
-                        }
-                        projectSlug={projectSlug}
-                        query={query}
-                        expanded={expanded}
-                        onToggle={() =>
-                          setOverrides((prev) => new Map(prev).set(truth.id, !expanded))
-                        }
-                      />
-                    );
-                  })}
+                  {visible.map((truth) => (
+                    <WeavedocTruthRow
+                      key={truth.id}
+                      truth={truth}
+                      sourceMaterial={
+                        truth.source === undefined ? undefined : materialsById.get(truth.source)
+                      }
+                      materials={data.materials}
+                      projectSlug={projectSlug}
+                      query={query}
+                      expanded={expanded.has(truth.id)}
+                      onToggle={() =>
+                        setExpanded((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(truth.id)) next.delete(truth.id);
+                          else next.add(truth.id);
+                          return next;
+                        })
+                      }
+                    />
+                  ))}
                 </div>
               )}
             </>

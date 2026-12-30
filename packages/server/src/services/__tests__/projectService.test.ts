@@ -1266,7 +1266,11 @@ describe('ProjectService', () => {
     // Copy-stage readdir (withFileTypes) + version-enumeration readdir (plain) share
     // one mock; branch on the withFileTypes option.
     function primeInstall(originalPath: string, markersPresent: boolean) {
-      mockFs.readFile.mockResolvedValue(JSON.stringify({ originalPath, entries: [] }));
+      mockFs.readFile.mockImplementation(async (filePath) => {
+        // No fixture here has a GroveSpec installed, so its VERSION file is absent.
+        if (/[\\/]\.grovespec[\\/]VERSION$/.test(filePath.toString())) throw { code: 'ENOENT' };
+        return JSON.stringify({ originalPath, entries: [] });
+      });
       mockFs.stat.mockImplementation(async (p) => {
         const s = p.toString();
         if (isMethodologyMarker(s)) {

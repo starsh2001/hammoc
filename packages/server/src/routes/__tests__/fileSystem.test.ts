@@ -132,3 +132,103 @@ describe('file system routes — RU-15.1 v2 #3 content version guard', () => {
     expect(await fs.readdir(tmpProject)).toEqual(['notes.md']);
   });
 });
+
+describe('file system routes — BS-48 raw file ranges and media types', () => {
+  let app: express.Application;
+  let tmpProject: string;
+  const bytes = Buffer.from('0123456789');
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    tmpProject = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-route-raw-'));
+    await fs.writeFile(path.join(tmpProject, 'clip.mp4'), bytes);
+    await fs.writeFile(path.join(tmpProject, 'song.mp3'), bytes);
+    await fs.writeFile(path.join(tmpProject, 'empty.wav'), '');
+    mockResolve.mockResolvedValue(tmpProject);
+    app = express();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    app.use((req: any, _res: any, next: any) => {
+      req.t = (key: string) => key;
+      next();
+    });
+    app.use('/api/projects', fileSystemRoutes);
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpProject, { recursive: true, force: true });
+  });
+
+  const raw = (file: string) => `/api/projects/proj/fs/raw?path=${file}`;
+  const body = (res: request.Response) => Buffer.from(res.body as Buffer).toString();
+  const binary = (req: request.Test) =>
+    req.buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+
+  it('labels media with its audio/video type and announces byte ranges on a full answer', async () => {
+    const video = await binary(request(app).get(raw('clip.mp4')));
+    expect(video.status).toBe(200);
+    expect(video.headers['content-type']).toBe('video/mp4');
+    expect(video.headers['accept-ranges']).toBe('bytes');
+    expect(video.headers['content-length']).toBe('10');
+    expect(body(video)).toBe('0123456789');
+
+    const audio = await binary(request(app).get(raw('song.mp3')));
+    expect(audio.headers['content-type']).toBe('audio/mpeg');
+  });
+
+  it.each([
+    ['bytes=2-5', '2-5', '2345'],
+    ['bytes=7-', '7-9', '789'],
+    ['bytes=-3', '7-9', '789'],
+    ['bytes=8-100', '8-9', '89'],
+  ])('answers a single range %s with 206 and just those bytes', async (header, span, expected) => {
+    const res = await binary(request(app).get(raw('clip.mp4')).set('Range', header));
+    expect(res.status).toBe(206);
+    expect(res.headers['content-range']).toBe(`bytes ${span}/10`);
+    expect(res.headers['content-length']).toBe(String(expected.length));
+    expect(body(res)).toBe(expected);
+  });
+
+  it('refuses a range past the end with 416 and the full size', async () => {
+    const res = await request(app).get(raw('clip.mp4')).set('Range', 'bytes=20-30');
+    expect(res.status).toBe(416);
+    expect(res.headers['content-range']).toBe('bytes */10');
+  });
+
+  it.each(['bytes=0-1,5-6', 'chars=0-3', 'nonsense'])('ignores a %s header and sends the whole file', async (header) => {
+    const res = await binary(request(app).get(raw('clip.mp4')).set('Range', header));
+    expect(res.status).toBe(200);
+    expect(res.headers['content-range']).toBeUndefined();
+    expect(body(res)).toBe('0123456789');
+  });
+
+  it('locates a link path: relative, absolute, home, missing; refuses a network share', async () => {
+    await fs.mkdir(path.join(tmpProject, 'media'));
+    const loc = (p: string) => request(app).get(`/api/projects/proj/fs/locate?path=${encodeURIComponent(p)}`);
+
+    const folder = await loc('media');
+    expect(folder.body).toEqual({ kind: 'directory', path: path.join(tmpProject, 'media') });
+    expect((await loc('clip.mp4')).body.kind).toBe('file');
+    expect((await loc(path.join(tmpProject, 'clip.mp4'))).body).toEqual({ kind: 'file', path: path.join(tmpProject, 'clip.mp4') });
+    expect((await loc('nope/x.md')).body).toEqual({ kind: 'missing', path: path.join(tmpProject, 'nope', 'x.md') });
+    // A case-insensitive disk (Windows, macOS) answers with its own spelling of the entry.
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      expect((await loc('MEDIA')).body).toEqual({ kind: 'directory', path: path.join(tmpProject, 'media') });
+    }
+    expect((await loc('~')).body.kind).toBe('directory');
+    expect((await loc('~')).body.path.toLowerCase()).toBe(path.resolve(os.homedir()).toLowerCase());
+    expect((await loc('~/')).body.path.toLowerCase()).toBe(path.resolve(os.homedir()).toLowerCase());
+    expect((await loc('\\\\server\\share\\a.ts')).status).toBe(403);
+    expect((await loc('//server/share/a.ts')).status).toBe(403);
+    expect((await request(app).get('/api/projects/proj/fs/locate')).status).toBe(400);
+  });
+
+  it('sends an empty file whole whatever range is asked', async () => {
+    const res = await binary(request(app).get(raw('empty.wav')).set('Range', 'bytes=0-'));
+    expect(res.status).toBe(200);
+    expect(res.headers['content-length']).toBe('0');
+  });
+});

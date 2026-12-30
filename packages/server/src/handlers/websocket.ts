@@ -29,9 +29,11 @@ import type {
   PendingDecision,
   DecisionListEvent,
   DecisionRespondRequest,
+  SessionMcpReloadResponse,
+  SessionEngineRestartResponse,
 } from '@hammoc/shared';
 import { LogLevel, ERROR_CODES, resolveChainMaxItems, IMAGE_CONSTRAINTS, PDF_CONSTRAINTS, ATTACHMENT_TOTAL_MAX_SIZE_BYTES, buildTextAttachmentNote, TERMINAL_ERRORS, ROOT_BRANCH_KEY, effectiveModelIs1M, DEFAULT_PREFERENCES, DEFAULT_ENGINE_PROVIDER, CODEX_SANDBOX_POLICIES, CODEX_APPROVAL_POLICIES, isInterruptFillerText, resolveSessionPermissionMemory, isCodexInstallActive, parseCodexAnswer, sanitizeToolResultContent, CLI_ENGINE_MODE_BLOCKED } from '@hammoc/shared';
-import type { EngineMode, EngineProvider, CodexSandboxPolicy, CodexApprovalPolicy, RunnerInterjectionSource, RunnerInterjectionVia } from '@hammoc/shared';
+import type { CompactMetadata, EngineMode, EngineProvider, CodexSandboxPolicy,CodexApprovalPolicy, RunnerInterjectionSource, RunnerInterjectionVia } from '@hammoc/shared';
 import type { TerminalCreateRequest, TerminalListRequest, TerminalInputEvent, TerminalResizeEvent, TerminalAckEvent, TerminalErrorEvent } from '@hammoc/shared';
 import i18next from '../i18n.js';
 import { SUPPORTED_LANGUAGES } from '@hammoc/shared';
@@ -48,6 +50,7 @@ import { createChatEngine } from '../services/chatEngineFactory.js';
 import { EngineResidencyRegistry } from '../services/engineResidencyRegistry.js';
 import { normalizeResidencyConfig, type ResidencyPolicyConfig } from '../utils/residencyPolicy.js';
 import { shouldReuseResidentEngine, shouldRegisterOnCreate, sameQueryCreationParams } from '../utils/residencyActivation.js';
+import { readConfiguredMcpServers } from '../utils/configuredMcpServers.js';
 import { mcpSessionRegistry } from '../utils/mcpSessionRegistry.js';
 import { hammocMcpEndpointUrl } from '../services/hammocMcpService.js';
 import { SessionService, sessionService } from '../services/sessionService.js';
@@ -977,6 +980,36 @@ export async function recycleResidentEnginesForCredentialChange(): Promise<{ rec
 }
 
 /**
+ * ISSUE-192 — "reload MCP" for one conversation: attach to its running engine the MCP servers the
+ * settings configure now (added since the engine started) and reconnect the ones that failed or
+ * needed a login, without restarting it — so a turn in progress keeps going and may even use the
+ * new tools before it ends. The engine is the one carrying the conversation's turn now, else its
+ * resident one. An engine that starts afresh every turn (Codex, the CLI engine) has nothing to
+ * reload: its next turn reads the settings.
+ */
+export async function reloadSessionMcpServers(sessionId: string): Promise<SessionMcpReloadResponse> {
+  const engine = activeStreams.get(sessionId)?.chatService ?? engineResidency.peek(sessionId);
+  if (!engine) return { outcome: 'no-engine' };
+  if (typeof engine.reloadMcpServers !== 'function') return { outcome: 'per-turn' };
+  const workingDirectory = engine.getWorkingDirectory?.();
+  if (!workingDirectory) return { outcome: 'no-engine' };
+  const result = await engine.reloadMcpServers(await readConfiguredMcpServers(workingDirectory));
+  return result ?? { outcome: 'no-engine' };
+}
+
+/**
+ * ISSUE-192 — "restart engine" for one conversation, for what an engine reads only at its start
+ * besides MCP (plugins, hooks, `CLAUDE.md`): its resident engine is closed now, or — while busy —
+ * as soon as it settles, and the next message continues the conversation on a new engine
+ * (engineResidency.requestRestart).
+ */
+export async function restartSessionEngine(sessionId: string): Promise<SessionEngineRestartResponse> {
+  const outcome = await engineResidency.requestRestart(sessionId);
+  log.info(`[RESIDENCY] restart asked for ${sessionId}'s engine — ${outcome}`);
+  return { outcome: outcome === 'none' ? 'no-engine' : outcome };
+}
+
+/**
  * Sessions whose live Claude turn runs on an engine the residency registry does not hold — the
  * runner's resume leg drives a one-shot engine of its own (SR-A v2 #15). No recycle can reach
  * one, and it holds the credential it read at spawn exactly like a busy resident engine does, so
@@ -1317,6 +1350,13 @@ function inPersonChainAddOrder<T>(sessionId: string, run: () => Promise<T>): Pro
  * Memory only, like the waiting items themselves (a restart has none to hold).
  */
 const chainHalts = new Map<string, PromptChainHalt>();
+/**
+ * Story BS-53: a safe-restart plan is holding new work — the drain admits no queued item
+ * (chainItemAdmitted) until the plan ends. On a restart the held items are written down and
+ * put back by the next server (takeHeldChainItems / restoreChainItemsAfterRestart); on a
+ * cancel the hold lifts and the drains re-arm (setRestartHold).
+ */
+let restartHold = false;
 // Per-session drain generation counter for race guard
 const chainDrainGeneration = new Map<string, number>();
 // Sessions that have completed at least one handleChatSend — safe to resume
@@ -1998,7 +2038,9 @@ function scheduleChainDrain(sessionId: string, lang: string): void {
     // turn).
     const nextItem = items.find(item => item.status === 'pending' && chainItemAdmitted(sessionId, item));
     if (!nextItem) {
-      if (chainHalts.has(sessionId)) {
+      if (restartHold) {
+        log.info(`[CHAIN-DRAIN] held (a safe restart is pending — Story BS-53): sessionId=${sessionId} — the items wait until after the restart`);
+      } else if (chainHalts.has(sessionId)) {
         log.info(`[CHAIN-DRAIN] held (the chain stopped on a failure — RU-01.2.1 v2 #53): sessionId=${sessionId} — the waiting items wait for a person to continue`);
       } else {
         log.info(`[CHAIN-DRAIN] parked (session held by script instance "${sessionOwnerLabel(sessionId)}"): sessionId=${sessionId} — the run's own items wait for the ownership release`);
@@ -2364,6 +2406,8 @@ const userSendsWaiting = new Map<string, number>();
  * continuation — every place that books a drain, and the runner's yield (it does not wait
  * behind items only a person can release), follow this one gate. */
 function chainItemAdmitted(sessionId: string, item: InternalChainItem): boolean {
+  // Story BS-53: a safe-restart plan holds every queued item until after the restart.
+  if (restartHold) return false;
   if (chainHalts.has(sessionId) && !item.resumesHalt) return false;
   return item.runnerTree === undefined || sharedSessionOwnershipLedger.ownerOf(sessionId)?.instanceId !== item.runnerTree;
 }
@@ -2985,6 +3029,17 @@ export function relocateSessionProjectMap(fromSlug: string, toSlug: string, plac
 export function isSessionStreaming(sessionId: string): boolean {
   const stream = activeStreams.get(sessionId);
   return !!stream && stream.status === 'running';
+}
+
+/**
+ * ISSUE-196 follow-up: some Codex conversation is running a turn here — the engine may be
+ * writing its history index, which the image cleanup's index rewrite locks for its whole run.
+ */
+export function isAnyCodexStreamRunning(): boolean {
+  for (const stream of activeStreams.values()) {
+    if (stream.status === 'running' && stream.provider === 'codex') return true;
+  }
+  return false;
 }
 
 /**
@@ -3901,6 +3956,117 @@ export function listRunningStreams(): Array<{ sessionId: string; projectSlug: st
   return out;
 }
 
+// ── Story BS-53: safe restart ───────────────────────────────────────────────────────────
+
+/** A queued item as the safe restart writes it down and the next server puts it back. */
+export type RestartChainItem = InternalChainItem;
+
+/** A running turn as the safe-restart plan sees it. */
+export interface RestartTurnView {
+  sessionId: string;
+  projectSlug: string;
+  startedAt: number;
+  firstPrompt?: string;
+  /** Parked on a card that waits for a person's answer. */
+  awaitingAnswer: boolean;
+  /** A script run holds the conversation — its run pauses at the turn's end. */
+  runnerHeld: boolean;
+  /** The permission mode the conversation runs under (Claude), for its continue turn. */
+  permissionMode?: PermissionMode;
+}
+
+/** Every running turn (any project) — the plan waits until there are none. */
+export function listTurnsForRestart(): RestartTurnView[] {
+  const out: RestartTurnView[] = [];
+  for (const [sessionId, stream] of activeStreams.entries()) {
+    if (stream.status !== 'running') continue;
+    const permissionMode = getSessionPermissionMode(sessionId);
+    out.push({
+      sessionId,
+      projectSlug: stream.projectSlug ?? sessionProjectMap.get(sessionId) ?? '',
+      startedAt: stream.startedAt,
+      ...(stream.firstPrompt ? { firstPrompt: stream.firstPrompt } : {}),
+      awaitingAnswer: stream.pendingPermissions.size > 0,
+      runnerHeld: !!stream.runnerTurn || sharedSessionOwnershipLedger.isOwned(sessionId),
+      ...(permissionMode ? { permissionMode } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Hold (or release) every queued item for a safe restart. Releasing re-arms the drain of every
+ * conversation with an item that may run now — the hold kept them all parked.
+ */
+export function setRestartHold(on: boolean, lang = 'en'): void {
+  if (restartHold === on) return;
+  restartHold = on;
+  log.info(`[CHAIN-DRAIN] safe-restart hold ${on ? 'on — queued items wait' : 'off — queued items drain again'}`);
+  if (on) return;
+  for (const sessionId of chainState.keys()) {
+    if (!activeStreams.has(sessionId) && hasRunnableChainItem(sessionId)) scheduleChainDrain(sessionId, lang);
+  }
+}
+
+/** How many queued items wait (a read — nothing leaves the queue). */
+export function heldChainItemCount(): number {
+  let count = 0;
+  for (const items of chainState.values()) count += items.filter((item) => item.status === 'pending').length;
+  return count;
+}
+
+/**
+ * The queued items to carry over a restart, per conversation — the waiting ones only (an item
+ * being sent belongs to the running turn). A read: the restart that follows ends this process,
+ * and the queue lives in memory only.
+ */
+export function takeHeldChainItems(): Array<{ sessionId: string; items: RestartChainItem[] }> {
+  const out: Array<{ sessionId: string; items: RestartChainItem[] }> = [];
+  for (const [sessionId, items] of chainState.entries()) {
+    const waiting = items.filter((item) => item.status === 'pending');
+    if (waiting.length > 0) out.push({ sessionId, items: waiting.map((item) => ({ ...item })) });
+  }
+  return out;
+}
+
+/**
+ * The next server puts a conversation's queue back: an optional "continue" turn first (the
+ * conversation was asked to stop for the restart), then the items it had waiting, ahead of
+ * anything queued since boot. The continue turn carries on work a person asked for, so it is
+ * queued as a report — it takes turns like a person's item and is never an interjection.
+ */
+export function restoreChainItemsAfterRestart(
+  sessionId: string,
+  carried: { continuation?: { content: string; workingDirectory: string; permissionMode?: PermissionMode }; items: RestartChainItem[] },
+  lang = 'en',
+): number {
+  const restored: InternalChainItem[] = [];
+  if (carried.continuation) {
+    restored.push({
+      id: generateChainItemId(),
+      content: carried.continuation.content,
+      status: 'pending',
+      createdAt: Date.now(),
+      workingDirectory: carried.continuation.workingDirectory,
+      ...(carried.continuation.permissionMode ? { permissionMode: carried.continuation.permissionMode } : {}),
+      origin: 'report',
+    });
+  }
+  for (const item of carried.items) restored.push({ ...item, status: 'pending' });
+  if (restored.length === 0) return 0;
+  chainState.set(sessionId, [...restored, ...(chainState.get(sessionId) ?? [])]);
+  log.info(`[CHAIN-DRAIN] restored after a safe restart: sessionId=${sessionId}, items=${restored.length}${carried.continuation ? ' (continue turn first)' : ''}`);
+  void broadcastChainUpdate(sessionId);
+  if (!activeStreams.has(sessionId)) scheduleChainDrain(sessionId, lang);
+  return restored.length;
+}
+
+/** Stop one running turn for a safe restart — its queue stays (stopSessionTurn clears it). */
+export function stopTurnForRestart(sessionId: string): boolean {
+  const stream = activeStreams.get(sessionId);
+  return !!stream && stopRunningStream(stream);
+}
+
 /** Get session IDs that have active socket connections for a given project */
 export function getJoinedSessionIdsByProject(projectSlug: string): Set<string> {
   const sessionIds = new Set<string>();
@@ -3957,6 +4123,22 @@ function collectTurnTextBlocks(buffer: ActiveStream['buffer'], from: number, to:
     byBlock.set(key, (byBlock.get(key) ?? '') + (data.content ?? ''));
   }
   return order.map((key) => byBlock.get(key) ?? '');
+}
+
+/**
+ * Where the turn text a reload can show begins within `[from, to)`: right after the last
+ * compaction boundary there, else `from`. An auto-compaction inside a turn starts a new
+ * epoch and a Claude reload shows only the newest one — the text streamed before the boundary
+ * is recorded in the epoch before it, so compared with the list it reads as missing and
+ * was put back in the wrong place. The 'start' notice is no boundary (nothing streams
+ * while compaction runs).
+ */
+function afterLastCompactBoundary(buffer: ActiveStream['buffer'], from: number, to: number): number {
+  for (let i = to - 1; i >= from; i--) {
+    const entry = buffer[i];
+    if (entry.event === 'system:compact' && (entry.data as CompactMetadata | undefined)?.phase !== 'start') return i + 1;
+  }
+  return from;
 }
 
 /** Index of the last buffer entry matching `event`, or -1. */
@@ -4070,7 +4252,7 @@ function rescueTurnOutput(stream: ActiveStream | undefined, reloaded: HistoryMes
   // It is hidden from the palette but alive as a favorites chip, so users do press it.
   const compacted = lastIndexOfEvent(buffer, 'system:compact', lastComplete) >= windowStart;
 
-  const blocks = collectTurnTextBlocks(buffer, windowStart, lastComplete)
+  const blocks = collectTurnTextBlocks(buffer, afterLastCompactBoundary(buffer, windowStart, lastComplete), lastComplete)
     .filter((text) => !isDiscardedByReload(text));
 
   return {
@@ -4142,7 +4324,10 @@ function emptyCommandResultNotice(reloaded: HistoryMessage[], sinceMs: number, l
  * only the stop itself is kept for it.
  */
 function stoppedTurnRecord(stream: ActiveStream): StoppedTurnRecord {
-  const texts = stream.engineMode === 'cli' ? [] : collectTurnTextBlocks(stream.buffer, 0, stream.buffer.length)
+  // A Codex reload is one linear transcript across compactions — its pre-compact text stays shown.
+  const end = stream.buffer.length;
+  const from = stream.provider === 'codex' ? 0 : afterLastCompactBoundary(stream.buffer, 0, end);
+  const texts = stream.engineMode === 'cli' ? [] : collectTurnTextBlocks(stream.buffer, from, end)
     .filter((text) => !isDiscardedByReload(text));
   return {
     startedAt: new Date(stream.startedAt).toISOString(),
@@ -11041,6 +11226,14 @@ async function handleChatSend(
     if (credentialChanged) {
       log.info(`[RESIDENCY] credential changed since ${stream.sessionId}'s resident engine started — replacing it`);
     }
+    // ISSUE-192: a restart asked for while the engine was busy (engineResidency.requestRestart) —
+    // same rule as the credential change above.
+    const restartRequested = !!residentEngine
+      && engineResidency.isRestartRequested(stream.sessionId)
+      && !(await engineResidency.isGenerating(stream.sessionId));
+    if (restartRequested) {
+      log.info(`[RESIDENCY] a restart of ${stream.sessionId}'s resident engine was asked for — replacing it`);
+    }
     // RU-09.1.1 v2 #54: an engine keeps the transcript path of the folder it was created in. One
     // that outlived a move made outside Hammoc is bound to the old folder, and a turn on it from
     // the new place would land in the old project's records. Same rule as above while it still
@@ -11060,6 +11253,7 @@ async function handleChatSend(
       creationParamsChanged,
       credentialChanged,
       projectChanged,
+      restartRequested,
     });
 
     if (reuseResident) {

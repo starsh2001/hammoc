@@ -1,13 +1,16 @@
 /**
  * WeavedocSummaryCard - WeaveDoc mine summary (Epic 45, Story 45.2; WeaveDoc
- * 0.11.0 material-centric rework)
+ * 0.12.0 schema-4 current truths)
  *
  * A violet summary card led by the two populations — materials and truths —
- * then what the materials answer with and how far their conversion is
- * verified, then the truth verification distribution. This describes
- * composition, not progress: since 0.11.0 a material may answer from its own
- * lines, so zero truths is a normal state for such a mine, and the truth bar
- * says that instead of reading empty as unfinished.
+ * then how far the materials' conversion is verified, then the runtime's own
+ * account of the current truths: "E of T usable now", and every reason the rest
+ * is not, one category each (pending · review · unknown · inflight · blocked ·
+ * uncurated, and unverified under strict authority). Those numbers are the
+ * bundled runtime's `list --json` summary verbatim — the dashboard never
+ * re-derives whether a card is usable (handoff §1). When the runtime could not
+ * judge the mine, the card says so with its reason and draws no number at all:
+ * an unknown account is not a zero one.
  *
  * The gate pill is THREE states, not two. "Zero open conflicts" is an active
  * claim that the mine may ship, so an unreadable `.weavedoc-state/conflicts.json`
@@ -16,15 +19,20 @@
  * entire reason Story 45.1 carries `conflicts: number | null` alongside
  * `machineState.conflictsState` rests on this one branch. And the zero itself
  * is worded as what it is — RECORDED open conflicts, zero — never "no
- * conflicts": a disagreement nobody has found yet is in no ledger, and a search
- * that answers from fragments finds new ones as it reads.
+ * conflicts": a disagreement nobody has found yet is in no ledger.
  */
 
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowUpRight, HelpCircle, ShieldCheck } from 'lucide-react';
-import type { WeavedocStatus, WeavedocVerification } from '@hammoc/shared';
+import {
+  WEAVEDOC_TRUTH_CATEGORIES,
+  type WeavedocStatus,
+  type WeavedocTruthCategory,
+  type WeavedocVerification,
+} from '@hammoc/shared';
 
 import { BackgroundRefreshIndicator } from '../../BackgroundRefreshIndicator.js';
+import { CATEGORY_DOT, useCategoryLabel } from './WeavedocJudgment.js';
 
 type WeavedocGateState = 'passed' | 'blocked' | 'unknown';
 
@@ -61,13 +69,16 @@ const GATE_PILL: Record<
   },
 };
 
-const VERIFICATION_STATES: { id: WeavedocVerification; color: string }[] = [
-  { id: 'verified', color: 'bg-emerald-500 dark:bg-emerald-400' },
-  { id: 'stale', color: 'bg-amber-500 dark:bg-amber-400' },
-  { id: 'legacy-unbound', color: 'bg-violet-400 dark:bg-violet-400' },
-  { id: 'failed', color: 'bg-rose-500 dark:bg-rose-400' },
-  { id: 'unrecorded', color: 'bg-slate-300 dark:bg-slate-500' },
-];
+/**
+ * The categories the legend always lists — zero included, because "pending 0"
+ * is an answer the runtime gave. `unverified` exists only under strict
+ * authority, so it is listed there (or whenever the runtime counted one).
+ */
+function legendCategories(authority: string, counts: Record<WeavedocTruthCategory, number>): WeavedocTruthCategory[] {
+  return WEAVEDOC_TRUTH_CATEGORIES.filter(
+    (category) => category !== 'unverified' || authority === 'strict' || (counts.unverified ?? 0) > 0,
+  );
+}
 
 /** Conversion verification, in the order the materials table reads it: done, not yet, failed, changed, legacy. */
 const CONVERSION_ORDER: readonly WeavedocVerification[] = ['verified', 'unrecorded', 'failed', 'stale', 'legacy-unbound'];
@@ -138,10 +149,9 @@ export function WeavedocSummaryCard({
   onFullTextJump,
 }: WeavedocSummaryCardProps) {
   const { t, i18n } = useTranslation('common');
+  const categoryLabel = useCategoryLabel();
   const { counts, openItems, verification } = data.derived;
-  // Absent from an older (pre-0.11.0) server: every material reads truths,
-  // nothing was extracted selectively, no inbox list.
-  const fragmentsBasis = counts.fragmentsBasis ?? 0;
+  // Absent from an older (pre-0.11.0) server: nothing was extracted selectively, no inbox list.
   const selected = data.derived.coverage?.selected ?? 0;
   const inbox = data.inbox ?? [];
   const conversion = CONVERSION_ORDER.filter((state) => verification.materials[state] > 0).map((state) => ({
@@ -151,27 +161,26 @@ export function WeavedocSummaryCard({
 
   const gate = readGate(openItems.conflicts);
   const GateIcon = GATE_PILL[gate.state].icon;
-  const states = VERIFICATION_STATES.map((state) => ({
-    ...state, count: verification.truths[state.id],
-  }));
-  // Census includes files that could not be parsed. Keep that share explicit
-  // instead of silently treating it as unrecorded or excluding it from the total.
-  const unclassified = Math.max(0, counts.truths - states.reduce((sum, state) => sum + state.count, 0));
+  // The runtime's account, or none: absent (an older server) reads as unknown.
+  const current = data.currentTruths;
+  const summary = current?.state === 'ok' ? current.summary : undefined;
   const percentFormat = new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language, {
     style: 'percent', maximumFractionDigits: 1,
   });
-  const distribution = [
-    ...states,
-    ...(unclassified > 0 ? [{ id: 'unclassified', color: 'bg-gray-500 dark:bg-gray-400', count: unclassified }] : []),
-  ].map((state) => {
-    const share = counts.truths > 0 ? state.count / counts.truths : 0;
-    return {
-      ...state,
-      share,
-      label: t(`overview.weavedocDistribution.${state.id}`),
-      percent: share > 0 && share < 0.001 ? `<${percentFormat.format(0.001)}` : percentFormat.format(share),
-    };
-  });
+  const distribution = summary
+    ? legendCategories(summary.authority, summary.counts).map((category) => {
+        const count = summary.counts[category] ?? 0;
+        const share = summary.total > 0 ? count / summary.total : 0;
+        return {
+          id: category,
+          color: CATEGORY_DOT[category],
+          count,
+          share,
+          label: categoryLabel(category),
+          percent: share > 0 && share < 0.001 ? `<${percentFormat.format(0.001)}` : percentFormat.format(share),
+        };
+      })
+    : [];
 
   return (
     <div className="bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-violet-950/30 dark:to-indigo-950/30 rounded-xl border border-violet-200 dark:border-violet-800/50 p-5">
@@ -207,19 +216,11 @@ export function WeavedocSummaryCard({
         </div>
       </div>
 
-      {/* What the materials answer with, and how far their conversion is
-          verified — four verification states kept apart (verified · not yet ·
-          failed · changed since verified), never one "unverified" lump. */}
-      {(counts.materials > 0 || inbox.length > 0) && (
+      {/* How far the materials' conversion is verified — four verification
+          states kept apart (verified · not yet · failed · changed since
+          verified), never one "unverified" lump. */}
+      {(conversion.length > 0 || inbox.length > 0) && (
         <div data-testid="weavedoc-summary-materials" className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
-          {counts.materials > 0 && (
-            <span data-testid="weavedoc-summary-basis">
-              {t('overview.weavedocSummary.basis', {
-                fragments: fragmentsBasis,
-                truths: counts.materials - fragmentsBasis,
-              })}
-            </span>
-          )}
           {conversion.length > 0 && (
             <span data-testid="weavedoc-summary-conversion">
               {t('overview.weavedocSummary.conversionTitle')}{' '}
@@ -234,45 +235,81 @@ export function WeavedocSummaryCard({
         </div>
       )}
 
-      <p className="mt-3 text-[11px] text-gray-500 dark:text-gray-400">{t('overview.weavedocDistribution.label')}</p>
-      <div
-        role="img"
-        aria-label={`${t('overview.weavedocDistribution.label')}: ${counts.truths > 0
-          ? distribution.map((state) => `${state.label} ${state.count} (${state.percent})`).join(', ')
-          : t('overview.weavedocDistribution.empty')}`}
-        data-testid="weavedoc-distribution"
-        className="mt-1 h-2.5 bg-violet-100 dark:bg-violet-900/40 rounded-full overflow-hidden flex"
-      >
-        {distribution.filter((state) => state.count > 0).map((state) => (
+      <p className="mt-3 text-[11px] text-gray-500 dark:text-gray-400">
+        {t('overview.weavedocCurrent.label')}
+        {summary && ` · ${t('overview.weavedocCurrent.authority', { authority: summary.authority })}`}
+      </p>
+      {summary ? (
+        <>
+          <p data-testid="weavedoc-current-headline" className="mt-0.5 text-sm text-gray-800 dark:text-gray-100">
+            {t('overview.weavedocCurrent.headline', { eligible: summary.counts.eligible ?? 0, total: summary.total })}
+          </p>
           <div
-            key={state.id}
-            data-testid={`weavedoc-stack-${state.id}`}
-            className={`h-full ${state.color} transition-all`}
-            style={{ width: `${state.share * 100}%` }}
-            title={`${state.label} ${state.count} (${state.percent})`}
-          />
-        ))}
-      </div>
-
-      {counts.truths > 0 ? (
-        <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
-          {distribution.map((state) => (
-            <li
-              key={state.id}
-              data-testid={`weavedoc-legend-${state.id}`}
-              className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300"
-            >
-              <span className={`w-2 h-2 shrink-0 rounded-full ${state.color}`} aria-hidden="true" />
-              <span>{state.label}</span>
-              <span className="font-semibold tabular-nums text-gray-800 dark:text-gray-100">{state.count}</span>
-              <span className="tabular-nums text-gray-500 dark:text-gray-400">({state.percent})</span>
-            </li>
-          ))}
-        </ul>
+            role="img"
+            aria-label={`${t('overview.weavedocCurrent.label')}: ${summary.total > 0
+              ? distribution.map((state) => `${state.label} ${state.count} (${state.percent})`).join(', ')
+              : t('overview.weavedocCurrent.empty')}`}
+            data-testid="weavedoc-distribution"
+            className="mt-1 h-2.5 bg-violet-100 dark:bg-violet-900/40 rounded-full overflow-hidden flex"
+          >
+            {distribution.filter((state) => state.count > 0).map((state) => (
+              <div
+                key={state.id}
+                data-testid={`weavedoc-stack-${state.id}`}
+                className={`h-full ${state.color} transition-all`}
+                style={{ width: `${state.share * 100}%` }}
+                title={`${state.label} ${state.count} (${state.percent})`}
+              />
+            ))}
+          </div>
+          {summary.total > 0 ? (
+            <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+              {distribution.map((state) => (
+                <li
+                  key={state.id}
+                  data-testid={`weavedoc-legend-${state.id}`}
+                  title={t(`overview.weavedocCategoryHint.${state.id}`)}
+                  className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300"
+                >
+                  <span className={`w-2 h-2 shrink-0 rounded-full ${state.color}`} aria-hidden="true" />
+                  <span>{state.label}</span>
+                  <span className="font-semibold tabular-nums text-gray-800 dark:text-gray-100">{state.count}</span>
+                  <span className="tabular-nums text-gray-500 dark:text-gray-400">({state.percent})</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p data-testid="weavedoc-distribution-empty" className="mt-3 text-xs text-gray-500 dark:text-gray-400">
+              {t('overview.weavedocCurrent.empty')}
+            </p>
+          )}
+          {summary.unknownScope > 0 && (
+            <p data-testid="weavedoc-current-unknown-scope" className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+              {t('overview.weavedocCurrent.unknownScope', { count: summary.unknownScope })}
+            </p>
+          )}
+          {current!.warnings.length > 0 && (
+            <p data-testid="weavedoc-current-warnings" className="mt-1 text-[11px] text-gray-500 dark:text-gray-400 break-words">
+              {current!.warnings.map((w) => (
+                <span key={w.code} title={w.message} className="mr-2 font-mono">
+                  {w.code}
+                </span>
+              ))}
+            </p>
+          )}
+        </>
       ) : (
-        <p data-testid="weavedoc-distribution-empty" className="mt-3 text-xs text-gray-500 dark:text-gray-400">
-          {/* Zero cards is complete for a mine whose materials answer from their own lines. */}
-          {t(fragmentsBasis > 0 ? 'overview.weavedocDistribution.emptyFragments' : 'overview.weavedocDistribution.empty')}
+        // Unknown is drawn as unknown — with the runtime's reason, and no number
+        // that could read as zero (handoff §2: a refusal is not an empty result).
+        <p
+          data-testid="weavedoc-current-unknown"
+          className="mt-1 text-xs text-gray-600 dark:text-gray-300 flex items-start gap-1.5 break-words"
+        >
+          <HelpCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-gray-500 dark:text-gray-400" aria-hidden="true" />
+          <span>
+            {t('overview.weavedocCurrent.unknown', { reason: current?.reason ?? t('overview.weavedocCurrent.noReason') })}
+            {current?.message !== undefined && ` (${current.message})`}
+          </span>
         </p>
       )}
 

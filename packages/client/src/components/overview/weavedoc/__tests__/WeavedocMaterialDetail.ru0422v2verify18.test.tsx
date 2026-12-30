@@ -10,7 +10,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { WeavedocMaterial, WeavedocMaterialFragmentsAnswer } from '@hammoc/shared';
+import type { WeavedocMaterial } from '@hammoc/shared';
 
 import { WeavedocMaterialDetail } from '../WeavedocMaterialDetail';
 import { makeWeavedocMaterial, makeWeavedocStatus } from '../../../../test-utils/weavedocFixtures';
@@ -18,13 +18,6 @@ import { makeWeavedocMaterial, makeWeavedocStatus } from '../../../../test-utils
 vi.mock('../../../../stores/fileStore.js', () => ({
   useFileStore: (selector: (state: { requestFileNavigation: () => void }) => unknown) =>
     selector({ requestFileNavigation: vi.fn() }),
-}));
-
-const mockGetFragments = vi.fn<(slug: string, id: string) => Promise<WeavedocMaterialFragmentsAnswer>>();
-vi.mock('../../../../services/api/methodologyStatus.js', () => ({
-  methodologyStatusApi: {
-    getWeavedocMaterialFragments: (slug: string, id: string) => mockGetFragments(slug, id),
-  },
 }));
 
 const FILELESS = '대화·답변처럼 파일 없이 들어온 자료입니다';
@@ -44,7 +37,6 @@ function renderDetail(material: WeavedocMaterial) {
 describe('WeavedocMaterialDetail empty originals (RU-04.2.2 v2 verify18 #30)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockGetFragments.mockReturnValue(new Promise(() => {}));
   });
 
   it.each(['file', 'research'])('a %s material with no source.* does not claim it came in without a file', (origin) => {

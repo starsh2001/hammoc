@@ -30,6 +30,7 @@ import {
   CHAIN_MAX_ITEMS_MIN,
   CLAUDE_TURN_LIMITS,
   DISK_SPACE_GB_MAX,
+  LARGE_FILE_THRESHOLD_MB_MAX,
   ENGINE_PROVIDERS,
   SUPPORTED_LANGUAGES,
   ASSISTANT_NAME_MAX_LENGTH,
@@ -204,6 +205,7 @@ const GENERAL_SCHEMA = {
   backgroundProcessSurvival: z.boolean(),
   backgroundWatchdogMinutes: z.literal([10, 20, 30, 60, 120, 240]),
   diskSpaceWarnGb: z.number().min(0).max(DISK_SPACE_GB_MAX),
+  largeFileThresholdMb: z.number().min(0).max(LARGE_FILE_THRESHOLD_MB_MAX),
   customSystemPrompt: z.string(),
   codexCustomInstructions: z.string(),
 } as const;

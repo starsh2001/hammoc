@@ -118,6 +118,14 @@ export interface RepresentativeSummary {
   /** Story 63.2: every unread Hami news item, the ones the list cap left out included
    * (= the list's `items.length + omitted`). */
   unread: number;
+  /** The `hamiReply` items among `unread` — the project list's Hami card badges them
+   * apart from the other notifications. Absent from older servers. */
+  hamiReplies?: number;
+  /** The conversations of `inProgress` (a turn in progress, no run holding it) split by
+   * project — keyed by the server's slug comparison key (lower-cased on a Windows server).
+   * The screens pick Hami's share to show it working; the server judges no residence
+   * here (Epic 66 decision 14). Absent from older servers. */
+  conversationsByProject?: Record<string, number>;
   /** BS-47: `decisions` split by project (projects with none are absent). */
   decisionsByProject?: Record<string, number>;
   /** RU-03.2.2 v2 #16: `decisions` split by conversation — `sessionId` → its project and
@@ -593,6 +601,13 @@ export const PROJECT_ERRORS = {
   ALREADY_INSTALLED: {
     code: 'ALREADY_INSTALLED',
     message: '이미 방법론이 설치된 프로젝트입니다. 재설치하려면 force 옵션을 사용하세요.',
+    httpStatus: 409,
+  },
+  // A forced GroveSpec install over another installed GroveSpec version (the copy
+  // never overwrites, so the runtime would be made of two versions).
+  METHODOLOGY_VERSION_CONFLICT: {
+    code: 'METHODOLOGY_VERSION_CONFLICT',
+    message: '다른 버전의 GroveSpec이 이미 설치되어 있어 그 위에 설치하지 않았습니다.',
     httpStatus: 409,
   },
   PROJECT_ALREADY_EXISTS: {

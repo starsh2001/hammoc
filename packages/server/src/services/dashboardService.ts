@@ -15,19 +15,30 @@ import { sharedScriptRunnerRegistry } from './scriptRunner/scriptRunnerRegistry.
 import { projectSlugKey } from '../utils/claudeProjectSlug.js';
 
 /**
- * Story 53.2 (SM Decision 5): project-card runner axis, counted per instance
- * TREE under its root identity — a tree with ANY running/awaiting-children
- * member counts as one "running" (a paused root whose child resumed alone
- * must not read as zero; awaiting-children still has execution left). The
- * in-memory list is sufficient: disk-only instances restore as error-pause,
- * never running — so no restore scan is triggered here.
+ * The project card's runner axis: every runner INSTANCE (children included) counted by its
+ * own state — running, paused, error-paused. An awaiting-children parent is not counted:
+ * its body is done and its children are counted on their own. Each field is emitted only
+ * when > 0. The in-memory list is sufficient: the boot restore loads every project's
+ * instances (disk-only ones restore stopped, never running).
  */
-export function countRunningRunnerTrees(projectSlug: string): number {
-  return runningRunnerTrees(projectSlug).length;
+function runnerStatusFields(projectSlug: string): Pick<DashboardProjectStatus, 'runnerRunningCount' | 'runnerPausedCount' | 'runnerErrorPausedCount'> {
+  let running = 0;
+  let paused = 0;
+  let errorPaused = 0;
+  for (const d of sharedScriptRunnerRegistry.list(projectSlug)) {
+    if (d.state === 'running') running++;
+    else if (d.state === 'paused') paused++;
+    else if (d.state === 'error-paused') errorPaused++;
+  }
+  return {
+    ...(running > 0 && { runnerRunningCount: running }),
+    ...(paused > 0 && { runnerPausedCount: paused }),
+    ...(errorPaused > 0 && { runnerErrorPausedCount: errorPaused }),
+  };
 }
 
 /**
- * The same trees, each as its root (Story 64.4 — a confirmation card lists them): the root's
+ * Instance TREES with ANY running/awaiting-children member, each as its root (Story 64.4 — a confirmation card lists them): the root's
  * id and display name (a member's when the root is not in memory).
  */
 export function runningRunnerTrees(projectSlug: string): Array<{ instanceId: string; displayName: string }> {
@@ -91,7 +102,6 @@ class DashboardService {
       // Both count maps are keyed by the case-folded slug (Windows drive-letter
       // casing can differ between the registered slug and a live stream's slug).
       const pqCount = pendingQuestionCounts.get(projectSlugKey(slug)) ?? 0;
-      const runnerCount = countRunningRunnerTrees(slug);
       return {
         projectSlug: slug,
         activeSessionCount: activeCounts.get(projectSlugKey(slug)) ?? 0,
@@ -99,7 +109,7 @@ class DashboardService {
         terminalCount: ptyService.getSessionsByProject(slug).length,
         ...(pqCount > 0 && { pendingQuestionCount: pqCount }),
         ...(unreadCounts[i] > 0 && { unreadSessionCount: unreadCounts[i] }),
-        ...(runnerCount > 0 && { runnerRunningCount: runnerCount }),
+        ...runnerStatusFields(slug),
       };
     });
 
@@ -132,8 +142,6 @@ class DashboardService {
       .then((ids) => ids.length)
       .catch(() => 0);
 
-    const runnerCount = countRunningRunnerTrees(projectSlug);
-
     return {
       projectSlug,
       activeSessionCount: activeCount,
@@ -141,7 +149,7 @@ class DashboardService {
       terminalCount,
       ...(pqCount > 0 && { pendingQuestionCount: pqCount }),
       ...(unreadCount > 0 && { unreadSessionCount: unreadCount }),
-      ...(runnerCount > 0 && { runnerRunningCount: runnerCount }),
+      ...runnerStatusFields(projectSlug),
     };
   }
 }

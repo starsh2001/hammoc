@@ -213,6 +213,20 @@ describe('pollServerHealth end states (#10)', () => {
     expect(onTimedOut).not.toHaveBeenCalled();
   });
 
+  it('a build or staged install running on the live server is progress, not a timeout (Story BS-53)', async () => {
+    const onTimedOut = vi.fn();
+    pollServerHealth({ successMessage: 'done', onFailed: vi.fn(), onTimedOut });
+    await vi.advanceTimersByTimeAsync(3_000 * 100); // five minutes of a healthy server building
+    buildStatus = 'updating';
+    await vi.advanceTimersByTimeAsync(3_000 * 20);
+    expect(onTimedOut).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    buildStatus = 'idle';
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('a fresh server that restarted between two polls reloads at once', async () => {
     pollServerHealth({ successMessage: 'done', onFailed: vi.fn(), onTimedOut: vi.fn() });
     buildStatus = 'idle';

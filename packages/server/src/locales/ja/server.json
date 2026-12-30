@@ -100,7 +100,13 @@
       "alreadyExists": "プロジェクトは既に存在します。",
       "methodologyBundlesFailed": "方法論バンドルの取得中にエラーが発生しました。",
       "alreadyInstalled": "このプロジェクトには既に方法論がインストールされています。",
+      "methodologyVersionConflict": "このプロジェクトには別のバージョンの GroveSpec がインストールされているため、上からはインストールしませんでした。既存のファイルは上書きされないため、2 つのバージョンが混ざったランタイムになります。代わりに、GroveSpec ダッシュボードまたはプロジェクト設定のアップグレードボタンで更新してください。",
+      "weavedocVersionConflict": "このプロジェクトには別のバージョンの WeaveDoc がインストールされているため、上からはインストールしませんでした。既存のファイルは上書きされないため、2 つのバージョンが混ざったランタイムになります。代わりに、WeaveDoc ダッシュボードのアップグレードボタンで更新してください。",
       "noMethodologyVersion": "利用可能な方法論バージョンがありません。",
+      "notGrovespec": "このプロジェクトは GroveSpec を使っていません。",
+      "grovespecUpgradeFailed": "GroveSpec のアップグレードに失敗しました。",
+      "notWeavedoc": "このプロジェクトは WeaveDoc を使っていません。",
+      "weavedocUpgradeFailed": "WeaveDoc のアップグレードに失敗しました。",
       "methodologySetupFailed": "方法論のインストール中にエラーが発生しました。",
       "methodologyHomeRefused": "プロジェクトフォルダーがホームフォルダーのため、方法論はインストールしません。インストールすると、そのコマンドとスキルがすべてのプロジェクトに適用されます。",
       "methodologyTransitionFailed": "方法論の切り替え中にエラーが発生しました。",
@@ -154,6 +160,8 @@
     "error": {
       "saveNameFailed": "セッション名の保存でエラーが発生しました。",
       "savePinFailed": "セッションのピン留め状態の保存でエラーが発生しました。",
+      "mcpReloadFailed": "MCP サーバーを再接続できませんでした: {{reason}}",
+      "engineRestartFailed": "エンジンを再起動できませんでした: {{reason}}",
       "invalidOrigin": "ダッシュボードのアクション名が正しくありません。",
       "saveOriginFailed": "セッションを開始したダッシュボードのアクションの保存でエラーが発生しました。",
       "markAllReadFailed": "セッションの既読処理でエラーが発生しました。",
@@ -205,6 +213,10 @@
     "error": {
       "pathTraversal": "パストラバーサルが検出されました。",
       "fileNotFound": "ファイルが見つかりません。",
+      "securityOverrideOff": "セキュリティでブロックされたものを開く機能はオフです。先に設定 › 一般でオンにしてください。",
+      "notNetworkPath": "ネットワーク共有のパスではありません。",
+      "networkPathUnsupported": "ネットワーク共有のパスは、Hammoc サーバーが Windows で動いているときだけ開けます。",
+      "externalImageFailed": "外部画像を表示できませんでした（画像でない、大きすぎる、または接続できない）。",
       "directoryNotFound": "ディレクトリが見つかりません。",
       "notADirectory": "ディレクトリではありません。",
       "readError": "ファイル読み取りエラー。",
@@ -373,6 +385,7 @@
         "credentials-rejected": "原因: リポジトリのパスワードまたはアクセスキーが拒否されました。",
         "bucket-missing": "原因: 対象のバケットが存在しません。",
         "network": "原因: バックアップ先に接続できませんでした。",
+        "gdrive-signed-out": "原因: Google のログインが無効になっています（アクセス解除または期限切れ）。設定 › バックアップで Google にもう一度ログインしてください。",
         "permission-denied": "原因: バックアップ先への書き込み権限がありません。",
         "repo-locked": "原因: リポジトリがロックされています。Hammoc はロックを解除しません — バックアップ先で手動で解除してください。",
         "redaction-leak": "原因: マスキング後もシークレットが残っていたため、バックアップを開始しませんでした。",
@@ -590,11 +603,22 @@
       "updateCheckDevOnly": "更新チェックは開発モードでは利用できません。",
       "npmCheckFailed": "npmレジストリの確認に失敗しました。",
       "useRebuildInDev": "開発モードではリビルド＆再起動を使用してください。",
-      "operationInProgress": "操作は既に進行中です。"
+      "operationInProgress": "操作は既に進行中です。",
+      "safeRestart": {
+        "PLAN_ACTIVE": "すでに再起動を準備しています。",
+        "NO_PLAN": "準備中の再起動はありません。",
+        "NOT_WAITING": "再起動は待機中ではありません(すでに進行中か、ありません)。",
+        "UNKNOWN_TURN": "その会話には実行中のターンがありません。"
+      }
     },
     "info": {
       "buildStarted": "ビルドが開始されました。/api/server/build-status で進捗を確認してください。",
       "updateStarted": "更新が開始されました。/api/server/build-status で進捗を確認してください。"
+    },
+    "safeRestart": {
+      "stopRequest": "[Hammoc] まもなくサーバーが再起動します。次の安全な地点で止まってください。途中の編集があれば仕上げるか元に戻して壊れたまま残さず、ここまでにしたことと残りを短く答えてください。新しい作業は始めないでください。再起動後に続けるよう伝えます。",
+      "continuePrompt": "[Hammoc] サーバーの再起動が終わりました。再起動のために止めた作業を、止めたところから続けてください。",
+      "cancelledPrompt": "[Hammoc] 再起動は取り消されました。止めた作業を、止めたところから続けてください。"
     }
   },
   "bmadStatus": {
@@ -608,6 +632,7 @@
     "readError": "設定の読み込みでエラーが発生しました。",
     "writeError": "設定の保存に失敗しました。",
     "invalidAssistantEnabled": "アシスタントの設定はオンかオフで指定してください。",
+    "invalidSecurityOverride": "セキュリティブロックの設定はオンかオフで指定してください。",
     "invalidHamiBubbles": "吹き出し設定は Hami のお知らせの種類ごとにオンかオフである必要があります。",
     "invalidServerLogLevel": "サーバーのログレベルは ERROR、WARN、INFO、DEBUG、VERBOSE のいずれかで指定してください。",
     "invalidClaudeTurnLimit": "{{key}} は {{min}} ～ {{max}} の数値または null である必要があります。",
@@ -758,6 +783,34 @@
         "bundledReadOnly": "バンドルされたスニペットは読み取り専用です。カスタマイズするにはプロジェクトまたはグローバルのスコープに複製してください。",
         "tooLarge": "スニペットは 100KB までです。本文を短くするか、複数のスニペットに分けてください。"
       }
+    }
+  },
+  "projectArchive": {
+    "error": {
+      "not-found": "プロジェクトまたはアーカイブが見つかりません。",
+      "runner-active": "このプロジェクトでスクリプト実行がまだ動いています。停止するか終わるのを待ってから、もう一度アーカイブしてください。",
+      "self-protected": "このプロジェクトのフォルダーには Hammoc 本体またはそのデータ（{{path}}）が含まれているため、アーカイブできません。",
+      "nested-project": "このフォルダーの中に登録済みの別プロジェクト（{{path}}）があります。先にそのプロジェクトをアーカイブするか一覧から削除してください。",
+      "relocation": "このプロジェクトは移動中か、終わっていない移動があります。先に移動を完了してください。",
+      "busy": "このプロジェクトまたはアーカイブは、すでにアーカイブまたは復元の処理中です。",
+      "changed": "アーカイブ作成中にファイルが変わりました。何も削除していないので、もう一度お試しください。",
+      "target-exists": "{{path}} にはすでに別のものがあります。移動または削除してから、もう一度復元してください。何も書き込んでいません。",
+      "verify-failed": "読み戻したアーカイブが元のファイルと一致しませんでした。何も削除していません。",
+      "corrupt": "アーカイブを読めないか、内容が記録と一致しません。何も復元していません。",
+      "previewFailed": "アーカイブ前の確認中にエラーが発生しました。",
+      "archiveFailed": "プロジェクトのアーカイブ中にエラーが発生しました。",
+      "listFailed": "アーカイブ一覧の読み込み中にエラーが発生しました。",
+      "restoreFailed": "アーカイブの復元中にエラーが発生しました。",
+      "deleteFailed": "アーカイブの削除中にエラーが発生しました。"
+    }
+  },
+  "codexImageCleanup": {
+    "error": {
+      "previewFailed": "Codex の記録を確認できませんでした。",
+      "startFailed": "Codex 画像クリーンアップを開始できませんでした。",
+      "backup-running": "バックアップまたは復元の実行中です。終わってからクリーンアップを開始してください。",
+      "already-running": "Codex 画像クリーンアップはすでに実行中です。",
+      "sqlite-unsupported": "このサーバーの Node.js では Codex の履歴インデックスを開けません（Node.js 22.5 以降が必要です）。"
     }
   }
 }

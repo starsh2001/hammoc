@@ -1,27 +1,36 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
-import type {
-  WeavedocCorrection,
-  WeavedocDisplacement,
-  WeavedocEffects,
-  WeavedocFragmentEffect,
-  WeavedocMaterialFragmentsAnswer,
-  WeavedocPropagation,
-  WeavedocSearchAnswer,
+import {
+  WEAVEDOC_TRUTH_CATEGORIES,
+  weavedocCanonId,
+  type WeavedocConflictRef,
+  type WeavedocCurrentTruths,
+  type WeavedocEvidenceEntry,
+  type WeavedocFact,
+  type WeavedocFactRef,
+  type WeavedocFactRelation,
+  type WeavedocListSummary,
+  type WeavedocPropagation,
+  type WeavedocRuntimeRefusal,
+  type WeavedocSearchAnswer,
+  type WeavedocTruthCategory,
+  type WeavedocTruthEvidenceAnswer,
+  type WeavedocTruthJudgment,
 } from '@hammoc/shared';
 import { newestBundledVersionDir } from '../utils/bundledMethodology.js';
 
 /**
- * Reads only Hammoc's BUNDLED WeaveDoc runtime can answer (WeaveDoc 0.11.0).
+ * Reads only Hammoc's BUNDLED WeaveDoc runtime can answer (WeaveDoc 0.12.0, schema 4).
  *
- * The status parser counts what the files say. Four things it cannot derive
- * without cutting fragments the runtime's way: which `[displaced]` lines still
- * bind their span (or went pending), whether a propagation run is owed, a search
- * over cards and the materials' own lines, and a material's fragments with their
- * current effect. Re-implementing the chunker and the current-effect reader here
- * would be a second reader giving a second answer, so the bundle answers — the
- * GroveSpec dashboard's pattern (`grovespecStatusService` runs its bundled
- * `status --json`).
+ * The status parser counts what the files say. Whether a card may be used as a
+ * fact is not something the files say: the runtime judges every card on four
+ * axes (V verification · S grounding · C currentness · W write) through ONE
+ * model, and a second judge here would give a second answer (handoff §1). So
+ * the bundle answers — the GroveSpec dashboard's pattern (`grovespecStatusService`
+ * runs its bundled `status --json`):
+ *  - `list --json` — the whole mine judged: per-category counts and each card's judgment;
+ *  - `propagate --check --json` — whether documents owe a re-review;
+ *  - `search --json` (protocol 2) and `truth evidence --json` — on demand only.
  *
  * Two boundaries hold for every run:
  *  - The runtime is the copy Hammoc ships, never the one inside the project
@@ -33,22 +42,38 @@ import { newestBundledVersionDir } from '../utils/bundledMethodology.js';
  *
  * Every run is a child process with a deadline: a large mine's scan must not
  * hold the server's event loop, and a hung run must not hold a request. Callers
- * check the mine first (`weavedocStatusService.runtimeAccess`) — the runtime
- * honours a configured location outside the project, which the dashboard's own
- * reader refuses.
+ * check the mine first (`weavedocStatusService.runtimeAccess` / `runtimeRefusal`)
+ * — the runtime honours a configured location outside the project, which the
+ * dashboard's own reader refuses.
+ *
+ * CLI JSON is read everywhere but one place: the whole-mine list. The CLI
+ * serves at most 500 cards a page and judges the WHOLE mine for every page, so
+ * a 3,000-card mine took seven full judgments (~40 s) to list. The list driver
+ * (LIST_DRIVER) calls the very function the CLI's `list` calls, once, with no
+ * page cap — the same packet, one judgment. Its internal names are tracked in
+ * methodology-bundle-update.md §5 vi, which a bundle swap checks.
  */
 
 /** Per-run ceiling — the GroveSpec status reader's. */
 const RUN_TIMEOUT_MS = 30_000;
 const MAX_BUFFER = 32 * 1024 * 1024;
 
-/** Search packet protocol this reader maps (FORMATS "Search packet — protocol 1"). */
-const SEARCH_PROTOCOL = 1;
-/** Results per lane the dashboard asks for. */
+/** Packet protocol this reader maps (FORMATS "Current-truth readers", search/list/truth protocol 2). */
+const PROTOCOL = 2;
+/** Eligible facts the dashboard asks a search for. */
 export const WEAVEDOC_SEARCH_K = 10;
 /** A query longer than this is not a search a person typed. */
 const MAX_QUERY_LENGTH = 500;
-const MATERIAL_ID_RE = /^m[0-9]+$/;
+const TRUTH_ID_RE = /^t[0-9]+$/;
+
+/** Read-command refusal codes the shared contract names; any other code is `failed` with its message. */
+const KNOWN_REFUSALS = new Set<WeavedocRuntimeRefusal>([
+  'mine-changed',
+  'conflicts-unreadable',
+  'currency-unreadable',
+  'inflight-unreadable',
+  'relations-unreadable',
+]);
 
 async function bundledBinDir(): Promise<string | null> {
   const root = await newestBundledVersionDir('weavedoc');
@@ -113,18 +138,51 @@ function failureOf(run: RunOutcome): string {
   );
 }
 
+type CliJson = { ok: true; json: Record<string, unknown> } | { ok: false; message: string; noRuntime?: true };
+
 /**
- * One CLI run whose stdout is ONE JSON value. Several commands exit 1 while
- * still printing their JSON (effects with a malformed line, a refused search),
- * so the exit code alone decides nothing — what parses is the answer.
+ * One CLI run whose stdout is ONE JSON value. A read command refusing (`ok:
+ * false`) exits 1 while still printing its JSON, so the exit code alone decides
+ * nothing — what parses is the answer. A refused version gate prints nothing on
+ * stdout (exit 2) and its first stderr line becomes the message.
  */
-async function runCliJson(
-  projectRoot: string,
-  args: string[],
-): Promise<{ ok: true; json: Record<string, unknown> } | { ok: false; message: string; noRuntime?: true }> {
+async function runCliJson(projectRoot: string, args: string[]): Promise<CliJson> {
   const bin = await bundledBinDir();
   if (bin === null) return { ok: false, message: 'no bundled WeaveDoc runtime', noRuntime: true };
-  const run = await runNode(projectRoot, [path.join(bin, 'weavedoc.mjs'), '--root', projectRoot, ...args]);
+  return jsonOf(await runNode(projectRoot, [path.join(bin, 'weavedoc.mjs'), '--root', projectRoot, ...args]));
+}
+
+/**
+ * The CLI's `list` path (bin/weavedoc.mjs `case 'list'`: openMine → versionGate →
+ * isV4 → current-truth.mjs listCurrent) with the page cap lifted: the whole mine
+ * in one page of one judgment. Same refusals as the CLI — a closed gate exits
+ * with its code and says why on stderr; a refusal prints its `ok: false` packet.
+ * Arguments: the bundled bin dir, the project root.
+ */
+const LIST_DRIVER = [
+  'import { pathToFileURL } from "node:url";',
+  'import { join, resolve } from "node:path";',
+  'const [bin, root] = process.argv.slice(1);',
+  'const lib = (n) => import(pathToFileURL(join(bin, "lib", n)).href);',
+  'const { openMine, versionGate } = await lib("mine.mjs");',
+  'const { isV4 } = await lib("truth-model.mjs");',
+  'const { listCurrent } = await lib("current-truth.mjs");',
+  'const mine = openMine(bin, resolve(root));',
+  'const gate = versionGate(mine, (s) => process.stderr.write(s + "\\n"));',
+  'if (gate) process.exit(gate);',
+  'if (!isV4(mine)) { process.stderr.write("weavedoc list: schema 4 only\\n"); process.exit(2); }',
+  'const p = listCurrent(mine, { pageSize: Number.MAX_SAFE_INTEGER });',
+  'process.stdout.write(JSON.stringify(p));',
+  'process.exitCode = p.ok ? 0 : 1;',
+].join('\n');
+
+async function runListDriver(projectRoot: string): Promise<CliJson> {
+  const bin = await bundledBinDir();
+  if (bin === null) return { ok: false, message: 'no bundled WeaveDoc runtime', noRuntime: true };
+  return jsonOf(await runNode(projectRoot, ['--input-type=module', '-e', LIST_DRIVER, bin, projectRoot]));
+}
+
+function jsonOf(run: RunOutcome): CliJson {
   const text = run.stdout.trim();
   if (!run.timedOut && text.startsWith('{')) {
     try {
@@ -142,15 +200,38 @@ async function runCliJson(
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+const strListOrNull = (v: unknown): string[] | null => (Array.isArray(v) ? strList(v) : null);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const rec = (v: unknown): Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-const lineRange = (v: unknown): [number, number] => {
-  const a = Array.isArray(v) ? v : [];
-  return [num(a[0]), num(a[1] ?? a[0])];
-};
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-const DISPLACEMENT_STATES = new Set<WeavedocDisplacement['state']>(['in-force', 'pending', 'released', 'rebound']);
+/** A refused packet (`ok: false`) → the shared refusal: known codes verbatim, anything else `failed`. */
+function refusalOf(p: Record<string, unknown>): Refused {
+  const code = str(p.error);
+  const message = str(p.message) || code || 'the runtime refused';
+  const reason = KNOWN_REFUSALS.has(code as WeavedocRuntimeRefusal) ? (code as WeavedocRuntimeRefusal) : 'failed';
+  return { ok: false, reason, message, code };
+}
+
+/** A refusal plus the runtime's own error code (`cursor-stale` …) — the code stays server-side. */
+type Refused = { ok: false; reason: WeavedocRuntimeRefusal; message?: string; code?: string };
+const answerOf = ({ ok, reason, message }: Refused) => ({ ok, reason, ...(message !== undefined && { message }) });
+
+/** A run that gave no packet, or a packet of another protocol/command → `failed` (or `no-runtime`). */
+function packetOf(
+  res: CliJson,
+  command: string,
+): { ok: true; p: Record<string, unknown> } | Refused {
+  if (!res.ok) return { ok: false, reason: res.noRuntime ? 'no-runtime' : 'failed', message: res.message };
+  const p = res.json;
+  if (p.protocol !== PROTOCOL) {
+    return { ok: false, reason: 'failed', message: `${command} answered protocol '${String(p.protocol)}', expected ${PROTOCOL}` };
+  }
+  if (p.command !== command) return { ok: false, reason: 'failed', message: `${command} answered '${String(p.command)}'` };
+  if (p.ok !== true) return refusalOf(p);
+  return { ok: true, p };
+}
 
 /** In-flight status-time runs, one per project and kind: overlapping status reads share them. */
 const inFlight = new Map<string, Promise<unknown>>();
@@ -162,60 +243,109 @@ function shared<T>(key: string, run: () => Promise<T>): Promise<T> {
   return p;
 }
 
+const axesOf = (v: unknown): { V: string; S: string; C: string; W: string } | undefined => {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const a = rec(v);
+  return { V: str(a.V), S: str(a.S), C: str(a.C), W: str(a.W) };
+};
+
 /**
- * `weavedoc effects --json`: the displacement lines' state now, and how every
- * `corrects:` resolves. `readable: false` (verify.md not readable as its section
- * contract) is an unknown, not an empty list.
+ * A card the runtime could not read carries no axes (`ref()` of a missing card):
+ * every axis is then unknown, which is what its `blocked` category already says.
  */
-export function readWeavedocEffects(
-  projectRoot: string,
-): Promise<{ ok: true; effects: WeavedocEffects } | { ok: false; message: string }> {
-  return shared(`effects\0${path.resolve(projectRoot)}`, async () => {
-    const res = await runCliJson(projectRoot, ['effects', '--json']);
-    if (!res.ok) return { ok: false as const, message: res.message };
-    const j = res.json;
-    if (j.command !== 'effects') return { ok: false as const, message: 'effects answered another command' };
-    if (j.readable !== true) {
-      // 0.11.0 (ISSUE-12): an existing verify.md is read whole only with an
-      // Adjudications section, an undamaged scan and no ruling line outside it.
-      const outside = (Array.isArray(j.outside_section) ? j.outside_section : []).filter((n): n is number => typeof n === 'number');
-      return {
-        ok: false as const,
-        message:
-          outside.length > 0
-            ? `truths/verify.md holds [displaced]/[released] line(s) outside every ## Adjudications section (line ${outside.join(', ')})`
-            : 'truths/verify.md cannot be read whole (unreadable, no ## Adjudications section, an unterminated frontmatter, comment or fence, or a broken section contract)',
-      };
+const UNREAD_AXES = { V: 'unknown', S: 'unknown', C: 'unknown', W: 'unknown' } as const;
+
+/** One card's judgment from a compact fact (eligible) or a reference (`not_a_fact`). */
+function judgmentOf(raw: unknown): WeavedocTruthJudgment {
+  const r = rec(raw);
+  const fact = r.not_a_fact !== true;
+  const judgment: WeavedocTruthJudgment = {
+    category: str(r.category) || (fact ? 'eligible' : 'blocked'),
+    eligible: fact && r.eligible === true,
+    axes: axesOf(r.axes) ?? { ...UNREAD_AXES },
+    blockers: strList(r.blockers),
+  };
+  if (fact) {
+    const v = rec(r.verification);
+    judgment.verification = { state: str(v.state), reason: strOrNull(v.reason), limit: strOrNull(v.limit) };
+    const cite = r.cite === null ? null : rec(r.cite);
+    judgment.cite =
+      cite === null ? null : { material: str(cite.material), title: str(cite.title) || null, location: strOrNull(cite.location) };
+    const ev = rec(r.evidence);
+    judgment.evidence = { count: num(ev.count), live: num(ev.live), legacy: num(ev.legacy) };
+  }
+  const conflicts = strList(r.conflicts);
+  if (conflicts.length > 0) judgment.conflicts = conflicts;
+  return judgment;
+}
+
+const categoryCounts = (v: unknown): Record<WeavedocTruthCategory, number> => {
+  const r = rec(v);
+  return Object.fromEntries(WEAVEDOC_TRUTH_CATEGORIES.map((c) => [c, num(r[c])])) as Record<WeavedocTruthCategory, number>;
+};
+
+function summaryOf(raw: unknown): WeavedocListSummary {
+  const s = rec(raw);
+  const m = rec(s.materials);
+  return {
+    authority: str(s.authority),
+    total: num(s.total),
+    counts: categoryCounts(s),
+    byTag: list(s.by_tag).map((b) => ({ tag: str(rec(b).tag), total: num(rec(b).total), counts: categoryCounts(b) })),
+    conflicts: num(s.conflicts),
+    unknownScope: num(s.unknown_scope),
+    // `materials.unknown`: coverage.md could not be read to its end — which materials are unmapped is unknown.
+    materials:
+      m.unknown === false
+        ? {
+            live: num(m.live),
+            unmapped: num(m.unmapped),
+            unmappedIds: strList(m.unmapped_ids),
+            unmappedTruncated: m.unmapped_truncated === true,
+            cardedWithoutRecord: num(m.carded_without_record),
+          }
+        : null,
+    fingerprint: str(s.fingerprint),
+  };
+}
+
+export type WeavedocCurrentTruthsRead =
+  | {
+      ok: true;
+      currentTruths: WeavedocCurrentTruths & { state: 'ok'; summary: WeavedocListSummary };
+      /** Canonical truth id → the runtime's judgment of that card. */
+      judgments: Map<string, WeavedocTruthJudgment>;
     }
-    const displaced: WeavedocDisplacement[] = [];
-    for (const raw of Array.isArray(j.displaced) ? j.displaced : []) {
-      const d = rec(raw);
-      const state = str(d.state) as WeavedocDisplacement['state'];
-      if (!DISPLACEMENT_STATES.has(state)) continue;
-      displaced.push({
-        key: str(d.key),
-        state,
-        material: str(d.material),
-        sides: str(d.sides),
-        date: str(d.date),
-        ...(typeof d.reason === 'string' && { reason: d.reason }),
-        ...(typeof d.by === 'string' && { by: d.by }),
-      });
+  | { ok: false; reason: string; message: string };
+
+/**
+ * The whole mine judged once (LIST_DRIVER — the CLI's `list` packet with no page
+ * cap): the summary counts the range, the items give each card's judgment. The
+ * runtime reads one snapshot and retries itself when the mine changes under it;
+ * a mine that keeps changing comes back as `mine-changed`, never a partial count.
+ */
+export function readWeavedocCurrentTruths(projectRoot: string): Promise<WeavedocCurrentTruthsRead> {
+  return shared(`list\0${path.resolve(projectRoot)}`, async () => {
+    const got = packetOf(await runListDriver(projectRoot), 'list');
+    if (!got.ok) return { ok: false as const, reason: got.reason, message: got.message ?? got.reason };
+    const pg = rec(got.p.page);
+    if (pg.end_of_list !== true) {
+      return { ok: false as const, reason: 'failed', message: 'list did not return the whole mine in one page' };
     }
-    const corrections: WeavedocCorrection[] = [];
-    for (const raw of Array.isArray(j.corrections) ? j.corrections : []) {
-      const c = rec(raw);
-      corrections.push({
-        target: str(c.target),
-        by: str(c.by),
-        section: str(c.section),
-        scope: c.scope === 'section' ? 'section' : 'needs-check',
-      });
+    const judgments = new Map<string, WeavedocTruthJudgment>();
+    for (const item of list(got.p.items)) {
+      const id = str(rec(item).id);
+      if (id !== '') judgments.set(weavedocCanonId(id) ?? id, judgmentOf(item));
     }
-    const malformedLines = (Array.isArray(j.malformed) ? j.malformed : []).filter(
-      (n): n is number => typeof n === 'number',
-    );
-    return { ok: true as const, effects: { state: 'ok', displaced, corrections, malformedLines } };
+    return {
+      ok: true as const,
+      currentTruths: {
+        state: 'ok' as const,
+        summary: summaryOf(got.p.summary),
+        warnings: list(got.p.warnings).map((w) => ({ code: str(rec(w).code), message: str(rec(w).message) })),
+      },
+      judgments,
+    };
   });
 }
 
@@ -233,7 +363,7 @@ export function readWeavedocPropagation(
     const j = res.json;
     if (j.ok !== true) return { ok: false as const, message: str(j.error) || 'propagate --check refused' };
     const changes = strList(j.changes);
-    const documents = (Array.isArray(j.marked) ? j.marked : []).map((raw) => {
+    const documents = list(j.marked).map((raw) => {
       const d = rec(raw);
       return { docId: str(d.doc), certain: d.certain === true, reason: str(d.reason) };
     });
@@ -251,21 +381,66 @@ export function readWeavedocPropagation(
   });
 }
 
-function mapEffect(raw: unknown, camel: boolean): WeavedocFragmentEffect {
-  const e = rec(raw);
+const relationsOf = (v: unknown): WeavedocFactRelation[] =>
+  list(v).map((raw) => {
+    const r = rec(raw);
+    return { verdict: str(r.verdict), with: strList(r.with), tighter: strOrNull(r.tighter), issue: strOrNull(r.issue) };
+  });
+
+const viaOf = (v: unknown): { via?: { verdict: string; with: string } } => {
+  if (typeof v !== 'object' || v === null) return {};
+  return { via: { verdict: str(rec(v).verdict), with: str(rec(v).with) } };
+};
+
+/** A compact fact (protocol 2). `fullText` is filled by the caller from `truth content`. */
+function factOf(raw: unknown): WeavedocFact {
+  const f = rec(raw);
   return {
-    mayAnswer: (camel ? e.mayAnswer : e.may_answer) === true,
-    labels: strList(e.labels),
-    displaced: (Array.isArray(e.displaced) ? e.displaced : []).map((x) => {
-      const d = rec(x);
-      return { key: str(d.key), text: str(d.text), by: strOrNull(d.by), said: str(d.said) };
-    }),
-    correctedBy: strList(camel ? e.correctedBy : e.corrected_by),
-    needsCheck: (camel ? e.needsCheck : e.needs_check) === true,
+    ...judgmentOf({ ...f, category: str(f.category) || 'eligible' }),
+    id: str(f.id),
+    claim: str(f.claim),
+    tags: strList(f.tags),
+    provenance: str(f.provenance),
+    asOf: strOrNull(f.as_of),
+    assumptions: strListOrNull(f.assumptions),
+    derivedFrom: strListOrNull(f.derived_from),
+    labels: str(f.labels),
+    fullText: null,
+    relations: relationsOf(f.relations),
+    ...viaOf(f.via),
   };
 }
 
-/** `weavedoc search --json` (protocol 1), lexical only, mapped to the dashboard's shape. */
+const isFact = (x: WeavedocFact | WeavedocFactRef): x is WeavedocFact => 'claim' in x;
+
+function factRefOf(raw: unknown): WeavedocFactRef {
+  const r = rec(raw);
+  const axes = axesOf(r.axes);
+  const conflicts = strList(r.conflicts);
+  return {
+    id: str(r.id),
+    category: str(r.category),
+    ...(axes !== undefined && { axes }),
+    blockers: strList(r.blockers),
+    ...(conflicts.length > 0 && { conflicts }),
+    ...viaOf(r.via),
+  };
+}
+
+const conflictRefOf = (raw: unknown): WeavedocConflictRef => {
+  const c = rec(raw);
+  return { id: str(c.id), targets: strList(c.targets), candidates: num(c.candidates), tags: strList(c.tags), note: strOrNull(c.note) };
+};
+
+/**
+ * `weavedoc search --json` (protocol 2), lexical only, mapped to the dashboard's
+ * shape. A fact whose card is an adopted full-text artifact (`full_text`) carries
+ * only a pointer and a byte count in the packet; its exact bytes come from
+ * `truth content` (the runtime's own read, after the same eligibility check). That
+ * is a second read on its own snapshot — the two fingerprints cover different
+ * files, so they cannot be compared — and text whose length is not the one the
+ * search counted is `mine-changed`, never a fact paired with another state's text.
+ */
 export async function searchWeavedoc(projectRoot: string, rawQuery: string): Promise<WeavedocSearchAnswer> {
   // A leading `--` would read as a flag; dashes carry no search weight.
   const query = rawQuery.replace(/^[-\s]+/, '').trim();
@@ -273,202 +448,100 @@ export async function searchWeavedoc(projectRoot: string, rawQuery: string): Pro
   if (query === '' || query.length > MAX_QUERY_LENGTH || query.includes('\0')) {
     return { ok: false, reason: 'invalid-request' };
   }
-  const res = await runCliJson(projectRoot, ['search', '--json', '--k', String(WEAVEDOC_SEARCH_K), query]);
-  if (!res.ok) return { ok: false, reason: res.noRuntime ? 'no-runtime' : 'failed', message: res.message };
-  const p = res.json;
-  if (p.protocol !== SEARCH_PROTOCOL) {
-    return { ok: false, reason: 'failed', message: `search answered protocol '${String(p.protocol)}', expected ${SEARCH_PROTOCOL}` };
-  }
-  if (p.ok !== true) {
-    if (p.error === 'mine-changed') return { ok: false, reason: 'mine-changed' };
-    if (p.error === 'conflicts-unreadable') return { ok: false, reason: 'conflicts-unreadable', message: str(p.message) };
-    return { ok: false, reason: 'failed', message: str(p.message) || str(p.error) };
-  }
+  const got = packetOf(await runCliJson(projectRoot, ['search', '--json', '--k', String(WEAVEDOC_SEARCH_K), query]), 'search');
+  if (!got.ok) return answerOf(got);
+  const p = got.p;
   const lanes = rec(p.lanes);
-  const corpus = rec(p.corpus);
-  const effects = rec(p.effects);
-  const lineList = (v: unknown): number[] => (Array.isArray(v) ? v.filter((n): n is number => typeof n === 'number') : []);
+  const counts = rec(p.counts);
+
+  const facts = list(p.facts).map(factOf);
+  const related = list(p.related).map((raw) => (rec(raw).not_a_fact === true ? factRefOf(raw) : factOf(raw)));
+  const artifacts = new Map<string, number>();
+  for (const raw of [...list(p.facts), ...list(p.related)]) {
+    const r = rec(raw);
+    if (r.not_a_fact !== true && typeof r.full_text === 'object' && r.full_text !== null) {
+      artifacts.set(str(r.id), num(rec(r.full_text).bytes));
+    }
+  }
+  if (artifacts.size > 0) {
+    const contents = await Promise.all(
+      [...artifacts].map(async ([id, bytes]) => [id, await readTruthContent(projectRoot, id, bytes)] as const),
+    );
+    for (const [id, content] of contents) {
+      if (!content.ok) return answerOf(content);
+      for (const fact of [...facts, ...related]) if (fact.id === id && isFact(fact)) fact.fullText = content.text;
+    }
+  }
+
   return {
     ok: true,
     query: str(p.query),
+    authority: str(p.authority),
     lanes: { lexical: str(rec(lanes.lexical).state), semantic: str(rec(lanes.semantic).state) },
-    corpus: {
-      materials: num(corpus.materials),
-      fragments: num(corpus.fragments),
-      cards: num(corpus.cards),
-      withheldRetractedFragments: num(corpus.withheld_retracted_fragments),
+    facts,
+    related,
+    pending: list(p.pending).map(factRefOf),
+    blocked: list(p.blocked).map(factRefOf),
+    unknownScope: list(p.unknown_scope).map(conflictRefOf),
+    conflicts: list(p.conflicts).map(conflictRefOf),
+    truncated: {
+      pending: p.pending_truncated === true,
+      blocked: p.blocked_truncated === true,
+      unknownScope: p.unknown_scope_truncated === true,
     },
-    truths: (Array.isArray(p.truths) ? p.truths : []).map((raw) => {
-      const t = rec(raw);
-      return {
-        id: str(t.id),
-        claim: str(t.claim),
-        source: str(t.source),
-        location: str(t.location),
-        tags: strList(t.tags),
-        labels: str(t.labels),
-        verification: str(t.verification),
-        body: str(t.body),
-        conflicts: strList(t.conflicts),
-        adjudications: strList(t.adjudications),
-        linked: rec(t.lanes).linked === true,
-        recordWith: rec(t.lanes).via === 'record' ? strOrNull(rec(t.lanes).with) : null,
-      };
-    }),
-    fragments: (Array.isArray(p.fragments) ? p.fragments : []).map((raw) => {
-      const f = rec(raw);
-      const address = rec(f.address);
-      const material = rec(f.material);
-      const context = rec(f.context);
-      return {
-        cite: str(f.cite),
-        path: strList(context.path),
-        kind: str(f.kind),
-        lines: lineRange(address.lines),
-        quote: str(f.quote),
-        tableHeader: strOrNull(context.table_header),
-        machineProposed: f.machine_proposed === true,
-        effect: mapEffect(f.effect, false),
-        cards: strList(f.cards),
-        material: {
-          id: str(material.id),
-          title: str(material.title),
-          origin: str(material.origin),
-          status: str(material.status),
-          stage: str(material.stage),
-          dated: str(material.dated),
-          answerBasis: material.answer_basis === 'fragments' ? 'fragments' : 'truths',
-          conversion: str(material.conversion),
-        },
-        labels: strList(f.labels),
-        conflicts: strList(f.conflicts),
-        sameTextElsewhere: (Array.isArray(f.same_text_elsewhere) ? f.same_text_elsewhere : []).map((x) => str(rec(x).cite)),
-        notes: (Array.isArray(context.notes) ? context.notes : []).map((x) => {
-          const n = rec(x);
-          return { kind: str(n.kind), text: str(n.text) };
-        }),
-      };
-    }),
-    conflicts: (Array.isArray(p.conflicts) ? p.conflicts : []).map((raw) => {
-      const c = rec(raw);
-      return {
-        id: str(c.id),
-        candidates: (Array.isArray(c.candidates) ? c.candidates : []).map((x) => {
-          const k = rec(x);
-          return { claim: str(k.claim), source: str(k.source), location: strOrNull(k.location), quote: strOrNull(k.quote) };
-        }),
-      };
-    }),
-    pendingDisplacements: (Array.isArray(p.pending_displacements) ? p.pending_displacements : []).map((raw) => {
-      const d = rec(raw);
-      return { key: str(d.key), material: str(d.material), reason: str(d.reason) };
-    }),
-    // Only an explicit `known: true` is known: a packet without the object says nothing about the rulings.
-    effects: {
-      known: effects.known === true,
-      malformedLines: lineList(effects.malformed),
-      outsideSection: lineList(effects.outside_section),
+    counts: {
+      cards: num(counts.cards),
+      matched: num(counts.matched),
+      eligibleMatched: num(counts.eligible_matched),
+      pendingMatched: num(counts.pending_matched),
+      blockedMatched: num(counts.blocked_matched),
+      unknownScopeMatched: num(counts.unknown_scope_matched),
     },
     noneFound: p.none_found === true,
   };
 }
 
-/**
- * One material's fragments as the runtime cuts them NOW, each with its current
- * effect and the cards of that material whose verbatim body it holds.
- *
- * No CLI command lists a whole material's fragments, so a short driver imports
- * the bundle's own modules — the version gate every command passes first
- * (`mine.mjs` `versionGate`), the chunker (`fragments.mjs`) and the one
- * current-effect reader (`current-effect.mjs`), the functions `weavedoc search`
- * itself calls — in a child process. Its imports are internal module names, not
- * a protocol: a bundle swap checks them (methodology-bundle-update.md §5 vi).
- * The card match is search's own rule (same material, whitespace-folded
- * containment either way).
- */
-const MATERIAL_DRIVER = `
-import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
-const [binDir, root, mid] = process.argv.slice(1);
-const lib = (f) => import(pathToFileURL(join(binDir, 'lib', f)).href);
-const { openMine, truthFiles, versionGate } = await lib('mine.mjs');
-const { materialFragments, displayAddress } = await lib('fragments.mjs');
-const { loadEffects, fragmentStatus, effectsKnown } = await lib('current-effect.mjs');
-const { canonId, isFence, splitLines, wsnorm } = await lib('core.mjs');
-const { fmParse } = await lib('read.mjs');
-const m = openMine(binDir, root);
-// The gate every mine-reading command passes first (version, schema ledger names): what the CLI
-// refuses, this driver refuses too — before anything of the mine is read.
-const refusal = [];
-if (versionGate(m, (line) => refusal.push(line)) !== 0) { console.log(JSON.stringify({ ok: false, message: refusal[0] ?? 'the version gate refused' })); process.exit(0); }
-const mat = materialFragments(m, mid);
-if (mat === null) { console.log(JSON.stringify({ ok: false, message: 'converted.md cannot be read' })); process.exit(0); }
-const cache = new Map([[mid, mat]]);
-const eff = loadEffects(m, { materials: (x) => { if (!cache.has(x)) cache.set(x, materialFragments(m, x)); return cache.get(x); } });
-const bodyOf = (text) => { const ls = splitLines(text); if (!isFence(ls[0] ?? '')) return ls.join('\\n').trim(); let i = 1; while (i < ls.length && !isFence(ls[i])) i++; return ls.slice(i + 1).join('\\n').trim(); };
-const cards = [];
-for (const f of truthFiles(m)) {
-  let text; try { text = readFileSync(f, 'utf8'); } catch { continue; }
-  const fm = fmParse(text); const src = fm.get('source') ?? '';
-  if ((canonId(src) ?? src) !== mid) continue;
-  cards.push({ id: f.slice(f.lastIndexOf('/') + 1).replace(/\\.md$/, ''), w: wsnorm(bodyOf(text)) });
-}
-const fragments = mat.fragments.map((f) => {
-  const st = fragmentStatus(m, eff, f); const w = wsnorm(f.quote);
-  return { cite: displayAddress(f), path: f.path.filter(Boolean), kind: f.kind, lines: f.lines, quote: f.quote, tableHeader: f.ctx, evidence: f.evidence, machineProposed: f.machineProposed,
-    effect: { mayAnswer: st.eligible, labels: st.labels, displaced: st.displaced, correctedBy: st.correctedBy, needsCheck: st.needsCheck },
-    cards: cards.filter((c) => c.w !== '' && (w.includes(c.w) || c.w.includes(w))).map((c) => c.id) };
-});
-console.log(JSON.stringify({ ok: true, material: mid, rev: mat.rev, effectsKnown: effectsKnown(eff), fragments,
-  pending: eff.pending.filter((d) => d.material === mid).map((d) => ({ key: d.key, reason: d.reason })),
-  corrections: (eff.corrections.get(mid) ?? []).map((c) => ({ by: c.by, section: c.section, scope: c.scope })) }));
-`;
-
-export async function readWeavedocMaterialFragments(
-  projectRoot: string,
-  materialId: string,
-): Promise<WeavedocMaterialFragmentsAnswer> {
-  if (!MATERIAL_ID_RE.test(materialId)) return { ok: false, reason: 'invalid-request' };
-  const bin = await bundledBinDir();
-  if (bin === null) return { ok: false, reason: 'no-runtime' };
-  const run = await runNode(projectRoot, ['--input-type=module', '-e', MATERIAL_DRIVER, bin, projectRoot, materialId]);
-  let j: Record<string, unknown> | null = null;
-  try {
-    const parsed = JSON.parse(run.stdout.trim()) as unknown;
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) j = parsed as Record<string, unknown>;
-  } catch {
-    j = null;
+/** `weavedoc truth content <tNNN> --json` — the exact bytes of an adopted full-text artifact, `bytes` long. */
+async function readTruthContent(projectRoot: string, id: string, bytes: number): Promise<{ ok: true; text: string } | Refused> {
+  const got = packetOf(await runCliJson(projectRoot, ['truth', 'content', id, '--json']), 'content');
+  if (!got.ok) return { ok: false, reason: got.reason, message: `the full text of ${id} could not be read (${got.message ?? got.reason})` };
+  const text = str(got.p.content);
+  if (Buffer.byteLength(text, 'utf8') !== bytes) {
+    return { ok: false, reason: 'mine-changed', message: `the mine changed between the search and the full text of ${id}` };
   }
-  if (j === null || run.timedOut) return { ok: false, reason: 'failed', message: failureOf(run) };
-  if (j.ok !== true) return { ok: false, reason: 'failed', message: str(j.message) };
+  return { ok: true, text };
+}
+
+/**
+ * `weavedoc truth evidence <tNNN> --json` — what grounds one fact, each entry
+ * with its state now. An AUDIT read: a quote here is a source line, never the
+ * fact (the claim is).
+ */
+export async function readWeavedocTruthEvidence(projectRoot: string, truthId: string): Promise<WeavedocTruthEvidenceAnswer> {
+  if (!TRUTH_ID_RE.test(truthId)) return { ok: false, reason: 'invalid-request' };
+  const got = packetOf(await runCliJson(projectRoot, ['truth', 'evidence', truthId, '--json']), 'evidence');
+  if (!got.ok) return answerOf(got);
+  const p = got.p;
+  const s = rec(p.S);
   return {
     ok: true,
-    material: str(j.material),
-    rev: str(j.rev),
-    effectsKnown: j.effectsKnown === true,
-    fragments: (Array.isArray(j.fragments) ? j.fragments : []).map((raw) => {
-      const f = rec(raw);
+    id: str(p.id),
+    claim: str(p.claim),
+    grounding: { state: str(s.state), reasons: strList(s.reasons) },
+    readable: p.evidence_readable === true,
+    entries: list(p.entries).map((raw): WeavedocEvidenceEntry => {
+      const e = rec(raw);
+      const anchor = e.anchor === null || e.anchor === undefined ? null : strListOrNull(rec(e.anchor).path);
       return {
-        cite: str(f.cite),
-        path: strList(f.path),
-        kind: str(f.kind),
-        lines: lineRange(f.lines),
-        quote: str(f.quote),
-        tableHeader: strOrNull(f.tableHeader),
-        evidence: f.evidence !== false,
-        machineProposed: f.machineProposed === true,
-        effect: mapEffect(f.effect, true),
-        cards: strList(f.cards),
+        id: str(e.id),
+        role: str(e.role),
+        material: str(e.material),
+        location: strOrNull(e.location),
+        anchor,
+        quote: str(e.quote),
+        state: str(e.state),
+        reasons: strList(e.reasons),
       };
-    }),
-    pending: (Array.isArray(j.pending) ? j.pending : []).map((raw) => {
-      const d = rec(raw);
-      return { key: str(d.key), reason: str(d.reason) };
-    }),
-    corrections: (Array.isArray(j.corrections) ? j.corrections : []).map((raw) => {
-      const c = rec(raw);
-      return { by: str(c.by), section: str(c.section), scope: c.scope === 'section' ? 'section' : 'needs-check' };
     }),
   };
 }

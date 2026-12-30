@@ -123,6 +123,21 @@ describe('WeaveDoc', () => {
     expect(list.actions[6].args).toEqual([{ name: 'mode', required: true, values: ['itemized', 'blanket'] }]);
   });
 
+  // Schema 4 (handoff §3): verify owns the runtime's re-judgment queue even with no
+  // verification debt, and an unreadable judgment is not "nothing to verify".
+  it('offers verify for review work and when the runtime judgment is unknown', () => {
+    const ids = (status: ReturnType<typeof weavedocStatus>) =>
+      methodologyDashboardActions(env('weavedoc', status)).actions.map((a) => a.id);
+    expect(ids(data)).not.toContain('weavedoc-offer:verify');
+    const summary = data.currentTruths!.summary!;
+    const review = weavedocStatus({
+      currentTruths: { state: 'ok', warnings: [], summary: { ...summary, counts: { ...summary.counts, review: 2 } } },
+    } as never);
+    expect(ids(review)).toContain('weavedoc-offer:verify');
+    const unknown = weavedocStatus({ currentTruths: { state: 'unknown', reason: 'currency-unreadable', warnings: [] } } as never);
+    expect(ids(unknown)).toContain('weavedoc-offer:verify');
+  });
+
   it('plans each open item with the card prompt, character for character', () => {
     const plan = (id: string, args = {}) => methodologyDashboardActionPlan(env('weavedoc', data), id, args);
     expect(plan('weavedoc-conflict:c-001', { ruling: 'keep' })).toMatchObject({ ok: true, messages: [conflictRulingPrompt({ conflictId: 'c-001', ruling: 'keep' })] });

@@ -78,6 +78,9 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   'hammoc_project_commands_list',
   'hammoc_project_methodology_transition_preview',
   'hammoc_project_relocation_list',
+  // ISSUE-195 — project archive reads (R1)
+  'hammoc_project_archive_preview',
+  'hammoc_project_archive_list',
   // 61.5 — session tidy reads (R1)
   'hammoc_session_export',
   'hammoc_task_output',
@@ -104,6 +107,7 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   'hammoc_engine_status',
   'hammoc_codex_models',
   'hammoc_codex_usage',
+  'hammoc_codex_image_cleanup_preview', // ISSUE-196
   'hammoc_server_status',
   'hammoc_backup_snapshots',
   'hammoc_backup_snapshot_diff',
@@ -177,11 +181,17 @@ const SIDE_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   'hammoc_board_issues_migrate',
   // 61.4 — project management (graded below)
   'hammoc_project_methodology_install',
+  'hammoc_grovespec_upgrade',
+  'hammoc_weavedoc_upgrade',
   'hammoc_project_settings_update',
   'hammoc_project_permission_settings_update',
   'hammoc_project_methodology_transition',
   'hammoc_project_delete',
   'hammoc_project_relocation_backup_delete',
+  // ISSUE-195 — project archive (graded below)
+  'hammoc_project_archive',
+  'hammoc_project_archive_restore',
+  'hammoc_project_archive_delete',
   // 61.5 — session tidy + permission mode (graded below)
   'hammoc_session_rename',
   'hammoc_session_pin',
@@ -193,6 +203,9 @@ const SIDE_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   'hammoc_session_delete',
   'hammoc_session_cleanup_phantom',
   'hammoc_session_permission_mode',
+  // ISSUE-192 — a conversation's engine (graded below)
+  'hammoc_session_mcp_reload',
+  'hammoc_session_engine_restart',
   // 61.6 — conversation flow (graded below)
   'hammoc_session_send',
   'hammoc_session_steer',
@@ -222,6 +235,8 @@ const SIDE_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   'hammoc_accounts_reconcile',
   'hammoc_codex_reset_credit_use',
   'hammoc_codex_install',
+  'hammoc_codex_image_cleanup', // ISSUE-196
+  'hammoc_codex_image_cleanup_cancel',
   'hammoc_backup_binary_path',
   'hammoc_backup_targets_update',
   'hammoc_backup_capacity_refresh',
@@ -298,11 +313,19 @@ const GRADED_TOOLS: ReadonlyMap<string, McpToolGrade> = new Map<string, McpToolG
   ['hammoc_project_methodology_transition_preview', 'R1'],
   ['hammoc_project_relocation_list', 'R1'],
   ['hammoc_project_methodology_install', 'R2'],
+  ['hammoc_grovespec_upgrade', 'R2'],
+  ['hammoc_weavedoc_upgrade', 'R2'],
   ['hammoc_project_settings_update', 'R2'],
   ['hammoc_project_permission_settings_update', 'R3'],
   ['hammoc_project_methodology_transition', 'R5'],
   ['hammoc_project_delete', 'R5'],
   ['hammoc_project_relocation_backup_delete', 'R5'],
+  // ISSUE-195 — project archive
+  ['hammoc_project_archive_preview', 'R1'],
+  ['hammoc_project_archive_list', 'R1'],
+  ['hammoc_project_archive', 'R5'],
+  ['hammoc_project_archive_restore', 'R2'],
+  ['hammoc_project_archive_delete', 'R5'],
   // 61.5 — session tidy + permission mode
   ['hammoc_session_export', 'R1'],
   ['hammoc_task_output', 'R1'],
@@ -312,6 +335,8 @@ const GRADED_TOOLS: ReadonlyMap<string, McpToolGrade> = new Map<string, McpToolG
   ['hammoc_session_mark_all_read', 'R2'],
   ['hammoc_task_kill', 'R2'],
   ['hammoc_chain_reorder', 'R2'],
+  ['hammoc_session_mcp_reload', 'R2'], // ISSUE-192
+  ['hammoc_session_engine_restart', 'R2'], // ISSUE-192
   ['hammoc_session_permission_mode', 'R3'],
   ['hammoc_chain_remove', 'R5'],
   ['hammoc_chain_clear', 'R5'],
@@ -357,6 +382,7 @@ const GRADED_TOOLS: ReadonlyMap<string, McpToolGrade> = new Map<string, McpToolG
   ['hammoc_engine_status', 'R1'],
   ['hammoc_codex_models', 'R1'],
   ['hammoc_codex_usage', 'R1'],
+  ['hammoc_codex_image_cleanup_preview', 'R1'],
   ['hammoc_server_status', 'R1'],
   ['hammoc_backup_snapshots', 'R1'],
   ['hammoc_backup_snapshot_diff', 'R1'],
@@ -366,6 +392,7 @@ const GRADED_TOOLS: ReadonlyMap<string, McpToolGrade> = new Map<string, McpToolG
   ['hammoc_notification_test', 'R2'],
   ['hammoc_accounts_reconcile', 'R2'],
   ['hammoc_codex_install', 'R2'],
+  ['hammoc_codex_image_cleanup_cancel', 'R2'],
   ['hammoc_backup_targets_update', 'R2'],
   ['hammoc_backup_capacity_refresh', 'R2'],
   ['hammoc_backup_capacity_threshold', 'R2'],
@@ -376,6 +403,7 @@ const GRADED_TOOLS: ReadonlyMap<string, McpToolGrade> = new Map<string, McpToolG
   ['hammoc_settings_cli_path', 'R4'],
   ['hammoc_backup_binary_path', 'R4'],
   ['hammoc_codex_reset_credit_use', 'R5'],
+  ['hammoc_codex_image_cleanup', 'R5'],
   ['hammoc_backup_disconnect', 'R5'], // RU-13.4 v2 #29
   // 61.10 — harness workbench
   ['hammoc_harness_claude_md_read', 'R1'],

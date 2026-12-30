@@ -72,6 +72,7 @@ import { localBackupDir, resolveMethodologyArchivePath, resolveMethodologyArchiv
 import { claudeConfigDir } from '../utils/claudeConfigDir.js';
 import { markSlugRecordOwner, removeSlugRecords, settleSlugRecord, slugRecordHold, slugRecordHolder } from '../utils/slugRecordAside.js';
 import { withFileLock } from '../utils/fileWriteQueue.js';
+import { withJournalSnapshot } from './agentRepoMoveBundle.js';
 import { claudeEnginePath, encodeClaudeProjectSlug, legacyClaudeProjectSlugs, longSpelledPath, projectSlugKey } from '../utils/claudeProjectSlug.js';
 import { hammocToolCatalog } from '../utils/hammocToolBundles.js';
 import { isRepresentativeResidenceSlug } from '../utils/representativeResidence.js';
@@ -734,6 +735,12 @@ class ProjectService {
    * @returns Array of ProjectInfo sorted by lastModified (descending)
    */
   async scanProjects(activeProjectSlugs?: ReadonlySet<string>): Promise<ProjectInfo[]> {
+    // One look at the move journals for the whole read: each project's record checks would
+    // otherwise re-read every journal (~1,200 checks per list).
+    return withJournalSnapshot(() => this.readProjectList(activeProjectSlugs));
+  }
+
+  private async readProjectList(activeProjectSlugs?: ReadonlySet<string>): Promise<ProjectInfo[]> {
     const projectsDir = this.getClaudeProjectsDir();
 
     // Check if directory exists (AC 6: return empty array if not)
@@ -3402,6 +3409,21 @@ class ProjectService {
       throw err;
     }
 
+    // A GroveSpec or WeaveDoc runtime is code, and the copy never overwrites a file: a
+    // forced install of another version over an installed one would leave a runtime made
+    // of two versions. Refused before anything is copied (each has its own upgrade —
+    // BS-52, BS-54); the installed version itself may still fill in files that went missing.
+    const runtimeMarker = methodology === 'grovespec' ? '.grovespec' : methodology === 'weavedoc' ? '.weavedoc' : null;
+    if (runtimeMarker !== null) {
+      const installed = await this.installedRuntimeVersion(info.originalPath, runtimeMarker);
+      if (installed !== null && installed !== resolvedVersion) {
+        const name = methodology === 'grovespec' ? 'GroveSpec' : 'WeaveDoc';
+        const err = new Error(`${name} ${installed} is installed in this project; ${resolvedVersion} is not installed over it.`);
+        (err as NodeJS.ErrnoException).code = 'METHODOLOGY_VERSION_CONFLICT';
+        throw err;
+      }
+    }
+
     await this.installMethodology(info.originalPath, methodology, resolvedVersion);
 
     // Clear a stale methodologyOverride so disk detection reports what was just
@@ -3443,6 +3465,19 @@ class ProjectService {
       methodology,
       installedVersion: resolvedVersion,
     };
+  }
+
+  /**
+   * The runtime version a project carries (`<marker>/VERSION` — GroveSpec, WeaveDoc), null
+   * when none is installed. A file that is there but cannot be read is not "none".
+   */
+  private async installedRuntimeVersion(projectPath: string, marker: '.grovespec' | '.weavedoc'): Promise<string | null> {
+    try {
+      return (await fs.readFile(path.join(projectPath, marker, 'VERSION'), 'utf-8')).trim();
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? null : '(unreadable)';
+    }
   }
 
   /**

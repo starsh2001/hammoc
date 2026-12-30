@@ -6,6 +6,7 @@
  * loaded from there by file-URL dynamic import — never from npm, never from the user's
  * PATH. Its types come from the declaration file it ships (`src/index.d.mts`).
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -93,6 +94,50 @@ const GATHERED_FIELD = 'hammocGatheredSide';
 const CLOSED_FIELD = 'hammocClosedAt';
 
 const journalCache = new Map<string, { stamp: string; move: UnfinishedMove | null; closed: boolean }>();
+
+/**
+ * One look at the move journals shared by everything a single read runs (a project-list scan
+ * judges every project's records, ~1,200 hold checks each reading all journals — 40k stats).
+ * Scoped to that one read, never across reads: a later read looks afresh, so it never misses a
+ * write that finished a move before it began. Inside the scope a move finishing mid-read keeps
+ * the state the read began with — as if the read had run a moment earlier.
+ */
+const journalSnapshotScope = new AsyncLocalStorage<{ seen: Map<string, Promise<unknown>>; open: boolean }>();
+
+/**
+ * Run `fn` with one shared look at the move journals (nested calls join the outer one). Work
+ * `fn` starts and leaves running inherits the scope, so the look ends with `fn`: what such work
+ * reads after that is read afresh.
+ */
+export async function withJournalSnapshot<T>(fn: () => Promise<T>): Promise<T> {
+  const outer = journalSnapshotScope.getStore();
+  if (outer?.open) return fn();
+  const store = { seen: new Map<string, Promise<unknown>>(), open: true };
+  return journalSnapshotScope.run(store, async () => {
+    try {
+      return await fn();
+    } finally {
+      store.open = false;
+    }
+  });
+}
+
+/** Run `fn` outside any shared look — work that changes the journals reads them afresh. */
+export function outsideJournalSnapshot<T>(fn: () => T): T {
+  return journalSnapshotScope.exit(fn);
+}
+
+/** `load()` once per key inside a {@link withJournalSnapshot} scope; outside one, every time. */
+export function inJournalSnapshot<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const store = journalSnapshotScope.getStore();
+  if (!store?.open) return load();
+  let seen = store.seen.get(key) as Promise<T> | undefined;
+  if (!seen) {
+    seen = load();
+    store.seen.set(key, seen);
+  }
+  return seen;
+}
 
 function journalMoveSteps(entries: unknown): JournalMoveStep[] | null {
   if (!Array.isArray(entries)) return null;
@@ -283,6 +328,10 @@ export async function closedMoveIds(home: string): Promise<Set<string>> {
 
 async function journalViews(home: string): Promise<Array<{ id: string; move: UnfinishedMove | null; closed: boolean }>> {
   const root = path.join(home, '.agent-repo-move', 'journal');
+  return inJournalSnapshot(`views\0${root}`, () => readJournalViews(root));
+}
+
+async function readJournalViews(root: string): Promise<Array<{ id: string; move: UnfinishedMove | null; closed: boolean }>> {
   const ids = (await fs.readdir(root).catch(() => [] as string[])).filter((id) => /^[\w.-]+$/.test(id)).sort();
   const views = await Promise.all(ids.map(async (id) => {
     const file = path.join(root, id, 'journal.json');

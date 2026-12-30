@@ -28,7 +28,7 @@ describe('newNewsAlerts', () => {
     const first = newNewsAlerts(new Set(), [item('a', 1), item('b', 2)]);
     expect(first.alerts).toHaveLength(2);
     const second = newNewsAlerts(first.seen, [item('a', 5), item('b', 2)]);
-    expect(second.alerts).toEqual([{ kind: 'conversationEnded', projectSlug: 'p1', title: 'title a' }]);
+    expect(second.alerts).toEqual([{ kind: 'conversationEnded', projectSlug: 'p1', title: 'title a', news: { id: 'a', at: 5 } }]);
     expect([...second.seen]).toEqual(expect.arrayContaining(['a@1', 'b@2', 'a@5']));
     // A read item gone from the list does not make it new when the list shrinks
     expect(newNewsAlerts(second.seen, [item('b', 2)]).alerts).toEqual([]);
@@ -64,6 +64,20 @@ describe('newNewsAlerts', () => {
     expect(alerts[1]).not.toHaveProperty('projectName');
   });
 
+  // 2026-12-23: a tap goes to the conversation (a run's news: its run) and reads the item as seen.
+  it("carries where its tap goes and the item as seen", () => {
+    const { alerts } = newNewsAlerts(new Set(), [
+      item('c', 1, { sessionId: 's/1' }),
+      item('r', 2, { kind: 'runEnded', outcome: undefined, instanceId: 'i1' }),
+      item('none', 3),
+    ]);
+    expect(alerts.map((a) => [a.path, a.news])).toEqual([
+      ['/project/p1/session/s%2F1', { id: 'c', at: 1 }],
+      ['/project/p1/runner/i1', { id: 'r', at: 2 }],
+      [undefined, { id: 'none', at: 3 }],
+    ]);
+  });
+
   it('an old item moving up into a capped list is not news', () => {
     const seen = new Set(['a@10']);
     const result = newNewsAlerts(seen, [item('a', 10), item('old', 3), item('fresh', 20)], 15);
@@ -81,7 +95,8 @@ describe('decisionAlerts', () => {
     expect(decisionAlerts({ byProject: { p1: 1 } }, { byProject: {} })).toEqual([]);
   });
 
-  // RU-03.2.2 v2 #16: the conversation on screen is left out; growth is measured per conversation.
+  // RU-03.2.2 v2 #16: the conversation on screen is left out; growth is measured per conversation,
+  // and each alert goes to its conversation (2026-12-23).
   it('per conversation, leaving out the one on screen', () => {
     const at = (entries: Record<string, [string, number]>) => ({
       byProject: {},
@@ -89,14 +104,15 @@ describe('decisionAlerts', () => {
     });
     const viewing = { projectSlug: 'p1', sessionId: 's1' };
     expect(decisionAlerts(at({}), at({ s1: ['p1', 1] }), viewing)).toEqual([]);
-    expect(decisionAlerts(at({}), at({ s1: ['p1', 1], s2: ['p1', 2] }), viewing)).toEqual([
-      { kind: 'decision', projectSlug: 'p1', count: 2 },
+    expect(decisionAlerts(at({}), at({ s1: ['p1', 1], s2: ['p1', 2], s3: ['p1', 1] }), viewing)).toEqual([
+      { kind: 'decision', projectSlug: 'p1', count: 2, path: '/project/p1/session/s2' },
+      { kind: 'decision', projectSlug: 'p1', count: 1, path: '/project/p1/session/s3' },
     ]);
-    expect(decisionAlerts(at({}), at({ s1: ['p1', 1] }))).toEqual([{ kind: 'decision', projectSlug: 'p1', count: 1 }]);
+    expect(decisionAlerts(at({}), at({ s1: ['p1', 1] }))).toEqual([{ kind: 'decision', projectSlug: 'p1', count: 1, path: '/project/p1/session/s1' }]);
     // One conversation's card closed while another's opened: the project count stays, the news is real.
-    expect(decisionAlerts(at({ s2: ['p1', 1] }), at({ s3: ['p1', 1] }))).toEqual([{ kind: 'decision', projectSlug: 'p1', count: 1 }]);
+    expect(decisionAlerts(at({ s2: ['p1', 1] }), at({ s3: ['p1', 1] }))).toEqual([{ kind: 'decision', projectSlug: 'p1', count: 1, path: '/project/p1/session/s3' }]);
     // The same session id in another project is not the one on screen.
-    expect(decisionAlerts(at({}), at({ s1: ['p2', 1] }), viewing)).toEqual([{ kind: 'decision', projectSlug: 'p2', count: 1 }]);
+    expect(decisionAlerts(at({}), at({ s1: ['p2', 1] }), viewing)).toEqual([{ kind: 'decision', projectSlug: 'p2', count: 1, path: '/project/p2/session/s1' }]);
   });
 });
 

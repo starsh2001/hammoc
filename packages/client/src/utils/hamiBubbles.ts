@@ -9,7 +9,7 @@
  */
 
 import type { HamiBubbleKind, RepresentativeNewsItem, UserPreferences } from '@hammoc/shared';
-import { isHeldRunNews, isUrgentNews, newsKey } from '../hooks/useHamiNews';
+import { isHeldRunNews, isUrgentNews, newsKey, newsTargetPath } from '../hooks/useHamiNews';
 
 export const HAMI_BUBBLE_KINDS = [
   'decision', 'conversationEnded', 'errorStopped', 'runEnded', 'hamiReply',
@@ -28,6 +28,11 @@ export interface HamiAlert {
   count?: number;
   /** errorStopped: a run someone meant to stop, not an error — same switch, its own head (RU-03.2.2 v2 #21). */
   held?: true;
+  /** Where its tap goes (2026-12-23): the conversation, or a run's page. Absent = the tap
+   * opens the notifications (decisions counted per project by an older server). */
+  path?: string;
+  /** News: the item as seen — its tap is its read. */
+  news?: { id: string; at: number };
 }
 
 /** Every kind's switch — absent or left out = on. */
@@ -62,12 +67,15 @@ export function newNewsAlerts(
     if (next.has(key)) continue;
     next.add(key);
     if (olderThan !== undefined && item.at <= olderThan) continue;
+    const path = newsTargetPath(item);
     alerts.push({
       kind: newsBubbleKind(item),
       projectSlug: item.projectSlug,
       ...(item.title ? { title: item.title } : {}),
       ...(item.projectName ? { projectName: item.projectName } : {}),
       ...(isHeldRunNews(item) ? { held: true as const } : {}),
+      ...(path ? { path } : {}),
+      news: { id: item.id, at: item.at },
     });
   }
   return { alerts, seen: next };
@@ -80,30 +88,35 @@ export interface DecisionCounts {
 }
 
 /**
- * The projects whose decisions grew, with how many more. Measured per conversation when
- * both summaries carry the split, leaving out the conversation the screen is showing — its
- * card is already in front of the person (RU-03.2.2 v2 #16); a summary without the split (an
- * older server) compares the project counts. Keep `after` as the next baseline unfiltered.
+ * The conversations whose decisions grew, with how many more — each alert goes to its
+ * conversation (2026-12-23). Measured per conversation when both summaries carry the
+ * split, leaving out the conversation the screen is showing — its card is already in
+ * front of the person (RU-03.2.2 v2 #16); a summary without the split (an older server)
+ * compares the project counts, and those alerts have no conversation to go to. Keep
+ * `after` as the next baseline unfiltered.
  */
 export function decisionAlerts(
   before: DecisionCounts,
   after: DecisionCounts,
   viewing?: { projectSlug: string; sessionId: string },
 ): HamiAlert[] {
-  const grown: Record<string, number> = {};
   if (before.bySession && after.bySession) {
+    const alerts: HamiAlert[] = [];
     for (const [sessionId, { projectSlug, count }] of Object.entries(after.bySession)) {
       if (viewing && viewing.sessionId === sessionId && viewing.projectSlug === projectSlug) continue;
       const more = count - (before.bySession[sessionId]?.count ?? 0);
-      if (more > 0) grown[projectSlug] = (grown[projectSlug] ?? 0) + more;
+      if (more > 0) {
+        alerts.push({ kind: 'decision', projectSlug, count: more, path: `/project/${projectSlug}/session/${encodeURIComponent(sessionId)}` });
+      }
     }
-  } else {
-    for (const [projectSlug, count] of Object.entries(after.byProject)) {
-      const more = count - (before.byProject[projectSlug] ?? 0);
-      if (more > 0) grown[projectSlug] = more;
-    }
+    return alerts;
   }
-  return Object.entries(grown).map(([projectSlug, count]) => ({ kind: 'decision' as const, projectSlug, count }));
+  const alerts: HamiAlert[] = [];
+  for (const [projectSlug, count] of Object.entries(after.byProject)) {
+    const more = count - (before.byProject[projectSlug] ?? 0);
+    if (more > 0) alerts.push({ kind: 'decision', projectSlug, count: more });
+  }
+  return alerts;
 }
 
 /** Drop the kinds switched off. */

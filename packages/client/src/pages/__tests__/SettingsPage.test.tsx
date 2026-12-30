@@ -31,6 +31,9 @@ vi.mock('../../components/settings/AccountSettingsSection', () => ({
 vi.mock('../../components/settings/CodexAccountSection', () => ({
   CodexAccountSection: () => <div data-testid="codex-account-block" />,
 }));
+vi.mock('../../components/settings/G2AccessorySection', () => ({
+  G2AccessorySection: () => <div data-testid="g2-block" />,
+}));
 // Live/peak mount counter for the entry section — catches a second layout
 // tree mounting the same section (CSS-hidden double render regression).
 const claudeGlobalMounts = vi.hoisted(() => ({ live: 0, peak: 0 }));
@@ -214,6 +217,19 @@ describe('SettingsPage', () => {
     renderSettingsPage('/settings/account/claude');
     expect(screen.getByTestId('claude-account-block').dataset.relogin).toBe('false');
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  // ISSUE-193: Accessories is another pure expander, with a G2 subpage.
+  it('clicking the accessories parent lands on the G2 subpage', () => {
+    renderSettingsPage();
+    fireEvent.click(screen.getAllByText('악세사리')[0]);
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/accessories/g2');
+  });
+
+  it('bare /settings/accessories redirects to the G2 subpage and renders it', () => {
+    renderSettingsPage('/settings/accessories');
+    expect(screen.getAllByTestId('g2-block').length).toBeGreaterThanOrEqual(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/accessories/g2', { replace: true });
   });
 
   it('bare /settings/account redirects to the Claude subpage', () => {

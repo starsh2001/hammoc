@@ -100,7 +100,13 @@
       "alreadyExists": "项目已存在。",
       "methodologyBundlesFailed": "获取方法论捆绑包时出错。",
       "alreadyInstalled": "该项目已安装方法论。",
+      "methodologyVersionConflict": "该项目已安装其他版本的 GroveSpec，因此未在其上安装：现有文件不会被覆盖，运行时会混合两个版本。请改用 GroveSpec 仪表板或项目设置中的升级按钮进行升级。",
+      "weavedocVersionConflict": "该项目已安装其他版本的 WeaveDoc，因此未在其上安装：现有文件不会被覆盖，运行时会混合两个版本。请改用 WeaveDoc 仪表板中的升级按钮进行升级。",
       "noMethodologyVersion": "没有可用的方法论版本。",
+      "notGrovespec": "该项目未使用 GroveSpec。",
+      "grovespecUpgradeFailed": "GroveSpec 升级失败。",
+      "notWeavedoc": "该项目未使用 WeaveDoc。",
+      "weavedocUpgradeFailed": "WeaveDoc 升级失败。",
       "methodologySetupFailed": "方法论安装时出错。",
       "methodologyHomeRefused": "项目文件夹是你的主文件夹，因此不安装方法论：安装后其命令和技能会作用于所有项目。",
       "methodologyTransitionFailed": "方法论切换时出错。",
@@ -154,6 +160,8 @@
     "error": {
       "saveNameFailed": "保存会话名称时出错。",
       "savePinFailed": "保存会话置顶状态时出错。",
+      "mcpReloadFailed": "无法重新连接 MCP 服务器：{{reason}}",
+      "engineRestartFailed": "无法重启引擎：{{reason}}",
       "invalidOrigin": "仪表盘操作名称无效。",
       "saveOriginFailed": "保存启动会话的仪表盘操作时出错。",
       "markAllReadFailed": "将会话标记为已读时出错。",
@@ -205,6 +213,10 @@
     "error": {
       "pathTraversal": "检测到路径遍历攻击。",
       "fileNotFound": "未找到文件。",
+      "securityOverrideOff": "“确认后打开被安全拦截的内容”已关闭。请先在 设置 › 通用 中开启。",
+      "notNetworkPath": "不是网络共享路径。",
+      "networkPathUnsupported": "只有当 Hammoc 服务器运行在 Windows 上时才能打开网络共享路径。",
+      "externalImageFailed": "无法显示外部图片（不是图片、过大或无法访问）。",
       "directoryNotFound": "未找到目录。",
       "notADirectory": "不是目录。",
       "readError": "文件读取错误。",
@@ -373,6 +385,7 @@
         "credentials-rejected": "原因：仓库密码或访问密钥被拒绝。",
         "bucket-missing": "原因：目标存储桶不存在。",
         "network": "原因：无法连接到备份目标。",
+        "gdrive-signed-out": "原因：Google 登录已失效（访问权限被撤销或已过期）。请在 设置 › 备份 中重新登录 Google。",
         "permission-denied": "原因：没有目标的写入权限。",
         "repo-locked": "原因：仓库已被锁定。Hammoc 从不自行解锁 — 请在目标端手动解除。",
         "redaction-leak": "原因：脱敏后仍检测到密钥，备份未启动。",
@@ -590,11 +603,22 @@
       "updateCheckDevOnly": "更新检查在开发模式下不可用。",
       "npmCheckFailed": "检查npm注册表失败。",
       "useRebuildInDev": "在开发模式下请使用重新构建并重启。",
-      "operationInProgress": "操作已在进行中。"
+      "operationInProgress": "操作已在进行中。",
+      "safeRestart": {
+        "PLAN_ACTIVE": "已在准备重启。",
+        "NO_PLAN": "没有正在准备的重启。",
+        "NOT_WAITING": "重启不在等待中（已在进行或不存在）。",
+        "UNKNOWN_TURN": "该对话没有正在运行的回合。"
+      }
     },
     "info": {
       "buildStarted": "构建已启动。请轮询 /api/server/build-status 获取进度。",
       "updateStarted": "更新已启动。请轮询 /api/server/build-status 获取进度。"
+    },
+    "safeRestart": {
+      "stopRequest": "[Hammoc] 服务器即将重启。请在下一个安全点停下：如有改到一半的修改，请完成或撤销，不要留下损坏的状态，然后简要回复已完成的内容和剩余的工作。不要开始新的工作。重启后会通知你继续。",
+      "continuePrompt": "[Hammoc] 服务器已重启。请从停下的地方继续因重启而停下的工作。",
+      "cancelledPrompt": "[Hammoc] 重启已取消。请从停下的地方继续停下的工作。"
     }
   },
   "bmadStatus": {
@@ -608,6 +632,7 @@
     "readError": "读取偏好设置时出错。",
     "writeError": "保存偏好设置失败。",
     "invalidAssistantEnabled": "助理开关只能是开启或关闭。",
+    "invalidSecurityOverride": "安全拦截开关只能是开启或关闭。",
     "invalidHamiBubbles": "气泡设置必须为每种 Hami 消息类型指定开或关。",
     "invalidServerLogLevel": "服务器日志级别必须是 ERROR、WARN、INFO、DEBUG 或 VERBOSE 之一。",
     "invalidClaudeTurnLimit": "{{key}} 必须是 {{min}} ~ {{max}} 之间的数字或 null。",
@@ -758,6 +783,34 @@
         "bundledReadOnly": "内置片段为只读。请克隆到项目或全局范围后再自定义。",
         "tooLarge": "片段最大为 100KB。请缩短正文，或拆分为多个片段。"
       }
+    }
+  },
+  "projectArchive": {
+    "error": {
+      "not-found": "找不到该项目或归档。",
+      "runner-active": "此项目中仍有脚本运行在进行。请停止它或等待结束后再归档。",
+      "self-protected": "此项目文件夹包含 Hammoc 本身或其数据（{{path}}），因此无法归档。",
+      "nested-project": "此文件夹内还有另一个已注册的项目（{{path}}）。请先归档或移除该项目。",
+      "relocation": "此项目正在移动，或有未完成的移动。请先完成移动。",
+      "busy": "此项目或归档已在归档或恢复中。",
+      "changed": "生成归档期间有文件发生了变化。未删除任何内容——请重试。",
+      "target-exists": "{{path}} 处已有其他内容。请移走或删除后再恢复。未写入任何内容。",
+      "verify-failed": "回读归档时与原文件不一致。未删除任何内容。",
+      "corrupt": "归档无法读取或与记录的内容不符。未恢复任何内容。",
+      "previewFailed": "检查项目以便归档时出错。",
+      "archiveFailed": "归档项目时出错。",
+      "listFailed": "加载归档列表时出错。",
+      "restoreFailed": "恢复归档时出错。",
+      "deleteFailed": "删除归档时出错。"
+    }
+  },
+  "codexImageCleanup": {
+    "error": {
+      "previewFailed": "无法检查 Codex 记录。",
+      "startFailed": "无法启动 Codex 图片清理。",
+      "backup-running": "备份或恢复正在进行，请在完成后再开始清理。",
+      "already-running": "Codex 图片清理已在进行中。",
+      "sqlite-unsupported": "此服务器的 Node.js 无法打开 Codex 历史索引（需要 Node.js 22.5 或更高版本）。"
     }
   }
 }

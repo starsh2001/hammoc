@@ -5,7 +5,7 @@
 
 import { api } from './client';
 import { triggerBlobDownload } from '../../utils/downloadFile';
-import type { SessionListResponse, SessionListParams, DeleteSessionResponse, DeleteSessionsBatchResponse, UpdateSessionNameResponse, UpdateSessionPinResponse, SessionOriginListResponse, MarkAllSessionsReadResponse, KickSessionViewersResponse, PromptHistoryData } from '@hammoc/shared';
+import type { SessionListResponse, SessionListParams, DeleteSessionResponse, DeleteSessionsBatchResponse, UpdateSessionNameResponse, UpdateSessionPinResponse, SessionOriginListResponse, MarkAllSessionsReadResponse, KickSessionViewersResponse, PromptHistoryData, SessionMcpReloadResponse, SessionEngineRestartResponse } from '@hammoc/shared';
 
 export const sessionsApi = {
   /**
@@ -65,6 +65,14 @@ export const sessionsApi = {
   /** Force every connected device out of every session room in the project */
   kickAllViewers: (projectSlug: string) =>
     api.post<KickSessionViewersResponse>(`/projects/${projectSlug}/sessions/kick-all-viewers`, {}),
+
+  /** ISSUE-192: attach MCP servers configured since the conversation's engine started (no restart) */
+  reloadMcp: (projectSlug: string, sessionId: string) =>
+    api.post<SessionMcpReloadResponse>(`/projects/${projectSlug}/sessions/${sessionId}/engine/mcp-reload`, {}),
+
+  /** ISSUE-192: restart the conversation's engine (now, or once its turn ends) */
+  restartEngine: (projectSlug: string, sessionId: string) =>
+    api.post<SessionEngineRestartResponse>(`/projects/${projectSlug}/sessions/${sessionId}/engine/restart`, {}),
 
   /** Get prompt history for a session */
   getPromptHistory: (projectSlug: string, sessionId: string) =>

@@ -17,6 +17,7 @@ import {
   type GrovespecReviewCycle,
   type GrovespecStatusResponse,
   type GrovespecTreeNode,
+  type GrovespecWorkPackage,
 } from '../types/grovespecStatus.js';
 import { buildGrovespecTreeMeta, type GrovespecNodeMeta } from './grovespecTree.js';
 
@@ -79,6 +80,12 @@ export function grovespecStatusNextStep(status: string | undefined): GrovespecNe
  *  - recheck   — origins finished; judge the reach of their changes first
  *  - recheck-wait — displayed nodes are done but origins have not finished
  *  - recheck-error — a scheduling ledger cannot be read; offer diagnosis
+ *  - align     — hotfix commits changed the product ahead of its spec and owe
+ *                their alignment (GroveSpec 0.29.0) → `grovespec revise` §D,
+ *                ahead of every node step
+ *  - align-error — whether a hotfix is owed cannot be read; offer diagnosis
+ *  - package-error — the work-package ledger (GroveSpec 0.30.0) has a problem
+ *                the runtime stops on; offer diagnosis
  *  - retro     — every node is done and the milestone owes its closing look
  *                (upstream retroOwed) → recommend `grovespec retro`, before
  *                any plan #N
@@ -87,11 +94,13 @@ export function grovespecStatusNextStep(status: string | undefined): GrovespecNe
  *  - tree-error — the tree file is there but could not be read; offer
  *                diagnosis (an unreadable tree is not an absent one — init
  *                would scaffold over it)
- *  - build     — everything else
+ *  - build     — everything else (a node in an open work package is offered
+ *                as its package — one session runs every member)
  */
 export type GrovespecPhase =
   | 'init' | 'plan' | 'tree-gate' | 'build' | 'completed'
-  | 'recheck' | 'recheck-wait' | 'recheck-error' | 'retro' | 'retro-error' | 'tree-error';
+  | 'recheck' | 'recheck-wait' | 'recheck-error' | 'retro' | 'retro-error' | 'tree-error'
+  | 'align' | 'align-error' | 'package-error';
 
 /** Which planning pass is due: #0 (intent interview) vs #N (backlog sweep). */
 export type GrovespecPlanKind = 'initial' | 'followup';
@@ -117,9 +126,27 @@ export interface GrovespecNodeRecommendation {
   breadcrumb: string;
 }
 
+/**
+ * An open work package (GroveSpec 0.30.0): the runtime names the package, not
+ * its node, when it picks a member — one session runs every member through
+ * every gate (grovespec-package), as the model the plan gave it.
+ */
+export interface GrovespecPackageRecommendation {
+  kind: 'package';
+  packageId: string;
+  /** The implementer model the plan gave the package (the session should be it). */
+  model: string;
+  /** Every member, ledger order. */
+  nodeIds: string[];
+  /** `grovespec package WP-N` — plain-ask grammar, as for node steps. */
+  skillCommand: string;
+}
+
 /** Project-level work or ledger diagnosis; recheck judges all armed entries together. */
 export interface GrovespecSpecialRecommendation {
-  kind: 'init' | 'plan' | 'tree-gate' | 'recheck' | 'recheck-error' | 'retro' | 'retro-error' | 'tree-error';
+  kind:
+    | 'init' | 'plan' | 'tree-gate' | 'recheck' | 'recheck-error' | 'retro' | 'retro-error' | 'tree-error'
+    | 'align' | 'align-error' | 'package-error';
   skillCommand: string;
   /** Set for kind 'tree-gate' — which question the gate asks (wording only). */
   gateKind?: GrovespecTreeGateKind;
@@ -131,10 +158,13 @@ export interface GrovespecSpecialRecommendation {
   candidateCount?: number;
   /** Ledger to inspect when scheduling cannot safely continue. */
   filePath?: string;
+  /** Set for kind 'align' — the hotfix commits owing their alignment, oldest first. */
+  hotfixes?: Array<{ commit: string; subject: string }>;
 }
 
 export type GrovespecRecommendation =
   | GrovespecNodeRecommendation
+  | GrovespecPackageRecommendation
   | GrovespecSpecialRecommendation;
 
 export interface GrovespecBlockedNode {
@@ -300,6 +330,26 @@ export function getGrovespecSchedulingProblem(
   return undefined;
 }
 
+/**
+ * What runtime `next` stops on after an armed recheck (GroveSpec 0.29.0 /
+ * 0.30.0): a hotfix history git cannot answer, then a work-package ledger
+ * problem. Both are "nothing decidable" upstream — no step runs until fixed.
+ */
+export function getGrovespecAlignPackageProblem(
+  data: GrovespecStatusResponse,
+): { kind: 'align-error' | 'package-error'; filePath?: string; message: string } | undefined {
+  if (data.hotfixes?.broken) return { kind: 'align-error', message: data.hotfixes.broken };
+  if (data.packages?.problems.length) {
+    return { kind: 'package-error', filePath: data.packages.path, message: data.packages.problems.join('\n') };
+  }
+  return undefined;
+}
+
+/** The open work package holding a node (upstream packageState openOf), if any. */
+export function grovespecOpenPackageOf(data: GrovespecStatusResponse, nodeId: string): GrovespecWorkPackage | undefined {
+  return data.packages?.list.find((p) => p.open && p.nodes.includes(nodeId));
+}
+
 function detectPhase(
   data: GrovespecStatusResponse,
   index: Map<string, GrovespecNodeMeta>,
@@ -324,6 +374,14 @@ function detectPhase(
   // from node lifecycle: a candidate deliberately retains its existing done.
   if (getGrovespecSchedulingProblem(data)) return { phase: 'recheck-error' };
   if (data.recheck?.armed.length) return { phase: 'recheck' };
+
+  // Upstream next, after the recheck: a hotfix changed the product ahead of the
+  // spec, so its alignment outranks every node step (and plan/retro alike); a
+  // package ledger the runtime cannot schedule from stops everything after it.
+  const late = getGrovespecAlignPackageProblem(data);
+  if (late?.kind === 'align-error') return { phase: 'align-error' };
+  if (data.hotfixes?.owed.length) return { phase: 'align' };
+  if (late?.kind === 'package-error') return { phase: 'package-error' };
 
   if (nodeCount === 0) {
     return data.specDocs.tree.exists ? { phase: 'plan', planKind: 'initial' } : { phase: 'init' };
@@ -361,6 +419,10 @@ export function computeGrovespecNextSteps(data: GrovespecStatusResponse): Groves
     if (node.status === 'done') continue;
     if (parent && !isDone(parent)) continue;
     const unresolvedIds = unresolvedBlockedBy.get(node.id) ?? [];
+    // Inside an open package a blocker that is a fellow member is an order, not
+    // a wait — the package session builds it first (grovespec-package §3).
+    const pkg = grovespecOpenPackageOf(data, node.id);
+    if (pkg && unresolvedIds.every((id) => pkg.nodes.includes(id))) continue;
     if (unresolvedIds.length > 0) {
       blocked.push({ nodeId: node.id, name: node.name, unresolvedIds });
     }
@@ -433,6 +495,21 @@ export function computeGrovespecNextSteps(data: GrovespecStatusResponse): Groves
       kind: 'recheck-error', filePath: problem.filePath,
       skillCommand: `Read ${problem.filePath} and the installed GroveSpec format/runtime contract. Diagnose why scheduling cannot read this ledger and explain the required repair. Preserve all candidate and wait obligations; do not run normal workflow steps until the ledger is valid.`,
     }];
+  } else if (phase === 'align') {
+    const owed = data.hotfixes?.owed ?? [];
+    recommendations = [{
+      kind: 'align', hotfixes: owed,
+      skillCommand: `grovespec revise align ${owed.map((h) => h.commit.slice(0, 7)).join(' ')}`,
+    }];
+  } else if (phase === 'align-error' || phase === 'package-error') {
+    const problem = getGrovespecAlignPackageProblem(data)!;
+    recommendations = [{
+      kind: phase,
+      ...(problem.filePath !== undefined && { filePath: problem.filePath }),
+      skillCommand: phase === 'align-error'
+        ? `Run node .grovespec/bin/grovespec.mjs fresh and git status. Diagnose why GroveSpec cannot tell whether a hotfix commit still owes its alignment (${problem.message}) and explain the required repair. Do not run normal workflow steps until it can.`
+        : `Read ${problem.filePath} and run node .grovespec/bin/grovespec.mjs package. Diagnose the work-package ledger problems it names (${problem.message}) and explain the required repair. Do not run normal workflow steps until the ledger is valid.`,
+    }];
   } else if (phase === 'retro') {
     recommendations = [{ kind: 'retro', skillCommand: 'grovespec retro' }];
   } else if (phase === 'retro-error') {
@@ -457,6 +534,7 @@ export function computeGrovespecNextSteps(data: GrovespecStatusResponse): Groves
     // since (upstream needsGrow — the runtime answers it); one whose answer is
     // unknown is offered neither grow nor verify.
     const growIdSet = new Set(data.derived.growNeededIds ?? []);
+    const offeredPackages = new Set<string>();
     const excluded = new Set<string>([
       ...stuckGates.map((g) => g.nodeId),
       ...fixIds,
@@ -498,6 +576,18 @@ export function computeGrovespecNextSteps(data: GrovespecStatusResponse): Groves
             breadcrumb: [...ancestors.map((a) => a.name), node.name].join(' › '),
           },
         ];
+      })
+      // A member of an open work package is offered as its package, once, where
+      // its first member would stand (upstream next names WP-N, not the node).
+      .flatMap((rec): GrovespecRecommendation[] => {
+        const pkg = grovespecOpenPackageOf(data, rec.nodeId);
+        if (!pkg) return [rec];
+        if (offeredPackages.has(pkg.id)) return [];
+        offeredPackages.add(pkg.id);
+        return [{
+          kind: 'package', packageId: pkg.id, model: pkg.model, nodeIds: pkg.nodes,
+          skillCommand: `grovespec package ${pkg.id}`,
+        }];
       });
   }
 

@@ -51,6 +51,14 @@ describe('usePanelShortcuts', () => {
     expect(mockTogglePanel).toHaveBeenCalledWith('files');
   });
 
+  it('toggles the panel the page actually shows — on the Hami screen Alt+2 opens and closes its one panel', () => {
+    renderHook(() => usePanelShortcuts(() => 'sessions'));
+
+    dispatchKeydown('2');
+    dispatchKeydown('4');
+    expect(mockTogglePanel.mock.calls).toEqual([['sessions'], ['sessions']]);
+  });
+
   // TC-PS-3: Alt+3 toggles git
   it('calls togglePanel("git") on Alt+3', () => {
     renderHook(() => usePanelShortcuts());

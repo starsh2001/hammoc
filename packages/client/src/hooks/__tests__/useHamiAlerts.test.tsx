@@ -3,12 +3,15 @@
  * keyboard is up) pop nothing; a new item, a newer turn end of the same conversation and
  * grown decisions pop a bubble next to Hami's button (several in one), or a small alert
  * with [Open] on screens without it; the project list and Hami's screens get neither;
- * switched-off kinds drop out; the assistant off watches nothing. Nothing reads anything.
+ * switched-off kinds drop out; the assistant off watches nothing. Showing reads nothing.
+ * A tap (the bubble, or the small alert's [Open]) works like a phone's notification
+ * (2026-12-23): one piece of news goes to its conversation and reads it; several open
+ * the notifications.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { ProjectInfo, RepresentativeNewsItem, RepresentativeNewsList, RepresentativeSummary } from '@hammoc/shared';
 
 const { listeners, mockSocket, api, mockToast } = vi.hoisted(() => {
@@ -49,10 +52,12 @@ const summary = (over: Partial<RepresentativeSummary> = {}): RepresentativeSumma
 const project = (slug: string, path: string, extra: Partial<ProjectInfo> = {}) => ({ projectSlug: slug, originalPath: path, ...extra }) as ProjectInfo;
 
 let goTo: (path: string) => void = () => {};
+let where = '';
 function Harness({ enabled, button }: { enabled: boolean; button: boolean }) {
   useHamiAlerts(enabled);
   const navigate = useNavigate();
   goTo = (path) => navigate(path);
+  where = useLocation().pathname;
   return button ? <HamiFloatingButton surface="window" /> : null;
 }
 async function mount({ path = '/project/p1', button = true, enabled = true } = {}) {
@@ -79,6 +84,7 @@ describe('useHamiAlerts', () => {
     setVisibility('visible');
     api.summary.mockResolvedValue(summary({ unread: 3 }));
     api.news.mockResolvedValue(list(BASE));
+    api.newsRead.mockResolvedValue({ read: [], refused: [] });
     usePreferencesStore.setState({ preferences: {}, loaded: true });
     useProjectStore.setState({
       projects: [project('p1', 'C:/work/billing-app'), project('res', 'C:/h/.hammoc/representative', { isRepresentativeResidence: true })],
@@ -114,7 +120,7 @@ describe('useHamiAlerts', () => {
     await mount();
     await broadcast([...BASE, item('d', 4), item('e', 5, { kind: 'runEnded' }), item('f', 6, { outcome: 'error' })]);
     expect(screen.getAllByTestId('hami-bubble')).toHaveLength(1);
-    expect(screen.getByTestId('hami-bubble')).toHaveTextContent('새 소식 3개');
+    expect(screen.getByTestId('hami-bubble')).toHaveTextContent('새 알림 3개');
     expect(screen.getByTestId('hami-bubble')).toHaveTextContent('billing-app 외 2개');
   });
 
@@ -272,21 +278,34 @@ describe('useHamiAlerts', () => {
     expect(screen.queryByTestId('hami-bubble')).not.toBeInTheDocument();
   });
 
-  it('#9 a screen without the button gets a small alert whose [Open] opens the Hami window', async () => {
+  it("#9 a screen without the button gets a small alert whose [Open] goes to the item's conversation and reads it", async () => {
     await mount({ path: '/project/p1/terminal', button: false });
     await broadcast([...BASE, item('d', 4)]);
     expect(mockToast).toHaveBeenCalledWith('대화 끝남', expect.objectContaining({ id: 'hami-alert', description: 'billing-app · title d' }));
     const { action } = mockToast.mock.calls.at(-1)![1] as { action: { label: string; onClick: () => void } };
     expect(action.label).toBe('열기');
     act(() => action.onClick());
-    expect(usePanelStore.getState()).toMatchObject({ hamiWindowOpen: true, activePanel: null });
-    expect(useHamiTabStore.getState().raised).toBe(false);
+    expect(where).toBe('/project/p1/session/s-d');
+    expect(api.newsRead).toHaveBeenCalledWith({ items: [{ id: 'd', at: 4 }] });
+    expect(usePanelStore.getState()).toMatchObject({ hamiWindowOpen: false, activePanel: null });
   });
 
-  it("#9b on the chat page with the editor open, [Open] opens the panel's Hami tab above the editor", async () => {
+  it('#9a several in one small alert: [Open] opens the notifications in the Hami window', async () => {
+    await mount({ path: '/project/p1/terminal', button: false });
+    useHamiTabStore.setState({ branch: 'runs' });
+    await broadcast([...BASE, item('d', 4), item('e', 5)]);
+    const { action } = mockToast.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
+    act(() => action.onClick());
+    expect(usePanelStore.getState()).toMatchObject({ hamiWindowOpen: true, activePanel: null });
+    expect(useHamiTabStore.getState()).toMatchObject({ branch: 'notifications', raised: false });
+    expect(where).toBe('/project/p1/terminal');
+    expect(api.newsRead).not.toHaveBeenCalled();
+  });
+
+  it("#9b on the chat page with the editor open, [Open] on several opens the panel's Hami tab above the editor", async () => {
     useFileStore.setState({ openFile: { projectSlug: 'p1', path: 'a.ts' } });
     await mount({ path: '/project/p1/session/s1', button: false });
-    await broadcast([...BASE, item('d', 4)]);
+    await broadcast([...BASE, item('d', 4), item('e', 5)]);
     const { action } = mockToast.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
     act(() => action.onClick());
     expect(usePanelStore.getState()).toMatchObject({ activePanel: 'hami', hamiWindowOpen: false });
@@ -300,15 +319,27 @@ describe('useHamiAlerts', () => {
     expect(mockToast).not.toHaveBeenCalled();
   });
 
-  it('#11 pressing the bubble opens the Hami tab; × closes; neither reads', async () => {
+  it("#11 pressing a one-item bubble goes to its conversation and reads it; × closes without a read", async () => {
     await mount();
     await broadcast([...BASE, item('d', 4)]);
-    fireEvent.click(screen.getByTestId('hami-bubble-open'));
-    expect(usePanelStore.getState().hamiWindowOpen).toBe(true);
-    await broadcast([...BASE, item('d', 4), item('e', 5)]);
     fireEvent.click(screen.getByTestId('hami-bubble-close'));
     expect(screen.queryByTestId('hami-bubble')).not.toBeInTheDocument();
+    expect(api.newsRead).not.toHaveBeenCalled();
+    await broadcast([...BASE, item('d', 4), item('e', 5, { kind: 'runEnded', outcome: undefined, sessionId: undefined, instanceId: 'i9' })]);
+    fireEvent.click(screen.getByTestId('hami-bubble-open'));
+    expect(where).toBe('/project/p1/runner/i9');
+    expect(api.newsRead).toHaveBeenCalledWith({ items: [{ id: 'e', at: 5 }] });
+    expect(screen.queryByTestId('hami-bubble')).not.toBeInTheDocument();
+    expect(usePanelStore.getState().hamiWindowOpen).toBe(false);
+  });
+
+  it('#11b pressing a bubble of several opens the notifications, reading nothing', async () => {
+    await mount();
+    await broadcast([...BASE, item('d', 4), item('e', 5)]);
+    fireEvent.click(screen.getByTestId('hami-bubble-open'));
     expect(usePanelStore.getState().hamiWindowOpen).toBe(true);
+    expect(useHamiTabStore.getState().branch).toBe('notifications');
+    expect(where).toBe('/project/p1');
     expect(api.newsRead).not.toHaveBeenCalled();
   });
 

@@ -154,8 +154,9 @@ const SCROLLER_PADDING_PX = 32;
  * the list's height plus the container padding, scrollTop is clamped to what that content
  * allows, and a scroll event fires only when the position actually moves — so a container
  * the conversation fits in never fires one (installLayout above fires on every scrollTo).
+ * `asyncScrollEvents`: the event fires a frame after the write, as in a browser.
  */
-function installBrowserLayout(areaPx: number, rowPx: number) {
+function installBrowserLayout(areaPx: number, rowPx: number, { asyncScrollEvents = false } = {}) {
   const isScroller = (el: Element) =>
     el.classList.contains('overscroll-contain') && el.parentElement?.getAttribute('data-testid') === 'message-area';
   const contentPx = (el: Element) => {
@@ -183,7 +184,18 @@ function installBrowserLayout(areaPx: number, rowPx: number) {
       if (!isScroller(this)) { tops.set(this, value); return; }
       const before = this.scrollTop;
       tops.set(this, Math.max(0, Math.min(value, maxTop(this))));
-      if (this.scrollTop !== before) this.dispatchEvent(new Event('scroll'));
+      if (this.scrollTop === before) return;
+      if (asyncScrollEvents) requestAnimationFrame(() => this.dispatchEvent(new Event('scroll')));
+      else this.dispatchEvent(new Event('scroll'));
+    }),
+    // The list root sits below the container's top padding and moves up as it scrolls, so
+    // the list's offset inside the content stays the padding (jsdom puts every box at 0,
+    // which made that offset follow the scroll position).
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const scroller = this.parentElement?.closest('.overscroll-contain');
+      const isListRoot = this.firstElementChild?.matches('div[style*="position: relative"]') && scroller && isScroller(scroller);
+      const top = isListRoot ? SCROLLER_PADDING_PX / 2 - scroller.scrollTop : 0;
+      return { top, left: 0, right: 0, bottom: top, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
     }),
   ];
   (HTMLElement.prototype as unknown as { scrollTo: unknown }).scrollTo = function (this: HTMLElement, opts: ScrollToOptions) {
@@ -250,6 +262,9 @@ describe('HistoryMessageList', () => {
       useMessageStore.setState({ messages: window });
       render(<Harness />);
       layout.sizeContainer();
+      // Where an opened chat is (sized only after the mount here): at its end, the list told.
+      const container = document.querySelector('[data-testid="message-area"] .overflow-y-auto') as HTMLElement;
+      act(() => { container.scrollTo({ top: Number.MAX_SAFE_INTEGER }); });
       const ids = window.map((m) => m.id);
       const before = rendersOf(ids);
 
@@ -389,6 +404,38 @@ describe('HistoryMessageList', () => {
       expect(scroller.scrollHeight - scroller.clientHeight).toBeGreaterThan(120);
       expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
       expect(onLoadEarlier).not.toHaveBeenCalled();
+    });
+
+    // A just-opened conversation stuck hundreds of px above its end: rows above the view
+    // re-measured in the frame the bottom was written, and the list corrected the position
+    // from its own copy — still the old position, the browser's scroll event being a frame
+    // away — which undid the bottom write.
+    it('a row above the view re-measured right after a bottom write keeps the bottom', async () => {
+      layout = installBrowserLayout(577, 72, { asyncScrollEvents: true });
+      useMessageStore.setState({ messages: conversation(20) });
+      const areaRef = createRef<MessageAreaHandle>();
+      render(<Harness areaRef={areaRef} />);
+      const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      await frame();
+      const scroller = layout.scroller();
+      const v = lastVirtualizer.current as Virtualizer<HTMLDivElement, Element>;
+
+      const end = () => scroller.scrollHeight - scroller.clientHeight;
+      expect(scroller.scrollTop).toBe(end());
+      expect(v.scrollOffset).toBe(end());
+
+      // Pinned at the end, the last row takes its real height: the end moves down 300px.
+      act(() => { v.resizeItem(v.measurementsCache.length - 1, v.measurementsCache[v.measurementsCache.length - 1].size + 300); });
+      expect(end() - scroller.scrollTop).toBe(300);
+
+      // A bottom-keeping correction writes the end, and in the same frame the first row
+      // (unmounted, above the view) is measured for the first time — shorter than its estimate.
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        v.resizeItem(0, v.measurementsCache[0].size - 100);
+      });
+      await frame();
+      expect(scroller.scrollTop).toBe(end());
     });
   });
 

@@ -95,6 +95,7 @@ beforeEach(() => {
   m.stopConversations.mockResolvedValue({ stoppedTurns: 0, closedEngines: 0 });
   m.closeTerminals.mockResolvedValue(0);
   m.forgetUnread.mockResolvedValue(undefined);
+  m.cancelSchedules.mockResolvedValue(0);
 });
 
 describe('applyProjectSettingsPatch', () => {
@@ -168,7 +169,7 @@ describe('deleteProjectWithRecords', () => {
     m.liveRunCount.mockReturnValue(0);
     m.deleteProject.mockResolvedValue(REMOVED);
     m.deleteProjectRecords.mockReturnValue(true);
-    expect(await deleteProjectWithRecords('p', true)).toEqual({ ok: true, removed: REMOVED, runnerRecords: 'deleted', stoppedTurns: 0, closedTerminals: 0 });
+    expect(await deleteProjectWithRecords('p', true)).toEqual({ ok: true, removed: REMOVED, runnerRecords: 'deleted', stoppedTurns: 0, closedTerminals: 0, cancelledSchedules: 0 });
     expect(m.deleteProject).toHaveBeenCalledWith('p', true, { beforeRemove: expect.any(Function) });
     expect(m.deleteProject.mock.invocationCallOrder[0]).toBeLessThan(m.deleteProjectRecords.mock.invocationCallOrder[0]);
     // RU-05.2 v2 #18: Hami news is told once the delete happened; the folder went, so no marks to clear.
@@ -391,7 +392,7 @@ describe('RU-09.1.1 v2 #31 — a delete removes what its sessions left outside t
     expect(order).toEqual(['engines closed', 'listed', 'records removed', 'home records', 'rollouts']);
     expect(m.listSessions).toHaveBeenCalledWith('p');
     expect(m.forgetHome).toHaveBeenCalledWith(['c1', 'x1']);
-    expect(m.forgetProjectSessions).toHaveBeenCalledWith('p', SESSIONS);
+    expect(m.forgetProjectSessions).toHaveBeenCalledWith('p', SESSIONS, { keepCodexThreads: undefined });
   });
 
   it('a refused delete (live run, not found, self-protected) forgets nothing', async () => {
@@ -411,7 +412,7 @@ describe('RU-09.1.1 v2 #31 — a delete removes what its sessions left outside t
     m.deleteProjectRecords.mockReturnValue(true);
     m.deleteProject.mockResolvedValue(REMOVED);
     m.forgetHome.mockRejectedValueOnce(new Error('EBUSY'));
-    expect(await deleteProjectWithRecords('p', false)).toEqual({ ok: true, removed: REMOVED, runnerRecords: 'deleted', stoppedTurns: 0, closedTerminals: 0 });
+    expect(await deleteProjectWithRecords('p', false)).toEqual({ ok: true, removed: REMOVED, runnerRecords: 'deleted', stoppedTurns: 0, closedTerminals: 0, cancelledSchedules: 0 });
     expect(m.broadcastListChange).toHaveBeenCalledWith('p', 'deleted');
   });
 });

@@ -22,8 +22,10 @@ import {
   SetupMethodologyResponse,
   TransitionMethodologyRequest,
 } from '@hammoc/shared';
-import type { Methodology } from '@hammoc/shared';
+import type { GrovespecUpgradeRequest, Methodology, WeavedocUpgradeRequest } from '@hammoc/shared';
 import { projectService } from '../services/projectService.js';
+import { grovespecUpgradeService } from '../services/grovespecUpgradeService.js';
+import { weavedocUpgradeService } from '../services/weavedocUpgradeService.js';
 import { PATH_REJECTION_I18N_KEY, pathRejectionOf } from '../utils/pathRejection.js';
 import { getActiveSessionCountsByProject } from '../handlers/websocket.js';
 import {
@@ -423,6 +425,15 @@ export const projectController = {
         return;
       }
 
+      // A forced GroveSpec or WeaveDoc install over another installed version — nothing was copied.
+      if (nodeError.code === 'METHODOLOGY_VERSION_CONFLICT') {
+        const key = req.body?.methodology === 'weavedoc' ? 'project.error.weavedocVersionConflict' : 'project.error.methodologyVersionConflict';
+        res.status(409).json({
+          error: { code: 'METHODOLOGY_VERSION_CONFLICT', message: req.t!(key) },
+        });
+        return;
+      }
+
       // RU-04.1 v2 verify13 new-A: the project folder is the user's home — nothing was written.
       if (nodeError.code === 'METHODOLOGY_HOME_REFUSED') {
         res.status(409).json({
@@ -451,6 +462,125 @@ export const projectController = {
 
       res.status(500).json({
         error: { code: 'METHODOLOGY_SETUP_FAILED', message: req.t!('project.error.methodologySetupFailed') },
+      });
+    }
+  },
+
+  /**
+   * POST /api/projects/:projectSlug/grovespec-upgrade
+   * Story BS-52: move the project onto a newer bundled GroveSpec — the runtime and
+   * the skills replaced, the records migrated when the format changes, each step
+   * its own commit. A refusal is an answer (200, `upgraded: false` + why), with
+   * nothing changed; the errors are the project, its methodology or the version.
+   */
+  async upgradeGrovespec(req: Request, res: Response): Promise<void> {
+    try {
+      const { projectSlug } = req.params;
+      const { version } = (req.body ?? {}) as GrovespecUpgradeRequest;
+
+      if (!projectSlug) {
+        res.status(400).json({
+          error: { code: 'INVALID_REQUEST', message: req.t!('project.validation.slugRequired') },
+        });
+        return;
+      }
+      if (version !== undefined && (typeof version !== 'string' || version.trim() === '')) {
+        res.status(400).json({
+          error: { code: 'NO_METHODOLOGY_VERSION', message: req.t!('project.error.noMethodologyVersion') },
+        });
+        return;
+      }
+
+      const result = await grovespecUpgradeService.upgrade(projectSlug, version);
+      log.info(
+        result.upgraded
+          ? `GroveSpec upgrade: project="${projectSlug}", ${result.from} -> ${result.to}, ${result.commits.length} commit(s)`
+          : `GroveSpec upgrade refused: project="${projectSlug}", reason=${result.reason}${result.step ? `, step=${result.step}` : ''}${result.rollback ? `, rollback=${result.rollback}` : ''}`,
+      );
+      res.json(result);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'PROJECT_NOT_FOUND') {
+        res.status(404).json({
+          error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') },
+        });
+        return;
+      }
+      if (code === 'NOT_GROVESPEC') {
+        res.status(409).json({
+          error: { code: 'NOT_GROVESPEC', message: req.t!('project.error.notGrovespec') },
+        });
+        return;
+      }
+      if (code === 'NO_METHODOLOGY_VERSION') {
+        res.status(400).json({
+          error: { code: 'NO_METHODOLOGY_VERSION', message: req.t!('project.error.noMethodologyVersion') },
+        });
+        return;
+      }
+      log.error(`GroveSpec upgrade failed: ${error instanceof Error ? error.message : String(error)}`);
+      res.status(500).json({
+        error: { code: 'GROVESPEC_UPGRADE_FAILED', message: req.t!('project.error.grovespecUpgradeFailed') },
+      });
+    }
+  },
+
+  /**
+   * POST /api/projects/:projectSlug/weavedoc-upgrade
+   * Story BS-54: move the project onto a newer bundled WeaveDoc — the runtime and
+   * the skills replaced in one commit, and a schema-3 mine moved to schema 4 by the
+   * bundled runtime's `migrate v4` in another. A refusal is an answer (200,
+   * `upgraded: false` + why), with nothing changed; the errors are the project, its
+   * methodology or the version.
+   */
+  async upgradeWeavedoc(req: Request, res: Response): Promise<void> {
+    try {
+      const { projectSlug } = req.params;
+      const { version } = (req.body ?? {}) as WeavedocUpgradeRequest;
+
+      if (!projectSlug) {
+        res.status(400).json({
+          error: { code: 'INVALID_REQUEST', message: req.t!('project.validation.slugRequired') },
+        });
+        return;
+      }
+      if (version !== undefined && (typeof version !== 'string' || version.trim() === '')) {
+        res.status(400).json({
+          error: { code: 'NO_METHODOLOGY_VERSION', message: req.t!('project.error.noMethodologyVersion') },
+        });
+        return;
+      }
+
+      const result = await weavedocUpgradeService.upgrade(projectSlug, version);
+      log.info(
+        result.upgraded
+          ? `WeaveDoc upgrade: project="${projectSlug}", ${result.from} -> ${result.to}${result.migrated ? ' (migrated to schema 4)' : ''}, ${result.commits.length} commit(s)`
+          : `WeaveDoc upgrade refused: project="${projectSlug}", reason=${result.reason}${result.rollback ? `, rollback=${result.rollback}` : ''}`,
+      );
+      res.json(result);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'PROJECT_NOT_FOUND') {
+        res.status(404).json({
+          error: { code: 'PROJECT_NOT_FOUND', message: req.t!('project.error.notFound') },
+        });
+        return;
+      }
+      if (code === 'NOT_WEAVEDOC') {
+        res.status(409).json({
+          error: { code: 'NOT_WEAVEDOC', message: req.t!('project.error.notWeavedoc') },
+        });
+        return;
+      }
+      if (code === 'NO_METHODOLOGY_VERSION') {
+        res.status(400).json({
+          error: { code: 'NO_METHODOLOGY_VERSION', message: req.t!('project.error.noMethodologyVersion') },
+        });
+        return;
+      }
+      log.error(`WeaveDoc upgrade failed: ${error instanceof Error ? error.message : String(error)}`);
+      res.status(500).json({
+        error: { code: 'WEAVEDOC_UPGRADE_FAILED', message: req.t!('project.error.weavedocUpgradeFailed') },
       });
     }
   },

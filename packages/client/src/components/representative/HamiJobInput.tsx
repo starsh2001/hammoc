@@ -25,7 +25,7 @@ import { useRepresentativeName } from '../../hooks/useRepresentativeName';
 import { useProjectMentions, PROJECT_MENTION_LIST_ID, projectMentionOptionId } from '../../hooks/useProjectMentions';
 import { ProjectMentionPalette } from '../ProjectMentionPalette';
 import { ProjectMentionChips } from '../ProjectMentionChips';
-import type { HamiHandOffSeed } from './HamiUnreadList';
+import type { HamiHandOffSeed } from './HamiNotificationsList';
 
 export interface HamiJobInputHandle {
   /** Replace the text, add the seed's chips and put the caret at the end. */

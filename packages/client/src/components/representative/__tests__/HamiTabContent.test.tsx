@@ -1,6 +1,6 @@
 /**
- * Story 63.5 — Hami's tab content: the two branches with the summary's counts, the
- * Hami pages' own lists (answering a card, reading nothing by being on screen), the
+ * Story 63.5 — Hami's tab content: the branches (notifications · runs — 2026-12-23) with
+ * the summary's counts, the Hami pages' own lists (answering a card, reading nothing by being on screen), the
  * input (`@` chips, the reference line, Enter rules, IME), a background send with its
  * confirmation and errors, the unsent text kept across a remount, the hand-off filling
  * this input (no move), and the moves that close a covering frame.
@@ -82,19 +82,35 @@ describe('HamiTabContent', () => {
       projects: [project('p1', 'C:/work/billing-app'), project('res', 'C:/h/.hammoc/representative', { isRepresentativeResidence: true })],
       isLoading: false,
     });
-    useHamiTabStore.setState({ branch: 'decisions', draft: '', draftMentions: [], draftSending: false, focusPending: false, raised: false });
+    useHamiTabStore.setState({ branch: 'notifications', draft: '', draftMentions: [], draftSending: false, focusPending: false, raised: false });
   });
 
-  it('#1 the branches show the summary counts; a branch at 0 can still be picked', async () => {
-    api.summary.mockResolvedValue({ decisions: 0, inProgress: 0, unread: 3 });
+  it('#1 the branches show the summary counts — notifications = decisions + unread; a branch at 0 can still be picked', async () => {
+    api.summary.mockResolvedValue({ decisions: 2, inProgress: 0, unread: 3 });
+    api.listRuns.mockResolvedValue({ stopped: [], running: [], ended: [], endedOmitted: 0 });
     renderTab();
-    await waitFor(() => expect(screen.getByTestId('hami-tab-count-unread')).toHaveTextContent('3'));
-    expect(screen.getByTestId('hami-tab-count-decisions')).toHaveTextContent('0');
-    expect(screen.getByTestId('hami-tab-branch-decisions')).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByTestId('hami-tab-branch-unread'));
-    fireEvent.click(screen.getByTestId('hami-tab-branch-decisions'));
-    expect(screen.getByTestId('hami-tab-branch-decisions')).toHaveAttribute('aria-selected', 'true');
-    expect(useHamiTabStore.getState().branch).toBe('decisions');
+    await waitFor(() => expect(screen.getByTestId('hami-tab-count-notifications')).toHaveTextContent('5'));
+    expect(screen.getByTestId('hami-tab-count-runs')).toHaveTextContent('0');
+    expect(screen.queryByTestId('hami-tab-branch-decisions')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('hami-tab-branch-unread')).not.toBeInTheDocument();
+    expect(screen.getByTestId('hami-tab-branch-notifications')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('hami-tab-branch-runs'));
+    expect(screen.getByTestId('hami-tab-branch-runs')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByTestId('hami-tab-branch-notifications'));
+    expect(screen.getByTestId('hami-tab-branch-notifications')).toHaveAttribute('aria-selected', 'true');
+    expect(useHamiTabStore.getState().branch).toBe('notifications');
+  });
+
+  it('says "replying" with moving dots while one of Hami\'s conversations is working, live from the summary', async () => {
+    api.summary.mockResolvedValue({ decisions: 0, inProgress: 0, unread: 0, conversationsByProject: {} });
+    api.listRuns.mockResolvedValue({ stopped: [], running: [], ended: [], endedOmitted: 0 });
+    renderTab();
+    await waitFor(() => expect(api.summary).toHaveBeenCalled());
+    expect(screen.queryByTestId('hami-tab-working')).not.toBeInTheDocument();
+    emit('representative:summary', { decisions: 0, inProgress: 1, unread: 0, conversationsByProject: { res: 1 } });
+    expect(screen.getByTestId('hami-tab-working')).toHaveTextContent('Hami 응답 중');
+    emit('representative:summary', { decisions: 0, inProgress: 1, unread: 0, conversationsByProject: { p1: 1 } });
+    expect(screen.queryByTestId('hami-tab-working')).not.toBeInTheDocument();
   });
 
   it('the runs branch (2026-10-21) counts the runs and holds the runs list — a row moves and calls onNavigate', async () => {
@@ -116,15 +132,26 @@ describe('HamiTabContent', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 
-  it('#2 the decisions branch holds the decisions list — a card answers with decisions:respond', async () => {
+  it('#2 the notifications branch holds the waiting cards — collapsed; details answer with decisions:respond', async () => {
     renderTab();
     emit('decisions:list', { items: [decision('r1')], omitted: 0 });
+    const row = await screen.findByTestId('decision-item');
+    expect(screen.queryByLabelText('승인')).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByTestId('hami-notification-details'));
     await userEvent.click(screen.getByLabelText('승인'));
     expect(mockSocket.emit).toHaveBeenCalledWith('decisions:respond', expect.objectContaining({ sessionId: 'sess-b', requestId: 'r1', approved: true }), expect.any(Function));
   });
 
-  it('#3 the unread branch on screen through several updates reads nothing', async () => {
-    useHamiTabStore.setState({ branch: 'unread' });
+  it('#2b tapping a notification goes to its conversation, reads news, and calls onNavigate', async () => {
+    renderTab();
+    const row = await screen.findByTestId('hami-unread-item');
+    await act(async () => { fireEvent.click(within(row).getByTestId('hami-notification-open')); });
+    expect(api.newsRead).toHaveBeenCalledWith({ items: [{ id: 'ok', at: 7 }] });
+    expect(screen.getByTestId('chat-page')).toBeInTheDocument();
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('#3 the notifications branch on screen through several updates reads nothing', async () => {
     renderTab();
     await screen.findByTestId('hami-unread-item');
     emit('representative:summary', { decisions: 2, inProgress: 0, unread: 3 });
@@ -246,10 +273,10 @@ describe('HamiTabContent', () => {
   });
 
   it('#9 [Hand to Hami] fills this input (text replaced, chip), focuses it — no move, no read', async () => {
-    useHamiTabStore.setState({ branch: 'unread', draft: 'old text' });
+    useHamiTabStore.setState({ draft: 'old text' });
     renderTab();
     await screen.findByTestId('hami-unread-item');
-    await act(async () => { fireEvent.click(within(screen.getByTestId('hami-unread-item')).getAllByRole('button')[0]); });
+    await act(async () => { fireEvent.click(within(screen.getByTestId('hami-unread-item')).getByTestId('hami-notification-details')); });
     const readsAfterOpen = api.newsRead.mock.calls.length;
     fireEvent.click(await screen.findByTestId('hami-unread-hand-off'));
     expect(input().value).toBe('@billing-app "title ok" 대화(세션 s-ok)에 대해: ');
@@ -262,13 +289,12 @@ describe('HamiTabContent', () => {
   });
 
   it("#10 [Open conversation] and Hami's screen link call onNavigate", async () => {
-    useHamiTabStore.setState({ branch: 'unread' });
     renderTab();
     await act(async () => { fireEvent.click(screen.getByTestId('hami-tab-open-screen')); });
     expect(mockOpenHami).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledTimes(1);
     await screen.findByTestId('hami-unread-item');
-    await act(async () => { fireEvent.click(within(screen.getByTestId('hami-unread-item')).getAllByRole('button')[0]); });
+    await act(async () => { fireEvent.click(within(screen.getByTestId('hami-unread-item')).getByTestId('hami-notification-details')); });
     fireEvent.click(await screen.findByTestId('hami-unread-open-conversation'));
     expect(onNavigate).toHaveBeenCalledTimes(2);
   });

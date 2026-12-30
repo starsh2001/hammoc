@@ -54,7 +54,7 @@ const news = (over: Partial<RepresentativeNewsItem> & { id: string }): Represent
 
 describe('buildRepresentativeSummary', () => {
   it('all zero → three zeros and no latest', () => {
-    expect(buildRepresentativeSummary(classified(), [])).toEqual({ decisions: 0, inProgress: 0, unread: 0, decisionsBySession: {} });
+    expect(buildRepresentativeSummary(classified(), [])).toEqual({ decisions: 0, inProgress: 0, unread: 0, hamiReplies: 0, conversationsByProject: {}, decisionsBySession: {} });
   });
 
   it('counts every card, progressing trees plus conversations, and every unread news item (Story 63.2)', () => {
@@ -104,6 +104,27 @@ describe('buildRepresentativeSummary', () => {
       s2: { projectSlug: 'proj', count: 1 },
       s3: { projectSlug: 'other', count: 1 },
     });
+  });
+
+  it('counts the Hami replies among the unread apart', () => {
+    const unread = [news({ id: 'a' }), news({ id: 'b', kind: 'hamiReply' }), news({ id: 'c', kind: 'hamiReply' })];
+    const summary = buildRepresentativeSummary(classified(), unread);
+    expect(summary.unread).toBe(3);
+    expect(summary.hamiReplies).toBe(2);
+  });
+
+  // Epic 66 decision 14: the split carries no residence judgment — the screens pick Hami's share.
+  it('splits the running conversations by project, keyed by the slug comparison key', () => {
+    const summary = buildRepresentativeSummary(classified({
+      conversations: [
+        { projectSlug: 'Proj', sessionId: 'a', startedAt: 1 },
+        { projectSlug: 'Proj', sessionId: 'b', startedAt: 2 },
+        { projectSlug: 'other', sessionId: 'c', startedAt: 3 },
+      ],
+    }), []);
+    expect(summary.inProgress).toBe(3);
+    const key = process.platform === 'win32' ? 'proj' : 'Proj';
+    expect(summary.conversationsByProject).toEqual({ [key]: 2, other: 1 });
   });
 
   it('latest = the newest event across the groups; a run is titled by its display name, news by its title', () => {
@@ -161,7 +182,7 @@ describe('getRepresentativeSummary — the news computation shared with the list
     const failed = await getRepresentativeSummary({ snapshot }, () => {
       throw new Error('registry unavailable');
     });
-    expect(failed).toEqual({ decisions: 0, inProgress: 0, unread: 0, decisionsBySession: {} });
+    expect(failed).toEqual({ decisions: 0, inProgress: 0, unread: 0, hamiReplies: 0, conversationsByProject: {}, decisionsBySession: {} });
   });
 });
 

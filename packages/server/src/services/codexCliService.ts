@@ -133,7 +133,22 @@ const MODEL_LIST_TTL_MS = 10 * 60 * 1000;
 interface CodexConfigDefaults {
   model?: string;
   effort?: string;
+  /** `windows.sandbox` (`unelevated` / `elevated`) — unset means Codex has no Windows sandbox to run. */
+  windowsSandbox?: string;
+  /** `config/read` failed — the fields above are unknown, not unset. */
+  unread?: true;
 }
+
+/**
+ * The Windows sandbox Hammoc names for a turn when the user's Codex config names none.
+ * With no `windows.sandbox`, Codex on Windows runs a write sandbox as `readOnly` with no
+ * warning ([observed] 0.164.0 and 0.177.4: `windowsSandbox/readiness` = `notConfigured`,
+ * the thread echoes `readOnly`, writes fail). `unelevated` needs no administrator rights,
+ * is what the engine's own `windowsSandbox/setupStart {mode:'unelevated'}` writes into
+ * `config.toml`, and as a spawn override reads `ready` and runs `workspaceWrite` while
+ * leaving `config.toml` alone ([observed] 0.177.4, throwaway CODEX_HOME).
+ */
+export const CODEX_WINDOWS_SANDBOX_OVERRIDE = 'windows.sandbox="unelevated"';
 
 /** Every sub-agent source kind of `thread/list` (schema 0.164.0 ThreadSourceKind). */
 const SUB_AGENT_SOURCE_KINDS = ['subAgent', 'subAgentReview', 'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther'];
@@ -230,15 +245,23 @@ export interface CodexCliServiceDeps {
   appServerClientFactory?: (opts: { binaryPath: string; cwd: string }) => CodexModelListClient;
 }
 
-/** What `deleteThreads` did: deleted, or kept because a fork still reads its history (RU-09.1.2 v2 #44). */
+/**
+ * What `deleteThreads` did: deleted, or kept because another thread still reads its history — a
+ * fork (RU-09.1.2 v2 #44) or an attached side chat.
+ */
 export interface CodexThreadDeleteResult {
   deleted: Set<string>;
   stillReferenced: Set<string>;
 }
 
-/** The engine's refusal to delete a thread a fork's history still points into [observed 0.164.0: -32600]. */
-function isForkReferencedRefusal(err: unknown): boolean {
-  return err instanceof Error && /forked history still references/i.test(err.message);
+/**
+ * The engine's refusal to delete a thread another thread still depends on: a fork's history points
+ * into it [observed 0.164.0: -32600 `forked history still references it`], or an attached side chat
+ * (the Codex app's `attachToSource`, hidden from the default `thread/list`) hangs off it [0.177.4
+ * binary: `cannot delete thread while attached thread (…) exists; delete the attached thread first`].
+ */
+function isStillReferencedRefusal(err: unknown): boolean {
+  return err instanceof Error && /forked history still references|delete the attached thread first/i.test(err.message);
 }
 
 /**
@@ -575,18 +598,51 @@ export class CodexCliService {
   private async readConfigDefaults(client: CodexModelListClient, projectDir?: string): Promise<CodexConfigDefaults> {
     try {
       const result = (await client.request('config/read', projectDir ? { cwd: projectDir } : {})) as
-        | { config?: { model?: unknown; model_reasoning_effort?: unknown } }
+        | { config?: { model?: unknown; model_reasoning_effort?: unknown; windows?: { sandbox?: unknown } | null } }
         | undefined;
       const model = result?.config?.model;
       const effort = result?.config?.model_reasoning_effort;
+      const windowsSandbox = result?.config?.windows?.sandbox;
       return {
         ...(typeof model === 'string' && model ? { model } : {}),
         ...(typeof effort === 'string' && effort ? { effort } : {}),
+        ...(typeof windowsSandbox === 'string' && windowsSandbox ? { windowsSandbox } : {}),
       };
     } catch (error) {
       log.debug('Codex config/read failed:', error instanceof Error ? error.message : error);
-      return {};
+      return { unread: true };
     }
+  }
+
+  /**
+   * The spawn override that gives a turn in `projectDir` a Windows sandbox — only when the
+   * effective config (home + project layers, `config/read {cwd}`) names none, so a user's own
+   * `elevated` (or `unelevated`) choice is never overridden. Undefined when one is named, or
+   * when the config could not be read (no guess over a choice Hammoc cannot see). Shares the
+   * config-file-signed cache with the model list, so a warm selector costs no extra process.
+   */
+  async windowsSandboxOverride(projectDir?: string): Promise<string | undefined> {
+    const key = projectDir ?? '';
+    const signature = await signatureOf(this.configFiles(projectDir));
+    let config = this.configModelCache.get(key);
+    if (!config || config.signature !== signature || config.config.unread) {
+      const binaryPath = this.resolveCodexPath();
+      if (!binaryPath) return undefined;
+      const client = this.appServerClientFactory({ binaryPath, cwd: os.homedir() });
+      try {
+        await client.start();
+        config = { config: await this.readConfigDefaults(client, projectDir), signature };
+        if (!config.config.unread) this.configModelCache.set(key, config);
+      } catch (error) {
+        log.debug('Codex config read for the Windows sandbox failed:', error instanceof Error ? error.message : error);
+        return undefined;
+      } finally {
+        await client.shutdown().catch(() => {
+          /* best-effort teardown */
+        });
+      }
+    }
+    return config.config.unread || config.config.windowsSandbox ? undefined : CODEX_WINDOWS_SANDBOX_OVERRIDE;
   }
 
   // ---- account/rateLimits/read — live usage (Story 44.5 Task 2.2) --------
@@ -666,7 +722,9 @@ export class CodexCliService {
    * it` — a fork's rollout holds only a cut into its source's, so the source is the fork's
    * earlier conversation). Those ids come back in `stillReferenced`, apart from the failures:
    * the caller must keep them, and they delete once the last fork referencing them is gone
-   * (RU-09.1.2 v2 #44 — observed 0.164.0, a fresh app-server, a fork of a fork included).
+   * (RU-09.1.2 v2 #44 — observed 0.164.0, a fresh app-server, a fork of a fork included). A
+   * thread with an attached side chat (0.177.4) is refused the same way and kept the same way —
+   * the fallback must not unlink the rollout the side chat still reads.
    */
   async deleteThreads(threadIds: readonly string[]): Promise<CodexThreadDeleteResult> {
     const deleted = new Set<string>();
@@ -691,9 +749,9 @@ export class CodexCliService {
           await client.request('thread/delete', { threadId });
           deleted.add(threadId);
         } catch (err) {
-          if (isForkReferencedRefusal(err)) {
+          if (isStillReferencedRefusal(err)) {
             stillReferenced.add(threadId);
-            log.info(`Codex thread ${threadId} kept: a fork still reads its history`);
+            log.info(`Codex thread ${threadId} kept: another thread still reads its history`);
             continue;
           }
           log.warn(`Codex thread/delete failed for ${threadId}: ${err instanceof Error ? err.message : String(err)}`);

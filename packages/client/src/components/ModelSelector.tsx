@@ -102,9 +102,11 @@ export const MODEL_GROUPS: ModelGroup[] = [
   {
     label: 'Claude 5.x',
     models: [
-      { value: 'claude-opus-5-5', label: 'Opus 5.5', descriptionKeys: ['model.codingAgentic', 'model.oneMContext'] },
+      { value: 'claude-opus-5-6', label: 'Opus 5.6', descriptionKeys: ['model.codingAgentic', 'model.oneMContext'] },
+      { value: 'claude-opus-5-5', label: 'Opus 5.5', descriptionKeys: ['model.oneMContext'] },
       { value: 'claude-opus-5', label: 'Opus 5', descriptionKeys: ['model.oneMContext'] },
-      { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', descriptionKeys: ['model.speedIntelligence', 'model.oneMContext'] },
+      { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6', descriptionKeys: ['model.speedIntelligence', 'model.oneMContext'] },
+      { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', descriptionKeys: ['model.oneMContext'] },
       { value: 'claude-sonnet-5', label: 'Sonnet 5', descriptionKeys: ['model.oneMContext'] },
       { value: 'claude-haiku-5-5', label: 'Haiku 5.5', descriptionKeys: ['model.fastestLowestCost'] },
     ],
@@ -118,8 +120,6 @@ export const MODEL_GROUPS: ModelGroup[] = [
       { value: 'claude-opus-4-6', label: 'Opus 4.6', descriptionKeys: ['model.oneMContext'] },
       { value: 'claude-sonnet-4-6', label: 'Sonnet 4.6', descriptionKeys: ['model.oneMOptIn'] },
       { value: 'claude-opus-4-5-20251101', label: 'Opus 4.5', description: '2025-11-01' },
-      { value: 'claude-sonnet-4-5-20250929', label: 'Sonnet 4.5', description: '2025-09-29' },
-      { value: 'claude-sonnet-4-20250514', label: 'Sonnet 4', description: '2025-05-14' },
       { value: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', description: '2025-10-01' },
     ],
   },
@@ -175,7 +175,7 @@ function getModelDisplayLabel(value: string, t: Translate): string {
   return base;
 }
 
-/** Extract a short display name from a full model ID (e.g. "claude-sonnet-4-5-20250929" → "Sonnet 4.5") */
+/** Extract a short display name from a full model ID (e.g. "claude-opus-4-5-20251101" → "Opus 4.5") */
 export function formatModelId(modelId: string): string {
   const base = stripNative1MSuffix(modelId);
   for (const group of MODEL_GROUPS) {
@@ -218,7 +218,7 @@ function getButtonVersion(model: string, activeModel: string | null | undefined)
  * The model the capability checks read when neither a selection nor an active model names one:
  * no model is sent, and the pinned engine then runs its own default — a Claude 5 model on every
  * first-party plan (Opus 5.5 on Max / Team Premium, Sonnet 5.5 otherwise; 0.3.322 engine,
- * RU-03.3 v2 verify14 #33). The engine names that pick `default`; it is judged like the bare
+ * RU-03.3 v2 verify14 #33 — the 0.3.357 engine still picks Opus 5.5 on Max, not Opus 5.6). The engine names that pick `default`; it is judged like the bare
  * aliases. Capability checks only — the trigger label and the Default row keep showing "unknown".
  */
 const ENGINE_DEFAULT_MODEL = 'default';
@@ -264,20 +264,22 @@ function supportsXHighEffort(model: string | null | undefined, activeModel: stri
 /**
  * What the engine runs at when no effort is sent, for XHigh-capable models.
  * Three tiers, as the engine's model table sets them (measured 2026-11-10 on the 0.3.322
- * engine — the effort a turn actually ran at, read from a Stop hook; 0.3.310 gave the same):
- *   · Medium — Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2.
+ * engine — the effort a turn actually ran at, read from a Stop hook; 0.3.310 gave the same;
+ * Opus 5.6 / Sonnet 5.6 measured 2026-12-23 on the 0.3.357 engine):
+ *   · Medium — Opus 5.6 / 5.5, Sonnet 5.6 / 5.5, Haiku 5.5 and Fable 5.2.
  *   · XHigh — Opus 4.7 only.
  *   · High — everything else (Opus 5 / 4.8, Sonnet 5, Fable 5.1 / 5).
  *
  * The bare aliases inherit whatever the pinned engine binary resolves them to: as of
- * the 0.3.322 engine `opus`, `sonnet`, `haiku` and `fable` map to claude-opus-5-5,
- * claude-sonnet-5-5, claude-haiku-5-5 and claude-fable-5-2 — all Medium.
+ * the 0.3.357 engine `opus`, `sonnet`, `haiku` and `fable` map to claude-opus-5-6,
+ * claude-sonnet-5-6, claude-haiku-5-5 and claude-fable-5-2 — all Medium.
  */
 function sdkDefaultEffort(model: string | null | undefined, activeModel: string | null | undefined): ThinkingEffort {
   const m = effectiveModelId(model, activeModel);
   if (
     isEngineAlias(m) ||
-    m.includes('opus-5-5') || m.includes('sonnet-5-5') || m.includes('haiku-5') || m.includes('fable-5-2')
+    m.includes('opus-5-6') || m.includes('opus-5-5') || m.includes('sonnet-5-6') || m.includes('sonnet-5-5') ||
+    m.includes('haiku-5') || m.includes('fable-5-2')
   ) return 'medium';
   if (m.includes('opus-4-7')) return 'xhigh';
   return 'high';

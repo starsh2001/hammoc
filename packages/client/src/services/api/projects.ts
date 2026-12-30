@@ -28,11 +28,17 @@ import type {
   MethodologyTransitionPreview,
   TransitionMethodologyRequest,
   TransitionMethodologyResponse,
+  GrovespecUpgradeResult,
+  WeavedocUpgradeResult,
   RelocationPlanResponse,
   RelocationStartResponse,
   RelocationListResponse,
   RelocationEventsResponse,
   RelocationForgetResponse,
+  ProjectArchivePreview,
+  ProjectArchiveResponse,
+  ProjectArchiveListResponse,
+  ProjectArchiveRestoreResponse,
 } from '@hammoc/shared';
 
 /**
@@ -87,6 +93,14 @@ export const projectsApi = {
   /** Transition a project's active methodology to another, archiving outgoing files (Story 43.5) */
   transitionMethodology: (projectSlug: string, body: TransitionMethodologyRequest) =>
     api.post<TransitionMethodologyResponse>(`/projects/${projectSlug}/transition-methodology`, body),
+
+  /** Move a GroveSpec project onto a newer bundled GroveSpec — the runtime swap, then the migrations, a commit each (Story BS-52) */
+  upgradeGrovespec: (projectSlug: string, version?: string) =>
+    api.post<GrovespecUpgradeResult>(`/projects/${projectSlug}/grovespec-upgrade`, version ? { version } : {}),
+
+  /** Move a WeaveDoc project onto a newer bundled WeaveDoc, a schema-3 mine onto schema 4 — a commit each (Story BS-54) */
+  upgradeWeavedoc: (projectSlug: string, version?: string) =>
+    api.post<WeavedocUpgradeResult>(`/projects/${projectSlug}/weavedoc-upgrade`, version ? { version } : {}),
 
   /** Get project settings with effective (merged) values */
   getSettings: (projectSlug: string) =>
@@ -168,4 +182,22 @@ export const projectsApi = {
   /** Open project root directory in the system's default file explorer (localhost only) */
   openExplorer: (projectSlug: string) =>
     api.post<{ success: boolean }>(`/projects/${projectSlug}/open-explorer`),
+  /** ISSUE-195: what archiving this project would pack, leave out and stop */
+  archivePreview: (projectSlug: string) =>
+    api.get<ProjectArchivePreview>(`/projects/${projectSlug}/archive/preview`),
+
+  /** ISSUE-195: pack the project and its conversation records, then remove the originals */
+  archive: (projectSlug: string) =>
+    api.post<ProjectArchiveResponse>(`/projects/${projectSlug}/archive`),
+
+  /** ISSUE-195: archived projects kept in the Hammoc data folder */
+  listArchives: () => api.get<ProjectArchiveListResponse>('/project-archives'),
+
+  /** ISSUE-195: unpack an archive back to its original paths */
+  restoreArchive: (archiveId: string) =>
+    api.post<ProjectArchiveRestoreResponse>(`/project-archives/${encodeURIComponent(archiveId)}/restore`),
+
+  /** ISSUE-195: delete an archive for good */
+  deleteArchive: (archiveId: string) =>
+    api.delete<{ success: boolean }>(`/project-archives/${encodeURIComponent(archiveId)}`),
 };

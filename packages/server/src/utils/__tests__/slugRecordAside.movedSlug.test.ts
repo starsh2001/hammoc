@@ -10,7 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'path';
 
 const moves = vi.hoisted(() => [] as Array<Record<string, unknown>>);
-vi.mock('../../services/agentRepoMoveBundle.js', () => ({
+vi.mock('../../services/agentRepoMoveBundle.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/agentRepoMoveBundle.js')>()),
   loadAgentRepoMove: async () => ({ listMoves: async () => [...moves].reverse() }), // newest first
 }));
 

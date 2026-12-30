@@ -27,6 +27,7 @@ import { LoadingSpinner } from '../components/LoadingSpinner';
 import { LayoutToggleButton } from '../components/LayoutToggleButton';
 import { ConnectionStatusIndicator } from '../components/ConnectionStatusIndicator';
 import { DiskSpaceBanner } from '../components/DiskSpaceBanner';
+import { SafeRestartBanner } from '../components/SafeRestartBanner';
 import { WeakPasswordBanner } from '../components/WeakPasswordBanner';
 import { HamiLayoutHeader } from '../components/representative/HamiLayoutHeader';
 import { HamiNewsBar } from '../components/representative/HamiNewsBar';
@@ -51,8 +52,9 @@ const tabs: Array<{ id: string; labelKey: string; icon: typeof LayoutDashboard; 
 ];
 
 /** Story 63.3: the residence's sub-pages besides its conversation list — no tab of their own
- * (the runs page joined them on 2026-10-21). */
-const HAMI_PAGES = ['decisions', 'unread', 'runs'];
+ * (the runs page joined them on 2026-10-21; decisions and unread became notifications on
+ * 2026-12-23 — their old addresses redirect there). */
+const HAMI_PAGES = ['notifications', 'decisions', 'unread', 'runs'];
 
 export function ProjectTabLayout() {
   const { t } = useTranslation('common');
@@ -339,6 +341,7 @@ export function ProjectTabLayout() {
       </header>
       )}
 
+      <SafeRestartBanner />
       <DiskSpaceBanner />
       <WeakPasswordBanner />
 

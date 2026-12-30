@@ -8,6 +8,10 @@ import { fileURLToPath } from 'url';
 import { isLocalIP, extractRequestIP, reachableHosts } from '../utils/networkUtils.js';
 import { config } from '../config/index.js';
 import { readDebugDefaults, type DebugDefaults } from '../utils/debugDefaults.js';
+import { getHammocHomeRoot } from '../utils/harnessPaths.js';
+import i18next from '../i18n.js';
+import { SafeRestartError, SafeRestartPlanner } from '../services/safeRestartService.js';
+import type { SafeRestartJobKind, SafeRestartKind, SafeRestartMode, SafeRestartStartRequest } from '@hammoc/shared';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Monorepo root: packages/server/src/controllers → ../../../..  (also works from dist/controllers)
@@ -143,14 +147,17 @@ function exitAfterEnginesClose(code: number): void {
 /**
  * Spawn a new process and exit the current server.
  * - 'prod'   → npm run prod (dev: build + start)
- * - 'update' → global: npm install -g + hammoc / npx: npx hammoc@latest
+ * - 'start'  → npm run start (dev: the safe restart built already — Story BS-53)
+ * - 'update' → global: npm install -g + hammoc / npx: npx hammoc@<version|latest>.
+ *   A failed global install still starts the server: npm rolls the install back, so the
+ *   version that was running comes up again instead of leaving no server at all (BS-53).
  *
  * Windows uses a cmd.exe batch script so the restarted server inherits a proper
  * Windows-format PATH. Git Bash converts PATH entries to POSIX format, which
  * cmd.exe cannot interpret — causing MCP servers (e.g. `npx @playwright/mcp`)
  * to fail with "'npx' is not recognized".
  */
-function spawnAndExit(mode: 'prod' | 'update'): void {
+function spawnAndExit(mode: 'prod' | 'start' | 'update', version?: string): void {
   if (isLauncherManaged()) {
     const code = mode === 'update' ? LAUNCHER_EXIT_UPDATE : LAUNCHER_EXIT_RESTART;
     console.log(`[server] Launcher-managed: exiting with code ${code} (${mode}); launcher performs the respawn.`);
@@ -161,6 +168,7 @@ function spawnAndExit(mode: 'prod' | 'update'): void {
   const nodeDir = path.dirname(process.execPath);
   const toUnix = (p: string) => p.replace(/\\/g, '/');
   const { name } = getPackageInfo();
+  const spec = `${name}@${version ?? 'latest'}`;
   // `prod` builds the checkout; `update` must stay out of the package it replaces.
   const workDir = mode === 'update' ? updateWorkDir() : MONOREPO_ROOT;
 
@@ -188,9 +196,10 @@ function spawnAndExit(mode: 'prod' | 'update'): void {
     let winCommand: string;
     if (mode === 'update') {
       if (isNpxInstall) {
-        winCommand = `"${path.join(nodeDir, 'npx.cmd')}" ${name}@latest`;
+        winCommand = `"${path.join(nodeDir, 'npx.cmd')}" ${spec}`;
       } else {
-        winCommand = `"${npmPath}" install -g ${name}@latest && "${npmPath}" exec hammoc`;
+        // `&`, not `&&`: the server starts whether or not the install succeeded.
+        winCommand = `"${npmPath}" install -g ${spec} & "${npmPath}" exec hammoc`;
       }
     } else {
       winCommand = `"${npmPath}" run ${mode}`;
@@ -233,9 +242,10 @@ function spawnAndExit(mode: 'prod' | 'update'): void {
   let command: string;
   if (mode === 'update') {
     if (isNpxInstall) {
-      command = `npx ${name}@latest`;
+      command = `npx ${spec}`;
     } else {
-      command = `"${toUnix(npmPath)}" install -g ${name}@latest && "${toUnix(npmPath)}" exec hammoc`;
+      // `;`, not `&&`: the server starts whether or not the install succeeded.
+      command = `"${toUnix(npmPath)}" install -g ${spec}; "${toUnix(npmPath)}" exec hammoc`;
     }
   } else {
     command = `"${toUnix(npmPath)}" run ${mode}`;
@@ -271,6 +281,202 @@ function spawnAndExit(mode: 'prod' | 'update'): void {
     detached: true,
     stdio: 'ignore',
   }));
+}
+
+// ── Story BS-53: safe restart ───────────────────────────────────────────────────────────
+
+/** Where a safe restart writes what it carries over to the next server. */
+function safeRestartRecordPath(): string {
+  return path.join(getHammocHomeRoot(), 'safe-restart.json');
+}
+
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+const BUILD_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * Prepare an update while this server runs: install the version into a staging folder (it
+ * must install here before anything stops — updateStaging.ts). Rejects with what failed.
+ */
+async function prepareUpdate(version: string): Promise<void> {
+  const { stageUpdate, createNpmRunner } = await import('../services/updateStaging.js');
+  await stageUpdate({
+    name: getPackageInfo().name,
+    version,
+    stagingDir: path.join(getHammocHomeRoot(), 'update-staging'),
+    runNpm: createNpmRunner(npmPath),
+  });
+}
+
+/** Build the development checkout beside the running one (stagedBuild.ts). Rejects with what failed. */
+async function prepareRebuild(): Promise<void> {
+  const { buildStaged } = await import('../services/stagedBuild.js');
+  await buildStaged(MONOREPO_ROOT, { timeoutMs: BUILD_TIMEOUT_MS });
+}
+
+/**
+ * Exit into the next server. A development rebuild first swaps its staged build in; anything
+ * that keeps the restart from starting puts the old build back and throws — this server stays.
+ */
+async function restartInto(next: { kind: 'rebuild' | 'update' | 'restart'; version?: string }): Promise<void> {
+  let installed: { rollback(): void } | undefined;
+  if (next.kind === 'rebuild') {
+    const { installStagedBuild } = await import('../services/stagedBuild.js');
+    installed = installStagedBuild(MONOREPO_ROOT);
+  }
+  try {
+    spawnAndExit(next.kind === 'update' ? 'update' : 'start', next.version);
+  } catch (err) {
+    installed?.rollback();
+    throw err;
+  }
+}
+
+/** The latest published version, or null when the registry cannot say. */
+async function latestPublishedVersion(): Promise<string | null> {
+  const result = await checkForUpdate();
+  return result.ok ? result.latestVersion : null;
+}
+
+/**
+ * The modules the planner reads synchronously — the websocket handlers (they import half the
+ * server; a static import here would close a cycle) and the runner registry. Loaded on first
+ * use by {@link loadSafeRestartParts}, which every entry into a plan awaits first: a plan
+ * exists only after they are in, so a read before that is a broken invariant, not a fallback.
+ */
+let wsParts: typeof import('../handlers/websocket.js') | undefined;
+let runnerParts: typeof import('../services/scriptRunner/scriptRunnerRegistry.js') | undefined;
+/** ISSUE-197: the services whose background work a plan waits for. */
+let jobParts: {
+  backup: typeof import('../services/backupRunService.js');
+  relocation: typeof import('../services/projectRelocationGate.js');
+  archive: typeof import('../services/projectArchiveService.js');
+  imageCleanup: typeof import('../services/codexImageCleanupService.js');
+} | undefined;
+
+async function loadSafeRestartParts(): Promise<void> {
+  wsParts ??= await import('../handlers/websocket.js');
+  runnerParts ??= await import('../services/scriptRunner/scriptRunnerRegistry.js');
+  jobParts ??= {
+    backup: await import('../services/backupRunService.js'),
+    relocation: await import('../services/projectRelocationGate.js'),
+    archive: await import('../services/projectArchiveService.js'),
+    imageCleanup: await import('../services/codexImageCleanupService.js'),
+  };
+}
+
+/** Background work running now (ISSUE-197) — what a plan waits for and an immediate restart cuts. */
+function listRestartJobs(): SafeRestartJobKind[] {
+  if (!jobParts) throw new Error('safe-restart used before its modules were loaded');
+  const jobs: SafeRestartJobKind[] = [];
+  const backup = jobParts.backup.backupRunService;
+  if (backup.isRunningOrPreparing()) jobs.push(backup.getState().operation === 'restore' ? 'restore' : 'backup');
+  if (jobParts.relocation.relocationGate.isActive()) jobs.push('relocation');
+  if (jobParts.archive.isProjectArchiveWorkRunning()) jobs.push('project-archive');
+  if (jobParts.imageCleanup.codexImageCleanupService.getState().status === 'running') jobs.push('codex-image-cleanup');
+  return jobs;
+}
+
+function ws(): typeof import('../handlers/websocket.js') {
+  if (!wsParts) throw new Error('safe-restart used before its modules were loaded');
+  return wsParts;
+}
+
+function runners(): typeof import('../services/scriptRunner/scriptRunnerRegistry.js') {
+  if (!runnerParts) throw new Error('safe-restart used before its modules were loaded');
+  return runnerParts;
+}
+
+export const safeRestartPlanner = new SafeRestartPlanner({
+  listTurns: () => ws().listTurnsForRestart(),
+  steer: (sessionId, content) => ws().steerSessionTurn(sessionId, content).then((r) => r.ok),
+  stopTurn: (sessionId) => ws().stopTurnForRestart(sessionId),
+  setHold: (on, lang) => ws().setRestartHold(on, lang),
+  heldItemCount: () => ws().heldChainItemCount(),
+  takeHeldItems: () => ws().takeHeldChainItems(),
+  restoreItems: (sessionId, carried, lang) => ws().restoreChainItemsAfterRestart(sessionId, carried, lang),
+  labelOf: (firstPrompt) => ws().foldConversationLabel(firstPrompt),
+  listRunners: () => runners().sharedScriptRunnerRegistry.listAll(),
+  listJobs: listRestartJobs,
+  pauseRunner: async (projectSlug, instanceId) => {
+    const { scriptRunnerHub } = await import('../services/scriptRunnerHubService.js');
+    await scriptRunnerHub.pause(projectSlug, instanceId);
+  },
+  resumeRunner: async (projectSlug, instanceId) => {
+    const { scriptRunnerHub } = await import('../services/scriptRunnerHubService.js');
+    // Not a person's resume: a run an interjection holds stays for that person (59.x).
+    await scriptRunnerHub.resume(projectSlug, instanceId, undefined, 'auto-resume');
+  },
+  resolveProjectPath: async (projectSlug) => {
+    const { projectService } = await import('../services/projectService.js');
+    return projectService.resolveOriginalPath(projectSlug);
+  },
+  broadcast: (status) => { ws().getIO().emit('server:safe-restart', status); },
+  prepareUpdate,
+  build: prepareRebuild,
+  discardBuild: async () => {
+    const { discardStagedBuild } = await import('../services/stagedBuild.js');
+    discardStagedBuild(MONOREPO_ROOT);
+  },
+  // A launcher-managed server is respawned (and built, if at all) by its launcher.
+  buildsHere: (kind) => kind === 'rebuild' && isDevMode && !isLauncherManaged(),
+  restart: async ({ kind, version, debugMode }) => {
+    const previousDebug = process.env.HAMMOC_DEBUG;
+    if (typeof debugMode === 'boolean') {
+      if (debugMode) process.env.HAMMOC_DEBUG = '1';
+      else delete process.env.HAMMOC_DEBUG;
+    }
+    // A tab polling the restart must not read this (still running) server as the new one.
+    buildState = { status: kind === 'update' ? 'updating' : 'building' };
+    try {
+      const builtHere = kind === 'rebuild' && isDevMode && !isLauncherManaged();
+      await restartInto({ kind: kind === 'update' ? 'update' : builtHere ? 'rebuild' : 'restart', ...(version ? { version } : {}) });
+    } catch (err) {
+      if (previousDebug === undefined) delete process.env.HAMMOC_DEBUG;
+      else process.env.HAMMOC_DEBUG = previousDebug;
+      buildState = { status: 'idle' };
+      throw err;
+    }
+  },
+  recordPath: safeRestartRecordPath,
+  text: (lang, key) => i18next.getFixedT(lang)(`server.safeRestart.${key}`),
+  now: () => Date.now(),
+});
+
+/** Boot: carry on what a safe restart left (BS-53) once the runners are restored. */
+export async function resumeAfterSafeRestart(runnersReady: Promise<unknown>): Promise<void> {
+  await loadSafeRestartParts();
+  await safeRestartPlanner.resumeFromRecord(runnersReady);
+}
+
+/** Refuse a plan the way the restart / update routes refuse theirs. */
+function refuseSafeRestart(req: Request, res: Response, kind: SafeRestartKind): boolean {
+  if (!isLocalIP(extractRequestIP(req))) {
+    res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+    return true;
+  }
+  if (kind === 'rebuild' && !isDevMode && !isLauncherManaged()) {
+    res.status(403).json({ error: { code: 'DEV_ONLY', message: req.t!('server.error.rebuildDevOnly') } });
+    return true;
+  }
+  if (kind === 'update' && isDevMode) {
+    res.status(403).json({ error: { code: 'DEV_ONLY', message: req.t!('server.error.useRebuildInDev') } });
+    return true;
+  }
+  if (buildState.status === 'building' || buildState.status === 'updating') {
+    res.status(409).json({ error: { code: 'BUILD_IN_PROGRESS', message: req.t!('server.error.operationInProgress') } });
+    return true;
+  }
+  return false;
+}
+
+function sendPlannerError(req: Request, res: Response, err: unknown): void {
+  if (err instanceof SafeRestartError) {
+    const status = err.code === 'UNKNOWN_TURN' ? 404 : 409;
+    res.status(status).json({ error: { code: err.code, message: req.t!(`server.error.safeRestart.${err.code}`) } });
+    return;
+  }
+  res.status(500).json({ error: { code: 'SAFE_RESTART_FAILED', message: err instanceof Error ? err.message : String(err) } });
 }
 
 export interface ServerInfo {
@@ -351,7 +557,7 @@ export const serverController = {
       res.status(403).json({ error: { code: 'DEV_ONLY', message: req.t!('server.error.rebuildDevOnly') } });
       return;
     }
-    if (buildState.status === 'building' || buildState.status === 'updating') {
+    if (buildState.status === 'building' || buildState.status === 'updating' || safeRestartActive()) {
       res.status(409).json({ error: { code: 'BUILD_IN_PROGRESS', message: req.t!('server.error.buildInProgress') } });
       return;
     }
@@ -360,19 +566,27 @@ export const serverController = {
     res.json({ message: req.t!('server.info.buildStarted') });
 
     const debugMode = req.body?.debugMode;
-    if (typeof debugMode === 'boolean') {
-      if (debugMode) process.env.HAMMOC_DEBUG = '1';
-      else delete process.env.HAMMOC_DEBUG;
-    }
+    const previousDebug = process.env.HAMMOC_DEBUG;
+    const setDebug = (value: string | undefined) => {
+      if (value === undefined) delete process.env.HAMMOC_DEBUG;
+      else process.env.HAMMOC_DEBUG = value;
+    };
+    if (typeof debugMode === 'boolean') setDebug(debugMode ? '1' : undefined);
 
-    console.log('[restart] Spawning new server via npm run prod (build + start)...');
+    // A launcher-managed server is respawned (and built, if at all) by its launcher. A
+    // development checkout builds first, beside the running build (Story BS-53): the server
+    // keeps serving meanwhile, and a failed build leaves it running on the build it has.
+    const buildsHere = isDevMode && !isLauncherManaged();
+    console.log(buildsHere ? '[restart] Building beside the running server, then restarting...' : '[restart] Restarting...');
     try {
-      spawnAndExit('prod');
+      if (buildsHere) await prepareRebuild();
+      await restartInto({ kind: buildsHere ? 'rebuild' : 'restart' });
     } catch (err) {
-      // Script-write failure (EACCES/ENOSPC) must not strand buildState at
-      // 'building' forever — every later restart/update would 409.
+      // A failed build or restart script must not strand buildState at 'building' forever —
+      // every later restart/update would 409. The tab polling reads 'failed' and says so.
       const message = err instanceof Error ? err.message : String(err);
-      console.error('[restart] Failed to prepare restart script:', message);
+      console.error('[restart] Not restarted:', message);
+      setDebug(previousDebug);
       buildState = { status: 'failed', error: `Restart preparation failed: ${message}` };
     }
   },
@@ -411,8 +625,14 @@ export const serverController = {
       res.status(403).json({ error: { code: 'DEV_ONLY', message: req.t!('server.error.useRebuildInDev') } });
       return;
     }
-    if (buildState.status === 'building' || buildState.status === 'updating') {
+    if (buildState.status === 'building' || buildState.status === 'updating' || safeRestartActive()) {
       res.status(409).json({ error: { code: 'UPDATE_IN_PROGRESS', message: req.t!('server.error.operationInProgress') } });
+      return;
+    }
+
+    const requested = req.body?.version;
+    if (requested !== undefined && (typeof requested !== 'string' || !SEMVER_RE.test(requested))) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'version must be the version to install (x.y.z)' } });
       return;
     }
 
@@ -422,10 +642,15 @@ export const serverController = {
 
     console.log(`[update] Updating ${name} (${isNpxInstall ? 'npx' : 'global'})...`);
     try {
-      spawnAndExit('update');
+      // The version installs into a staging folder first, while this server still runs
+      // (Story BS-53) — one that does not install stops here with the server up.
+      const version = requested ?? await latestPublishedVersion();
+      if (!version) throw new Error('the latest version could not be read from the registry');
+      await prepareUpdate(version);
+      await restartInto({ kind: 'update', version });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      console.error('[update] Failed to prepare update script:', message);
+      console.error('[update] Not updated:', message);
       buildState = { status: 'failed', error: `Update preparation failed: ${message}` };
     }
   },
@@ -434,4 +659,105 @@ export const serverController = {
   async buildStatus(_req: Request, res: Response): Promise<void> {
     res.json(readBuildStatus());
   },
+
+  /** GET /api/server/safe-restart/activity - what an immediate restart would cut now (BS-53) */
+  async safeRestartActivity(_req: Request, res: Response): Promise<void> {
+    try {
+      await loadSafeRestartParts();
+      res.json(safeRestartPlanner.activity());
+    } catch (err) {
+      res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : String(err) } });
+    }
+  },
+
+  /** GET /api/server/safe-restart - the safe-restart plan (Story BS-53) */
+  async safeRestartStatus(_req: Request, res: Response): Promise<void> {
+    res.json(safeRestartPlanner.status());
+  },
+
+  /** POST /api/server/safe-restart - start a plan: hold new work, wait, restart, resume (BS-53) */
+  async safeRestartStart(req: Request, res: Response): Promise<void> {
+    const body = (req.body ?? {}) as Partial<SafeRestartStartRequest>;
+    const kind = body.kind;
+    const mode = body.mode;
+    if ((kind !== 'rebuild' && kind !== 'update') || (mode !== 'when-idle' && mode !== 'now')) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'kind must be rebuild|update and mode when-idle|now' } });
+      return;
+    }
+    if (kind === 'update' && (typeof body.version !== 'string' || !SEMVER_RE.test(body.version))) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'version must be the version to install (x.y.z)' } });
+      return;
+    }
+    if (refuseSafeRestart(req, res, kind)) return;
+    try {
+      await loadSafeRestartParts();
+    } catch (err) {
+      res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : String(err) } });
+      return;
+    }
+    if (safeRestartActive()) {
+      sendPlannerError(req, res, new SafeRestartError('PLAN_ACTIVE', 'a restart is already being prepared'));
+      return;
+    }
+    // Answered at once: an update's download can take minutes — the plan's progress reaches
+    // every tab on `server:safe-restart`. No await between the check above and the start.
+    void safeRestartPlanner.start({
+      kind,
+      mode: mode as SafeRestartMode,
+      lang: req.language || 'en',
+      ...(kind === 'update' ? { version: body.version } : {}),
+      ...(typeof body.debugMode === 'boolean' ? { debugMode: body.debugMode } : {}),
+    }).catch((err) => console.error('[safe-restart] plan failed to start:', err instanceof Error ? err.message : String(err)));
+    res.json(safeRestartPlanner.status());
+  },
+
+  /** POST /api/server/safe-restart/cancel - call the plan off; everything held is given back */
+  async safeRestartCancel(req: Request, res: Response): Promise<void> {
+    if (!isLocalIP(extractRequestIP(req))) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+      return;
+    }
+    try {
+      res.json(safeRestartPlanner.cancel());
+    } catch (err) {
+      sendPlannerError(req, res, err);
+    }
+  },
+
+  /** POST /api/server/safe-restart/now - restart without waiting (the running turns are cut) */
+  async safeRestartNow(req: Request, res: Response): Promise<void> {
+    if (!isLocalIP(extractRequestIP(req))) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+      return;
+    }
+    try {
+      res.json(await safeRestartPlanner.restartNow());
+    } catch (err) {
+      sendPlannerError(req, res, err);
+    }
+  },
+
+  /** POST /api/server/safe-restart/stop-turn - stop one conversation the plan waits for */
+  async safeRestartStopTurn(req: Request, res: Response): Promise<void> {
+    if (!isLocalIP(extractRequestIP(req))) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Local access only' } });
+      return;
+    }
+    const sessionId = (req.body as { sessionId?: unknown } | undefined)?.sessionId;
+    if (typeof sessionId !== 'string' || !sessionId) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'sessionId is required' } });
+      return;
+    }
+    try {
+      res.json(safeRestartPlanner.stopTurn(sessionId));
+    } catch (err) {
+      sendPlannerError(req, res, err);
+    }
+  },
 };
+
+/** A plan is under way — the immediate restart / update would cut what it holds. */
+function safeRestartActive(): boolean {
+  const { phase } = safeRestartPlanner.status();
+  return phase !== 'idle' && phase !== 'failed';
+}

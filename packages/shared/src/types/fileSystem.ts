@@ -8,12 +8,16 @@
  * Response for GET /api/projects/:projectSlug/fs/read
  */
 export interface FileReadResponse {
-  /** File text content (null for binary files) */
+  /** File text content (null for binary files and for large files read without `full`) */
   content: string | null;
   /** Whether the file is binary */
   isBinary: boolean;
-  /** Whether the file was truncated (> 1MB) */
-  isTruncated: boolean;
+  /**
+   * A text file over the large-file size, read without `full`: `content` is null
+   * and the caller decides whether to ask for the whole text (`?full=1`). The text
+   * is never cut.
+   */
+  isLarge: boolean;
   /** File size in bytes */
   size: number;
   /** MIME type */
@@ -23,10 +27,16 @@ export interface FileReadResponse {
   /**
    * Content version of the text read (`<byte size>:<sha256 prefix>`, RU-15.1 v2 #3) —
    * the second half of the stale-write baseline, sent back as `expectedVersion`.
-   * Present only when `content` is the whole text (absent for binary and truncated
-   * reads) and from servers that know it.
+   * Present only when `content` is the text (absent for binary and large reads)
+   * and from servers that know it.
    */
   version?: string;
+  /**
+   * The file can be read but not saved here: it is outside the project (reads accept any local
+   * file, writes only the project's own). The editor opens it read-only instead of letting edits
+   * pile up that the save will refuse. Absent = writable (and from servers that predate it).
+   */
+  readOnly?: boolean;
 }
 
 /**

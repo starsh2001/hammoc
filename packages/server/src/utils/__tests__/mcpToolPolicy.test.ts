@@ -91,6 +91,11 @@ describe('mcpToolPolicy — read/side-effect classification (Task 2)', () => {
     'hammoc_project_commands_list',
     'hammoc_project_methodology_transition_preview',
     'hammoc_project_relocation_list',
+    // ISSUE-195
+    'hammoc_project_archive_preview',
+    'hammoc_project_archive_list',
+    // ISSUE-196
+    'hammoc_codex_image_cleanup_preview',
     // 61.5 — session tidy (R1)
     'hammoc_session_export',
     'hammoc_task_output',
@@ -182,11 +187,20 @@ describe('mcpToolPolicy — read/side-effect classification (Task 2)', () => {
     'hammoc_board_issues_migrate',
     // 61.4 — project management
     'hammoc_project_methodology_install',
+    'hammoc_grovespec_upgrade', // BS-52
+    'hammoc_weavedoc_upgrade', // BS-54
     'hammoc_project_settings_update',
     'hammoc_project_permission_settings_update',
     'hammoc_project_methodology_transition',
     'hammoc_project_delete',
     'hammoc_project_relocation_backup_delete',
+    // ISSUE-195
+    'hammoc_project_archive',
+    'hammoc_project_archive_restore',
+    'hammoc_project_archive_delete',
+    // ISSUE-196
+    'hammoc_codex_image_cleanup',
+    'hammoc_codex_image_cleanup_cancel',
     // 61.5 — session tidy + permission mode
     'hammoc_session_rename',
     'hammoc_session_pin',
@@ -198,6 +212,9 @@ describe('mcpToolPolicy — read/side-effect classification (Task 2)', () => {
     'hammoc_session_delete',
     'hammoc_session_cleanup_phantom',
     'hammoc_session_permission_mode',
+    // ISSUE-192 — a conversation's engine
+    'hammoc_session_mcp_reload',
+    'hammoc_session_engine_restart',
     // 61.6 — conversation flow
     'hammoc_session_send',
     'hammoc_session_steer',
@@ -689,6 +706,8 @@ const PROJECT_ADMIN_GRADES: Record<string, string> = {
   hammoc_project_methodology_transition_preview: 'R1',
   hammoc_project_relocation_list: 'R1',
   hammoc_project_methodology_install: 'R2',
+  hammoc_grovespec_upgrade: 'R2', // BS-52
+  hammoc_weavedoc_upgrade: 'R2', // BS-54
   hammoc_project_settings_update: 'R2',
   hammoc_project_permission_settings_update: 'R3',
   hammoc_project_methodology_transition: 'R5',
@@ -705,6 +724,8 @@ const SESSION_TIDY_GRADES: Record<string, string> = {
   hammoc_session_mark_all_read: 'R2',
   hammoc_task_kill: 'R2',
   hammoc_chain_reorder: 'R2',
+  hammoc_session_mcp_reload: 'R2',
+  hammoc_session_engine_restart: 'R2',
   hammoc_session_permission_mode: 'R3',
   hammoc_chain_remove: 'R5',
   hammoc_chain_clear: 'R5',
@@ -837,7 +858,7 @@ describe('grade roster (Story 61.1)', () => {
 
   it('grades the nine board tools (Story 61.3) — the reserved hammoc_board_update is now R2', () => {
     for (const [name, grade] of Object.entries(BOARD_GRADES)) expect(gradeOf(name)).toBe(grade);
-    expect(HAMMOC_MCP_TOOL_GRADES.size).toBe(36 + 9 + 14 + 13 + 8 + 3 + 18 + 25 + 28 + 5 + 14 + 2 + 1 + 1 + 1); // + Story 61.11's dashboard status + RU-05.1 v2 #13's confirmation status + RU-13.4 v2 #29's backup disconnect
+    expect(HAMMOC_MCP_TOOL_GRADES.size).toBe(36 + 9 + 14 + 13 + 8 + 3 + 18 + 25 + 28 + 5 + 14 + 2 + 1 + 1 + 1 + 2 + 1 + 1 + 5 + 3); // + ISSUE-196's three Codex image-cleanup tools + ISSUE-195's five project-archive tools + BS-54's WeaveDoc upgrade + BS-52's GroveSpec upgrade + Story 61.11's dashboard status + RU-05.1 v2 #13's confirmation status + RU-13.4 v2 #29's backup disconnect + ISSUE-192's engine MCP reload / restart
     expect(classifyHammocMcpTool('hammoc_board_update')).toBe('side-effect');
     expect(classifyHammocMcpTool('hammoc_board_list')).toBe('read');
     expect(classifyHammocMcpTool('hammoc_board_issue_read')).toBe('read');

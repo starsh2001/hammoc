@@ -64,6 +64,12 @@ interface ResidentEntry {
    * see {@link EngineResidencyRegistry.markCredentialChanged}.
    */
   credentialEpoch: number;
+  /**
+   * A person (or the session's own agent) asked for this conversation's engine to be restarted
+   * while it was busy (ISSUE-192). Like a credential change: no later turn reuses it, and the idle
+   * sweep closes it once it is not busy — see {@link EngineResidencyRegistry.requestRestart}.
+   */
+  restartRequested?: boolean;
 }
 
 /** An engine qualifies for residency only if it exposes the SDK-only lifecycle hooks. */
@@ -330,6 +336,34 @@ export class EngineResidencyRegistry {
     return entry !== undefined && entry.credentialEpoch !== this.credentialEpoch;
   }
 
+  /**
+   * Restart one conversation's engine (ISSUE-192): an engine reads its MCP servers, plugins,
+   * hooks and `CLAUDE.md` only when it starts, so a change to them reaches a conversation only
+   * through a fresh engine. Closed now when not busy — the next send resumes the conversation from
+   * its transcript on a new engine, as after an idle timeout. A busy engine (a turn in progress, a
+   * card awaiting a person, a detached follow-up still generating) is only marked: closing it
+   * would kill that work, and the caller may be the turn itself (its agent asking through a tool).
+   * A marked engine carries no further turn (the send path replaces it) and the idle sweep closes
+   * it as soon as it settles — the credential-change rule.
+   */
+  async requestRestart(sessionId: string): Promise<'closed' | 'scheduled' | 'none'> {
+    const entry = this.entries.get(sessionId);
+    if (!entry) return 'none';
+    if (await this.stillReclaimable(sessionId, entry.uses, this.now())) {
+      await this.evict(sessionId, 'restart');
+      return 'closed';
+    }
+    const current = this.entries.get(sessionId);
+    if (!current) return 'closed';
+    current.restartRequested = true;
+    return 'scheduled';
+  }
+
+  /** Whether a restart was asked for this session's engine while it was busy (see requestRestart). */
+  isRestartRequested(sessionId: string): boolean {
+    return this.entries.get(sessionId)?.restartRequested === true;
+  }
+
   /** Mark a turn of activity on a resident session (keeps it out of the idle sweep). */
   touch(sessionId: string): void {
     const entry = this.entries.get(sessionId);
@@ -477,16 +511,18 @@ export class EngineResidencyRegistry {
     // whatever its clock or viewer: it may no longer carry a turn, so keeping it only holds a
     // process with the previous account's token in memory. The recycle that skipped it
     // promised this sweep would collect it once it settled (SR-A v2 #4).
-    const stale = [...this.entries.keys()].filter((sessionId) => this.isCredentialStale(sessionId));
+    // A restart asked for while the engine was busy (requestRestart) is collected the same way.
+    const stale = [...this.entries.keys()].filter((sessionId) => this.isCredentialStale(sessionId) || this.isRestartRequested(sessionId));
     const idle = selectIdleExpired(this.infos(), idleTimeoutMs, now).filter((sessionId) => !stale.includes(sessionId));
     const candidates = [...stale, ...idle]
       .map((sessionId) => [sessionId, this.entries.get(sessionId)!.uses] as const);
     const evicted: string[] = [];
     for (const [sessionId, uses] of candidates) {
       const isStale = this.isCredentialStale(sessionId);
-      if (!isStale && this.isViewed(sessionId)) continue;
+      const isRestart = this.isRestartRequested(sessionId);
+      if (!isStale && !isRestart && this.isViewed(sessionId)) continue;
       if (!(await this.stillReclaimable(sessionId, uses, now))) continue;
-      await this.evict(sessionId, isStale ? 'credential-change' : 'idle');
+      await this.evict(sessionId, isStale ? 'credential-change' : isRestart ? 'restart' : 'idle');
       evicted.push(sessionId);
     }
     return [...evicted, ...await this.enforceCap([])];

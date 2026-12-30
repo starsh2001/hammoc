@@ -80,6 +80,11 @@
     "viewSubStories": "Ver sub-stories",
     "createNextStory": "Criar próxima story"
   },
+  "package": {
+    "works": "Trabalhos do pacote",
+    "noWorks": "Nenhum trabalho",
+    "openFile": "Abrir o arquivo do pacote"
+  },
   "story": {},
   "workflow": {
     "validateStoryOnly": "Validar story",
@@ -120,6 +125,7 @@
     "migrationFailed": "Falha ao migrar as issues."
   },
   "storyScanError": "Não foi possível ler as histórias ({{code}}); apenas as issues são exibidas. Verifique a causa na visão geral do projeto.",
+  "packageScanError": "Não foi possível ler os pacotes de trabalho; apenas as issues são exibidas. Verifique a causa na visão geral do projeto.",
   "migration": {
     "legacyIssues": "{{count}} issues usam o formato antigo. Migrar para o novo formato ISSUE-N?",
     "legacyIssues_one": "{{count}} issue usa o formato antigo. Migrar para o novo formato ISSUE-N?",
@@ -135,6 +141,39 @@
     "list": "Visualização em lista",
     "lessColumns": "Mostrar menos colunas",
     "moreColumns": "Mostrar mais colunas"
+  },
+  "grouping": {
+    "label": "Agrupar colunas por",
+    "status": "Colunas por status",
+    "category": "Colunas por categoria"
+  },
+  "category": {
+    "epic": "Épicos",
+    "story": "Histórias",
+    "package": "Pacotes de trabalho",
+    "work": "Trabalhos",
+    "conflict": "Conflitos",
+    "question": "Perguntas",
+    "gap": "Lacunas",
+    "humanQueue": "Fila de decisão humana",
+    "bug": "Bugs",
+    "improvement": "Melhorias",
+    "issue": "Issues sem classificação",
+    "other": "Outros"
+  },
+  "closedFold": "Fechados {{count}}",
+  "weavedoc": {
+    "openDialog": "Resolver",
+    "openLedger": "Abrir arquivo de registro",
+    "scanError": "Não foi possível ler os itens do WeaveDoc; só os outros cartões são mostrados. ({{message}})",
+    "conflictsUnknown": "Não foi possível ler .weavedoc-state/conflicts.json, então os conflitos abertos não podem ser estabelecidos: nenhum cartão de conflito não quer dizer nenhum conflito.",
+    "weakSignal": "sinal fraco",
+    "ownership": {
+      "userOnly": "Só você",
+      "recommended": "Pessoa recomendada",
+      "machine": "A máquina pode decidir",
+      "untagged": "Sem tag de propriedade"
+    }
   },
   "sort": {
     "label": "Modo de ordenação",

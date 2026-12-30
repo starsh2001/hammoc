@@ -7,7 +7,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EditorView } from '@codemirror/view';
-import { FileText, X, Loader2, Eye, Pencil, Download, AlertTriangle } from 'lucide-react';
+import { FileText, X, Loader2, Eye, Pencil, Download, AlertTriangle, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { useFileStore } from '../../stores/fileStore';
@@ -51,7 +51,8 @@ export function TextEditor() {
     isDirty,
     isLoading,
     isSaving,
-    isTruncated,
+    isLarge,
+    readOnly,
     error,
     isMarkdownPreview,
     externalStatus,
@@ -61,6 +62,7 @@ export function TextEditor() {
     setContent,
     resetError,
     openFileInEditor,
+    openLargeFileInFull,
     toggleMarkdownPreview,
     pendingNavigation,
     confirmPendingNavigation,
@@ -73,6 +75,8 @@ export function TextEditor() {
 
   const { t } = useTranslation('common');
   const [showConfirm, setShowConfirm] = useState(false);
+  // The user answered "keep closed" to the large-file prompt for the file now open
+  const [largeDeclined, setLargeDeclined] = useState(false);
   const editorRef = useRef<EditorView | null>(null);
   const lastFileRef = useRef<{ projectSlug: string; path: string } | null>(null);
 
@@ -139,7 +143,11 @@ export function TextEditor() {
     if (openFile) {
       lastFileRef.current = { ...openFile };
     }
+    // Every open asks again about a large file
+    setLargeDeclined(false);
   }, [openFile]);
+
+  const showLargePrompt = isLarge && !largeDeclined && !isLoading;
 
   const handleReopen = useCallback(() => {
     if (lastFileRef.current) {
@@ -167,8 +175,8 @@ export function TextEditor() {
 
   // Escape closes the editor when it is the topmost overlay
   useOverlayEscape(!!openFile, () => {
-    // Pending navigation ConfirmModal is open — let it handle its own Escape
-    if (pendingNavigation) return;
+    // Pending navigation / large-file ConfirmModal is open — let it handle its own Escape
+    if (pendingNavigation || showLargePrompt) return;
     if (showConfirm) {
       setShowConfirm(false);
       return;
@@ -246,6 +254,16 @@ export function TextEditor() {
             {isDirty && (
               <span className="text-xs font-bold text-amber-500 shrink-0">M</span>
             )}
+            {readOnly && (
+              <span
+                className="inline-flex items-center gap-1 shrink-0 text-xs text-gray-500 dark:text-gray-400"
+                title={t('editor.readOnlyHint')}
+                data-testid="editor-read-only"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {t('editor.readOnlyBadge')}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 ml-3 shrink-0">
             {isPreviewable && (
@@ -270,7 +288,7 @@ export function TextEditor() {
             )}
             <button
               onClick={() => handleSave()}
-              disabled={!isDirty || isSaving}
+              disabled={!isDirty || isSaving || readOnly}
               title={t('editor.saveShortcut')}
               className="px-3 py-1 text-sm font-medium whitespace-nowrap text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 rounded disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
@@ -325,13 +343,31 @@ export function TextEditor() {
               </button>
             )}
           </div>
+        ) : isLarge ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 text-gray-500 dark:text-gray-400" data-testid="large-file-panel">
+            <p className="max-w-full text-center px-4">{t('editor.largeFileNotOpened')}</p>
+            {fileSize !== null && (
+              <p className="text-xs text-gray-400 dark:text-gray-500">{formatBytes(fileSize)}</p>
+            )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={() => openLargeFileInFull()}
+                className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors"
+              >
+                {t('editor.largeFileOpen')}
+              </button>
+              <a
+                href={fileSystemApi.getDownloadUrl(openFile.projectSlug, openFile.path)}
+                download
+                className="inline-flex items-center gap-2 px-4 py-2 text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-surface-subtle hover:bg-gray-200 dark:hover:bg-surface-hover rounded transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                {t('files.download')}
+              </a>
+            </div>
+          </div>
         ) : (
           <>
-            {isTruncated && (
-              <div className="px-4 py-2 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-xs border-b border-amber-200 dark:border-amber-800">
-                {t('editor.fileTruncated')}
-              </div>
-            )}
             {externalStatus !== 'synced' && (
               <div
                 role="alert"
@@ -410,6 +446,8 @@ export function TextEditor() {
                     theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
                     onChange={(value: string) => setContent(value)}
                     onCreateEditor={handleEditorCreated}
+                    readOnly={readOnly}
+                    editable={!readOnly}
                     height="100%"
                     style={{ height: '100%' }}
                     basicSetup={{
@@ -418,8 +456,6 @@ export function TextEditor() {
                       tabSize: 2,
                       foldGutter: false,
                     }}
-                    readOnly={isTruncated}
-                    editable={!isTruncated}
                   />
                 </Suspense>
               </div>
@@ -441,6 +477,17 @@ export function TextEditor() {
           setShowConfirm(false);
         }}
         onCancel={() => setShowConfirm(false)}
+      />
+
+      {/* Large File Dialog — open the whole text, or keep it closed (download only, like a binary file) */}
+      <ConfirmModal
+        isOpen={showLargePrompt}
+        title={t('editor.largeFileTitle')}
+        message={t('editor.largeFileMessage', { size: fileSize !== null ? formatBytes(fileSize) : '' })}
+        confirmText={t('editor.largeFileOpen')}
+        cancelText={t('editor.largeFileKeepClosed')}
+        onConfirm={() => openLargeFileInFull()}
+        onCancel={() => setLargeDeclined(true)}
       />
 
       {/* Pending Navigation Confirm Dialog */}

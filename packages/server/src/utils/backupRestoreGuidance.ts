@@ -10,9 +10,9 @@
  *
  * ## Why these kinds, and only these
  *
- * The existence-check surface is exactly the nine {@link CREDENTIAL_EXCLUSIONS} entries plus
+ * The existence-check surface is exactly the {@link CREDENTIAL_EXCLUSIONS} entries plus
  * the redaction fields — nothing else was ever left out of the snapshot, so nothing else can
- * be "empty because of the backup". Some of the nine get a DEDICATED kind because their
+ * be "empty because of the backup". Some of them get a DEDICATED kind because their
  * failure mode is silent and needs its own words on screen:
  *
  *  - `tls`      — key.pem/cert.pem absent ⇒ the server quietly falls back to HTTP.

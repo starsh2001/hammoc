@@ -72,6 +72,20 @@ function migrateStatusToColumn(raw: Record<string, unknown>): BoardConfig {
   return { columns, badgeToColumn };
 }
 
+/**
+ * A saved config maps the badges there were when it was saved. Every badge added since — Story
+ * BS-55's `todo` · `fixing`, and an older one such as `qa-fixed` for a board saved before it —
+ * takes its default column when the saved columns still have it; otherwise it stays unmapped
+ * and its cards land in the first column, as before.
+ */
+function withNewBadges(config: BoardConfig): BoardConfig {
+  const columnIds = new Set(config.columns.map((c) => c.id));
+  const added = Object.entries(DEFAULT_BOARD_CONFIG.badgeToColumn).filter(
+    ([badge, column]) => !Object.prototype.hasOwnProperty.call(config.badgeToColumn, badge) && columnIds.has(column),
+  );
+  return added.length === 0 ? config : { ...config, badgeToColumn: { ...config.badgeToColumn, ...Object.fromEntries(added) } };
+}
+
 export interface BoardLayout {
   config: BoardConfig;
   /** Saved manual arrangement (columnId → ordered item ids). Absent when never arranged or malformed. */
@@ -91,7 +105,7 @@ export const boardService = {
         config = migrateStatusToColumn(raw);
       } else {
         const configErrors = validateBoardConfig(settings.boardConfig);
-        config = configErrors.length === 0 ? settings.boardConfig : DEFAULT_BOARD_CONFIG;
+        config = configErrors.length === 0 ? withNewBadges(settings.boardConfig) : DEFAULT_BOARD_CONFIG;
       }
     }
     // Saved manual arrangement (custom sort mode). Malformed persisted data is

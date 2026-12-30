@@ -112,6 +112,7 @@ const mockSetContent = vi.fn();
 const mockResetError = vi.fn();
 const mockOpenFileInEditor = vi.fn();
 const mockToggleMarkdownPreview = vi.fn();
+const mockOpenLargeFileInFull = vi.fn();
 
 let mockStoreState = {
   openFile: null as { projectSlug: string; path: string } | null,
@@ -119,7 +120,8 @@ let mockStoreState = {
   isDirty: false,
   isLoading: false,
   isSaving: false,
-  isTruncated: false,
+  isLarge: false,
+  fileSize: null as number | null,
   isMarkdownPreview: false,
   error: null as string | null,
   saveFile: mockSaveFile,
@@ -127,6 +129,7 @@ let mockStoreState = {
   setContent: mockSetContent,
   resetError: mockResetError,
   openFileInEditor: mockOpenFileInEditor,
+  openLargeFileInFull: mockOpenLargeFileInFull,
   toggleMarkdownPreview: mockToggleMarkdownPreview,
   pendingNavigation: null as { projectSlug: string; path: string } | null,
   confirmPendingNavigation: vi.fn(),
@@ -162,7 +165,8 @@ describe('TextEditor', () => {
       isDirty: false,
       isLoading: false,
       isSaving: false,
-      isTruncated: false,
+      isLarge: false,
+      fileSize: null,
       isMarkdownPreview: false,
       error: null,
       saveFile: mockSaveFile,
@@ -170,6 +174,7 @@ describe('TextEditor', () => {
       setContent: mockSetContent,
       resetError: mockResetError,
       openFileInEditor: mockOpenFileInEditor,
+      openLargeFileInFull: mockOpenLargeFileInFull,
       toggleMarkdownPreview: mockToggleMarkdownPreview,
       pendingNavigation: null,
       confirmPendingNavigation: vi.fn(),
@@ -253,6 +258,17 @@ describe('TextEditor', () => {
     expect(mockSetContent).toHaveBeenCalledWith('changed');
   });
 
+  it('TC-TE4b: a file outside the project opens read-only — badge shown, no editing', async () => {
+    mockStoreState.openFile = { projectSlug: 'test', path: '/home/u/.bashrc' };
+    mockStoreState.content = 'export X=1';
+    Object.assign(mockStoreState, { readOnly: true });
+
+    await renderAndWaitForEditor(<TextEditor />);
+
+    expect(screen.getByTestId('editor-read-only')).toBeDefined();
+    expect((screen.getByTestId('codemirror-textarea') as HTMLTextAreaElement).readOnly).toBe(true);
+  });
+
   it('TC-TE5: should show loading state', async () => {
     mockStoreState.openFile = { projectSlug: 'test', path: 'src/index.ts' };
     mockStoreState.isLoading = true;
@@ -308,14 +324,33 @@ describe('TextEditor', () => {
     expect(mockCloseEditor).toHaveBeenCalled();
   });
 
-  it('TC-TE10: should show truncation warning when isTruncated is true', async () => {
+  it('TC-TE10: a large file asks before opening — open loads it in full', async () => {
     mockStoreState.openFile = { projectSlug: 'test', path: 'large-file.txt' };
-    mockStoreState.content = 'partial...';
-    mockStoreState.isTruncated = true;
+    mockStoreState.isLarge = true;
+    mockStoreState.fileSize = 6 * 1024 * 1024;
 
     await renderAndWaitForEditor(<TextEditor />);
 
-    expect(screen.getByText(/크기 제한/)).toBeDefined();
+    expect(screen.getByTestId('confirm-modal')).toHaveTextContent('6.00 MB');
+    expect(screen.queryByTestId('codemirror-editor')).toBeNull();
+    fireEvent.click(screen.getByTestId('confirm-btn'));
+    expect(mockOpenLargeFileInFull).toHaveBeenCalledTimes(1);
+  });
+
+  it('TC-TE10b: keeping a large file closed leaves a download, like a binary file, and a way to open it', async () => {
+    mockStoreState.openFile = { projectSlug: 'test', path: 'large-file.txt' };
+    mockStoreState.isLarge = true;
+    mockStoreState.fileSize = 6 * 1024 * 1024;
+
+    await renderAndWaitForEditor(<TextEditor />);
+    fireEvent.click(screen.getByTestId('cancel-btn'));
+
+    expect(screen.queryByTestId('confirm-modal')).toBeNull();
+    const panel = screen.getByTestId('large-file-panel');
+    expect(panel.querySelector('a[download]')).not.toBeNull();
+    expect(screen.queryByTestId('codemirror-editor')).toBeNull();
+    fireEvent.click(screen.getByText('열기'));
+    expect(mockOpenLargeFileInFull).toHaveBeenCalledTimes(1);
   });
 
   it('TC-TE11: should call resetError and openFileInEditor on retry', async () => {

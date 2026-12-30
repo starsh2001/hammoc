@@ -10,8 +10,8 @@
  * card is for network/HTTP failures only.
  *
  * The version gate suppresses EVERY card (SM Decision 3). When a mine is
- * not schema v3, Story 45.1 skips content parsing entirely and every count in
- * the payload is zero — drawing the summary over those zeros would show a v2
+ * not schema 4, Story 45.1 skips content parsing entirely and every count in
+ * the payload is zero — drawing the summary over those zeros would show a v3
  * mine as "0 truths · 0 conflicts ✔ cleared to ship", which is a positive false
  * claim, not a blank state. The mine browser hangs on the same gate for the same
  * reason: with no cards parsed it would draw a full mine as an empty one, and
@@ -32,7 +32,7 @@
  * with no parse errors" is a state the server cannot produce.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronRight, HelpCircle, Info, PackageOpen } from 'lucide-react';
@@ -48,9 +48,10 @@ import { useProjectStore } from '../stores/projectStore.js';
 import { useMethodologyStatus } from '../hooks/useMethodologyStatus.js';
 import { useDashboardLaunches } from '../hooks/useDashboardLaunches.js';
 import type { WeavedocMineFocus } from '../utils/weavedocMine.js';
-import type { WeavedocMaterialsFocus, WeavedocOpenFocus } from '../utils/weavedocArtifacts.js';
+import type { WeavedocOpenFocus } from '../utils/weavedocArtifacts.js';
 import { legacyReattestPrompt } from '../utils/weavedocActions.js';
 import { startSessionWithPrompt } from '../utils/startSessionWithPrompt';
+import { WeavedocUpgradePanel } from '../components/overview/weavedoc/WeavedocUpgradePanel';
 
 import { OverviewNotice } from '../components/overview/OverviewNotice';
 import { ProjectOverviewPage } from './ProjectOverviewPage.js';
@@ -69,20 +70,45 @@ import { WeavedocDocumentsCard } from '../components/overview/weavedoc/WeavedocD
 import { WeavedocOpenItemsCard } from '../components/overview/weavedoc/WeavedocOpenItemsCard.js';
 
 /**
- * Migration doors, upstream's own refusal verbatim (versionGate): the in-place
- * migrator retired in WeaveDoc 0.6.15, so the current runtime's `upgrade`
- * subcommand no longer exists — the only paths are the PINNED bridge runtimes.
- * Version/commit literals, never translated — the bundled runtime's
- * `V1_BRIDGE` / `V2_BRIDGE` (artifact-contracts.mjs); since WeaveDoc 0.7.9 the
- * commits are the public repository's.
+ * Migration doors, upstream's own refusal verbatim (versionGate).
+ *
+ * v1 / v2 → v3: the in-place migrator retired in WeaveDoc 0.6.15, so the only
+ * paths are the PINNED bridge runtimes. Version/commit literals, never
+ * translated — the bundled runtime's `V1_BRIDGE` / `V2_BRIDGE`
+ * (artifact-contracts.mjs); since WeaveDoc 0.7.9 the commits are the public
+ * repository's.
+ *
+ * v3 → 4: the 0.12.0 runtime's own `migrate v4` (FORMATS.md "A bundle replaced
+ * over a schema-3 mine", handoff §4), run from the project's runtime once the
+ * 0.12.0 bundle is installed there — `version` first confirms it reads schema 4.
+ * A v1/v2 mine walks the bridges to v3, then the same migrate steps (a v3 mine
+ * is never sent to an old bridge). Commands are literals; what each one does is
+ * translated beside it.
  */
-const BRIDGE_STEPS: Partial<Record<NonNullable<WeavedocMineVersion['code']>, string[]>> = {
-  'VER-V2-UPGRADE': ['weavedoc bridge runtime v0.6.14 (commit ccdd8f8) — v2 → v3'],
-  'VER-V1-BRIDGE': [
-    'weavedoc bridge runtime v0.5.21 (commit a1c3687) — v1 → v2',
-    'weavedoc bridge runtime v0.6.14 (commit ccdd8f8) — v2 → v3',
-  ],
+interface MigrationStep {
+  command: string;
+  /** i18n key of the one-line note on what the step does. */
+  note?: string;
+}
+
+const MIGRATE_V4_STEPS: MigrationStep[] = [
+  { command: 'node .weavedoc/bin/weavedoc.mjs version', note: 'overview.weavedocVersion.stepVersion' },
+  { command: 'node .weavedoc/bin/weavedoc.mjs migrate v4 --check', note: 'overview.weavedocVersion.stepCheck' },
+  { command: 'node .weavedoc/bin/weavedoc.mjs migrate v4 --apply [--backup-to <dir>]', note: 'overview.weavedocVersion.stepApply' },
+  { command: 'node .weavedoc/bin/weavedoc.mjs migrate v4 --worklist', note: 'overview.weavedocVersion.stepWorklist' },
+];
+
+const V2_BRIDGE: MigrationStep = { command: 'weavedoc bridge runtime v0.6.14 (commit ccdd8f8) — v2 → v3' };
+const V1_BRIDGE: MigrationStep = { command: 'weavedoc bridge runtime v0.5.21 (commit a1c3687) — v1 → v2' };
+
+const MIGRATION_STEPS: Partial<Record<NonNullable<WeavedocMineVersion['code']>, MigrationStep[]>> = {
+  'VER-V3-MIGRATE': MIGRATE_V4_STEPS,
+  'VER-V2-UPGRADE': [V2_BRIDGE, ...MIGRATE_V4_STEPS],
+  'VER-V1-BRIDGE': [V1_BRIDGE, V2_BRIDGE, ...MIGRATE_V4_STEPS],
 };
+
+/** The two cautions FORMATS.md attaches to `migrate v4` — said before the steps run. */
+const MIGRATION_CAUTIONS = ['overview.weavedocVersion.cautionInFlight', 'overview.weavedocVersion.cautionSeals'];
 
 // ---------------------------------------------------------------------------
 // Version banner
@@ -94,6 +120,7 @@ function bannerKind(code: WeavedocMineVersion['code']): VersionBannerKind {
   switch (code) {
     case 'VER-V1-BRIDGE':
     case 'VER-V2-UPGRADE':
+    case 'VER-V3-MIGRATE':
       return 'migration';
     case 'VER-FUTURE':
     case 'VER-DISAGREE':
@@ -134,7 +161,9 @@ const BANNER_CHROME: Record<
 /**
  * Display and guidance only — the dashboard never runs the mine's own CLI
  * (Epic 45 hard constraint 7), so the migration command is shown as a string to
- * copy, not as a button. All three variants print the two measured version
+ * copy, not as a button. The one exception is the bundled runtime's
+ * `migrate v4`, run by the upgrade panel above it (Story BS-54): a v3 banner
+ * points there and keeps the steps for doing it by hand. All three variants print the two measured version
  * numbers, because the reason the gate closed lives in exactly those numbers.
  */
 function WeavedocVersionBanner({ version }: { version: WeavedocMineVersion }) {
@@ -143,6 +172,9 @@ function WeavedocVersionBanner({ version }: { version: WeavedocMineVersion }) {
   const chrome = BANNER_CHROME[kind];
   const Icon = chrome.icon;
   const absent = t('overview.weavedocVersion.absent');
+  const steps = MIGRATION_STEPS[version.code ?? 'VER-V3-MIGRATE'] ?? [];
+  // A v3 mine has its own wording (it only needs migrate v4); older ones walk the bridges first.
+  const body = kind === 'migration' && version.code === 'VER-V3-MIGRATE' ? 'overview.weavedocVersion.migrationBodyV3' : chrome.body;
 
   return (
     <div
@@ -157,7 +189,7 @@ function WeavedocVersionBanner({ version }: { version: WeavedocMineVersion }) {
           <code className="text-[11px] font-mono opacity-70">{version.code}</code>
         )}
       </div>
-      <p className="text-xs mb-2 opacity-90">{t(chrome.body)}</p>
+      <p className="text-xs mb-2 opacity-90">{t(body)}</p>
       <p className="text-xs mb-2 opacity-80">
         {t('overview.weavedocVersion.versions', {
           project: version.projectVersion ?? absent,
@@ -165,16 +197,23 @@ function WeavedocVersionBanner({ version }: { version: WeavedocMineVersion }) {
         })}
       </p>
       {kind === 'migration' && (
-        <div className="space-y-1">
-          {(BRIDGE_STEPS[version.code ?? 'VER-V2-UPGRADE'] ?? []).map((step, i, steps) => (
-            <code
-              key={step}
-              className="block text-xs font-mono px-2 py-1 rounded bg-black/5 dark:bg-black/30"
-            >
-              {steps.length > 1 ? `${i + 1}. ${step}` : step}
-            </code>
-          ))}
-        </div>
+        <>
+          <ul data-testid="weavedoc-migration-cautions" className="text-xs mb-2 list-disc list-inside space-y-0.5">
+            {MIGRATION_CAUTIONS.map((key) => (
+              <li key={key}>{t(key)}</li>
+            ))}
+          </ul>
+          <ol data-testid="weavedoc-migration-steps" className="space-y-1">
+            {steps.map((step, i) => (
+              <li key={step.command}>
+                <code className="block text-xs font-mono px-2 py-1 rounded bg-black/5 dark:bg-black/30 break-all">
+                  {`${i + 1}. ${step.command}`}
+                </code>
+                {step.note !== undefined && <p className="text-[11px] mt-0.5 ml-2 opacity-80">{t(step.note)}</p>}
+              </li>
+            ))}
+          </ol>
+        </>
       )}
     </div>
   );
@@ -289,31 +328,11 @@ function WeavedocParseNotices({
 /**
  * Parse errors — always, on both axes. `code` is printed because a diagnostic
  * code is a contract string: it is the only text a user can search or quote
- * back verbatim. The message is printed too: the human-turn rows that read
- * "unknown" jump here, and the sentence is what says why the bundled runtime
- * could not answer — a file name alone does not.
+ * back verbatim. The message is printed too: the sentence is what says why the
+ * bundled runtime could not answer — a file name alone does not.
  */
-function WeavedocParseErrors({
-  errors,
-  focusNonce,
-}: {
-  errors: WeavedocParseError[];
-  focusNonce: number | null;
-}) {
+function WeavedocParseErrors({ errors }: { errors: WeavedocParseError[] }) {
   const { t } = useTranslation('common');
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  // Seeded with the signal present at MOUNT, as the documents card's is: this
-  // alert unmounts when a refresh clears the errors, and remounting must not
-  // read the last jump as a new one.
-  const lastNonce = useRef(focusNonce);
-  useEffect(() => {
-    if (focusNonce === null || focusNonce === lastNonce.current) return;
-    lastNonce.current = focusNonce;
-    const details = detailsRef.current;
-    if (!details) return;
-    details.open = true;
-    details.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [focusNonce]);
 
   return (
     <OverviewNotice
@@ -321,7 +340,6 @@ function WeavedocParseErrors({
       title={t('overview.weavedocParseErrorTitle')}
       count={errors.length}
       testId="weavedoc-parse-errors"
-      detailsRef={detailsRef}
     >
       <p className="text-xs text-gray-600 dark:text-gray-300 mb-2">
         {t('overview.weavedocParseErrorBody', { count: errors.length })}
@@ -433,6 +451,7 @@ function WeavedocSection({
   projectSlug: string;
 }) {
   const { t } = useTranslation('common');
+  const navigate = useNavigate();
   // Dashboard-top run-engine override: everything below that launches a session
   // (offers, open-item actions, the reattest notice) dispatches with its answer.
   const engineState = useMethodologyEngineChoice(projectSlug);
@@ -450,17 +469,18 @@ function WeavedocSection({
   // the reader deliberately did not count), so they render, just not as alarm.
   const parseErrors = (data?.parseErrors ?? []).filter((e) => (e.severity ?? 'error') === 'error');
   const parseNotices = (data?.parseErrors ?? []).filter((e) => e.severity === 'notice');
-  // The full-text jump carries nothing but a bumped nonce — the browser owns
-  // its four filter axes and only needs to be told "go, again if need be".
+  // The browser jumps carry a lens and a bumped nonce — the browser owns its
+  // four filter axes and only needs to be told "go there, again if need be".
+  // They come from the summary's full-text cell and the human turn's review rows.
   const [mineFocus, setMineFocus] = useState<WeavedocMineFocus | null>(null);
-  // The other human-turn rows: five land on an open-item section, the stale
-  // row on the documents card, which has no inner state and needs the nonce only,
-  // and the two effect rows on the materials card, which opens the rows they name
-  // — or, when those two are unknown, on the parse-error alert, nonce only too.
+  const focusMine = (lens: WeavedocMineFocus['lens']) =>
+    setMineFocus((prev) => ({ lens, nonce: (prev?.nonce ?? 0) + 1 }));
+  // The other human-turn rows: the delta lands on its open-item section, the
+  // conflict, queue, question and gap rows on the board where those items are
+  // ruled (Story BS-57), and the stale row on the documents card, which has no
+  // inner state and needs the nonce only.
   const [openFocus, setOpenFocus] = useState<WeavedocOpenFocus | null>(null);
   const [docsNonce, setDocsNonce] = useState<number | null>(null);
-  const [parseErrorsNonce, setParseErrorsNonce] = useState<number | null>(null);
-  const [materialsFocus, setMaterialsFocus] = useState<WeavedocMaterialsFocus | null>(null);
 
   return (
     <div className="px-6 pt-6 space-y-4">
@@ -483,7 +503,17 @@ function WeavedocSection({
           {/* 0. run-engine override — scopes every launch surface below */}
           <MethodologyEngineSelect state={engineState} />
 
-          {/* 1. version banner */}
+          {/* 1. upgrade offer (Story BS-54) — on a closed v3 gate as well as an
+                 open one; its outcome outlives the offer (a done upgrade opens
+                 the gate), so it sits outside the gate branches */}
+          <WeavedocUpgradePanel
+            projectSlug={projectSlug}
+            offer={data.upgrade}
+            onSettled={retry}
+            engine={engineState.engine}
+          />
+
+          {/* 1b. version banner */}
           {!gateOpen && !uninitialized && <WeavedocVersionBanner version={data.mineVersion} />}
 
           {/* 2. summary — gate-gated. The full-text stat cell owns the mine
@@ -494,15 +524,13 @@ function WeavedocSection({
             <WeavedocSummaryCard
               data={data}
               isRefreshing={isRefreshing}
-              onFullTextJump={() =>
-                setMineFocus((prev) => ({ lens: 'fullText', nonce: (prev?.nonce ?? 0) + 1 }))
-              }
+              onFullTextJump={() => focusMine('fullText')}
             />
           )}
 
           {/* 3. parse errors — always, on both axes (see the component) */}
           {parseErrors.length > 0 && (
-            <WeavedocParseErrors errors={parseErrors} focusNonce={parseErrorsNonce} />
+            <WeavedocParseErrors errors={parseErrors} />
           )}
 
           {/* 3b. notices — the mine read clean; something was deliberately not
@@ -523,11 +551,12 @@ function WeavedocSection({
               onJump={(target) => {
                 if (target === 'documents') {
                   setDocsNonce((prev) => (prev ?? 0) + 1);
-                } else if (target === 'parseErrors') {
-                  setParseErrorsNonce((prev) => (prev ?? 0) + 1);
-                } else if (target === 'materialsPending' || target === 'materialsUnclear') {
-                  const attention = target === 'materialsPending' ? 'pending' : 'unclear';
-                  setMaterialsFocus((prev) => ({ attention, nonce: (prev?.nonce ?? 0) + 1 }));
+                } else if (target === 'truthsReview') {
+                  focusMine('review');
+                } else if (target === 'truthsUncurated') {
+                  focusMine('uncurated');
+                } else if (target !== 'delta') {
+                  navigate(`/project/${projectSlug}/board`);
                 } else {
                   setOpenFocus((prev) => ({ section: target, nonce: (prev?.nonce ?? 0) + 1 }));
                 }
@@ -544,22 +573,17 @@ function WeavedocSection({
             />
           )}
 
-          {/* 6-8. the mine itself, materials first (WeaveDoc 0.11.0): one search
-                over cards and the materials' own lines, then every original with
-                how far it got, then the truth browser. Same gate as the cards
-                above — a non-v3 mine was never content-parsed, so these would
-                show a full mine as an empty one. */}
+          {/* 6-8. the mine itself: one search over the current facts (search
+                protocol 2), then every original with how far it got, then the
+                truth browser. Same gate as the cards above — a mine that is not
+                schema 4 was never content-parsed, so these would show a full
+                mine as an empty one. */}
           {/* Keyed by project: a page kept alive across projects must not show
               one project's search or opened rows over another's (and a late
               answer must land in the instance that asked). */}
           {gateOpen && <WeavedocSearchCard key={`search-${projectSlug}`} data={data} projectSlug={projectSlug} />}
           {gateOpen && (
-            <WeavedocMaterialsCard
-              key={`materials-${projectSlug}`}
-              data={data}
-              projectSlug={projectSlug}
-              focus={materialsFocus}
-            />
+            <WeavedocMaterialsCard key={`materials-${projectSlug}`} data={data} projectSlug={projectSlug} />
           )}
           {gateOpen && (
             <WeavedocMineBrowser data={data} projectSlug={projectSlug} focus={mineFocus} />

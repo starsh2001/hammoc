@@ -229,4 +229,39 @@ describe('BS-47: the dashboard room is shared', () => {
     unsubscribe();
     expect(mockSocket.off).toHaveBeenCalledWith('connect', onConnect);
   });
+
+  it('shows a row kept from an earlier visit as loading until a response or its own live change confirms it', async () => {
+    // A row held from before this mount — live changes were not applied while unmounted.
+    useDashboardStore.setState({
+      projectStatuses: new Map([['project-a', mockStatus1], ['project-b', mockStatus2]]),
+      confirmedSlugs: new Set(['project-a', 'project-b']),
+    });
+    let resolve!: (v: { projects: DashboardProjectStatus[] }) => void;
+    vi.mocked(dashboardApi.getStatus).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+
+    const { result } = renderHook(() => useDashboard());
+    expect(result.current.isProjectStatusLoading('project-a')).toBe(true);
+    expect(result.current.isProjectStatusLoading('project-b')).toBe(true);
+    expect(result.current.isProjectStatusLoading('project-new')).toBe(true);
+
+    // A live change during the read confirms its own row only.
+    const onStatusChange = mockSocket.on.mock.calls.find((c) => c[0] === 'dashboard:status-change')![1];
+    act(() => onStatusChange({ projectSlug: 'project-b', status: { ...mockStatus2, activeSessionCount: 1 } }));
+    expect(result.current.isProjectStatusLoading('project-a')).toBe(true);
+    expect(result.current.isProjectStatusLoading('project-b')).toBe(false);
+
+    await act(async () => resolve({ projects: [{ ...mockStatus1, activeSessionCount: 0 }, mockStatus2] }));
+    expect(result.current.isProjectStatusLoading('project-a')).toBe(false);
+    expect(result.current.getProjectStatus('project-a')?.activeSessionCount).toBe(0);
+  });
+
+  it('treats rows as unconfirmed again after a disconnect', async () => {
+    const { result } = renderHook(() => useDashboard());
+    await act(async () => {});
+    act(() => useDashboardStore.setState({ confirmedSlugs: new Set(['project-a']) }));
+
+    const onDisconnect = mockSocket.on.mock.calls.find((c) => c[0] === 'disconnect')![1];
+    act(() => onDisconnect('transport close'));
+    expect(useDashboardStore.getState().confirmedSlugs.size).toBe(0);
+  });
 });

@@ -73,7 +73,7 @@ Lightweight Git access from the quick panel side bar:
 - Clicking a file in the Git tab opens a **slide panel** from the right side
 - Shows the diff for the selected file, inline by default
 - **Layout toggle** — Two buttons in the panel header switch between inline and side-by-side; the choice is remembered in this browser (separately from the chat diff viewer, §2.7). Hidden for binary or too-large files
-- **Binary and large files** — A binary file shows "Binary file differs" instead of a diff. A file whose compared version (the last commit, the staged copy, or the working copy) is over 1 MB — the same limit as the file viewer — shows "File is too large to show changes" and its content is not loaded
+- **Binary and large files** — A binary file shows "Binary file differs" instead of a diff. A file whose compared version (the last commit, the staged copy, or the working copy) is over 1 MB shows "File is too large to show changes" and its content is not loaded
 - **Close** — Click X button, click the backdrop, or press Escape
 
 ### 7.9 Git Repository Initialization

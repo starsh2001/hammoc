@@ -130,7 +130,7 @@
     "lightMode": "라이트 모드",
     "darkMode": "다크 모드",
     "menuLabel": "메뉴",
-    "missingClaudeCommands": "슬래시 커맨드가 작동하지 않습니다. BMad 재설정이 필요합니다. (.claude/commands 누락)",
+    "missingClaudeCommands": "슬래시 커맨드가 작동하지 않습니다. BMad v4 재설정이 필요합니다. (.claude/commands 누락)",
     "navigateToExisting": "기존 프로젝트로 이동합니다.",
     "createdButMethodologyFailed": "프로젝트가 생성되었지만 방법론 설치에 실패했습니다: {{error}}",
     "createdButMethodologyFailedRetry": "프로젝트가 생성되었지만 방법론 설치에 실패했습니다: {{error}} 다시 설치하려면 프로젝트 목록에서 이 프로젝트 카드의 ⋮ → '방법론 설치' 를 고르세요.",
@@ -138,7 +138,50 @@
     "installMethodology": "방법론 설치",
     "methodologyInstallSuccess": "방법론이 설치되었습니다.",
     "methodologyInstallFailed": "방법론 설치에 실패했습니다.",
-    "relocate": "위치 이동…"
+    "relocate": "위치 이동…",
+    "archive": {
+      "menu": "보관…",
+      "title": "프로젝트 보관",
+      "listTitle": "보관된 프로젝트",
+      "listButton": "보관된 프로젝트 ({{count}})",
+      "loading": "불러오는 중…",
+      "previewFailed": "보관할 내용을 읽지 못했습니다.",
+      "includes": "보관 파일에 들어가는 것",
+      "includesFolder": "프로젝트 폴더 — {{size}}, 파일 {{files}}개",
+      "includesRecords": "대화 기록 — {{size}} (Claude {{claude}}개, Codex {{codex}}개)",
+      "includesRunner": "스크립트 러너 기록 — {{size}}",
+      "excluded": "빼는 것 — {{size}}",
+      "excludedHint": "프로젝트 파일로 다시 만들 수 있는 폴더(의존성 설치, 빌드 결과, 캐시)입니다. 복원되지 않습니다.",
+      "stopsConversations": "답하는 중인 대화 {{count}}개를 멈춥니다.",
+      "cancelsSchedules": "이 프로젝트의 예약 전송 {{count}}개가 취소됩니다.",
+      "blocked": {
+        "runner-active": "이 프로젝트에서 스크립트 실행이 진행 중입니다. 먼저 멈춰 주세요.",
+        "self-protected": "이 폴더에는 Hammoc 자체나 그 데이터({{path}})가 있어 보관할 수 없습니다.",
+        "nested-project": "이 폴더 안에 다른 프로젝트({{path}})가 있습니다. 그 프로젝트를 먼저 보관하거나 지워 주세요.",
+        "relocation": "이 프로젝트의 위치 이동이 진행 중이거나 끝나지 않았습니다. 먼저 마치거나 되돌려 주세요.",
+        "busy": "이 프로젝트를 이미 보관하거나 복원하는 중입니다."
+      },
+      "explain": "폴더와 대화 기록을 Hammoc 데이터 폴더 안의 압축 파일 하나로 묶습니다. 압축 파일을 다시 읽어 검증한 뒤에만 원본을 지웁니다. 보관된 프로젝트 목록에서 언제든 복원할 수 있습니다.",
+      "running": "압축하고 검증하는 중…",
+      "runningHint": "큰 프로젝트는 몇 분 걸릴 수 있습니다. 검증이 끝나기 전에는 아무것도 지우지 않습니다.",
+      "confirm": "보관",
+      "done": "{{name}}을(를) 보관했습니다 — {{size}} (원래 {{original}}).",
+      "leftBehind": "보관은 끝났지만 다음 항목은 지우지 못했습니다(사용 중일 수 있음): {{paths}}",
+      "failed": "프로젝트를 보관하지 못했습니다.",
+      "empty": "보관된 프로젝트가 없습니다.",
+      "listFailed": "보관된 프로젝트 목록을 읽지 못했습니다.",
+      "itemMeta": "{{date}} · {{size}} (원래 {{original}}) · Claude {{claude}}개, Codex {{codex}}개",
+      "folderLeft": "보관한 뒤 프로젝트 폴더를 지우지 못해 아직 디스크에 남아 있습니다. 복원하기 전에 지워 주세요.",
+      "restore": "복원",
+      "restored": "{{name}}을(를) {{path}}에 복원했습니다.",
+      "restoreFailed": "보관 파일을 복원하지 못했습니다.",
+      "delete": "삭제",
+      "deleted": "{{name}}의 보관 파일을 삭제했습니다.",
+      "deleteFailed": "보관 파일을 삭제하지 못했습니다.",
+      "deleteTitle": "보관 파일 삭제",
+      "deleteMessage": "{{name}}의 보관 파일을 영구히 삭제합니다. 프로젝트와 대화 기록을 더는 복원할 수 없습니다.",
+      "location": "보관 위치: {{path}}"
+    }
   },
   "newProjectDialog": {
     "title": "새 프로젝트",
@@ -192,6 +235,92 @@
     "multipleDetectedRegister": "방법론 마커가 여러 개 감지되었습니다({{markers}}). {{active}}(으)로 등록되며, 등록 후 개요 상단에서 표시할 대시보드를 선택할 수 있습니다.",
     "dashboardPickerLabel": "표시할 대시보드",
     "switchFailed": "대시보드 전환에 실패했습니다."
+  },
+  "grovespecUpgrade": {
+    "offerTitle": "GroveSpec {{to}}(으)로 올릴 수 있습니다 (지금 {{from}})",
+    "offerBodyMigrate": "런타임과 스킬을 바꾸고, 기록을 새 형식으로 옮깁니다. 단계마다 커밋하며 푸시는 하지 않습니다.",
+    "offerBody": "런타임과 스킬을 새 버전으로 바꿔 커밋합니다. 푸시는 하지 않습니다.",
+    "upgrade": "올리기",
+    "running": "GroveSpec을 올리는 중입니다… 기록이 많으면 잠시 걸립니다.",
+    "confirmTitle": "GroveSpec {{to}}(으)로 올리기",
+    "confirmMessage": "이 프로젝트의 GroveSpec을 {{from}}에서 {{to}}(으)로 올립니다.",
+    "confirmSwap": "런타임(.grovespec)과 grovespec-* 스킬을 새 버전으로 바꾸고 커밋합니다. 직접 고친 곳이 있었다면 새 버전으로 바뀌지만, 이전 내용은 git 이력에 남습니다.",
+    "confirmMigrate": "이어서 GroveSpec의 migrate(changelog → issues → packages → specs)로 기록을 새 형식으로 옮기고, 단계마다 커밋합니다.",
+    "confirmRefusal": "옛 방식으로 진행 중인 작업이 있거나 옮길 기록에 커밋하지 않은 변경이 있으면 GroveSpec이 이전을 거부합니다. 그때는 만든 커밋을 모두 되돌려 지금 상태로 돌아갑니다.",
+    "confirmKeep": "다른 파일의 커밋하지 않은 변경은 그대로 두고, 푸시는 하지 않습니다.",
+    "doneTitle": "GroveSpec {{to}}(으)로 올렸습니다",
+    "doneBody": "{{from}}에서 올리며 커밋 {{count}}개를 만들었습니다. 푸시는 하지 않았습니다.",
+    "initHint": "새 버전에서 생긴 설정 질문은 init을 다시 돌려 확인할 수 있습니다(선택).",
+    "initButton": "설정 질문 다시 보기",
+    "refusedTitle": "올리지 못했습니다 — 아무것도 바뀌지 않았습니다",
+    "migrationTitle": "GroveSpec이 기록 이전을 거부했습니다",
+    "migrationBody": "옛 방식으로 진행 중인 작업이 남아 있습니다. 지금 버전({{from}})으로 마저 끝낸 뒤 다시 올려 주세요. 아래는 GroveSpec이 남긴 내용입니다.",
+    "finishOld": "옛 버전({{from}})으로 마저 하기",
+    "rolledBack": "중간에 만든 커밋은 모두 되돌렸습니다 — 브랜치는 시작 지점({{start}})에, 프로젝트는 GroveSpec {{from}}에 있습니다.",
+    "undoFailedTitle": "올리다 멈췄고, 되돌리지 못했습니다",
+    "undoFailedBody": "업그레이드는 {{start}}에서 시작했습니다. 다른 작업을 하기 전에 브랜치 상태를 먼저 확인해 주세요.",
+    "failedTitle": "올리지 못했습니다",
+    "requestFailed": "서버에 요청하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.",
+    "noNewer": "Hammoc에 들어 있는 GroveSpec 가운데 이 프로젝트보다 새 버전은 없습니다.",
+    "settingsTitle": "GroveSpec 버전",
+    "settingsDescription": "Hammoc에 들어 있는 새 GroveSpec으로 이 프로젝트를 올립니다. 대시보드 배너의 [올리기]와 같은 동작입니다.",
+    "reason": {
+      "notInstalled": ".grovespec/VERSION을 읽을 수 없어 올릴 GroveSpec 런타임이 없습니다.",
+      "upToDate": "Hammoc에 들어 있는 GroveSpec 가운데 더 새 버전이 없습니다.",
+      "busy": "이 프로젝트에서 대화, 대기 중인 체인, 스크립트 러너 중 하나가 실행 중입니다. 끝난 뒤 다시 올려 주세요.",
+      "notARepository": "프로젝트 폴더가 git 저장소가 아닙니다. 단계마다 커밋해야 해서 올릴 수 없습니다.",
+      "noCommit": "저장소에 아직 커밋이 없습니다. 첫 커밋을 만든 뒤 다시 올려 주세요.",
+      "staged": "스테이징된 변경이 있어 업그레이드 커밋에 섞일 수 있습니다. 커밋하거나 스테이징을 풀고 다시 올려 주세요.",
+      "dirtyRuntime": "GroveSpec 런타임이나 스킬에 커밋하지 않은 변경이 있습니다. 업그레이드가 덮어쓰게 되니 먼저 커밋하거나 버려 주세요.",
+      "dirtyRecords": "GroveSpec이 옮길 기록(스펙, 트리, brief 등)에 커밋하지 않은 변경이 있습니다. 커밋하거나 git stash로 잠시 치워 둔 뒤 다시 올려 주세요. 해당 파일은 아래에 있습니다.",
+      "files": "새 런타임을 놓지 못해 옛 런타임을 되돌려 놓았습니다.",
+      "git": "git 단계가 실패했습니다. 아래 내용을 확인해 주세요."
+    }
+  },
+  "weavedocUpgrade": {
+    "offerTitle": "WeaveDoc {{to}}(으)로 올릴 수 있습니다 (지금 {{from}})",
+    "offerTitleMigrate": "WeaveDoc {{to}}(으)로 원천을 schema 4 로 옮길 수 있습니다",
+    "offerBody": "런타임과 스킬을 새 버전으로 바꿔 커밋합니다. 푸시는 하지 않습니다.",
+    "offerBodyMigrate": "Hammoc 에 들어 있는 런타임의 migrate v4 로 원천을 schema 3 에서 4 로 옮깁니다(런타임과 스킬이 옛 버전이면 먼저 바꿉니다). 단계마다 커밋하며 푸시는 하지 않습니다.",
+    "upgrade": "올리기",
+    "running": "WeaveDoc을 올리는 중입니다… 원천이 크면 잠시 걸립니다.",
+    "confirmTitle": "WeaveDoc {{to}}(으)로 올리기",
+    "confirmTitleMigrate": "원천을 schema 4 로 옮기기",
+    "confirmMessage": "이 프로젝트의 WeaveDoc을 {{from}}에서 {{to}}(으)로 올립니다.",
+    "confirmMessageMigrate": "프로젝트에 이미 있는 WeaveDoc {{to}}(으)로 원천을 schema 4 로 옮깁니다.",
+    "confirmSwap": "런타임(.weavedoc)과 weavedoc-* 스킬을 새 버전으로 바꾸고 커밋합니다. config.yaml 은 그대로 둡니다. 바뀌는 파일을 직접 고쳤다면 새 버전으로 덮이지만, 이전 내용은 git 이력에 남습니다.",
+    "confirmMigrate": "이어서 migrate v4 로 원천을 schema 4 로 옮기고(구조만) 커밋합니다. 백업은 .weavedoc-migration-backup/ 에 두며 커밋하지 않습니다.",
+    "confirmRefusal": "열린 verify 회차나 끝나지 않은 truth apply·consecrate 때문에 WeaveDoc 이 거부하거나 옮기다 실패하면, 만든 커밋을 모두 되돌려 지금 상태로 돌아갑니다.",
+    "confirmKeep": "다른 파일의 커밋하지 않은 변경은 그대로 두고, 푸시는 하지 않습니다.",
+    "doneTitle": "WeaveDoc {{to}}(으)로 올렸습니다",
+    "doneBody": "{{from}}에서 올리며 커밋 {{count}}개를 만들었습니다. 푸시는 하지 않았습니다.",
+    "doneTitleMigrate": "원천을 schema 4 로 옮겼습니다",
+    "doneBodyMigrate": "커밋 {{count}}개를 만들었습니다. 푸시는 하지 않았습니다.",
+    "cleanupHint": "옮기기는 구조만 바꿉니다. 의미 정리(검토할 정정, 다시 판정할 짝)는 map 에서 이어서 합니다.",
+    "cleanupButton": "정리 이어 하기",
+    "initHint": "init 을 다시 돌리면 hook 과 AGENTS.md 안내 블록이 새 버전에 맞게 바뀝니다(낡았으면 validate 가 경고합니다).",
+    "initButton": "init 다시 돌리기",
+    "refusedTitle": "올리지 못했습니다 — 아무것도 바뀌지 않았습니다",
+    "migrationTitle": "WeaveDoc이 원천 옮기기를 거부했습니다",
+    "migrationBody": "지금 버전({{from}})에서 진행 중인 작업이 남아 있습니다. 그 작업을 끝낸 뒤 다시 올려 주세요. 아래는 WeaveDoc이 남긴 내용입니다.",
+    "rolledBack": "중간에 만든 커밋은 모두 되돌렸습니다 — 브랜치는 시작 지점({{start}})에, 프로젝트는 WeaveDoc {{from}}에 있습니다.",
+    "undoFailedTitle": "올리다 멈췄고, 되돌리지 못했습니다",
+    "undoFailedBody": "업그레이드는 {{start}}에서 시작했습니다. 다른 작업을 하기 전에 브랜치 상태를 먼저 확인해 주세요.",
+    "failedTitle": "올리지 못했습니다",
+    "requestFailed": "서버에 요청하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.",
+    "reason": {
+      "notInstalled": ".weavedoc/VERSION을 읽을 수 없어 올릴 WeaveDoc 런타임이 없습니다.",
+      "upToDate": "Hammoc에 들어 있는 WeaveDoc 가운데 더 새 버전이 없고, 옮길 원천도 없습니다.",
+      "needsBridge": "원천이 schema 1 이나 2 입니다. schema 3 까지는 핀된 bridge 런타임으로만 올릴 수 있는데 Hammoc 에는 들어 있지 않습니다 — 배너의 단계를 따라 주세요.",
+      "busy": "이 프로젝트에서 대화, 대기 중인 체인, 스크립트 러너 중 하나가 실행 중입니다. 끝난 뒤 다시 올려 주세요.",
+      "notARepository": "프로젝트 폴더가 git 저장소가 아닙니다. 단계마다 커밋해야 해서 올릴 수 없습니다.",
+      "noCommit": "저장소에 아직 커밋이 없습니다. 첫 커밋을 만든 뒤 다시 올려 주세요.",
+      "staged": "스테이징된 변경이 있어 업그레이드 커밋에 섞일 수 있습니다. 커밋하거나 스테이징을 풀고 다시 올려 주세요.",
+      "dirtyRuntime": "WeaveDoc 런타임이나 스킬에 커밋하지 않은 변경이 있습니다. 업그레이드가 덮어쓰게 되니 먼저 커밋하거나 버려 주세요.",
+      "dirtyMine": "migrate v4 가 다시 쓰는 원천 파일에 커밋하지 않은 변경이 있습니다. 먼저 커밋하거나 버려 주세요.",
+      "files": "새 런타임을 놓지 못해 옛 런타임을 되돌려 놓았습니다.",
+      "git": "git 단계가 실패했습니다. 아래 내용을 확인해 주세요."
+    }
   },
   "directoryBrowser": {
     "title": "디렉토리 선택",
@@ -249,15 +378,15 @@
     "goToProjectList": "프로젝트 리스트로 이동"
   },
   "overview": {
-    "bmadLabel": "BMad",
+    "bmadLabel": "BMad v4",
     "completedStatus": "완료",
     "epicsLabel": "에픽",
     "storiesLabel": "스토리",
-    "bmadLoadFailed": "BMad 현황 로드 실패",
+    "bmadLoadFailed": "BMad v4 현황 로드 실패",
     "staleRefreshNotice": "최신 현황을 불러오지 못했습니다. 아래 내용은 마지막으로 성공한 조회 결과입니다.",
     "gateParseErrorTitle": "QA 게이트 파싱 오류",
     "gateParseErrorBody": "게이트 파일 {{count}}개가 YAML 파싱에 실패해 일부 다음 작업 추천이 부정확할 수 있습니다. 아래 파일의 YAML 문법을 확인하세요:",
-    "bmadParseErrorTitle": "BMad 파일 읽기 오류",
+    "bmadParseErrorTitle": "BMad v4 파일 읽기 오류",
     "bmadParseErrorBody": "항목 {{count}}개를 읽지 못했거나 값이 올바르지 않아 아래 현황이 불완전할 수 있습니다. 다음을 확인하세요:",
     "totalSessions": "총 세션",
     "totalMessages": "총 메시지",
@@ -281,12 +410,12 @@
     "grovespecLoadFailed": "GroveSpec 현황 로드 실패",
     "grovespecNodesLabel": "노드",
     "grovespecTreeGate": {
-      "passed": "작업 트리 승인됨",
-      "awaitingApproval": "작업 트리 승인 대기",
-      "inProgress": "작업 트리 검증중",
-      "escalated": "작업 트리 에스컬레이트",
-      "pending": "작업 트리 미검증",
-      "hint": "노드 구현을 시작하기 전에 작업 트리 전체를 한 번 검증·승인하는 단계입니다."
+      "passed": "스펙 트리 승인됨",
+      "awaitingApproval": "스펙 트리 승인 대기",
+      "inProgress": "스펙 트리 검증중",
+      "escalated": "스펙 트리 에스컬레이트",
+      "pending": "스펙 트리 미검증",
+      "hint": "노드 구현을 시작하기 전에 스펙 트리 전체를 한 번 검증·승인하는 단계입니다."
     },
     "grovespecMilestone": {
       "current": "마일스톤 {{n}}",
@@ -307,13 +436,13 @@
     "grovespecParseErrorBody": "아티팩트 {{count}}개 파싱에 실패해 현황이 불완전할 수 있습니다. 해당 파일을 확인하세요:",
     "grovespecVersion": {
       "mismatchTitle": "포맷 버전 불일치",
-      "mismatchBody": "이 프로젝트는 포맷 버전 '{{declared}}'을(를) 선언했지만 이 대시보드는 포맷 {{supported}}을(를) 읽습니다. 깨진 데이터가 아니라 버전 경계라서 내용을 파싱하지 않았습니다 — 프로젝트를 이주하거나 Hammoc 을 업데이트한 뒤 다시 열어주세요.",
+      "mismatchBody": "이 프로젝트는 포맷 버전 '{{declared}}'을(를) 선언했지만 이 대시보드가 읽을 수 있는 포맷은 {{supported}}입니다. 깨진 데이터가 아니라 버전 경계라서 내용을 파싱하지 않았습니다 — 프로젝트를 이주하거나 Hammoc 을 업데이트한 뒤 다시 열어주세요.",
       "ambiguousTitle": "버전 선언 중복",
       "ambiguousBody": "config.yaml 최상위에 version: 이 두 번 이상 선언되어 포맷 경계가 모호합니다. 내용을 파싱하지 않았습니다 — 선언을 하나만 남긴 뒤 다시 열어주세요.",
       "preVersioningBody": "config.yaml 에 version: 줄이 없는 버전 도입 이전 설치라서 포맷 {{supported}}(으)로 읽었습니다. config.yaml 최상위에 'version: {{supported}}' 줄을 추가해 두면 이후 포맷 판별이 명확해집니다."
     },
     "grovespecTree": {
-      "title": "작업 트리 (Grove)",
+      "title": "스펙 트리 (Grove)",
       "viewTree": "트리",
       "viewFocus": "집중",
       "depthBadge": "깊이 {{count}}",
@@ -336,10 +465,9 @@
       "refFrozen": "ref/ (고정)"
     },
     "grovespecNode": {
-      "contract": "Contract",
-      "ac": "AC",
-      "acCount": "{{done}}/{{total}}",
       "changeLog": "Change Log",
+      "showLess": "접기",
+      "changeLogMore": "이전 기록 {{count}}개 더 보기",
       "reviewTitle": "리뷰 사이클",
       "kindVerify": "스펙 검증",
       "kindReview": "코드 리뷰",
@@ -351,14 +479,12 @@
       "openIssues": "미해결 이슈",
       "nextStep": "다음 스텝: grovespec {{step}}",
       "awaitConfirm": "통과했지만 기록에 이슈가 남아 있음 — 먼저 정리 필요",
-      "loading": "작업 문서 로드 중…",
-      "loadError": "작업 문서를 불러오지 못했습니다",
+      "loading": "노드 파일 로드 중…",
+      "loadError": "노드 파일을 불러오지 못했습니다",
       "changeLogLoadError": "Change Log 파일을 불러오지 못했습니다",
       "binary": "바이너리 파일 — 섹션을 표시할 수 없습니다",
       "truncated": "파일이 너무 큽니다 — 파일을 열어 확인하세요",
-      "noFile": "이 노드의 작업 파일이 없습니다",
-      "noFixedSections": "이 문서에 고정 섹션이 없습니다",
-      "openFile": "파일 열기",
+      "noFile": "이 노드의 파일이 없습니다",
       "evidence": {
         "title": "검토 근거",
         "approvedByLabel": "판정 주체",
@@ -382,7 +508,7 @@
         "unresolved": "검토 대상 확인 불가: {{reason}}",
         "notComparable": "변경 범위·현재와의 관계: 비교 불가 — {{reason}}",
         "reason": {
-          "invalid-node": "작업 id 형식이 아님",
+          "invalid-node": "노드 id 형식이 아님",
           "not-grovespec": "GroveSpec 프로젝트로 읽을 수 없음",
           "no-record": "기록 파일 없음",
           "no-reviewed-commit": "기록에 버전이 없음",
@@ -392,24 +518,25 @@
           "not-repo": "Git 저장소 아님",
           "shallow": "shallow clone",
           "git-unavailable": "Git 응답 없음",
-          "runtime-unavailable": "판정 런타임 사용 불가"
+          "runtime-unavailable": "판정 런타임 사용 불가",
+          "no-start": "검토 대상 이전에 이 패키지의 시작 커밋이 없음"
         },
         "scopeTitle": "변경 범위",
         "scopeHeader": "기준: 기록되지 않음 · 대상: {{sha}}",
-        "scopeNote": "이 작업 id 로 기록된 커밋 — 여러 검토 주기의 커밋이 섞일 수 있어 이번 검토의 정확한 diff 가 아님",
-        "scopeEmpty": "이 작업 id 로 기록된 커밋 없음 — 범위 확인 필요",
+        "scopeNote": "이 노드 id 로 기록된 커밋 — 여러 검토 주기의 커밋이 섞일 수 있어 이번 검토의 정확한 diff 가 아님",
+        "scopeEmpty": "이 노드 id 로 기록된 커밋 없음 — 범위 확인 필요",
         "currentContentNote": "파일은 지금 내용으로 열립니다 — 검토 당시 내용이 아님",
         "currentTitle": "현재와의 관계",
         "currentHead": "현재 HEAD {{sha}}",
         "currentNone": "검토 이후 바뀐 것 없음",
-        "currentOthers": "검토 이후 변경({{changes}})이 있지만 이 작업의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음",
-        "currentChanged": "이 작업의 파일 {{count}}개가 검토 이후 바뀜 — 과거 검토는 지금 내용을 본 것이 아님",
-        "currentNoScopeWith": "작업 파일을 정할 수 없어 비교 불가 — 검토 이후 변경({{changes}}) 있음",
-        "currentNoScopeWithout": "작업 파일을 정할 수 없어 비교 불가 — 검토 이후 변경 없음",
+        "currentOthers": "검토 이후 변경({{changes}})이 있지만 이 노드의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음",
+        "currentChanged": "이 노드의 파일 {{count}}개가 검토 이후 바뀜 — 과거 검토는 지금 내용을 본 것이 아님",
+        "currentNoScopeWith": "노드의 파일을 정할 수 없어 비교 불가 — 검토 이후 변경({{changes}}) 있음",
+        "currentNoScopeWithout": "노드의 파일을 정할 수 없어 비교 불가 — 검토 이후 변경 없음",
         "changesCommits": "커밋 {{count}}개",
         "changesDirty": "미커밋 변경",
         "changesBoth": "커밋 {{count}}개와 미커밋 변경",
-        "taskFileNote": "작업 명세 파일은 검토·승인 단계가 상태를 고쳐 쓰므로 비교에서 뺐습니다",
+        "taskFileNote": "노드 파일은 검토·승인 단계가 상태를 고쳐 쓰므로 비교에서 뺐습니다",
         "testTitle": "테스트 실행 기록",
         "testCommand": "명령",
         "testWhen": "실행 시각",
@@ -428,30 +555,27 @@
         "vsTargetRunUnresolved": "실행 버전을 정식 커밋 id 로 확인할 수 없음 — 검토 대상과 비교 불가",
         "vsHeadDifferent": "현재 버전에서 실행된 기록 아님",
         "vsHeadRunUnresolved": "실행 버전을 정식 커밋 id 로 확인할 수 없음 — 현재 버전과 비교 불가",
-        "openLog": "테스트 로그 열기"
+        "openLog": "테스트 로그 열기",
+        "memberFilesNote": "구성 노드의 노드 파일과 Change Log 파일은 검토·승인 단계가 고쳐 쓰므로 비교에서 뺐습니다",
+        "membersLabel": "구성 노드",
+        "scopeStartHeader": "기준: 패키지 시작 {{start}} · 대상: {{sha}}",
+        "scopeEmptyPackage": "패키지 시작부터 검토 대상 사이에 구성 노드의 커밋 없음 — 범위 확인 필요",
+        "scopeNotePackage": "패키지 시작 이후 구성 노드의 커밋(정렬한 hotfix 포함) — 이번 검토가 읽은 주기",
+        "currentNoScopeWithPackage": "패키지 파일을 정할 수 없어 비교 불가 — 검토 이후 변경({{changes}}) 있음",
+        "currentNoScopeWithoutPackage": "패키지 파일을 정할 수 없어 비교 불가 — 검토 이후 변경 없음",
+        "currentChangedPackage": "이 패키지의 파일 {{count}}개가 검토 이후 바뀜 — 과거 검토는 지금 내용을 본 것이 아님",
+        "currentOthersPackage": "검토 이후 변경({{changes}})이 있지만 이 패키지의 파일은 바뀌지 않음 — 다른 파일 변경의 영향은 판단하지 않음"
       }
     },
     "weavedocLabel": "WeaveDoc",
     "weavedocLoadFailed": "WeaveDoc 현황 로드 실패",
     "weavedocStats": {
-      "truths": "진실",
+      "truths": "사실",
       "tags": "태그",
       "materials": "자료",
       "fullText": "전문",
-      "fullTextJump": "마인 브라우저에서 전문 카드만 보기",
-      "verified": "검증됨",
+      "fullTextJump": "사실 브라우저에서 전문 카드만 보기",
       "selected": "선택 정리 자료"
-    },
-    "weavedocDistribution": {
-      "label": "진실 검증 상태 분포",
-      "empty": "아직 등록된 진실이 없습니다",
-      "verified": "검증 유효",
-      "stale": "재검증 필요",
-      "legacy-unbound": "옛 검증 기록",
-      "failed": "미통과",
-      "unrecorded": "검증 기록 없음",
-      "unclassified": "분류 불가",
-      "emptyFragments": "진실 카드가 없습니다 — 원문으로 답하는 자료는 카드가 없어도 정상입니다"
     },
     "weavedocGate": {
       "passed": "기록된 열린 충돌 0건",
@@ -463,18 +587,25 @@
     "weavedocParseErrorTitle": "WeaveDoc 아티팩트 파싱 오류",
     "weavedocParseErrorBody": "아티팩트 {{count}}개 파싱에 실패해 현황이 불완전할 수 있습니다. 해당 파일을 확인하세요:",
     "weavedocParseNoticeTitle": "증거로 집계하지 않은 기록",
-    "weavedocParseNoticeBody": "광산은 정상적으로 읽혔고 파일이 깨진 것은 아닙니다. 다만 아래 {{count}}건은 규약에 따라 증거로 집계하지 않았으며, 그래서 무엇이 남는지와 필요한 조치는 각 설명에 적혀 있습니다:",
+    "weavedocParseNoticeBody": "원천은 정상적으로 읽혔고 파일이 깨진 것은 아닙니다. 다만 아래 {{count}}건은 규약에 따라 증거로 집계하지 않았으며, 그래서 무엇이 남는지와 필요한 조치는 각 설명에 적혀 있습니다:",
     "weavedocParseNoticeReattest": "재검증 세션 열기",
     "weavedocParseNoticeReattestHint": "legacy-unbound 자료를 위험도 순으로 재검증하고, 각 판정을 attest 로 현재 bytes 에 묶습니다.",
     "weavedocVersion": {
       "migrationTitle": "이주 필요",
-      "migrationBody": "이 광산은 이전 스키마 버전이라 내용을 파싱하지 않았습니다. 아래에 표시된 핀된 bridge 런타임으로 순서대로 이주한 뒤 이 페이지를 다시 열어주세요.",
+      "migrationBody": "이 원천은 이전 스키마 버전이라 내용을 파싱하지 않았습니다. 핀된 bridge 런타임으로 v3 까지 올린 뒤 migrate v4 로 schema 4 로 옮기세요. 아래 순서대로 진행하고 이 페이지를 다시 열어 주세요.",
       "unsupportedTitle": "미지원 버전",
       "unsupportedBody": "이 대시보드가 읽을 수 없는 스키마 버전이라 내용을 파싱하지 않았습니다.",
       "unknownTitle": "버전 판독 불가",
-      "unknownBody": "광산의 스키마 버전을 확정하지 못해 내용을 파싱하지 않았습니다.",
+      "unknownBody": "원천의 스키마 버전을 확정하지 못해 내용을 파싱하지 않았습니다.",
       "versions": "project.md {{project}} · config.yaml {{config}}",
-      "absent": "없음"
+      "absent": "없음",
+      "migrationBodyV3": "이 원천은 schema v3 인데 Hammoc 의 WeaveDoc 런타임은 schema 4 만 읽어서 아무것도 읽지 않았습니다. 위에 [올리기]가 보이면 Hammoc 에 들어 있는 WeaveDoc 으로 바로 옮길 수 있습니다. 직접 하려면 프로젝트에 schema 4 를 읽는 WeaveDoc 런타임(0.12.0 이상)을 설치하고 아래 단계를 순서대로 실행한 뒤 이 페이지를 다시 열어 주세요.",
+      "stepVersion": "런타임이 schema 4 를 읽는지 확인합니다.",
+      "stepCheck": "아무것도 쓰지 않습니다 — 옮겨지는 것, 정리할 부채, 막는 요인을 읽어 보세요.",
+      "stepApply": "쓰는 파일을 모두 먼저 백업합니다(Git 이 아닌 원천은 --backup-to). 중간에 멈추면 같은 --apply 로 이어 가고, --rollback 으로 되돌립니다.",
+      "stepWorklist": "이어서 의미 정리: worklist 와 weavedoc map(검토할 정정, 재판정을 기다리는 짝).",
+      "cautionInFlight": "열린 verify 회차나 끝나지 않은 consecrate 가 있으면 이주 전에 옛 번들로 먼저 끝내세요.",
+      "cautionSeals": "이주 뒤에는 consecrate 된 모든 문서의 seal 이 의도대로 stale 이 됩니다 — 다시 review 한 뒤 consecrate 하세요."
     },
     "weavedocHumanTurn": {
       "title": "사람이 확인·판정할 것",
@@ -494,13 +625,13 @@
       "gapsLowConf": "+{{count}} 약한 신호",
       "staleDocuments": "stale 문서 {{count}}건",
       "jumpToDetail": "아래 상세로 이동",
+      "jumpToBoard": "보드에서 처리합니다",
       "jumpToDocuments": "문서 카드로 이동",
-      "jumpToMaterials": "이 자료로 이동",
-      "jumpToParseErrors": "파싱 오류 알림으로 이동",
-      "displaced": "판정 효력 확인 {{count}}건 — 구간이 바뀌어 다시 묶거나 풀어야 합니다",
-      "displacedUnknown": "판정 효력 — 확인 불가",
-      "corrections": "정정 범위 확인 {{count}}건 — 어느 절인지 정해지지 않아 그 자료가 답하지 않습니다",
-      "correctionsUnknown": "정정 범위 확인 — 확인 불가"
+      "currentUnknown": "현재 사실 — 판정 불가 ({{reason}})",
+      "truthWork": "검토를 기다리는 사실",
+      "review": "재판정 대기 {{count}}",
+      "uncurated": "정리 필요 {{count}}",
+      "jumpToTruths": "사실 브라우저에서 보기"
     },
     "weavedocMaterials": {
       "title": "자료",
@@ -511,49 +642,29 @@
       "catalogAbsent": "색인(catalog.md)이 없습니다",
       "catalogNotIndexed": "색인에 없는 자료 {{ids}}",
       "catalogNotMaterial": "자료에 없는 색인 항목 {{ids}}",
-      "retracted": "철회됨 — 이 자료에 근거한 진실은 무효입니다",
+      "retracted": "철회됨 — 이 자료에 근거한 사실은 무효입니다",
       "openFile": "자료 파일 열기",
       "empty": "아직 자료가 없습니다",
-      "legend": "원문마다: 검색 준비 · 조회 방식 · 진실 정리 · 변환 검증. 행을 누르면 원문 → 변환본 → 검색 구간 → 연결된 진실을 봅니다.",
-      "search": {
-        "searchable": "검색 가능",
-        "unratified": "검색 가능 · 승인 대기",
-        "withheld": "검색 제외 (철회)",
-        "pending": "변환 대기"
-      },
-      "searchHint": {
-        "searchable": "변환본이 있어 검색이 이 자료의 구간을 찾을 수 있습니다. 구간은 검색할 때 계산됩니다.",
-        "unratified": "검색은 되지만 아직 승인되지 않아 map 이 읽지 않는 자료입니다 (status: collected).",
-        "withheld": "철회된 자료라 검색 결과에서 빠지고 아무것도 뒷받침하지 않습니다 (감사용으로만 남음).",
-        "pending": "inbox 에 있는 원문입니다. gather 가 아직 변환하지 않아 검색할 수 없습니다."
-      },
-      "basis": {
-        "fragments": "원문 답변",
-        "truths": "진실 전용"
-      },
-      "basisHint": {
-        "fragments": "이 자료의 원문 구간이 직접 답의 근거가 될 수 있습니다 (answer_basis: fragments).",
-        "truths": "진실 카드로만 답합니다. 원문 구간은 찾기·확인용입니다 — answer_basis 가 없는 기존 자료도 이렇게 읽습니다."
-      },
+      "legend": "원문마다: 상태 · 사실 정리 · 변환 검증. 행을 누르면 원문 → 변환본 → 이 자료에 근거한 사실을 봅니다.",
       "curation": {
-        "full": "전체 추출 · 진실 {{count}}",
-        "selected": "선택 정리 · 진실 {{count}}",
-        "legacy": "면제 기록 · 진실 {{count}}",
-        "carded": "진실 {{count}} · 추출 기록 없음",
-        "not-needed": "진실 없음 — 원문으로 답함",
+        "full": "전체 추출 · 사실 {{count}}",
+        "selected": "선택 정리 · 사실 {{count}}",
+        "legacy": "면제 기록 · 사실 {{count}}",
+        "carded": "사실 {{count}} · 추출 기록 없음",
         "owed": "추출 대기",
         "unratified": "승인 대기",
-        "withdrawn": "—"
+        "withdrawn": "—",
+        "cited": "근거로 인용됨"
       },
       "curationHint": {
-        "full": "이 자료의 사실을 빠짐없이 진실 카드로 옮긴 기록이 있습니다.",
-        "selected": "문서나 정정에 필요한 사실만 골라 진실 카드로 만든 기록입니다. 고르지 않은 내용은 할 일이 아닙니다.",
+        "full": "이 자료의 내용을 빠짐없이 사실 카드로 옮긴 기록이 있습니다.",
+        "selected": "문서나 정정에 필요한 내용만 골라 사실 카드로 만든 기록입니다. 고르지 않은 내용은 할 일이 아닙니다.",
         "legacy": "사용자가 추출을 면제한 자료입니다 (## legacy).",
-        "carded": "진실 카드가 이 자료를 인용하지만 추출 기록은 없습니다 (기록 이전에 추출됨). 다시 추출할 일은 아닙니다.",
-        "not-needed": "원문으로 답하는 자료라 진실 카드가 없어도 정상입니다. 카드는 문서나 정정에 필요할 때만 만듭니다.",
-        "owed": "진실 카드로만 답하는 자료인데 아직 카드도 추출 기록도 없습니다 — map 이 추출할 자료입니다.",
+        "carded": "사실 카드가 이 자료를 인용하지만 추출 기록은 없습니다. 기록 이전에 추출했다면 절이나 legacy 판정을 기록하고, 정정 검토가 인용만 한 자료라면 추출한 적이 없으니 추출해야 합니다.",
+        "owed": "런타임이 map 이 아직 정리해야 할 자료로 꼽았습니다. 어떤 현재 카드의 근거도 이 자료를 인용하지 않고, 추출 기록도 없습니다.",
         "unratified": "승인되기 전이라 map 이 아직 읽지 않습니다.",
-        "withdrawn": ""
+        "withdrawn": "",
+        "cited": "자기 사실 카드도 추출 기록도 없지만 다른 카드의 근거가 이 자료를 인용합니다 — 런타임은 밀린 일로 세지 않습니다."
       },
       "conversion": {
         "verified": "검증됨",
@@ -562,26 +673,33 @@
         "stale": "원본 변경",
         "legacy-unbound": "옛 검증 기록"
       },
-      "attention": {
-        "pending": "판정 효력 확인",
-        "unclear": "정정 범위 확인"
+      "lifecycle": {
+        "unratified": "승인 대기",
+        "withdrawn": "철회됨",
+        "inbox": "변환 대기"
+      },
+      "lifecycleHint": {
+        "unratified": "아직 승인되지 않아(status: collected) map 이 읽지 않습니다.",
+        "withdrawn": "철회된 자료라 아무것도 뒷받침하지 않습니다 (감사용으로만 남음).",
+        "inbox": "inbox 에 있는 원문입니다. gather 가 아직 변환하지 않았습니다."
       }
     },
     "weavedocDocuments": {
       "title": "문서",
       "countPill": "확정 {{done}} · 작성중 {{drafting}}",
       "outputNone": "출력 미확정",
-      "cited": "인용 진실 {{truths}} · scope {{tags}}",
+      "cited": "인용 사실 {{truths}} · 필수 {{required}} · scope {{tags}}",
       "staleLabel": "재검토 필요(drift)",
       "openPlan": "plan 파일 열기",
       "emptyTitle": "아직 작성된 문서가 없습니다.",
-      "emptyBody": "마인이 준비됐으니 plan 으로 첫 문서를 시작할 수 있어요.",
+      "emptyBody": "원천이 준비됐으니 plan 으로 첫 문서를 시작할 수 있어요.",
       "propagationNoRecord": "전파 대기 — 전파 기록이 아직 없습니다. map 의 전파가 문서 {{count}}개를 한 번씩 재검토 대상으로 표시합니다.",
       "propagationOwed": "전파 대기 — 지난 전파 뒤 자료 변경 {{changes}}건, 문서 {{count}}개가 재검토 대상으로 표시됩니다.",
       "certain": "인용한 근거가 바뀜",
       "impactUnknown": "영향 미상",
       "propagationUnknown": "전파 상태를 확인하지 못했습니다.",
-      "staleReason": "재검토 사유"
+      "staleReason": "재검토 사유",
+      "requiredIneligible": "필수 사실 {{count}}개 지금 사용 불가"
     },
     "weavedocOpen": {
       "title": "열린 항목",
@@ -593,7 +711,6 @@
         "gaps": "갭"
       },
       "conflictsUnknown": ".weavedoc-state/conflicts.json 을 읽지 못해 열린 충돌을 확인할 수 없습니다.",
-      "conflictsEmpty": "기록된 열린 충돌 0건",
       "rulingPrompt": "판정:",
       "ruling": {
         "keep": "현재값 유지",
@@ -615,11 +732,9 @@
       "deltaConfirmItemizedHint": "세션에서 미확인 블록을 하나씩 훑으며 판정합니다. 판단이 들어간 항목부터 봅니다.",
       "deltaConfirmBlanket": "일괄 승인",
       "deltaConfirmBlanketHint": "델타 전체를 펼쳐 보여준 뒤 승인 한 번을 기록합니다 — 읽지 않은 변경까지 승인했다고 선언하는 것입니다.",
-      "questionAnswer": "답변하기",
-      "questionAnswerHint": "작성한 답변은 user-answer 자료로 마인에 들어갑니다.",
-      "questionAnswerPlaceholder": "답변을 작성하세요. 여기서 마인에 기록되지 않고 세션으로 전달됩니다.",
+      "questionAnswerHint": "작성한 답변은 user-answer 자료로 원천에 들어갑니다.",
+      "questionAnswerPlaceholder": "답변을 작성하세요. 여기서 원천에 기록되지 않고 세션으로 전달됩니다.",
       "questionAnswerSend": "답변 보내기",
-      "questionAnswerCancel": "취소",
       "gapFill": "채우기",
       "gapFillHint": "빠진 것을 채웁니다. 평소 경로를 그대로 거쳐 들어갑니다.",
       "gapAccept": "수용",
@@ -633,14 +748,7 @@
       "hqVerifyState": "verify 상태",
       "hqRound": "round {{round}}",
       "hqPasses": "연속 통과 {{count}}",
-      "hqGroup": {
-        "userOnly": "나만 판정 가능 {{count}}",
-        "recommended": "사람 판정 권장 {{count}}",
-        "machine": "기계 판정 가능 {{count}}",
-        "untagged": "소유권 태그 없음 {{count}}"
-      },
       "hqUndeclaredState": "선언되지 않은 상태 단어 — validate 가 거부합니다. 사용자가 판정했으면 [ruled], 아니면 [open] 으로 고치세요",
-      "hqEmpty": "열린 항목이 없습니다 (판정 완료 항목은 verify.md 에서 볼 수 있습니다)",
       "openVerify": "verify.md 열기",
       "openVerifyLedger": "verify-ledger.tsv 열기",
       "deltaSince": "마지막 확인 {{date}} 이후",
@@ -648,55 +756,47 @@
       "deltaCounts": "추가 {{added}} · 수정 {{edited}} · 삭제 {{removed}}",
       "deltaEmpty": "미확인 변경이 없습니다",
       "openChangelog": "changelog.md 열기",
-      "questionsEmpty": "답을 기다리는 질문이 없습니다",
       "questionsUnrecognized": "기계가 못 읽은 기록 {{count}}건 — 형식이 깨진 행입니다",
-      "questionsAnswered": "답변됨 {{count}}건",
       "openQuestions": "questions.md 열기",
-      "gapsEmpty": "열린 갭이 없습니다",
       "gapsLowConf": "약한 신호 (conf: low) {{count}}건",
       "gapsMalformed": "기계가 못 읽은 기록 {{count}}건 — 형식이 깨진 행입니다",
-      "gapsAccepted": "수용됨 {{count}}건",
       "openGaps": "gaps.md 열기",
+      "openOnBoard": "보드에서 처리",
       "hqNotRun": "검증 없음 — verify 실행 전 (판정만 기록됨)"
     },
     "weavedocMine": {
-      "title": "데이터 마인 — 진실 브라우저",
-      "summary": "진실 {{truths}} · 태그 {{tags}} · 자료 {{materials}}",
+      "title": "원천 — 사실 브라우저",
+      "summary": "사실 {{truths}} · 태그 {{tags}} · 자료 {{materials}}",
       "sourcesTitle": "자료 출처",
       "tagsTitle": "태그",
-      "searchPlaceholder": "claim · 본문 전문까지 검색…",
+      "searchPlaceholder": "claim · 태그 · 의미 필드에서 검색…",
       "clearFilters": "필터 해제",
       "mobileFilters": "필터 (자료 {{materials}} · 태그 {{tags}})",
       "lens": {
         "all": "전체",
         "fullText": "전문",
-        "recheck": "재확인 우선",
-        "unverified": "미검증",
         "conflict": "충돌 관련"
       },
       "lensConflictUnknown": ".weavedoc-state/conflicts.json 을 읽지 못해 어떤 카드가 충돌에 얽혔는지 확인할 수 없습니다.",
       "resultCount": "표시 {{shown}} · 전체 {{total}}",
-      "emptyMine": "아직 진실이 없습니다",
+      "emptyMine": "아직 사실이 없습니다",
       "emptyMineUnreadable": "카드 파일 {{count}}개가 있지만 모두 읽지 못했습니다. 위의 판독 실패 안내를 확인하세요.",
-      "emptyFilter": "조건에 맞는 진실이 없습니다",
-      "verbatimLabel": "verbatim 원문",
-      "openFile": "진실 파일 열기",
+      "emptyFilter": "조건에 맞는 사실이 없습니다",
+      "openFile": "사실 파일 열기",
       "badge": {
-        "asOf": "이 진실이 유효한 기준 시점입니다 (as_of).",
+        "asOf": "이 사실이 유효한 기준 시점입니다 (as_of).",
         "derived": {
-          "assumes": "다른 진실에서 파생된 카드입니다 — 전제: {{value}}",
-          "none": "다른 진실에서 파생된 카드이며, 명시되지 않은 전제가 없다고 선언했습니다.",
-          "undeclared": "다른 진실에서 파생된 카드인데 전제가 선언되지 않았습니다 — 재사용 전에 파일을 여세요."
+          "assumes": "다른 사실에서 파생된 카드입니다 — 전제: {{value}}",
+          "none": "다른 사실에서 파생된 카드이며, 명시되지 않은 전제가 없다고 선언했습니다.",
+          "undeclared": "다른 사실에서 파생된 카드인데 전제가 선언되지 않았습니다 — 재사용 전에 파일을 여세요."
         },
         "adopted": "기계가 제안하고 사람이 수락한 카드입니다 — 재확인 우선 대상.",
         "planStage": "출처 자료가 계획 단계입니다 — 실행됐다는 증거가 아닙니다.",
         "retractedSource": "출처 자료가 철회됐습니다 — 이 카드의 근거가 무효입니다.",
-        "verified": "원본과 대조해 검증된 카드입니다 (digest 일치).",
-        "verifiedLabel": "검증됨",
         "fullText": "문구 자체가 사실인 전문 아티팩트입니다 — 맞는지는 사람이 눈으로 봅니다.",
         "fullTextLabel": "전문"
       },
-      "emptyMineFragments": "진실 카드가 없습니다. 원문으로 답하는 자료는 카드 없이도 위 원천 검색에서 찾을 수 있습니다."
+      "lensJudgmentUnknown": "런타임이 현재 사실을 판정하지 못해({{reason}}) 어떤 카드가 사용 가능한지, 나머지는 왜 아닌지 확인할 수 없습니다."
     },
     "harnessOnboarding": {
       "title": "이 프로젝트의 하네스가 아직 설정되지 않았습니다",
@@ -727,7 +827,7 @@
       "forgetFailed": "추적을 중지하지 못했어요. 잠시 뒤 다시 시도해 주세요.",
       "opensSession": "버튼을 누르면 새로 시작하지 않고 이 대화를 열어요.",
       "opensRun": "버튼을 누르면 새로 돌리지 않고 이 실행을 열어요. 새로 돌리려면 먼저 이 실행을 끝내세요.",
-      "loopActive": "러너가 돌고 있어요. 아래 작업과 겹칠 수 있어요.",
+      "loopActive": "러너가 돌고 있어요. 위 작업과 겹칠 수 있어요.",
       "overlapTitle": "러너와 겹칠 수 있어요",
       "overlapMessage": "돌고 있는 러너가 같은 작업을 하고 있을 수 있어요. 그래도 시작할까요?",
       "overlapStart": "그래도 시작",
@@ -742,7 +842,6 @@
       "open": "작업 상세"
     },
     "weavedocSummary": {
-      "basis": "원문 답변 {{fragments}} · 진실 전용 {{truths}}",
       "conversionTitle": "변환 검증:",
       "inbox": "변환 대기 {{count}}"
     },
@@ -750,8 +849,7 @@
       "steps": {
         "original": "원문",
         "converted": "변환본",
-        "fragments": "검색 구간",
-        "truths": "연결된 진실"
+        "truths": "이 자료에 근거한 사실"
       },
       "noOriginal": "원문 파일이 없습니다 — 대화·답변처럼 파일 없이 들어온 자료입니다.",
       "noOriginalMissing": "원문 파일(source.*)이 이 자료 폴더에 없습니다 — 지워졌거나 옮겨졌거나 폴더를 읽지 못했을 수 있습니다.",
@@ -764,99 +862,191 @@
         "stale": "검증한 뒤 자료 내용(변환본)이 바뀌었습니다 — 다시 검증해야 합니다.",
         "legacy-unbound": "옛 방식의 검증 기록만 있어 지금 내용과 묶여 있지 않습니다."
       },
-      "fragmentsNote": "검색할 때마다 변환본을 이렇게 나눠 계산합니다. 따로 저장된 \"구간화 완료\" 기록은 없습니다.",
-      "fragmentsTruthOnly": "이 자료는 진실 카드로만 답하므로 구간은 찾고 확인하는 데만 씁니다.",
-      "fragmentsLoading": "구간 계산 중…",
-      "fragmentsFailed": "구간을 계산하지 못했습니다: {{message}}",
-      "fragmentsCount": "지금 구간 {{count}}개",
-      "recompute": "다시 계산",
-      "effectsUnreadable": "판정 기록(truths/verify.md)을 온전히 읽지 못해 지금은 이 구간들을 어느 것도 답의 근거로 쓰지 않습니다.",
-      "pending": "판정 효력 확인 필요 — {{reason}}",
-      "correctedSection": "{{by}} 의 정정이 {{section}} 절을 대신합니다.",
-      "correctedUnclear": "{{by}} 의 정정({{section}})이 어느 절인지 정해지지 않아, 확인 전까지 이 자료는 답하지 않습니다.",
-      "noTruths": "이 자료에 연결된 진실 카드가 없습니다.",
-      "noTruthsFragments": "진실 카드가 없습니다 — 이 자료는 원문으로 답하므로 정상입니다.",
-      "extracted": "이 자료에서 추출한 진실 {{count}}",
-      "corroborating": "이 자료가 보강하는 진실 {{count}}",
+      "noTruths": "이 자료에 연결된 사실 카드가 없습니다.",
       "coverageTitle": "추출 기록",
       "coverage": {
         "full": "전체 추출",
         "selected": "선택 정리 — 요청된 사실만 카드로 만들었습니다",
         "legacy": "면제 기록",
         "none": "기록 없음"
-      }
-    },
-    "weavedocFragment": {
-      "kind": {
-        "text": "본문",
-        "table": "표",
-        "table-row": "표 행",
-        "code": "코드",
-        "note": "메모",
-        "machine-note": "기계 메모"
       },
-      "line": "L{{from}}",
-      "lineRange": "L{{from}}–{{to}}",
-      "answers": "답변 근거 가능",
-      "reason": {
-        "retracted": "철회된 자료",
-        "truthOnly": "진실 카드로 답하는 자료",
-        "note": "메모 — 근거 아님",
-        "corrected": "정정됨 ({{by}})",
-        "correctionUnclear": "정정 범위 확인 필요",
-        "displaced": "판정으로 배제",
-        "displacedPending": "판정 효력 확인 필요",
-        "effectsUnknown": "판정 효력 미확인"
-      },
-      "openAtLine": "변환본에서 이 줄 열기",
-      "tableHeader": "표 머리",
-      "displacedSpan": "판정으로 배제된 부분",
-      "said": "사용자: \"{{said}}\"",
-      "currentIn": "현재 값: {{id}}",
-      "machineProposed": "기계 제안값 — 사용자가 승인한 값입니다",
-      "note": "같은 절의 메모 (근거 아님)",
-      "cards": "이 구간을 담은 진실",
-      "conflicts": "열린 충돌 {{ids}}",
-      "sameText": "같은 문장이 다른 곳에도 있음: {{cites}}",
       "planStage": "계획 단계 자료",
       "origin": {
         "research": "기계가 조사한 자료 — 누가 말한 내용이 아닙니다",
         "conversation": "대화 — 각 발언은 말한 사람의 것으로 인용합니다",
         "user-answer": "사용자 답변 — 각 발언은 말한 사람의 것으로 인용합니다"
       },
-      "dated": "자료 날짜 {{date}}"
+      "dated": "자료 날짜 {{date}}",
+      "linked": "이 자료를 주 출처로 인용하는 사실 {{count}}"
     },
     "weavedocRuntime": {
       "refused": {
         "not-weavedoc": "WeaveDoc 프로젝트가 아닙니다.",
-        "not-supported": "이 원천의 버전은 읽을 수 없습니다.",
+        "not-supported": "이 원천은 schema 4 가 아니거나(v3 원천은 migrate v4 필요) 초기화되지 않아 읽지 않았습니다.",
         "outside-project": "설정된 위치나 원천 안의 링크가 프로젝트 밖을 가리켜 읽지 않습니다.",
         "config-diverges": "런타임이 설정 파일의 위치를 대시보드와 다르게 읽어(paths: 밖에 같은 이름의 키가 있음) 다른 폴더를 보게 되므로 묻지 않았습니다. .weavedoc/config.yaml 에서 위치는 paths: 아래에만 적으세요.",
         "no-runtime": "Hammoc 에 동봉된 WeaveDoc 런타임을 찾지 못했습니다.",
         "invalid-request": "요청이 비어 있거나 잘못되었습니다.",
         "mine-changed": "읽는 동안 원천이 두 번 바뀌어 결과를 내지 않았습니다. 잠시 뒤 다시 시도하세요.",
         "failed": "런타임이 답하지 못했습니다.",
-        "conflicts-unreadable": "충돌 장부(.weavedoc-state/conflicts.json)를 읽지 못해 검색하지 않았습니다 — 열린 충돌이 있는지 알 수 없어, 결과를 내면 아무도 판정하지 않은 한쪽으로 답할 수 있습니다."
+        "conflicts-unreadable": "충돌 장부(.weavedoc-state/conflicts.json)를 읽지 못해 답하지 않았습니다 — 열린 충돌이 있는지 알 수 없어, 답을 내면 아무도 판정하지 않은 한쪽 편을 들 수 있습니다.",
+        "currency-unreadable": "재판정 장부(.weavedoc-state/currency-review.json)를 읽지 못해 답하지 않았습니다 — 어떤 사실이 재판정을 기다리는지 알 수 없습니다.",
+        "inflight-unreadable": "truth apply 진행 표식을 읽지 못해 답하지 않았습니다 — 어떤 카드가 쓰는 중인지 알 수 없습니다.",
+        "relations-unreadable": "truths/verify.md 는 있지만 ## Adjudications 의 관계 줄을 읽지 못해 답하지 않았습니다 — 함께 판정된 짝 없이 사실을 답할 수 있기 때문입니다."
       }
     },
     "weavedocSearch": {
       "title": "원천 검색",
-      "subtitle": "진실 카드와 자료 원문을 함께 찾습니다. 각 구간에는 지금 답의 근거가 될 수 있는지 표시됩니다.",
+      "subtitle": "현재 사실을 검색합니다. 지금 사용 가능한 사실이 답이고, 일치했지만 답할 수 없는 카드는 참조로만 보여 줍니다.",
       "placeholder": "찾을 말을 입력하고 Enter…",
       "submit": "검색",
       "failed": "검색하지 못했습니다: {{message}}",
-      "summary": "진실 {{truths}} · 원문 구간 {{fragments}} (자료 {{materials}}개에서)",
-      "withheld": "철회된 자료의 구간 {{count}}개 제외",
+      "summary": "사용 가능한 사실 {{facts}} · 카드 {{cards}}개 중 {{matched}}개 일치",
       "lexicalOnly": "어휘 검색 (대시보드는 임베딩 명령을 실행하지 않습니다)",
-      "noneFound": "이번 검색에서 근거를 찾지 못했습니다. 원천에 없다는 뜻은 아닙니다 — 정확한 용어나 다른 표현으로 찾아 보세요.",
-      "truthsTitle": "진실 — 정본",
-      "fragmentsTitle": "원문 구간 — 자료의 줄",
-      "conflictsTitle": "결과가 걸린 열린 충돌 — 양쪽 모두",
-      "linked": "아래 구간이 인용함",
-      "pending": "판정 효력 확인이 필요한 자료가 있습니다 ({{materials}}) — 그 절은 답하지 않습니다.",
-      "effectsUnknown": "판정 기록(truths/verify.md)을 온전히 읽지 못해 지금은 어떤 원문 구간도 답의 근거로 쓰지 않습니다 — 아무도 적용할 수 없는 판정이 구간을 배제하고 있을 수 있습니다.",
-      "verificationUnknown": "검증 상태 확인 불가",
-      "recordWith": "{{id}} 카드와 함께 [record] 로 판정된 다른 쪽"
+      "noneFound": "이번 검색에서 현재 사실을 찾지 못했습니다. 원천에 없다는 뜻은 아닙니다 — 정확한 용어나 다른 표현으로 찾아 보세요.",
+      "conflictsTitle": "결과가 걸린 열린 충돌",
+      "factsTitle": "답 — 지금 사용 가능한 현재 사실",
+      "relatedTitle": "위 사실과 함께 판정된 카드",
+      "relatedVia": "[{{verdict}}] 함께 볼 쪽:",
+      "pendingTitle": "일치했지만 충돌 미결이거나 재판정 대기 — 답이 아닌 참조",
+      "blockedTitle": "일치했지만 사용할 수 없음(차단·판정 불가·쓰기 중·정리 필요) — 답이 아닌 참조",
+      "unknownScopeTitle": "대상 카드가 없는 열린 충돌 중 일치한 것 — 어떤 사실에 걸리는지 알 수 없음",
+      "conflictLine": "후보 값 {{candidates}}개 · 대상 {{targets}}",
+      "truncated": "{{matched}}개 중 {{shown}}개 표시 — 런타임이 목록을 잘랐습니다."
+    },
+    "weavedocCategory": {
+      "eligible": "지금 사용 가능",
+      "pending": "충돌 미결",
+      "review": "재판정 대기",
+      "unknown": "판정 불가",
+      "inflight": "쓰기 진행 중",
+      "blocked": "차단",
+      "uncurated": "정리 필요",
+      "unverified": "미검증",
+      "unjudged": "판정 없음"
+    },
+    "weavedocCategoryHint": {
+      "eligible": "현재 사실입니다. 런타임의 검증·근거·현재성·쓰기 판정을 모두 통과해 답에 쓸 수 있습니다.",
+      "pending": "열린 충돌에 걸린 카드입니다. 판정이 나기 전까지 양쪽 모두 답에 쓰지 않습니다.",
+      "review": "v4 이전의 scoped/record 짝이나 바뀐 revision 이 재판정을 기다립니다. verify 가 할 일이며, 그 전까지는 쓰지 않습니다.",
+      "unknown": "판정에 필요한 기록(장부나 표식)을 읽지 못했습니다. 쓰지 않으며 다른 범주로 세지도 않습니다.",
+      "inflight": "이 카드에 대한 truth apply 가 끝나지 않았습니다. 쓰기가 끝나거나 취소될 때까지 쓰지 않습니다.",
+      "blocked": "검증에 실패했거나, 근거가 깨졌거나 철회됐거나, 카드를 읽을 수 없습니다.",
+      "uncurated": "근거를 다시 봐야 합니다 — 자료 revision 이 바뀌었거나 검토하지 않은 정정이 있습니다(정리 부채).",
+      "unverified": "기록은 됐지만 검증되지 않았습니다. strict 권한에서는 쓰지 않습니다.",
+      "unjudged": "런타임의 판정을 받지 못한 카드라 사용 가능한 것으로 보지 않습니다."
+    },
+    "weavedocCurrent": {
+      "label": "현재 사실",
+      "authority": "권한: {{authority}}",
+      "headline": "{{total}}개 중 {{eligible}}개 지금 사용 가능",
+      "empty": "아직 등록된 사실이 없습니다",
+      "unknown": "런타임이 현재 사실을 판정하지 못했습니다 — {{reason}}. 판정되기 전까지는 어느 것도 사용 가능으로 세지 않습니다.",
+      "noReason": "런타임 응답 없음",
+      "unknownScope": "대상 카드가 없는 열린 충돌 {{count}}건 — 어떤 사실에 걸리는지 알 수 없습니다"
+    },
+    "weavedocJudgment": {
+      "title": "런타임 판정",
+      "cite": "인용 {{cite}}",
+      "evidence": "근거 항목 {{count}} · 유효 {{live}} · 이전 기록 {{legacy}}",
+      "conflicts": "열린 충돌 {{ids}}",
+      "derivedFrom": "파생 출처 {{ids}}"
+    },
+    "weavedocEvidence": {
+      "toggle": "근거 보기 (원문 줄, 감사용)",
+      "title": "근거 — 감사용 원문 줄이며 답이 아닙니다",
+      "note": "각 인용은 이 사실을 뽑아 온 원문 줄과 지금 상태입니다. 현재 사실이 아니며 답으로 쓰지 않습니다.",
+      "loading": "근거를 읽는 중…",
+      "failed": "근거를 읽지 못했습니다: {{message}}",
+      "grounding": "근거 상태: {{state}}",
+      "unreadable": "근거 파일을 온전히 읽지 못했습니다 — 빠진 항목이 있을 수 있습니다.",
+      "empty": "근거 항목이 없습니다.",
+      "reload": "다시 읽기"
+    },
+    "grovespecRecord": {
+      "planned": "계획됨",
+      "inProgress": "진행 중",
+      "built": "구현됨"
+    },
+    "grovespecV2": {
+      "builtLabel": "구현 완료",
+      "milestoneHint": "마일스톤은 계획에서 시작해 모든 작업 패키지가 닫히고 회고로 마무리될 때까지입니다. 닫힌 마일스톤마다 retro-N.md 기록이 남습니다.",
+      "retroOwed": "회고 차례",
+      "retroOwedHint": "모든 작업 패키지가 닫혔고 지난 회고 이후 작업이 들어왔습니다 — 다음 계획 전에 마일스톤을 마무리하는 회고가 먼저입니다.",
+      "retroBroken": "회고 상태를 알 수 없음",
+      "stageLabel": "단계: {{stage}}",
+      "stageHint": "진행 중인 작업 패키지의 단계입니다. 없으면 마지막으로 닫힌 패키지의 단계입니다.",
+      "stage": {
+        "main": "본 작업",
+        "release": "릴리스",
+        "intent": "의도 정리",
+        "prototype": "프로토타입",
+        "quality": "퀄리티업"
+      },
+      "packageCounts": "작업 패키지 — 진행 {{inProgress}} · 예정 {{planned}} · 닫힘 {{closed}}",
+      "driftSummary": "노드 {{count}}개의 코드가 GroveSpec 단계 밖에서 바뀌었습니다 — 다음 계획에서 스펙을 맞춥니다",
+      "runtimeProblemTitle": "GroveSpec 런타임이 응답하지 않았습니다",
+      "runtimeProblemBody": "아래 트리와 문서는 파일에서 읽었습니다. 다음 단계, 작업 패키지, 게이트, 백로그는 런타임이 알려 주는 값이라 응답할 때까지 알 수 없습니다 — 비어 있는 것이 아닙니다."
+    },
+    "grovespecNodeV2": {
+      "status": "상태",
+      "package": "작업 패키지",
+      "noPackagePlanned": "아직 작업 패키지에 들어 있지 않습니다 — 다음 계획에서 묶입니다",
+      "noPackage": "지금 이 노드를 담은 작업 패키지가 없습니다",
+      "drift": "GroveSpec 단계 밖에서 코드가 바뀌었습니다 — 다음 계획에서 스펙을 맞춥니다",
+      "driftShort": "GroveSpec 밖에서 변경됨",
+      "dependsOn": "의존",
+      "dependencyMissing": "트리에 없음",
+      "dependencyNotBuilt": "아직 구현 전",
+      "kind": "종류",
+      "roleSkeleton": "스켈레톤 (자식 노드를 담음)",
+      "roleFeature": "기능",
+      "originMapped": "기존 코드에서 조사함"
+    },
+    "grovespecPackages": {
+      "title": "작업 패키지",
+      "closedCount": "닫힘 {{closed}}/{{total}}",
+      "past": "지난 패키지",
+      "pastClosed": "닫힘 {{count}}",
+      "pastDropped": "취소 {{count}}",
+      "problemsTitle": "GroveSpec이 읽지 못한 패키지 파일",
+      "unknown": "GroveSpec이 응답할 때까지 알 수 없습니다.",
+      "empty": "아직 작업 패키지가 없습니다 — 계획 단계에서 만들어집니다.",
+      "worksDone": "작업 항목 {{done}}/{{total}}",
+      "model": "모델",
+      "members": "구성 노드",
+      "noMembers": "구성 노드 없음",
+      "after": "선행 패키지",
+      "works": "작업 항목",
+      "status": {
+        "planned": "예정",
+        "open": "진행 중",
+        "review": "리뷰 중",
+        "fix": "수정 중",
+        "closed": "닫힘",
+        "dropped": "취소됨"
+      },
+      "work": {
+        "todo": "할 일",
+        "inProgress": "진행 중",
+        "review": "리뷰",
+        "done": "완료"
+      }
+    },
+    "grovespecDocsV2": {
+      "ref": "의도 기록 (고정)",
+      "refNone": "의도 기록 없음",
+      "packageCount": "패키지 {{count}}개",
+      "issueCount": "열림 {{open}} / 전체 {{total}}",
+      "issueFiles": "이슈 파일 {{count}}개",
+      "issueNone": "등록된 이슈 없음",
+      "openBoard": "보드 열기",
+      "releases": "버전",
+      "releaseKind": {
+        "inhouse": "인하우스",
+        "test": "테스트",
+        "service": "서비스"
+      }
     }
   },
   "epic": {
@@ -885,7 +1075,7 @@
     "fileExplore": "파일 탐색",
     "refreshing": "프로젝트 상태 갱신 중…",
     "bmadLoop": {
-      "title": "BMad 자동 진행 루프",
+      "title": "BMad v4 자동 진행 루프",
       "runButton": "자동 진행 루프 실행",
       "runDesc": "새 세션마다 다음 스텝 하나 실행 · 최대 {{max}}회 반복",
       "runIdle": "지금은 루프가 집을 작업이 없습니다",
@@ -932,30 +1122,40 @@
       "errorActionTitle": "회고 상태 점검",
       "errorDesc": "이번 마일스톤에 회고가 필요한지 판단할 수 없습니다. 다음 계획 전에 점검하세요."
     },
+    "grovespecAlign": {
+      "phase": "hotfix 정렬",
+      "actionTitle": "grovespec revise → hotfix 정렬",
+      "actionDesc": "hotfix 커밋 {{count}}건이 스펙보다 먼저 제품을 바꿨습니다. 노드 작업 전에 담당 노드의 스펙을 지금 코드에 맞춥니다.",
+      "hotfixesTitle": "정렬을 기다리는 hotfix",
+      "hotfixesDesc": "스펙에 반영되기 전까지는 이 커밋들이 노드 작업보다 먼저입니다. align 커밋 하나로 정렬이 끝납니다."
+    },
+    "grovespecPackage": {
+      "actionDesc": "{{nodes}} · 모델 {{model}} — 한 세션이 모든 단계를 진행합니다"
+    },
     "grovespecPhase": {
       "init": "초기화 단계",
       "plan": "계획 단계",
-      "treeGate": "작업 트리 검증 단계",
-      "treeError": "작업 트리 확인 필요",
+      "treeGate": "스펙 트리 검증 단계",
+      "treeError": "스펙 트리 확인 필요",
       "build": "빌드 단계",
       "completed": "빌드 완료"
     },
     "grovespecReadyCount": "착수 가능 {{count}}",
     "startDevMoved": "화면에 표시된 뒤 스토리 상태가 바뀌어 아무것도 바꾸거나 시작하지 않았어요. 상태를 다시 읽고 있어요.",
-    "grovespecTreeErrorTitle": "읽을 수 없는 작업 트리 확인",
+    "grovespecTreeErrorTitle": "읽을 수 없는 스펙 트리 확인",
     "grovespecAttentionTitle": "막힘 · 사람 판단 대기",
     "grovespecBlockedLine": "⛓ {{ids}} done 대기",
     "grovespecConfirmLine": "리뷰는 통과했지만 기록에 이슈가 남아 있음 — 먼저 정리 필요",
     "grovespecEscalatedLine": "리뷰 {{round}}/{{max}}R → escalate",
     "grovespecEscalatedNoRounds": "리뷰 → escalate",
-    "grovespecTreeVerifyLabel": "작업 트리 검증",
+    "grovespecTreeVerifyLabel": "스펙 트리 검증",
     "grovespecInitTitle": "grovespec init → 프로젝트 스캐폴드",
     "grovespecInitDesc": "brief · conventions · tree 생성으로 프로젝트를 시작합니다",
     "grovespecPlanTitle": "grovespec plan → 트리 설계",
     "grovespecPlanDesc": "트리가 비어 있습니다 — plan 세션에서 의도를 끌어내 전체 트리를 그립니다",
     "grovespecPlanFollowupDesc": "모든 노드 완료 · 밀린 일 {{count}}건 — 다음 계획 패스를 진행할 차례입니다",
-    "grovespecTreeGateTitle": "grovespec verify → 작업 트리",
-    "grovespecTreeGateDesc": "노드 작업 전 작업 트리를 검증·승인합니다",
+    "grovespecTreeGateTitle": "grovespec verify → 스펙 트리",
+    "grovespecTreeGateDesc": "노드 작업 전 스펙 트리를 검증·승인합니다",
     "grovespecTreeGateFidelityDesc": "코드에서 매핑한 트리가 실제 코드를 정확히 담았는지 검증·승인합니다",
     "grovespecLoop": {
       "title": "grovespec next 루프",
@@ -968,7 +1168,7 @@
       "planInitialDesc": "트리가 비어 있습니다 — 새 세션에서 인터뷰로 계획을 세웁니다",
       "planFollowupDesc": "모든 노드 완료 · 밀린 일 {{count}}건 — 다음 계획 차례입니다",
       "waitingTitle": "사람 결정 대기",
-      "waitingTree": "작업 트리 승인 대기",
+      "waitingTree": "스펙 트리 승인 대기",
       "waitingSpec": "스펙 검증은 통과했지만 기록에 이슈가 남아 있음 — 먼저 정리 필요",
       "ratifyBadge": "기계 승인 {{count}} · ratify 대기",
       "dialogTitle": "auto 루프 시작",
@@ -982,15 +1182,15 @@
     "weavedocOfferTitle": "다음 단계",
     "weavedocPhase": {
       "uninitialized": "초기화 전 · init 부터",
-      "empty": "빈 마인 · 자료 수집부터",
-      "extracting": "자료 유입됨 · 진실 추출 전",
-      "mineReady": "마인 구축됨 · 문서 작성 가능",
+      "empty": "빈 원천 · 자료 수집부터",
+      "extracting": "자료 유입됨 · 사실 추출 전",
+      "mineReady": "원천 구축됨 · 문서 작성 가능",
       "documenting": "문서 작업 중"
     },
     "weavedocOffer": {
       "init": {
         "title": "init 으로 초기화",
-        "desc": "몇 가지 질문에 답해 프로젝트의 마인(project.md · config.yaml)을 만듭니다"
+        "desc": "몇 가지 질문에 답해 프로젝트의 원천(project.md · config.yaml)을 만듭니다"
       },
       "conflicts": {
         "title": "map 으로 충돌 해소",
@@ -999,42 +1199,112 @@
       },
       "gather": {
         "title": "자료 수집",
-        "desc": "원본을 마인에 들입니다",
+        "desc": "원본 파일을 자료로 만들어 원천에 들입니다",
         "reason": "변환 대기 원문 {{count}}개 (inbox)"
       },
       "map": {
-        "title": "map 으로 진실 추출",
+        "title": "map 으로 사실 추출",
         "propagationTitle": "map 으로 전파 반영",
-        "desc": "모인 자료에서 진실 카드를 뽑습니다",
-        "reason": "아직 진실을 뽑지 않은 자료 {{count}}건",
+        "desc": "모인 자료에서 사실 카드를 뽑습니다",
+        "reason": "아직 사실을 뽑지 않은 자료 {{count}}건",
         "propagation": "전파 대기 — 문서 {{count}}개를 재검토 대상으로 표시"
       },
       "plan": {
         "title": "문서 plan 시작",
-        "desc": "진실 카드로 문서를 설계합니다"
+        "desc": "사실 카드로 문서를 설계합니다"
       },
       "write": {
         "title": "문서 초안 작성",
-        "desc": "진실을 인용해 초안을 씁니다"
+        "desc": "사실을 인용해 초안을 씁니다"
       },
       "review": {
         "title": "문서 리뷰",
-        "desc": "초안이 인용한 진실과 맞는지 확인합니다"
+        "desc": "초안이 인용한 사실과 맞는지 확인합니다"
       },
       "refine": {
         "title": "refine 으로 리뷰 반영",
         "desc": "리뷰 결과를 문서에 반영합니다"
       },
       "verify": {
-        "title": "진실 카드 재검증",
-        "desc": "검증 기록이 없거나 낡은 카드를 원본과 다시 맞춥니다",
-        "reason": "검증 기록이 없거나 낡은 카드 {{count}}개",
-        "reasonMaterials": "변환 검증이 필요한 자료 {{count}}개"
+        "title": "사실 검증",
+        "desc": "카드를 검증하고 재판정 대기를 정리합니다",
+        "reason": "검증이 끝나지 않은 카드 {{count}}개",
+        "reasonMaterials": "변환 검증이 필요한 자료 {{count}}개",
+        "reasonReview": "재판정을 기다리는 카드 {{count}}개",
+        "reasonUnknown": "런타임 판정을 읽지 못해 verify 할 일을 셀 수 없습니다"
       },
       "gaps": {
         "title": "gaps 감사",
-        "desc": "마인에 빠진 조각이 없는지 점검합니다"
+        "desc": "원천에 빠진 조각이 없는지 점검합니다"
       }
+    },
+    "grovespecV2": {
+      "loopUndecided": "GroveSpec이 다음 단계를 정하지 못했거나 응답하지 않았습니다 — 다음 작업 카드에서 진단을 시작할 수 있습니다.",
+      "loopBlocked": "남은 작업 패키지가 모두 막혀 있습니다 — 이유는 다음 작업 카드의 GroveSpec 보고에 있습니다.",
+      "loopPlanFollowup": "모든 작업 패키지가 닫혔고 미뤄 둔 작업이 있습니다 — 다음 계획 차례입니다.",
+      "phase": {
+        "tree": "스펙 트리 게이트",
+        "package": "패키지 작업",
+        "waiting": "결정 대기",
+        "blocked": "막힘",
+        "nothing": "할 일 없음",
+        "unreadable": "점검 필요",
+        "unanswered": "응답 없음"
+      },
+      "step": {
+        "start": "작업 패키지 {{id}} 시작",
+        "build": "작업 패키지 {{id}} 구현",
+        "review": "작업 패키지 {{id}} 리뷰",
+        "fix": "작업 패키지 {{id}} 수정",
+        "approve": "작업 패키지 {{id}} 승인 기록",
+        "other": "작업 패키지 {{id}} · {{step}}"
+      },
+      "stepDesc": {
+        "start": "코드를 쓰기 전에 범위와 구성 노드의 계약을 확인합니다 — 같은 세션에서 구현과 리뷰까지 이어집니다",
+        "build": "승인된 계약대로 작업 항목마다 테스트부터 구현하고, 이어서 패키지 리뷰를 실행합니다",
+        "review": "콜드 리뷰어가 패키지 diff를 읽습니다 — 코드와 스펙 변경을 함께 봅니다",
+        "fix": "리뷰의 must-fix 항목을 하나씩 닫고 패키지를 다시 리뷰로 넘깁니다",
+        "approve": "결정할 것 없이 깨끗이 통과한 리뷰를 기계 승인으로 기록합니다 — 나중에 직접 확인해 ratify 할 수 있습니다"
+      },
+      "model": "모델 {{model}}",
+      "headline": {
+        "tree": "스펙 트리 검증·승인",
+        "treeFidelity": "조사한 트리를 코드와 대조",
+        "align": "hotfix를 스펙에 맞추기",
+        "retro": "회고로 마일스톤 마무리",
+        "planInitial": "프로젝트 계획과 스펙 트리 배치",
+        "planFollowup": "다음 마일스톤 계획",
+        "other": "다음 단계 실행 ({{kind}})"
+      },
+      "headlineDesc": {
+        "tree": "작업 패키지를 시작하기 전에 트리 분해를 콜드 검증하고 승인을 받습니다",
+        "align": "hotfix 커밋 {{count}}건이 스펙보다 먼저 제품을 바꿨습니다 — 패키지 작업을 이어 가기 전에 스펙을 지금 코드에 맞춥니다",
+        "retro": "모든 작업 패키지가 닫혔습니다 — 다음 계획 전에 마일스톤 전체를 돌아봅니다",
+        "planInitial": "트리가 비어 있습니다 — 계획 세션에서 의도를 정리하고 트리 전체를 배치합니다",
+        "planFollowup": "모든 작업 패키지가 닫혔고 미뤄 둔 작업이 있습니다 — 계획에서 이를 작업 패키지로 묶습니다"
+      },
+      "diagnoseTitle": "다음 단계를 정하지 못하는 이유 진단",
+      "planIssuesTitle": "미뤄 둔 이슈 계획하기",
+      "planIssuesDesc": "자동으로 이어질 작업은 없지만 열린 이슈 {{count}}개가 남아 있습니다 — 이 계획은 직접 시작해야 합니다",
+      "waitingTitle": "내 결정을 기다리는 항목",
+      "decision": {
+        "tree": "승인",
+        "start": "시작 확인",
+        "escalation": "판단 필요",
+        "ratify": "ratify"
+      },
+      "ratifyTitle": "기계 승인 — 직접 확인 대기",
+      "ratifyDesc": "결정할 것 없이 깨끗이 통과한 리뷰가 기계 승인으로 기록되었습니다. 기다리는 작업은 없으며, ratify 하면 직접 확인했다는 기록이 남습니다.",
+      "hotfixesDesc": "스펙이 이 커밋들을 따라잡을 때까지 패키지 작업은 기다립니다. align 커밋 하나로 모두 정렬됩니다.",
+      "status": {
+        "waiting": "결정하기 전에는 진행할 수 없습니다 — 위의 결정 대기 항목을 확인하세요.",
+        "blocked": "남은 작업 패키지가 모두 막혀 있습니다 — 무엇에 막혔는지는 아래 GroveSpec 보고에 있습니다.",
+        "nothing": "지금 할 차례인 작업이 없습니다 — 모든 작업 패키지가 닫혔습니다.",
+        "unreadable": "GroveSpec이 기록만으로 다음 단계를 정하지 못했습니다 — 진단 대화로 고칠 곳을 찾을 수 있습니다.",
+        "unanswered": "GroveSpec이 응답하지 않아 다음 단계를 알 수 없습니다 — 진단 대화로 이유를 찾을 수 있습니다.",
+        "other": "GroveSpec의 답에는 여기서 시작할 작업이 없습니다 — 아래 보고를 확인하세요."
+      },
+      "linesTitle": "GroveSpec 보고 원문"
     }
   },
   "phase": {
@@ -1086,9 +1356,8 @@
     "addStoryToEpicDesc": "기존 에픽에 새로운 스토리를 추가합니다"
   },
   "dashboard": {
-    "representativeDecisions": "선택 대기 {{count}}",
+    "representativeNotifications": "알림 {{count}}",
     "representativeInProgress": "진행 중 {{count}}",
-    "representativeUnread": "안 읽음 {{count}}",
     "representativeRuns": "러너 {{count}}",
     "summaryStatus": "대시보드 요약",
     "projects": "프로젝트",
@@ -1097,6 +1366,7 @@
     "terminals": "터미널",
     "scripts": "러너",
     "projectStatus": "프로젝트 상태: {{details}}",
+    "statusLoading": "상태 확인 중…",
     "activeSessionsFormat": "{{active}}/{{total}} 활성 세션",
     "activeCount": "활성 {{count}}개",
     "terminalsFormat": "{{count}}개 터미널",
@@ -1108,15 +1378,19 @@
     "pendingQuestionCount": "선택 대기 {{count}}개",
     "unreadSessionCount": "안읽음 {{count}}개",
     "runnerRunningCount": "러너 실행 중 {{count}}개",
-    "runnerBadge": "러너 {{count}}"
+    "runnerPausedCount": "러너 일시정지 {{count}}개",
+    "runnerErrorPausedCount": "오류로 멈춘 러너 {{count}}개"
   },
   "hami": {
     "tagline": "Hammoc 비서",
+    "working": "{{name}} 응답 중",
+    "workingShort": "응답 중",
     "meetDescription": "여러 프로젝트가 어디까지 왔는지 한 번에 알려 주고, 맡긴 일은 대신 돌려요. 답을 기다리는 승인·질문도 한곳에 모아 드려요.",
     "talk": "{{name}}에게 말하기",
     "pastConversations": "지난 대화",
     "latest": "최근 · {{title}}",
     "cardAriaLabel": "Hammoc 비서 {{name}}",
+    "repliesBadge": "읽지 않은 {{name}} 답장 {{count}}개",
     "openFailed": "{{name}} 화면을 열지 못했습니다. 다시 시도해 주세요.",
     "newConversation": "새 대화 시작",
     "newConversationHint": "노트를 이어 읽어서 새 대화에서도 맥락이 끊기지 않아요",
@@ -1182,7 +1456,7 @@
     },
     "fab": {
       "label": "{{name}} 열기",
-      "counts": "선택 대기 {{decisions}} · 안 읽음 {{unread}}",
+      "counts": "알림 {{count}}",
       "talk": "{{name}}에게 말하기"
     },
     "panel": {
@@ -1210,16 +1484,13 @@
     "page": {
       "back": "뒤로 가기"
     },
-    "decisions": {
-      "title": "선택 대기",
-      "empty": "지금 선택 대기 중인 일이 없어요"
+    "notifications": {
+      "title": "알림",
+      "empty": "알림이 없어요",
+      "details": "자세히"
     },
     "unread": {
-      "title": "안 읽음",
-      "empty": "새 소식이 없어요",
       "loadFailed": "소식을 불러오지 못했어요.",
-      "groupUrgent": "오류·멈춤",
-      "groupNew": "새 소식",
       "kind": {
         "conversation": "대화 끝남",
         "hamiReply": "{{name}} 답장",
@@ -1295,7 +1566,7 @@
         "runEnded": "실행 끝남",
         "hamiReply": "{{name}} 답장"
       },
-      "many": "새 소식 {{count}}개",
+      "many": "새 알림 {{count}}개",
       "andMore": "{{project}} 외 {{count}}개",
       "decisions": "선택 대기 {{count}}",
       "open": "열기",
@@ -1369,6 +1640,8 @@
     }
   },
   "headerMenu": {
+    "reloadMcp": "MCP 다시 붙이기",
+    "restartEngine": "엔진 다시 시작",
     "moreMenu": "더보기 메뉴",
     "newSession": "새 세션",
     "sessionList": "세션 목록",
@@ -1389,6 +1662,8 @@
     "editLabel": "편집",
     "previewLabel": "미리보기",
     "saveShortcut": "Ctrl+S",
+    "readOnlyBadge": "읽기 전용",
+    "readOnlyHint": "프로젝트 밖 파일이라 여기서 읽을 수는 있지만 저장할 수는 없습니다.",
     "saving": "저장 중...",
     "save": "저장",
     "close": "편집기 닫기",
@@ -1396,7 +1671,11 @@
     "loadingEditor": "편집기 로딩 중...",
     "fileSaved": "파일이 저장되었습니다.",
     "fileSaveFailed": "파일 저장에 실패했습니다.",
-    "fileTruncated": "이 파일은 크기 제한(1MB)을 넘어 앞부분만 표시하며, 읽기 전용으로 열립니다(편집·저장할 수 없습니다).",
+    "largeFileTitle": "대용량 파일",
+    "largeFileMessage": "이 파일은 {{size}}입니다. 에디터로 열까요? 열지 않으면 바이너리 파일처럼 취급하며, 다운로드해서 볼 수 있습니다.",
+    "largeFileOpen": "열기",
+    "largeFileKeepClosed": "열지 않기",
+    "largeFileNotOpened": "대용량 파일이라 열지 않았습니다. 다운로드하거나 에디터로 열 수 있습니다.",
     "unsavedTitle": "저장하지 않은 변경 사항",
     "unsavedCloseMessage": "저장하지 않은 변경 사항이 있습니다. 닫으시겠습니까?",
     "closeWithoutSaving": "저장하지 않고 닫기",
@@ -1413,7 +1692,37 @@
     "expand": "확장",
     "readOnly": "읽기 전용",
     "editingAria": "{{path}} 편집 중",
-    "htmlPreviewTitle": "HTML 미리보기"
+    "htmlPreviewTitle": "HTML 미리보기",
+    "htmlAccess": {
+      "button": "보안 제한…",
+      "blockedData": "이 페이지가 미리보기에서 막힌 같은 폴더 파일을 읽으려 했습니다.",
+      "blockedOutside": "이 페이지가 미리보기에서 막힌 폴더 밖 파일이나 숨김 파일을 불러오려 했습니다.",
+      "level": {
+        "standard": "격리된 미리보기 (표준)",
+        "data": "미리보기가 같은 폴더의 모든 파일을 읽음",
+        "outside": "미리보기가 폴더 밖 파일과 숨김 파일을 읽음",
+        "full": "미리보기가 Hammoc 권한으로 실행됨 — 격리 해제",
+        "secrets": "미리보기가 민감한 파일(자격 증명·키)까지 읽음"
+      },
+      "dialogTitle": "이 미리보기의 보안 제한을 풀까요?",
+      "dialogMessage": "이 파일에만, 다른 파일을 열 때까지 적용됩니다. 페이지가 어디까지 닿을지 고르세요 — 아래 단계는 위 단계를 포함합니다.",
+      "apply": "위험을 알고 적용",
+      "option": {
+        "standard": "표준 격리",
+        "data": "같은 폴더의 데이터 파일 읽기 허용",
+        "outside": "폴더 밖·숨김 파일 읽기 허용",
+        "full": "격리 완전 해제",
+        "secrets": "민감한 파일(자격 증명·키·Hammoc 데이터)까지 읽기 허용"
+      },
+      "risk": {
+        "standard": "페이지는 자기 폴더의 스타일·스크립트·이미지·폰트만 봅니다.",
+        "data": "페이지 스크립트가 같은 폴더의 모든 파일(json·csv 등)을 읽고, 인터넷으로 보낼 수도 있습니다.",
+        "outside": "페이지가 Hammoc 이 읽을 수 있는 모든 로컬 파일(.env·.git 포함)을 읽고, 인터넷으로 보낼 수도 있습니다. 민감한 곳(SSH·GPG 키, AI·클라우드 로그인 정보, Hammoc 자신의 데이터)은 막힌 채로 두며, 다음 단계에서 열 수 있습니다.",
+        "full": "가장 위험: 페이지가 내 Hammoc 로그인으로 실행되어 Hammoc 이 할 수 있는 모든 일(파일 수정·에이전트 실행·설정 변경)을 할 수 있습니다.",
+        "secrets": "매우 위험: 페이지가 SSH 키, AI·클라우드 로그인 정보, Hammoc 자신의 데이터(세션 비밀키로 오래가는 Hammoc 로그인을 위조할 수 있음)까지 읽고 인터넷으로 보낼 수 있습니다."
+      },
+      "blockedSecrets": "이 페이지가 미리보기에서 막힌 민감한 파일(자격 증명·키·Hammoc 데이터)을 읽으려 했습니다."
+    }
   },
   "mermaidViewer": {
     "title": "다이어그램",
@@ -1423,6 +1732,10 @@
     "resetZoom": "원래 크기",
     "loading": "다이어그램 그리는 중...",
     "renderFailed": "다이어그램을 그리지 못했습니다."
+  },
+  "mediaViewer": {
+    "close": "플레이어 닫기",
+    "loadFailed": "이 브라우저에서 재생할 수 없는 파일입니다."
   },
   "pdfViewer": {
     "prevPage": "이전 페이지",
@@ -1554,7 +1867,7 @@
     "closeTabAria": "{{name}} 닫기"
   },
   "agent": {
-    "listAria": "BMad 에이전트 목록",
+    "listAria": "BMad v4 에이전트 목록",
     "noAgents": "등록된 에이전트가 없습니다",
     "agentListAria": "에이전트 목록",
     "groupPlanning": "계획",
@@ -2320,5 +2633,53 @@
       "write-failed": "Codex를 디스크에 저장하지 못했습니다. 남은 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",
       "unsupported-platform": "이 컴퓨터의 플랫폼용 Codex 배포본이 없어 설치할 수 없습니다."
     }
+  },
+  "securityOverride": {
+    "openAnyway": "위험을 알고 열기",
+    "networkShare": {
+      "title": "네트워크 공유 경로를 열까요?",
+      "message": "Hammoc 은 네트워크 공유 경로를 열지 않습니다. 열면 이 컴퓨터의 Windows 로그인 정보가 그 서버로 전달될 수 있고, 파일도 다른 컴퓨터에서 옵니다. 믿을 수 있는 서버일 때만 여세요.\n\n{{target}}"
+    },
+    "externalImage": {
+      "title": "외부 이미지를 표시할까요?",
+      "message": "외부 이미지는 막혀 있습니다. 표시하면 그 사이트가 이 화면을 보고 있다는 사실을 알게 되고, Hammoc 서버가 대신 그 주소를 불러옵니다(서버가 있는 내부망 주소에도 닿을 수 있음). 믿을 수 있는 주소일 때만 표시하세요.\n\n{{target}}"
+    }
+  },
+  "safeRestart": {
+    "whatRebuild": "재빌드",
+    "whatUpdate": "v{{version}} 업데이트",
+    "preparing": "{{what}} — 따로 설치해 확인하는 중이에요. 아직 아무것도 멈추지 않았어요.",
+    "waitingIdle": "{{what}} — 진행 중인 작업이 끝나면 재시작해요.",
+    "waitingNow": "{{what}} — 진행 중인 대화에 안전한 지점에서 멈춰 달라고 요청했어요. 모두 멈추면 재시작해요.",
+    "building": "빌드 중이에요. 끝나면 서버를 재시작해요.",
+    "restarting": "재시작 중이에요. 서버가 돌아오면 이 화면을 새로고침해요.",
+    "restarted": "서버를 재시작했어요. 멈춰 둔 작업을 이어서 진행해요.",
+    "failed": "재시작하지 못했어요: {{error}}",
+    "counts": "남은 대화 {{conversations}}개 · 러너 {{runners}}개 · 보류 중인 대기열 {{queued}}개",
+    "restartNow": "지금 바로 재시작",
+    "restartNowConfirm": "지금 바로 재시작할까요? 아직 진행 중인 대화는 끊기고, 재시작 뒤 이어서 하라는 메시지를 받아요.",
+    "cancel": "취소",
+    "dismiss": "닫기",
+    "stopTurn": "멈추기",
+    "state": {
+      "running": "진행 중",
+      "askedToStop": "멈춤 요청함",
+      "awaitingAnswer": "답변 대기",
+      "runner": "러너 단계"
+    },
+    "runnerState": {
+      "pausing": "이번 단계 뒤 일시정지",
+      "paused": "일시정지됨"
+    },
+    "deadline": "{{time}}까지 멈추지 않은 작업은 끊고 재시작해요.",
+    "job": {
+      "backup": "백업",
+      "restore": "복원",
+      "relocation": "프로젝트 위치 이동",
+      "project-archive": "프로젝트 보관",
+      "codex-image-cleanup": "Codex 이미지 정리"
+    },
+    "jobsWaiting": "기다리는 작업: {{list}} — 끝날 때까지 기다리고, 중간에 끊지 않아요.",
+    "restartNowCutsJobs": "진행 중인 {{list}}도 끊겨요. 끊긴 백업은 서버가 다시 뜨면 이미 올린 부분부터 이어서 하지만, 다른 작업은 다시 시작해야 해요."
   }
 }

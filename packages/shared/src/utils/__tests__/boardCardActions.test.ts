@@ -66,7 +66,53 @@ describe('resolveBoardBadgeId', () => {
     expect(BOARD_BADGE_IDS).toEqual([
       'qa-fixed', 'qa-failed', 'qa-concerns', 'qa-passed', 'qa-waived', 'open', 'draft', 'approved',
       'in-progress', 'blocked', 'ready-for-review', 'ready-for-done', 'done', 'closed', 'promoted',
+      'todo', 'fixing',
     ]);
+  });
+
+  // Story BS-55: GroveSpec's own statuses, matched by kind — a package's are lowercase.
+  it.each<[BoardItem['type'], string, string]>([
+    ['package', 'planned', 'todo'],
+    ['package', 'open', 'in-progress'],
+    ['package', 'fix', 'fixing'],
+    ['package', 'review', 'ready-for-review'],
+    ['package', 'closed', 'closed'],
+    ['package', 'Open', 'open'],
+    ['package', 'dropped', 'unknown'],
+    ['work', 'Todo', 'todo'],
+    ['work', 'In Progress', 'in-progress'],
+    ['work', 'Review', 'ready-for-review'],
+    ['work', 'Done', 'done'],
+  ])('%s %s → %s', (type, status, badge) => {
+    expect(resolveBoardBadgeId({ id: 'WP-1', type, title: 't', status })).toBe(badge);
+  });
+
+  it('keeps GroveSpec spellings off the other kinds', () => {
+    expect(resolveBoardBadgeId(story({ status: 'planned' }))).toBe('unknown');
+    expect(resolveBoardBadgeId(issue({ status: 'Todo' }))).toBe('unknown');
+    expect(resolveBoardBadgeId(story({ status: 'Review' }))).toBe('unknown');
+  });
+});
+
+describe('boardCardActionsFor — GroveSpec packages and works (Story BS-55)', () => {
+  it('offers nothing: the cards are read-only on every board', () => {
+    for (const status of ['planned', 'open', 'review', 'fix', 'closed']) {
+      for (const methodology of ['grovespec', 'bmad', undefined]) {
+        expect(boardCardActionsFor({ id: 'WP-1', type: 'package', title: 't', status }, { methodology })).toEqual([]);
+      }
+    }
+    for (const status of ['Todo', 'In Progress', 'Review', 'Done']) {
+      expect(boardCardActionsFor({ id: 'WP-1/W1', type: 'work', title: 't', status }, { methodology: 'grovespec' })).toEqual([]);
+    }
+  });
+
+  it('has no plan for any action', () => {
+    const work: BoardItem = { id: 'WP-1/W1', type: 'work', title: 't', status: 'Todo' };
+    const pkg: BoardItem = { id: 'WP-1', type: 'package', title: 't', status: 'open' };
+    for (const action of ['start-dev', 'resume-dev', 'mark-done', 'qa-review', 'create-next-story', 'quick-fix'] as const) {
+      expect(boardCardActionPlan(work, action)).toBeUndefined();
+      expect(boardCardActionPlan(pkg, action)).toBeUndefined();
+    }
   });
 });
 

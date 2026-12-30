@@ -312,11 +312,11 @@ describe('ledger form', () => {
       'status-read': 11, // Story 61.11 adds hammoc_dashboard_status · RU-05.1 v2 #13 hammoc_confirmation_status
       delegate: 5, 'project-create-move': 2,
       backup: 17, // 7 · Story 61.9 adds 9 · RU-13.4 v2 #29 adds the disconnect
-      settings: 16, // Story 61.9
+      settings: 19, // Story 61.9 · ISSUE-196 the three Codex image-cleanup tools
       runner: 18, schedule: 5, snippet: 8, // 6 / 3 / 4 · Story 61.8 adds 12 / 2 / 4
       board: 9, // Story 61.3
-      'project-admin': 14, // Story 61.4
-      'session-tidy': 12, // Story 61.5
+      'project-admin': 21, // Story 61.4 · BS-52 adds hammoc_grovespec_upgrade · BS-54 hammoc_weavedoc_upgrade · ISSUE-195 the five project-archive tools
+      'session-tidy': 14, // Story 61.5 · ISSUE-192 — hammoc_session_mcp_reload / engine_restart
       'conversation-flow': 9, // Story 61.5 — hammoc_session_permission_mode · Story 61.6 — seven · Story 61.12 — fork
       'git-read': 3, // Story 61.7
       harness: 44, // Story 61.10 · 61.14 · 61.15

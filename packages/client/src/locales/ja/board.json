@@ -80,6 +80,11 @@
     "viewSubStories": "サブストーリーを表示",
     "createNextStory": "次のストーリーを作成"
   },
+  "package": {
+    "works": "パッケージの作業項目",
+    "noWorks": "作業項目がありません",
+    "openFile": "パッケージファイルを開く"
+  },
   "story": {},
   "workflow": {
     "validateStoryOnly": "ストーリー検証",
@@ -120,6 +125,7 @@
     "migrationFailed": "イシューの移行に失敗しました。"
   },
   "storyScanError": "ストーリーを読み込めなかったため（{{code}}）、課題のみを表示しています。原因はプロジェクト概要で確認してください。",
+  "packageScanError": "作業パッケージを読み込めなかったため、課題のみを表示しています。原因はプロジェクト概要で確認してください。",
   "migration": {
     "legacyIssues": "{{count}} 件のイシューが旧形式です。新しい ISSUE-N 形式に移行しますか？",
     "migrate": "移行",
@@ -134,6 +140,39 @@
     "list": "リスト表示",
     "lessColumns": "表示列を減らす",
     "moreColumns": "表示列を増やす"
+  },
+  "grouping": {
+    "label": "列の分け方",
+    "status": "ステータス別の列",
+    "category": "カテゴリ別の列"
+  },
+  "category": {
+    "epic": "エピック",
+    "story": "ストーリー",
+    "package": "作業パッケージ",
+    "work": "作業項目",
+    "conflict": "衝突",
+    "question": "質問",
+    "gap": "ギャップ",
+    "humanQueue": "判定待ちキュー",
+    "bug": "バグ",
+    "improvement": "改善",
+    "issue": "未分類のイシュー",
+    "other": "その他"
+  },
+  "closedFold": "クローズ済み {{count}}",
+  "weavedoc": {
+    "openDialog": "処理する",
+    "openLedger": "台帳ファイルを開く",
+    "scanError": "WeaveDoc の項目を読み取れなかったため、ほかのカードだけを表示しています。({{message}})",
+    "conflictsUnknown": ".weavedoc-state/conflicts.json を読み取れないため、未解決の衝突を確認できません。衝突カードがなくても衝突がないとは限りません。",
+    "weakSignal": "弱いシグナル",
+    "ownership": {
+      "userOnly": "あなたのみ判定可",
+      "recommended": "人の判定を推奨",
+      "machine": "機械が判定可",
+      "untagged": "所有権タグなし"
+    }
   },
   "sort": {
     "label": "並び替え",

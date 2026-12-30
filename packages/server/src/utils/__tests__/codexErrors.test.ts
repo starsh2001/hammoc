@@ -2,6 +2,8 @@
  * Story 41.3 (Task 5.5) — parseCodexError double-decode + SDKError code mapping.
  * The model-rejection envelope is the live capture from run4-exec-model-reject.jsonl
  * (see tests/integration/codex-upstream-contract.md "Error event envelope").
+ * fixtures/codex-run11-invalid-effort.jsonl holds the two invalid-effort frames copied from the
+ * private run11-effort-probe.jsonl capture, so the test also runs from the public repository.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -42,7 +44,7 @@ describe('parseCodexError', () => {
   });
 
   it.each(['error', 'turn/completed'])('decodes the run11 invalid-effort %s envelope', (method) => {
-    const frames = readFileSync(new URL('../../../../../tests/integration/fixtures/codex-spike/run11-effort-probe.jsonl', import.meta.url), 'utf8')
+    const frames = readFileSync(new URL('./fixtures/codex-run11-invalid-effort.jsonl', import.meta.url), 'utf8')
       .trim().split(/\r?\n/).map((line) => JSON.parse(line));
     const frame = frames.find((row) => row.msg?.method === method &&
       (row.msg.params?.error?.message ?? row.msg.params?.turn?.error?.message ?? '').includes("Invalid value: 'bogus'"));
@@ -214,5 +216,38 @@ describe('codexToolFailureReason — a command still running at the turn end', (
     expect(codexToolFailureReason(killed)).toBe('Ended without output or an exit code — the command was interrupted.');
     expect(codexToolFailureReason({ ...killed, exitCode: 137 }, { yielded: true })).toBe('Exit code: 137');
     expect(codexToolFailureReason({ ...killed, status: 'declined' }, { yielded: true })).toBe('Declined — the call did not run.');
+  });
+});
+
+describe('parseCodexError — the engine\'s own error kind decides first (codexErrorInfo, 0.177.4)', () => {
+  it('a 429 whose sentence says only "Reconnecting…" is a limit, from the transport variant\'s status', () => {
+    const err = parseCodexError({
+      message: 'Reconnecting... 5/5',
+      codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+    });
+    expect(err.code).toBe(SDKErrorCode.RATE_LIMIT_EXCEEDED);
+  });
+
+  it('named limit kinds are limits, whatever the sentence', () => {
+    for (const kind of ['usageLimitExceeded', 'rateLimitExceeded', 'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded']) {
+      expect(parseCodexError({ message: 'Something went wrong.', codexErrorInfo: kind }).code).toBe(SDKErrorCode.RATE_LIMIT_EXCEEDED);
+    }
+  });
+
+  it('unauthorized and a 401/403 status are auth; a 5xx status is network', () => {
+    expect(parseCodexError({ message: 'x', codexErrorInfo: 'unauthorized' }).code).toBe(SDKErrorCode.AUTHENTICATION_ERROR);
+    expect(parseCodexError({ message: 'x', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } }).code).toBe(SDKErrorCode.AUTHENTICATION_ERROR);
+    expect(parseCodexError({ message: 'x', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 503 } } }).code).toBe(SDKErrorCode.NETWORK_ERROR);
+  });
+
+  it('modelNotFound is the model rejection the how-to-fix hint follows, in the plain-sentence shape', () => {
+    const err = parseCodexError({ message: 'The requested model is not available for your account.', codexErrorInfo: 'modelNotFound' });
+    expect(err.code).toBe(SDKErrorCode.INVALID_REQUEST);
+    expect(isCodexModelRejection(err)).toBe(true);
+  });
+
+  it('a kind it does not classify by leaves the sentence to decide', () => {
+    expect(parseCodexError({ message: 'rate limit reached', codexErrorInfo: 'other' }).code).toBe(SDKErrorCode.RATE_LIMIT_EXCEEDED);
+    expect(parseCodexError({ message: 'boom', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: null } } }).code).toBe(SDKErrorCode.UNKNOWN);
   });
 });

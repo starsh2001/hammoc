@@ -36,6 +36,7 @@ import type {
 } from '@hammoc/shared';
 import { buildRepositoryPath } from '../services/backupSettingsService.js';
 import { buildNasHostKeyEnv, buildNasRemoteEnv, emptyRcloneConfigPath } from './backupNasRemote.js';
+import { GDRIVE_REMOTE_NAME, GDRIVE_TOKEN_ENV } from './backupGdriveRemote.js';
 
 export interface MaintenanceGuidanceInput {
   destination: BackupDestination;
@@ -45,7 +46,7 @@ export interface MaintenanceGuidanceInput {
   /** `sftp` only: the known_hosts file holding the confirmed key (the same file the wrapper
    * uses) — without it a pasted command would let rclone accept ANY server's key. */
   nasKnownHostsFile?: string;
-  /** `nas` only: the folder holding the managed connector (rclone). NAS readiness accepts only
+  /** `nas`/`gdrive`: the folder holding the managed connector (rclone). NAS readiness accepts only
    * that copy, so the owner's shell usually has no rclone on PATH — the wrapper puts this
    * folder first on PATH for every call, and the pasted commands must do the same. */
   nasConnectorDir?: string;
@@ -116,6 +117,28 @@ export function buildMaintenanceGuidance(input: MaintenanceGuidanceInput): Backu
                 platform === 'win32' ? `${nasConnectorDir};$env:PATH` : `${nasConnectorDir}:$PATH`,
               ),
             ]
+          : []),
+      ],
+    });
+  }
+
+  if (destination.kind === 'gdrive') {
+    // Story BS-50: Hammoc's sign-in reaches only what Hammoc's OAuth app created, and its token
+    // is never shown. So the manual path signs rclone in with rclone's OWN app at full Drive
+    // scope (`rclone authorize drive` opens a browser and prints the token) and points it at
+    // the same folder by ID. Display-only, token as a placeholder.
+    const token = '<token printed by: rclone authorize drive>';
+    steps.push({
+      id: 'env-gdrive',
+      commands: [
+        envLine(platform, `RCLONE_CONFIG_${GDRIVE_REMOTE_NAME.toUpperCase()}_TYPE`, 'drive'),
+        envLine(platform, `RCLONE_CONFIG_${GDRIVE_REMOTE_NAME.toUpperCase()}_SCOPE`, 'drive'),
+        envLine(platform, `RCLONE_CONFIG_${GDRIVE_REMOTE_NAME.toUpperCase()}_ROOT_FOLDER_ID`, destination.folderId),
+        // Single quotes: the pasted token is JSON, full of double quotes.
+        platform === 'win32' ? `$env:${GDRIVE_TOKEN_ENV} = '${token}'` : `export ${GDRIVE_TOKEN_ENV}='${token}'`,
+        envLine(platform, 'RCLONE_CONFIG', emptyRcloneConfigPath(platform)),
+        ...(nasConnectorDir
+          ? [envLine(platform, 'PATH', platform === 'win32' ? `${nasConnectorDir};$env:PATH` : `${nasConnectorDir}:$PATH`)]
           : []),
       ],
     });

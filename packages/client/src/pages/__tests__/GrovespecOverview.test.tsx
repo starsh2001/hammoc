@@ -3,17 +3,20 @@
  * [Source: Story 42.2 - Task 6.1]
  */
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GrovespecOverview } from '../GrovespecOverview';
 import { useMethodologyStatus } from '../../hooks/useMethodologyStatus';
 import { useProjectStore } from '../../stores/projectStore';
 import type {
+  GrovespecAnyStatusResponse,
   GrovespecNodeStatus,
   GrovespecStatusResponse,
   Methodology,
   ProjectInfo,
 } from '@hammoc/shared';
+import { grovespecStatusV2, grovespecStatusV2Unanswered } from '../../test-utils/grovespecV2Fixtures';
+import { projectsApi } from '../../services/api/projects';
 
 // Mock react-router-dom (useParams for the page, useNavigate for the next-step card)
 const mockNavigate = vi.fn();
@@ -116,7 +119,7 @@ const mockRetry = vi.fn();
 
 function setupMocks(opts: {
   project: ProjectInfo;
-  data?: GrovespecStatusResponse | null;
+  data?: GrovespecAnyStatusResponse | null;
   envelopeMethodology?: Methodology;
   isLoading?: boolean;
   isRefreshing?: boolean;
@@ -190,7 +193,7 @@ describe('GrovespecOverview', () => {
     // Next steps: the approved node's implement recommendation
     expect(screen.getByText('grovespec implement → TASK-2 · auth')).toBeInTheDocument();
     // Work tree card joined below the next steps (Story 42.3)
-    expect(screen.getByText('작업 트리 (Grove)')).toBeInTheDocument();
+    expect(screen.getByText('스펙 트리 (Grove)')).toBeInTheDocument();
     // Spec docs card shares the 2-col grid with the tree card (Story 42.4)
     expect(screen.getByText('스펙 문서')).toBeInTheDocument();
     // Base overview still present
@@ -251,22 +254,25 @@ describe('GrovespecOverview', () => {
       project: makeProject('grovespec'),
       data: {
         ...mockGrovespecData,
-        formatVersion: { state: 'mismatch', declared: '2' },
+        formatVersion: { state: 'mismatch', declared: '3' },
         parseErrors: [
-          { source: 'config', file: '.grovespec/config.yaml', message: "declares format version '2'" },
+          { source: 'config', file: '.grovespec/config.yaml', message: "declares format version '3'" },
         ],
       },
     });
 
     render(<GrovespecOverview />);
 
-    expect(screen.getByTestId('grovespec-version-banner-mismatch')).toBeInTheDocument();
+    const banner = screen.getByTestId('grovespec-version-banner-mismatch');
     expect(screen.getByText('포맷 버전 불일치')).toBeInTheDocument();
+    // The banner names what this dashboard reads — both formats, in the reader's list form.
+    expect(banner).toHaveTextContent("포맷 버전 '3'을(를) 선언했지만");
+    expect(banner).toHaveTextContent('읽을 수 있는 포맷은 1 및 2입니다');
     // The refusal line rides the parse notice (the weavedoc pairing)…
     expect(screen.getByTestId('grovespec-parse-notice')).toBeInTheDocument();
     // …and the cards are blocked: no summary badge, no tree, no spec docs.
     expect(screen.queryByText('GroveSpec')).not.toBeInTheDocument();
-    expect(screen.queryByText('작업 트리 (Grove)')).not.toBeInTheDocument();
+    expect(screen.queryByText('스펙 트리 (Grove)')).not.toBeInTheDocument();
     expect(screen.queryByText('스펙 문서')).not.toBeInTheDocument();
   });
 
@@ -305,5 +311,104 @@ describe('GrovespecOverview', () => {
     expect(screen.queryByTestId('grovespec-version-advisory')).not.toBeInTheDocument();
     expect(screen.queryByTestId('grovespec-version-banner-mismatch')).not.toBeInTheDocument();
     expect(screen.getByText('GroveSpec')).toBeInTheDocument();
+  });
+
+  // Format 2 (GroveSpec 1.0) — its own cards behind the same gate and notices.
+
+  it('renders the format-2 cards for a GroveSpec 1.0 project, and none of the format-1 ones', () => {
+    setupMocks({ project: makeProject('grovespec'), data: grovespecStatusV2() });
+
+    render(<GrovespecOverview />);
+
+    expect(screen.getByText('GroveSpec')).toBeInTheDocument();
+    expect(screen.getByText('33%')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-v2-package-counts')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-next-v2')).toHaveTextContent('작업 패키지 WP-1 구현 · the totals row');
+    expect(screen.getByTestId('grovespec-packages-card')).toBeInTheDocument();
+    expect(screen.getByText('스펙 트리 (Grove)')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-docs-v2')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-loop-ask')).toBeInTheDocument();
+    // A format-2 payload is no format-1 status: neither the gate advisory nor the runtime banner.
+    expect(screen.queryByTestId('grovespec-version-advisory')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('grovespec-runtime-problem')).not.toBeInTheDocument();
+    expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
+  });
+
+  it('says once, above the cards, that the format-2 runtime did not answer — the file-read cards still render', () => {
+    const problem = 'status --json exited 1: config.yaml: version 2 needs runtime 1.0';
+    setupMocks({ project: makeProject('grovespec'), data: grovespecStatusV2Unanswered(problem) });
+
+    render(<GrovespecOverview />);
+
+    const banner = screen.getByTestId('grovespec-runtime-problem');
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect(banner).toHaveTextContent('GroveSpec 런타임이 응답하지 않았습니다');
+    expect(banner).toHaveTextContent('응답할 때까지 알 수 없습니다 — 비어 있는 것이 아닙니다.');
+    expect(banner).toHaveTextContent(problem);
+    expect(screen.getAllByText(problem)).toHaveLength(1);
+    // The runtime's refusal also rides the parse notice, as every unreadable source does.
+    expect(screen.getByTestId('grovespec-parse-notice')).toHaveTextContent('.grovespec/config.yaml');
+    expect(screen.getByText('스펙 트리 (Grove)')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-docs-v2')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-next-v2')).toHaveTextContent('다음 단계를 정하지 못하는 이유 진단');
+  });
+
+  it('a closed gate blocks the format-2 cards too', () => {
+    setupMocks({
+      project: makeProject('grovespec'),
+      data: { ...grovespecStatusV2(), formatVersion: { state: 'mismatch', declared: '3' } },
+    });
+
+    render(<GrovespecOverview />);
+
+    expect(screen.getByTestId('grovespec-version-banner-mismatch')).toBeInTheDocument();
+    expect(screen.queryByTestId('grovespec-next-v2')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('grovespec-packages-card')).not.toBeInTheDocument();
+  });
+
+  // BS-52 — a newer bundled GroveSpec, offered above the cards of either format.
+
+  it('offers a newer bundled GroveSpec for a format-1 and a format-2 project', () => {
+    setupMocks({ project: makeProject('grovespec'), data: { ...mockGrovespecData, upgrade: { from: '0.30.1', to: '1.0.0', migrates: true } } });
+    const { unmount } = render(<GrovespecOverview />);
+    expect(screen.getByTestId('grovespec-upgrade-offer')).toHaveTextContent('GroveSpec 1.0.0');
+    unmount();
+    setupMocks({ project: makeProject('grovespec'), data: { ...grovespecStatusV2(), upgrade: { from: '1.0.0', to: '1.0.1', migrates: false } } });
+    render(<GrovespecOverview />);
+    expect(screen.getByTestId('grovespec-upgrade-offer')).toHaveTextContent('GroveSpec 1.0.1');
+  });
+
+  it('offers nothing without an offer, and nothing behind a closed gate', () => {
+    setupMocks({ project: makeProject('grovespec'), data: mockGrovespecData });
+    const { unmount } = render(<GrovespecOverview />);
+    expect(screen.queryByTestId('grovespec-upgrade-offer')).not.toBeInTheDocument();
+    unmount();
+    setupMocks({
+      project: makeProject('grovespec'),
+      data: { ...mockGrovespecData, formatVersion: { state: 'mismatch', declared: '3' }, upgrade: { from: '0.30.1', to: '1.0.0', migrates: true } },
+    });
+    render(<GrovespecOverview />);
+    expect(screen.queryByTestId('grovespec-upgrade-offer')).not.toBeInTheDocument();
+  });
+
+  it('keeps the outcome on screen when the upgrade turns the format-1 answer into a format-2 one', async () => {
+    const upgrade = vi.spyOn(projectsApi, 'upgradeGrovespec').mockResolvedValueOnce({
+      upgraded: true,
+      from: '0.30.1',
+      to: '1.0.0',
+      commits: [{ sha: 'aaaaaaa1111', subject: 'chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.0 (runtime and skills)' }],
+    });
+    setupMocks({ project: makeProject('grovespec'), data: { ...mockGrovespecData, upgrade: { from: '0.30.1', to: '1.0.0', migrates: true } } });
+    const { rerender } = render(<GrovespecOverview />);
+    fireEvent.click(screen.getByTestId('grovespec-upgrade-button'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '올리기' }));
+    expect(await screen.findByTestId('grovespec-upgrade-done')).toBeInTheDocument();
+    expect(mockRetry).toHaveBeenCalled();
+    // The next status read answers as format 2, without an offer.
+    setupMocks({ project: makeProject('grovespec'), data: grovespecStatusV2() });
+    rerender(<GrovespecOverview />);
+    expect(screen.getByTestId('grovespec-next-v2')).toBeInTheDocument();
+    expect(screen.getByTestId('grovespec-upgrade-done')).toBeInTheDocument();
+    upgrade.mockRestore();
   });
 });

@@ -2,7 +2,6 @@ import fs from 'fs/promises';
 import path from 'path';
 import yaml from 'js-yaml';
 import {
-  WEAVEDOC_ANSWER_BASES,
   WEAVEDOC_DOC_STATUSES,
   WEAVEDOC_GAP_KINDS,
   WEAVEDOC_HQ_OWNERSHIPS,
@@ -17,10 +16,9 @@ import {
   type WeavedocConfig,
   type WeavedocConflict,
   type WeavedocConflictCandidate,
-  type WeavedocCorrection,
+  type WeavedocCurrentTruths,
   type WeavedocDerived,
   type WeavedocDocument,
-  type WeavedocEffects,
   type WeavedocGap,
   type WeavedocHumanQueueEntry,
   type WeavedocIntake,
@@ -35,6 +33,7 @@ import {
   type WeavedocRuntimeRefusal,
   type WeavedocStatus,
   type WeavedocTruth,
+  type WeavedocTruthJudgment,
   type WeavedocVerification,
   type WeavedocVerifyState,
 } from '@hammoc/shared';
@@ -42,7 +41,7 @@ import {
   registerMethodologyStatusProvider,
   type MethodologyStatusProvider,
 } from './methodologyStatusProvider.js';
-import { readWeavedocEffects, readWeavedocPropagation } from './weavedocRuntimeReader.js';
+import { readWeavedocCurrentTruths, readWeavedocPropagation } from './weavedocRuntimeReader.js';
 import {
   canonId,
   indexLedger,
@@ -53,20 +52,37 @@ import {
   LEDGER_VERDICTS,
   materialDigest,
   MATERIAL_ORIGIN_TOKEN,
-  truthDigest,
   verifyRowOk,
 } from './weavedocLedger.js';
 import { realPathEscapes } from '../utils/pathContainment.js';
+import { weavedocUpgradeOffer } from './weavedocUpgrade.js';
 
 const CONFIG_FILE = '.weavedoc/config.yaml';
 const RUNTIME_VERSION_FILE = '.weavedoc/VERSION';
 const CONFLICTS_FILE = '.weavedoc-state/conflicts.json';
 const ID_SEQUENCES_FILE = '.weavedoc-state/id-sequences.json';
-/** Trigger C's machine-owned record (0.11.0) — optional; only its presence is read here. */
+/** Trigger C's machine-owned record — the runtime reads it; this reader only checks where it points. */
 const PROPAGATION_FILE = '.weavedoc-state/propagation.json';
+/**
+ * The schema-4 machine state this reader never parses — the bundled runtime
+ * judges the mine from them (`list --json`), so only where they point is checked
+ * (`mineLinksOutside`): re-judgment reviews, an unfinished truth apply, an
+ * unfinished migration.
+ */
+const CURRENCY_FILE = '.weavedoc-state/currency-review.json';
+const INFLIGHT_FILE = '.weavedoc-state/truth-apply.inflight.json';
+const MIGRATION_JOURNAL = '.weavedoc-state/migration-v4.json';
+/**
+ * The runtime's card-heads cache (0.12.6+, truth-model.mjs `HEADS_FILE`): search reads it and
+ * writes it back through its folder, so both are checked — a folder linked out of the project
+ * would take the write there.
+ */
+const CACHE_DIR = '.weavedoc-cache';
+const HEADS_CACHE = '.weavedoc-cache/heads.json';
+/** Under `paths.truths`: each card's grounding and history, written by `truth apply` (schema 4). */
+const EVIDENCE_DIR = 'evidence';
+const HISTORY_DIR = 'history';
 
-/** Effects nothing reads: the skeleton a refused mine gets, and the state before the runtime is asked. */
-const NO_EFFECTS: WeavedocEffects = { state: 'none', displaced: [], corrections: [], malformedLines: [] };
 const NO_PROPAGATION: WeavedocPropagation = {
   state: 'not-applicable',
   owed: false,
@@ -133,30 +149,6 @@ const DEFAULT_PATHS: WeavedocConfig['paths'] = {
  * counting them would put the derived totals out of step with `weavedoc census`.
  */
 const TRUTH_FILE_RE = /^t[0-9]+\.md$/;
-
-/** Schema-2 state fields: a card that carries one is a v2 card, not a v3 card. */
-const V2_TRUTH_FIELDS = ['status', 'conflict_with', 'resolution', 'superseded'] as const;
-
-/**
- * Display-only full-text heuristic (AC6): a claim that reads as a label for a
- * whole artifact, or a body long enough that it plainly is one. False positives
- * are acceptable — nothing derived branches on this.
- */
-const FULL_TEXT_LABELS = [
-  '전문',
-  '템플릿',
-  '체크리스트',
-  '프롬프트',
-  '가이드',
-  '목록',
-  'full text',
-  'template',
-  'checklist',
-  'prompt',
-  'guide',
-  'list',
-];
-const FULL_TEXT_BODY_LENGTH = 500;
 
 const VERIFICATION_KEYS: readonly WeavedocVerification[] = [
   'verified',
@@ -372,17 +364,17 @@ function schemaValue(raw: string, key: string): string {
 }
 
 /**
- * An integer schema version from line text (project.md frontmatter and
- * config.yaml are both read line-based, as the CLI reads them). Anything else —
- * a float, `v3`, a quoted `"3"`, an empty value — is NOT an integer and reads as
- * null.
+ * The runtime's one reading of the version field (mine.mjs `CANON_INT`): a
+ * canonical integer — digits, no sign, no leading zero. project.md frontmatter
+ * and config.yaml are both read line-based, as the CLI reads them. Anything else
+ * — `03`, a float, `v4`, a quoted `"4"`, an empty value — is unreadable and
+ * reads as null; turning `04` into 4 would pass a mine the runtime refuses.
  */
+const CANON_INT = /^(0|[1-9][0-9]*)$/;
 function toSchemaVersion(value: unknown): number | null {
-  if (typeof value === 'number') return Number.isInteger(value) ? value : null;
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (trimmed === '' || /[^0-9]/.test(trimmed)) return null;
-  return Number(trimmed);
+  return CANON_INT.test(trimmed) ? Number(trimmed) : null;
 }
 
 /**
@@ -584,18 +576,20 @@ const isEmptyLedgerIdiom = (content: string): boolean =>
  * WeaveDoc methodology status provider (Epic 45, Story 45.1).
  *
  * Third implementation of `MethodologyStatusProvider` (BMad and GroveSpec are
- * the references): reads a WeaveDoc *mine* — stateless truth cards, materials,
- * documents, the machine-owned `.weavedoc-state/`, and the three out-of-card
- * ledgers — and serves the whole overview in one `WeavedocStatus` through the
- * unified methodology-status endpoint.
+ * the references): reads a WeaveDoc *mine* — current-fact truth cards
+ * (frontmatter only), materials, documents, the machine-owned
+ * `.weavedoc-state/`, and the three out-of-card ledgers — and serves the whole
+ * overview in one `WeavedocStatus` through the unified methodology-status
+ * endpoint.
  *
  * Two rules shape everything here:
  *
- * 1. **The version gate runs first.** This parser is fixed to schema v3. A v1/v2
- *    mine satisfies most v3 required keys while its whole state machinery lives
- *    somewhere else, so judging older bytes with v3 rules is a false green in
- *    miniature. A non-v3 mine gets ONE answer — which migration path — and no
- *    content parsing at all. It is still a 200: the dashboard renders a
+ * 1. **The version gate runs first.** This parser is fixed to schema 4, as the
+ *    bundled runtime is. An older mine satisfies many v4 keys while its state
+ *    lives somewhere else (a v3 card holds its quote in its body), so judging
+ *    older bytes with v4 rules is a false green in miniature. A non-v4 mine gets
+ *    ONE answer — which migration path — and no content parsing at all, and the
+ *    runtime is not asked about it. It is still a 200: the dashboard renders a
  *    "migration required" banner, it does not error.
  * 2. **The provider never throws.** Detection already happened via
  *    `resolveMethodology`, and an observability-only dashboard has no 4xx/5xx
@@ -608,16 +602,35 @@ const isEmptyLedgerIdiom = (content: string): boolean =>
  *    with `weavedoc census`.
  *
  * The mine is strictly read-only here, and the mine's own CLI is never executed.
- * Two questions only fragment-cutting can answer (0.11.0 — which rulings still
- * bind their span, whether a propagation run is owed) go to Hammoc's BUNDLED
- * runtime (`weavedocRuntimeReader`), and only when the mine holds something they
- * are about.
+ * What only the runtime's model can answer goes to Hammoc's BUNDLED runtime
+ * (`weavedocRuntimeReader`): whether each card may be used as a fact (`list
+ * --json` — Hammoc never re-derives a card's verification or eligibility), and
+ * whether documents owe a propagation run.
  */
 class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus> {
   /** First-class methodology this provider serves (Epic 43) — its registry key. */
   readonly methodology: Methodology = 'weavedoc';
 
+  /**
+   * The mine as the dashboard draws it, plus (Story BS-54) a newer bundled WeaveDoc
+   * this project can move onto — on every gate state, since a schema-3 mine behind
+   * the closed gate is exactly where the bundled `migrate v4` is needed.
+   */
   async getStatus(projectRoot: string): Promise<WeavedocStatus> {
+    const status = await this.readStatus(projectRoot);
+    const upgrade = await weavedocUpgradeOffer(projectRoot);
+    return upgrade ? { ...status, upgrade } : status;
+  }
+
+  /**
+   * The mine as the board reads it (Story BS-57): the dashboard's read without the upgrade
+   * check — the board turns its open items into cards and needs nothing about a newer bundle.
+   */
+  async readBoardStatus(projectRoot: string): Promise<WeavedocStatus> {
+    return this.readStatus(projectRoot);
+  }
+
+  private async readStatus(projectRoot: string): Promise<WeavedocStatus> {
     const errors: WeavedocParseError[] = [];
 
     const {
@@ -667,18 +680,19 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       escaped.has(key) ? absent : read();
     const none = { errors: [] as WeavedocParseError[] };
 
-    const truths = await unless('truths', { ...none, cards: [], fileCount: 0, digests: new Map() }, () =>
+    const truths = await unless('truths', { ...none, cards: [], fileCount: 0 }, () =>
       this.readTruths(projectRoot, config.paths.truths),
     );
     errors.push(...truths.errors);
-    const materials = await unless('materials', { ...none, materials: [], digests: new Map(), linked: [] as string[] }, () =>
+    const materials = await unless('materials', { ...none, materials: [], digests: new Map(), linked: [] as string[], answersFromLines: false }, () =>
       this.readMaterials(projectRoot, config.paths.materials),
     );
     errors.push(...materials.errors);
 
+    // The verify ledger lives under paths.truths: an unread truths location leaves it unread too.
     errors.push(
       ...(await unless('truths', [], () =>
-        this.applyVerification(projectRoot, config, truths.cards, materials.materials, truths.digests, materials.digests),
+        this.applyMaterialVerification(projectRoot, config, materials.materials, materials.digests),
       )),
     );
     errors.push(...(await unless('materials', [], () => this.applyIntake(projectRoot, config, materials.materials))));
@@ -720,11 +734,9 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       this.readInbox(projectRoot, config.paths.inbox),
     );
     errors.push(...inbox.errors);
-    // Not read is not empty: whether an unread verify.md holds a ruling's line is
-    // exactly what is unknown.
     const verify = await unless(
       'truths',
-      { ...none, state: { exists: false, humanQueue: [] } as WeavedocVerifyState, effectLines: 'unknown' as const },
+      { ...none, state: { exists: false, humanQueue: [] } as WeavedocVerifyState },
       () => this.readVerify(projectRoot, config.paths.truths, onePassVerify),
     );
     errors.push(...verify.errors);
@@ -743,24 +755,25 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     const gaps = await this.readGaps(projectRoot);
     errors.push(...gaps.errors);
 
-    // What only the bundled runtime can compute (0.11.0). Asked only when the
-    // mine holds something it would answer about, so a card-only mine spawns
-    // nothing; never when a location escapes the project (the runtime would read
-    // there) or the materials could not be listed. A location holding links this
-    // reader did not follow is not fully read: the runtime follows them.
+    // What only the bundled runtime can compute: every card's judgment, and
+    // owed propagation. Never asked when a location or a link it would read
+    // leaves the project. A location holding links this reader did not follow
+    // is not fully read: the runtime follows them, so its documents count.
     const unread = new Set(escaped);
     if (materials.linked.length > 0) unread.add('materials');
     if (documents.linked.length > 0) unread.add('documents');
     const runtime = await this.readRuntimeState(projectRoot, {
       refusal: await this.runtimeRefusal(projectRoot, config, configRaw, configEscapes),
-      effectLines: verify.effectLines,
-      verifyExists: verify.state.exists,
-      verifyPath: posixJoin(config.paths.truths, VERIFY_FILE),
-      materials: materials.materials,
+      truthsDir: config.paths.truths,
       documents: documents.documents,
+      answersFromLines: materials.answersFromLines,
       unread,
     });
     errors.push(...runtime.errors);
+    for (const truth of truths.cards) {
+      const judgment = runtime.judgments?.get(canonId(truth.id) ?? truth.id);
+      if (judgment !== undefined) truth.judgment = judgment;
+    }
 
     const derived = this.computeDerived({
       truths: truths.cards,
@@ -773,9 +786,8 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       humanQueue: verify.state.humanQueue,
       questions: questions.questions,
       gaps: gaps.gaps,
-      effects: runtime.effects,
       propagation: runtime.propagation,
-      materialsUnread: unread.has('materials'),
+      currentTruths: runtime.currentTruths,
     });
 
     return {
@@ -785,8 +797,8 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       truths: truths.cards,
       materials: materials.materials,
       inbox: inbox.entries,
-      effects: runtime.effects,
       propagation: runtime.propagation,
+      currentTruths: runtime.currentTruths,
       catalog: catalog.catalog,
       documents: documents.documents,
       machineState: machineState.state,
@@ -885,9 +897,9 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     return {
       config: { ...(language !== undefined && { language }), paths },
       // The version is read the CLI's way — line text, not a YAML value — so
-      // the gate sees what versionGate sees: `"3"` and `3.0` are unreadable
-      // there and `03` disagrees with project.md's `3`, while YAML would hand
-      // all three over as the number 3 and pass a mine the runtime refuses.
+      // the gate sees what versionGate sees: `"4"`, `4.0` and `04` are
+      // unreadable there, while YAML would hand all three over as the number 4
+      // and pass a mine the runtime refuses.
       version: raw === undefined ? undefined : cliConfigValue(raw, 'version'),
       absent,
       errors,
@@ -915,8 +927,8 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
 
   /**
    * Whether the bundled runtime may be asked about this mine on demand (search,
-   * a material's fragments): the version gate is open and `runtimeRefusal`
-   * finds nothing.
+   * a truth's evidence): the version gate is open and `runtimeRefusal` finds
+   * nothing.
    */
   async runtimeAccess(projectRoot: string): Promise<{ ok: true } | { ok: false; reason: WeavedocRuntimeRefusal }> {
     const { config, version, absent, escapes, raw } = await this.loadConfig(projectRoot);
@@ -988,8 +1000,9 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
   /**
    * Whether any file the runtime reads leaves the project: the fixed mine
    * files, the two ledgers under the names the mine's schema gives them, every
-   * entry of the truths folder, every material folder and its `converted.md`,
-   * every document folder and its `plan.md`.
+   * entry of the truths folder and of its evidence and history folders, every
+   * material folder and its `converted.md`, every document folder and its
+   * `plan.md`.
    */
   private async mineLinksOutside(projectRoot: string, config: WeavedocConfig): Promise<boolean> {
     const fixed = [
@@ -999,6 +1012,11 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       CONFLICTS_FILE,
       ID_SEQUENCES_FILE,
       PROPAGATION_FILE,
+      CURRENCY_FILE,
+      INFLIGHT_FILE,
+      MIGRATION_JOURNAL,
+      CACHE_DIR,
+      HEADS_CACHE,
       ...['index.md', VERIFY_FILE, COVERAGE_FILE, CHANGELOG_FILE].map((f) => posixJoin(config.paths.truths, f)),
     ];
     for (const rel of fixed) if (await this.linksOutside(path.join(projectRoot, rel), projectRoot)) return true;
@@ -1020,10 +1038,14 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     }
     const collections: Array<[string, string | null]> = [
       [config.paths.truths, null],
+      [posixJoin(config.paths.truths, EVIDENCE_DIR), null],
+      [posixJoin(config.paths.truths, HISTORY_DIR), null],
       [config.paths.materials, 'converted.md'],
       [config.paths.documents, 'plan.md'],
     ];
     for (const [dir, inner] of collections) {
+      // The folder itself first: an evidence folder that is a junction reads every quote from where it points.
+      if (await this.linksOutside(path.join(projectRoot, dir), projectRoot)) return true;
       let entries: import('fs').Dirent[];
       try {
         entries = await fs.readdir(path.join(projectRoot, dir), { withFileTypes: true });
@@ -1073,16 +1095,17 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
   }
 
   /**
-   * The v3 gate, in the CLI's decision order — two records of one fact, judged
-   * before anything else is judged at all.
+   * The schema-4 gate, in the CLI's decision order (mine.mjs `versionGate`) —
+   * two records of one fact, judged before anything else is judged at all.
    *
-   * unreadable/non-integer → VER-NOT-INT · disagreement → VER-DISAGREE · newer
-   * than this parser → VER-FUTURE · v2 → VER-V2-UPGRADE · anything below 2 →
-   * VER-V1-BRIDGE · v3 → supported. The order matters: a mine whose two
-   * records disagree gets told THAT, not a migration path derived from one of
-   * them. BELOW-FLOOR IS NUMERIC, not an enumeration (upstream versionGate,
-   * hardened in 0.6.20): an enumerated `pv === 1` test let a `version: 0` mine
-   * fall through both rungs into full v3 judgment — a false green.
+   * not a canonical integer → VER-NOT-INT · disagreement → VER-DISAGREE · newer
+   * than the runtime reads → VER-FUTURE · v3 → VER-V3-MIGRATE (this runtime's
+   * own `migrate v4`) · v2 → VER-V2-UPGRADE · anything below 2 → VER-V1-BRIDGE ·
+   * v4 → supported. The order matters: a mine whose two records disagree gets
+   * told THAT, not a migration path derived from one of them. BELOW-FLOOR IS
+   * NUMERIC, not an enumeration (upstream versionGate, hardened in 0.6.20): an
+   * enumerated `pv === 1` test let a `version: 0` mine fall through both rungs
+   * into full judgment — a false green.
    */
   private gateVersion(projectVersion: unknown, configVersion: unknown): WeavedocMineVersion {
     const pv = toSchemaVersion(projectVersion);
@@ -1090,11 +1113,9 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     const base = { projectVersion: pv, configVersion: cv };
 
     if (pv === null || cv === null) return { ...base, state: 'unknown', code: 'VER-NOT-INT' };
-    // Two spellings compared as text, as upstream does: `03` and `3` disagree.
-    if (pv !== cv || String(projectVersion).trim() !== String(configVersion).trim()) {
-      return { ...base, state: 'unsupported', code: 'VER-DISAGREE' };
-    }
+    if (pv !== cv) return { ...base, state: 'unsupported', code: 'VER-DISAGREE' };
     if (pv > WEAVEDOC_SCHEMA_VERSION) return { ...base, state: 'unsupported', code: 'VER-FUTURE' };
+    if (pv === 3) return { ...base, state: 'migration-required', code: 'VER-V3-MIGRATE' };
     if (pv === 2) return { ...base, state: 'migration-required', code: 'VER-V2-UPGRADE' };
     if (pv < 2) return { ...base, state: 'migration-required', code: 'VER-V1-BRIDGE' };
     return { ...base, state: 'supported' };
@@ -1104,26 +1125,29 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     const pair = `project.md '${v.projectVersion ?? '?'}' · config.yaml '${v.configVersion ?? '?'}'`;
     switch (v.code) {
       case 'VER-NOT-INT':
-        return `mine schema version unreadable (${pair}) — the version field is the negotiation handle; contents were not parsed`;
+        return `mine schema version unreadable (${pair}) — the version field is the negotiation handle, a canonical integer (digits, no sign, no leading zero); contents were not parsed`;
       case 'VER-DISAGREE':
         return `project.md and config.yaml disagree about the mine's schema version (${pair}) — contents were not parsed`;
       case 'VER-FUTURE':
-        return `this mine declares schema v${v.projectVersion}, newer than this parser reads (<=${WEAVEDOC_SCHEMA_VERSION}) — contents were not parsed`;
-      // The in-place migrator retired in WeaveDoc 0.6.15 — the current runtime's
-      // `upgrade` subcommand no longer exists, so the only honest guidance is
-      // the pinned bridge runtimes upstream names in its own refusals.
+        return `this mine declares schema v${v.projectVersion}, newer than this runtime reads (<=${WEAVEDOC_SCHEMA_VERSION}) — upgrade the runtime bundle; contents were not parsed`;
+      // A v3 mine moves with the bundled runtime's own migrator; older mines
+      // take the pinned bridges first (they stop at v3), as upstream's own
+      // refusals say (mine.mjs versionGate, validate VER-*).
+      case 'VER-V3-MIGRATE':
+        return "this mine is schema v3 and this runtime reads schema 4 (current truths) only — move it with 'weavedoc migrate v4 --check' (writes nothing), then '--apply' (backed up; '--rollback' restores the v3 bytes), then the semantic cleanup ('migrate v4 --worklist', weavedoc-map); contents were not parsed";
       case 'VER-V1-BRIDGE':
-        return `this mine declares schema v${v.projectVersion} — below this parser's floor; migrate with the pinned bridge runtime v0.5.21 to reach v2, then the pinned v0.6.14 bridge (the last bundle carrying the v2->v3 migrator); contents were not parsed`;
+        return `this mine declares schema v${v.projectVersion} and this runtime carries no reader below v4 — migrate with the pinned bridge runtime v0.5.21 (commit a1c3687): run its 'weavedoc upgrade' to reach v2, then the pinned v0.6.14 bridge (commit ccdd8f8) to reach v3, then this runtime's 'migrate v4'; contents were not parsed`;
       case 'VER-V2-UPGRADE':
-        return 'this mine is schema v2 — migrate with the pinned bridge runtime v0.6.14 (the last bundle carrying the v2->v3 migrator) first; contents were not parsed';
+        return "this mine is schema v2 and this runtime reads schema 4 only — migrate with the pinned bridge runtime v0.6.14 (commit ccdd8f8), the last bundle carrying the v2→v3 migrator, then with this runtime's 'migrate v4'; contents were not parsed";
       default:
         return 'mine schema version could not be established — contents were not parsed';
     }
   }
 
   /**
-   * The response a non-v3 (or not yet initialized) mine gets: the version
-   * verdict, the resolved config, and empty everything else. Deliberately NOT an empty-looking v3 mine — a
+   * The response a non-v4 (or not yet initialized) mine gets: the version
+   * verdict, the resolved config, and empty everything else — no
+   * `currentTruths`: the runtime was not asked. Deliberately NOT an empty-looking v4 mine — a
    * migration banner is the only honest thing to draw over bytes this parser
    * refused to judge.
    */
@@ -1139,7 +1163,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       truths: [],
       materials: [],
       inbox: [],
-      effects: NO_EFFECTS,
       propagation: NO_PROPAGATION,
       catalog: { exists: false, rows: [] },
       documents: [],
@@ -1157,7 +1180,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     const zeroed = <K extends string>(keys: readonly K[]): Record<K, number> =>
       Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
     return {
-      counts: { truths: 0, tags: 0, materials: 0, documents: 0, fullText: 0, verifiedBound: 0, fragmentsBasis: 0 },
+      counts: { truths: 0, tags: 0, materials: 0, documents: 0, fullText: 0 },
       coverage: { full: 0, selected: 0 },
       openItems: {
         conflicts: null,
@@ -1169,12 +1192,9 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         humanQueueOpen: { userOnly: 0, recommended: 0, machine: 0, untagged: 0 },
         unconfirmedDeltaBlocks: 0,
         staleDocuments: 0,
-        pendingDisplacements: 0,
-        correctionsToCheck: 0,
         propagationOwed: false,
       },
       verification: {
-        truths: zeroed(VERIFICATION_KEYS),
         materials: zeroed(VERIFICATION_KEYS),
       },
       provenance: zeroed(WEAVEDOC_PROVENANCES),
@@ -1182,7 +1202,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       tagFrequency: [],
       truthsBySource: [],
       unminedMaterialIds: [],
-      answerableMaterialIds: [],
       conflictInvolvedTruthIds: [],
     };
   }
@@ -1210,7 +1229,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         file: PROJECT_FILE,
         message:
           errnoCode(e) === 'ENOENT'
-            ? 'project.md is absent — a v3 mine always has one'
+            ? 'project.md is absent — a mine always has one'
             : `project.md is unreadable (${errMessage(e)})`,
         code: 'PROJ-MISSING',
       });
@@ -1270,8 +1289,11 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
    * a smaller number than census would break the one property that lets a reader
    * trust either. The returned cards are only the parsable ones.
    *
-   * The body is taken verbatim from the closing fence onward: newlines
-   * preserved, never trimmed, never rewritten. That text IS the quoted source.
+   * A schema-4 card is frontmatter only: the quote lives in
+   * `truths/evidence/<id>.json` and the past in `truths/history/`, both read by
+   * the runtime (`truth evidence` is the audit view). Whether a card may be used
+   * is the runtime's judgment (`list --json`, attached as `judgment`) — nothing
+   * here derives it.
    *
    * A card's id is its FILENAME, deliberately — that is the key the ledgers,
    * the conflict store and `derived_from` all match against. The frontmatter
@@ -1284,13 +1306,10 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
   ): Promise<{
     cards: WeavedocTruth[];
     fileCount: number;
-    /** filePath → digest of the exact bytes parsed (applyVerification reads these). */
-    digests: Map<string, string>;
     errors: WeavedocParseError[];
   }> {
     const errors: WeavedocParseError[] = [];
     const cards: WeavedocTruth[] = [];
-    const digests = new Map<string, string>();
 
     let names: string[];
     try {
@@ -1305,7 +1324,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       errors.push(...linked.errors);
     } catch (e) {
       errors.push(...unlistedDir('truth', truthsDir, e, 'its truth cards'));
-      return { cards, fileCount: 0, digests, errors };
+      return { cards, fileCount: 0, errors };
     }
 
     for (const name of names) {
@@ -1315,9 +1334,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
 
       let content: string;
       try {
-        const bytes = await fs.readFile(path.join(projectRoot, truthsDir, name));
-        digests.set(filePath, truthDigest(bytes));
-        content = bytes.toString('utf-8');
+        content = await fs.readFile(path.join(projectRoot, truthsDir, name), 'utf-8');
       } catch (e) {
         fail(`unreadable truth card (${errMessage(e)}) — counted, not parsed`);
         continue;
@@ -1329,15 +1346,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         continue;
       }
       const fields = fm.fields;
-
-      for (const stateField of V2_TRUTH_FIELDS) {
-        if (fields.has(stateField)) {
-          fail(
-            `card carries the schema-2 state field '${stateField}' — v3 cards are stateless (a card that exists IS canonical); the value is not carried`,
-            'TRUTH-V2-FIELD',
-          );
-        }
-      }
 
       const provenance = field(fields, 'provenance') ?? 'stated';
       if (!(WEAVEDOC_PROVENANCES as readonly string[]).includes(provenance)) {
@@ -1354,34 +1362,22 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
 
       const derivedFrom = listField(fields, 'derived_from');
       const assumptions = listField(fields, 'assumptions');
-      const corroboratedBy = listField(fields, 'corroborated_by');
-      const claim = fields.get('claim') ?? '';
-      const body = fm.body;
       cards.push({
         id: name.slice(0, -'.md'.length),
-        claim,
+        claim: fields.get('claim') ?? '',
         ...(source !== undefined && { source }),
-        ...(field(fields, 'location') !== undefined && { location: field(fields, 'location')! }),
         tags: listField(fields, 'tags') ?? [],
         provenance,
         ...(derivedFrom !== undefined && { derivedFrom }),
         ...(assumptions !== undefined && { assumptions }),
         ...(field(fields, 'as_of') !== undefined && { asOf: field(fields, 'as_of')! }),
-        ...(corroboratedBy !== undefined && { corroboratedBy }),
-        body,
         filePath,
-        fullText: this.isFullText(claim, body),
-        verification: 'unrecorded',
+        // An adopted full-text artifact is declared, never guessed (FORMATS "Schema 4").
+        fullText: field(fields, 'full_text') === 'true',
       });
     }
 
-    return { cards, fileCount: names.length, digests, errors };
-  }
-
-  private isFullText(claim: string, body: string): boolean {
-    if (body.length > FULL_TEXT_BODY_LENGTH) return true;
-    const lowered = claim.toLowerCase();
-    return FULL_TEXT_LABELS.some((label) => lowered.includes(label.toLowerCase()));
+    return { cards, fileCount: names.length, errors };
   }
 
   // ---- materials -----------------------------------------------------------------------------
@@ -1408,11 +1404,19 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     digests: Map<string, string>;
     /** Material folders that are links — not read here (`linkedEntries`). */
     linked: string[];
+    /**
+     * Some material (retracted included) still declares `answer_basis: fragments`
+     * — retired in schema 4, but the runtime's `status` still reads it to decide
+     * whether a mine with no propagation record owes a run (`readRuntimeState`).
+     * Never shown: on schema 4 a material's own lines answer nothing.
+     */
+    answersFromLines: boolean;
     errors: WeavedocParseError[];
   }> {
     const errors: WeavedocParseError[] = [];
     const materials: WeavedocMaterial[] = [];
     const digests = new Map<string, string>();
+    let answersFromLines = false;
 
     let names: string[];
     let linked: string[];
@@ -1429,7 +1433,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       errors.push(...links.errors, ...oddEntries(entries, 'material', materialsDir));
     } catch (e) {
       errors.push(...unlistedDir('material', materialsDir, e, 'its materials'));
-      return { materials, digests, linked: [], errors };
+      return { materials, digests, linked: [], answersFromLines, errors };
     }
 
     for (const name of names) {
@@ -1470,7 +1474,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       enumCheck('origin', WEAVEDOC_MATERIAL_ORIGINS);
       enumCheck('status', WEAVEDOC_MATERIAL_STATUSES);
       enumCheck('stage', ['plan', 'applied']);
-      enumCheck('answer_basis', WEAVEDOC_ANSWER_BASES);
+      if (field(fields, 'answer_basis') === 'fragments') answersFromLines = true;
 
       const optional = (key: string, target: string) => {
         const value = field(fields, key);
@@ -1494,15 +1498,11 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         filePath,
         intake: 'undeclared',
         verification: 'unrecorded',
-        // Absent and unknown both read `truths` — the runtime's closed direction
-        // (fragments.mjs answerBasis): a material nobody declared answerable from
-        // its own lines answers through its cards.
-        answerBasis: field(fields, 'answer_basis') === 'fragments' ? 'fragments' : 'truths',
         originals: await this.listOriginals(path.join(projectRoot, materialsDir, name)),
       });
     }
 
-    return { materials, digests, linked, errors };
+    return { materials, digests, linked, answersFromLines, errors };
   }
 
   /**
@@ -1552,10 +1552,16 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     return materials.filter((m) => m.status !== 'retracted');
   }
 
-  // ---- verification (verify-ledger + digest comparison) ---------------------------------------
+  // ---- material verification (verify-ledger + digest comparison) ------------------------------
 
   /**
-   * Classify every truth card and live material against the verify sidecar.
+   * Classify every live material's CONVERSION against the verify sidecar.
+   *
+   * Material rows only: a card's verification (V) is one axis of the runtime's
+   * judgment and reaches the payload through `list --json`, never from here — a
+   * schema-4 unit digest covers the card and its evidence file together, and a
+   * second computation of it would be a second answer. A material's digest is
+   * unchanged in schema 4 (`converted.md` minus its frontmatter `status:` line).
    *
    * Ledger row first, digest second: `failed` and `legacy-unbound` are verdicts
    * in their own right, and only a `verified` row is compared — match =
@@ -1568,12 +1574,10 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
    * outside the vocabulary, is quarantined: no evidence at all, not even an
    * earlier valid row, and the v1 fallback stays shut for it too.
    */
-  private async applyVerification(
+  private async applyMaterialVerification(
     projectRoot: string,
     config: WeavedocConfig,
-    truths: WeavedocTruth[],
     materials: WeavedocMaterial[],
-    truthDigests: ReadonlyMap<string, string>,
     materialDigests: ReadonlyMap<string, string>,
   ): Promise<WeavedocParseError[]> {
     const errors: WeavedocParseError[] = [];
@@ -1615,21 +1619,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         bad.add(id);
         fail(`verify-ledger row for ${id} carries the unknown verdict '${row[2]}' — it covers nothing`);
       }
-    }
-
-    for (const truth of truths) {
-      if (dead) continue;
-      const id = canonId(truth.id) ?? truth.id;
-      if (bad.has(id)) continue;
-      const row = idx.win.get(id);
-      if (row === undefined) continue;
-      if (row[2] === 'failed' || row[2] === 'legacy-unbound') {
-        truth.verification = row[2];
-        continue;
-      }
-      // Digests were taken from the same bytes readTruths parsed — no second read.
-      const digest = truthDigests.get(truth.filePath);
-      truth.verification = digest !== undefined && digest === row[1] ? 'verified' : 'stale';
     }
 
     const originless: string[] = [];
@@ -1909,10 +1898,12 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         ...(field(fields, 'doc_type') !== undefined && { docType: field(fields, 'doc_type')! }),
         ...(status !== undefined && { status }),
         citedTruths: listField(fields, 'cited_truths') ?? [],
+        // Schema 4: the facts the document must carry — part of its ground (`cited ∪ required`).
+        requiredTruths: listField(fields, 'required_truths') ?? [],
         scopeTags: listField(fields, 'scope_tags') ?? [],
         outputMode: hasFinalDir ? 'multi' : hasFinalFile ? 'single' : 'none',
         planPath,
-        // 0.11.0 propagation's mark: why the document is up for re-review.
+        // Propagation's mark: why the document is up for re-review.
         ...(field(fields, 'stale_reason') !== undefined && { staleReason: field(fields, 'stale_reason')! }),
       });
     }
@@ -1948,7 +1939,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
    * no longer act on, not an ignored extra.
    *
    * `id-sequences.json` is checked for existence and parseability only — its
-   * allocated numbers have no display plan, but a v3 mine missing it is still a
+   * allocated numbers have no display plan, but a mine missing it is still a
    * mine missing machine state.
    */
   private async readMachineState(
@@ -2000,7 +1991,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         file: ID_SEQUENCES_FILE,
         message:
           errnoCode(e) === 'ENOENT'
-            ? 'id-sequences.json is absent — a v3 mine carries the typed id allocator'
+            ? 'id-sequences.json is absent — a mine carries the typed id allocator'
             : `id-sequences.json could not be read as JSON (${errMessage(e)})`,
         code: 'STATE-MISSING',
       });
@@ -2156,108 +2147,97 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     return semver !== null && (Number(semver[1]) > 0 || Number(semver[2]) >= 9);
   }
 
-  // ---- bundled runtime (0.11.0) -------------------------------------------------------------------
+  // ---- bundled runtime --------------------------------------------------------------------------
 
   /**
-   * Displacement effects and propagation — what only the runtime computes,
-   * because telling a displacement in force from a pending one, and a material
-   * change from none, means cutting fragments and hashing revisions its way.
-   * Asked only when the mine holds something to answer about:
-   *  - effects: a displaced/released line, or a `corrects:` in a mine where a
-   *    material answers from fragments (where none does, cards carry every
-   *    correction and the runtime has nothing to resolve for an answer);
-   *  - propagation: documents exist and either a record exists or a material
-   *    answers from fragments — the runtime's own precondition
-   *    (`propagationOwed`): a card-only mine with no record owes nothing, its
-   *    card triggers cover it.
-   * A question the runtime could not answer is UNKNOWN, never "nothing pending" —
-   * and so is a verify.md this reader could not read (`effectLines: 'unknown'`):
-   * whether it holds a displacement is exactly what is not known. A location
-   * not fully read (it leaves the project, or holds links this reader does not
-   * follow) is the same: its materials or documents may hold what would make
-   * the runtime worth asking, so they count as holding it.
+   * What only the runtime computes, because it is the runtime's model:
+   *  - the current truths (`list --json`) — every card's V/S/C/W judgment and
+   *    the per-category counts. Asked whenever the gate is open, an empty mine
+   *    included: zero cards is a judged answer (and the summary still carries
+   *    the material cleanup debt), so there is no "nothing to ask about" case.
+   *  - propagation (`propagate --check --json`) — whenever there are documents
+   *    (or a documents location not fully read): schema 4 marks a document
+   *    when grounding material of its `cited ∪ required` truths changes. Owed
+   *    exactly as the runtime's `status` judges it (cmd-propagate.mjs
+   *    `propagationOwed`): with no record yet, only a mine where some material
+   *    still declares `answer_basis: fragments` owes the first run — the
+   *    others are covered by the card triggers, and `status` does not ask for
+   *    it. A materials location not fully read may hold such a material.
+   * A question the runtime could not answer — refused, failed, or not asked
+   * because a location or link it would read leaves the project — is UNKNOWN
+   * with its reason, never zero and never "nothing owed".
    */
   private async readRuntimeState(
     projectRoot: string,
     input: {
       /** Why the runtime must not be asked (`runtimeRefusal`); null = it may. */
       refusal: WeavedocRuntimeRefusal | null;
-      effectLines: boolean | 'unknown';
-      /** truths/verify.md exists (read or not). */
-      verifyExists: boolean;
-      /** Project-relative truths/verify.md — where effect diagnostics point. */
-      verifyPath: string;
-      materials: WeavedocMaterial[];
+      /** Project-relative paths.truths — where a refusal about the truths themselves points. */
+      truthsDir: string;
       documents: WeavedocDocument[];
+      /** Some material still declares `answer_basis: fragments` (readMaterials). */
+      answersFromLines: boolean;
       /** Locations not fully read: they leave the project, or hold links this reader does not follow. */
       unread: ReadonlySet<keyof WeavedocConfig['paths']>;
     },
-  ): Promise<{ effects: WeavedocEffects; propagation: WeavedocPropagation; errors: WeavedocParseError[] }> {
+  ): Promise<{
+    currentTruths: WeavedocCurrentTruths;
+    /** Canonical truth id → judgment; absent when the list was not read whole. */
+    judgments?: Map<string, WeavedocTruthJudgment>;
+    propagation: WeavedocPropagation;
+    errors: WeavedocParseError[];
+  }> {
     const errors: WeavedocParseError[] = [];
-    const materialsUnread = input.unread.has('materials');
-    const fragmentsMine = materialsUnread || input.materials.some((m) => m.answerBasis === 'fragments');
-    // A verify.md that exists is read whole or not at all (current-effect.mjs
-    // `adjudicationLines`: no Adjudications section, damaged markdown or a
-    // ruling line outside the section leaves the effect unknown) — and that
-    // decides whether any fragment answers, so a fragments mine holding one asks.
-    const wantsEffects =
-      input.effectLines !== false ||
-      materialsUnread ||
-      (fragmentsMine &&
-        (input.verifyExists || input.materials.some((m) => m.status !== 'retracted' && (m.corrects?.length ?? 0) > 0)));
-    const wantsPropagation =
-      (input.documents.length > 0 || input.unread.has('documents')) &&
-      (fragmentsMine || (await this.isFile(path.join(projectRoot, PROPAGATION_FILE))));
-    let effects = NO_EFFECTS;
-    let propagation = NO_PROPAGATION;
-    if (!wantsEffects && !wantsPropagation) return { effects, propagation, errors };
+    const wantsPropagation = input.documents.length > 0 || input.unread.has('documents');
 
     if (input.refusal !== null) {
-      errors.push({
-        source: 'runtime',
-        file: CONFIG_FILE,
-        message:
-          input.refusal === 'config-diverges'
-            ? 'the bundled runtime reads config.yaml paths line by line and would use other folders than the ones shown here (a location key outside `paths:`), so it is not asked — rulings in force and owed propagation are unknown'
-            : 'a location or a link the bundled runtime would read leaves the project, so it is not asked — rulings in force and owed propagation are unknown',
-      });
+      const message =
+        input.refusal === 'config-diverges'
+          ? 'the bundled runtime reads config.yaml paths line by line and would use other folders than the ones shown here (a location key outside `paths:`), so it is not asked — which truths may be used and owed propagation are unknown'
+          : 'a location or a link the bundled runtime would read leaves the project, so it is not asked — which truths may be used and owed propagation are unknown';
+      errors.push({ source: 'runtime', file: CONFIG_FILE, message });
       return {
-        effects: wantsEffects ? { ...NO_EFFECTS, state: 'unknown' } : effects,
-        propagation: wantsPropagation ? { ...NO_PROPAGATION, state: 'unknown' } : propagation,
+        currentTruths: { state: 'unknown', reason: input.refusal, message, warnings: [] },
+        propagation: wantsPropagation ? { ...NO_PROPAGATION, state: 'unknown' } : NO_PROPAGATION,
         errors,
       };
     }
 
-    const [eff, prop] = await Promise.all([
-      wantsEffects ? readWeavedocEffects(projectRoot) : Promise.resolve(null),
+    const [list, prop] = await Promise.all([
+      readWeavedocCurrentTruths(projectRoot),
       wantsPropagation ? readWeavedocPropagation(projectRoot) : Promise.resolve(null),
     ]);
-    if (eff !== null) {
-      if (eff.ok) {
-        effects = eff.effects;
-        if (effects.malformedLines.length > 0) {
-          // current-effect.mjs `effectsKnown`: a line no reader can parse may be
-          // a displacement no one can apply, so no fragment answers — unknown.
-          effects = { ...effects, state: 'unknown' };
-          errors.push({
-            source: 'verify',
-            file: input.verifyPath,
-            message: `## Adjudications holds [displaced]/[released] line(s) nobody can read (line ${effects.malformedLines.join(', ')}) — the current effect of every ruling is unknown, so no fragment answers; validate blocks`,
-            code: 'ADJ-EFFECT-MALFORMED',
-          });
-        }
-      } else {
-        effects = { ...NO_EFFECTS, state: 'unknown' };
-        errors.push({
-          source: 'runtime',
-          file: input.verifyPath,
-          message: `the bundled runtime could not read which rulings are in force (${eff.message}) — pending displacements are unknown, not zero`,
-        });
-      }
+
+    let currentTruths: WeavedocCurrentTruths;
+    let judgments: Map<string, WeavedocTruthJudgment> | undefined;
+    if (list.ok) {
+      currentTruths = list.currentTruths;
+      judgments = list.judgments;
+    } else {
+      currentTruths = { state: 'unknown', reason: list.reason, message: list.message, warnings: [] };
+      // Point at the file the refusal names; any other failure is about the truths as a whole.
+      const file =
+        {
+          'conflicts-unreadable': CONFLICTS_FILE,
+          'currency-unreadable': CURRENCY_FILE,
+          'inflight-unreadable': INFLIGHT_FILE,
+          'relations-unreadable': posixJoin(input.truthsDir, VERIFY_FILE),
+        }[list.reason] ?? input.truthsDir;
+      errors.push({
+        source: 'runtime',
+        file,
+        message: `the bundled runtime could not judge the current truths (${list.reason}: ${list.message}) — which truths may be used is unknown, not zero`,
+      });
     }
+
+    let propagation = NO_PROPAGATION;
     if (prop !== null) {
       if (prop.ok) {
-        propagation = prop.propagation;
+        const firstRunOwed = input.answersFromLines || input.unread.has('materials');
+        propagation = {
+          ...prop.propagation,
+          owed: prop.propagation.owed && (!prop.propagation.recordAbsent || firstRunOwed),
+        };
       } else {
         propagation = { ...NO_PROPAGATION, state: 'unknown' };
         errors.push({
@@ -2267,7 +2247,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         });
       }
     }
-    return { effects, propagation, errors };
+    return { currentTruths, ...(judgments !== undefined && { judgments }), propagation, errors };
   }
 
   // ---- changelog.md ------------------------------------------------------------------------------
@@ -2480,10 +2460,10 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
    * eleven decisions sit waiting.
    *
    * `## Verified units` and `## Adjudications` are NOT read: the machine source
-   * of truth for verification is the ledger, and the markdown is a human mirror.
-   * Reading both would be two readers giving two answers over the same bytes.
-   * The one exception is noticing that a `[displaced]`/`[released]` line exists
-   * (0.11.0) — what it does now is the bundled runtime's to say.
+   * of truth for verification is the ledger, and the judged pairs are the
+   * runtime's to read (`list --json` refuses as `relations-unreadable` when it
+   * cannot). Reading them here would be two readers giving two answers over the
+   * same bytes.
    *
    * A one-pass runtime's verify neither writes nor reads `consecutive_passes`, so
    * the value an older run left behind is history and is not passed on as a count.
@@ -2492,18 +2472,7 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     projectRoot: string,
     truthsDir: string,
     onePassVerify: boolean,
-  ): Promise<{
-    state: WeavedocVerifyState;
-    /**
-     * Whether `## Adjudications` holds a `[displaced]`/`[released]` line (0.11.0)
-     * — only then is there a displacement for the runtime to resolve. Those
-     * lines are a ruling's current effect, not a judged pair, and nothing here
-     * counts them as one. `'unknown'` when the file exists but could not be
-     * read: whether it holds one is then exactly what is not known.
-     */
-    effectLines: boolean | 'unknown';
-    errors: WeavedocParseError[];
-  }> {
+  ): Promise<{ state: WeavedocVerifyState; errors: WeavedocParseError[] }> {
     const errors: WeavedocParseError[] = [];
     const filePath = posixJoin(truthsDir, VERIFY_FILE);
     let content: string;
@@ -2516,9 +2485,8 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
           file: filePath,
           message: `verify.md is unreadable (${errMessage(e)})`,
         });
-        return { state: { exists: false, humanQueue: [] }, effectLines: 'unknown', errors };
       }
-      return { state: { exists: false, humanQueue: [] }, effectLines: false, errors };
+      return { state: { exists: false, humanQueue: [] }, errors };
     }
 
     const fm = this.loadFrontmatter(content);
@@ -2560,7 +2528,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         ...(field(fields, 'verified_at') !== undefined && { verifiedAt: field(fields, 'verified_at')! }),
         humanQueue: this.parseHumanQueue(scanned),
       },
-      effectLines: scanned.lines.some(({ text, visible }) => visible && /^- \[(displaced|released)\]/.test(text)),
       errors,
     };
   }
@@ -3031,22 +2998,16 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
     humanQueue: WeavedocHumanQueueEntry[];
     questions: WeavedocQuestion[];
     gaps: WeavedocGap[];
-    effects: WeavedocEffects;
     propagation: WeavedocPropagation;
-    /** The materials location was not fully read (it leaves the project, or holds links). */
-    materialsUnread: boolean;
+    currentTruths: WeavedocCurrentTruths;
   }): WeavedocDerived {
     const derived = this.emptyDerived();
     const live = this.livePopulation(input.materials);
 
     const tagCounts = new Map<string, number>();
     const sourceCounts = new Map<string, number>();
-    // Every material a truth leans on, by EITHER axis. `truthsBySource` counts
-    // extraction (`source`) alone; this set also folds in `corroborated_by`, so
-    // a corroboration-only material does not later read as unmined work.
     const cited = new Set<string>();
     for (const truth of input.truths) {
-      derived.verification.truths[truth.verification]++;
       if (Object.prototype.hasOwnProperty.call(derived.provenance, truth.provenance)) {
         derived.provenance[truth.provenance]++;
       }
@@ -3055,7 +3016,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
         sourceCounts.set(truth.source, (sourceCounts.get(truth.source) ?? 0) + 1);
         cited.add(canonId(truth.source) ?? truth.source);
       }
-      for (const material of truth.corroboratedBy ?? []) cited.add(canonId(material) ?? material);
     }
     for (const material of live) {
       derived.verification.materials[material.verification]++;
@@ -3068,8 +3028,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       materials: live.length,
       documents: input.documents.length,
       fullText: input.truths.filter((t) => t.fullText).length,
-      verifiedBound: derived.verification.truths.verified,
-      fragmentsBasis: live.filter((m) => m.answerBasis === 'fragments').length,
     };
     // census's `coverage  N full · N selected`: records of live materials only.
     const coverage = { full: 0, selected: 0 };
@@ -3104,24 +3062,6 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       humanQueueOpen,
       unconfirmedDeltaBlocks: input.changelog.unconfirmedBlocks.length,
       staleDocuments: input.documents.filter((d) => d.status === 'stale').length,
-      // Unknown stays null: "no pending ruling" is a claim the runtime did not make.
-      pendingDisplacements:
-        input.effects.state === 'unknown'
-          ? null
-          : input.effects.displaced.filter((d) => d.state === 'pending').length,
-      // Only where it changes an answer: a truths-basis target answers through
-      // its cards whatever its correction resolves to. A target this reader did
-      // not list while the materials were not fully read (a linked folder the
-      // runtime followed) has a basis no one here knows — unknown, not zero.
-      correctionsToCheck: (() => {
-        if (input.effects.state === 'unknown') return null;
-        const unclear = input.effects.corrections.filter((c) => c.scope === 'needs-check');
-        const listed = (c: WeavedocCorrection) => input.materials.some((m) => (canonId(m.id) ?? m.id) === c.target);
-        if (input.materialsUnread && unclear.some((c) => !listed(c))) return null;
-        return unclear.filter((c) =>
-          live.some((m) => (canonId(m.id) ?? m.id) === c.target && m.answerBasis === 'fragments'),
-        ).length;
-      })(),
       propagationOwed: input.propagation.state === 'unknown' ? null : input.propagation.owed,
     };
 
@@ -3132,35 +3072,24 @@ class WeavedocStatusService implements MethodologyStatusProvider<WeavedocStatus>
       .map(([materialId, count]) => ({ materialId, count }))
       .sort((a, b) => b.count - a.count || a.materialId.localeCompare(b.materialId));
 
-    // Live materials map still owes — the map offer's waiting-work gate. Done
-    // means a coverage record or legacy exemption (census's ledger: a material
-    // can close with zero cards, and counting cards alone offered map work that
-    // map then had nothing to extract from), or a citing truth on either axis
-    // (materials mapped before coverage existed carry no section, and map will
-    // not re-mine them). `live` is already retracted-free, so a withdrawn material never
-    // reads as owed extraction. `collected` is excluded too (upstream 0.6.20):
-    // a delegated-gather material stays `collected` until its batch is ratified,
-    // and map reads `converted` only — an unratified material is not yet owed
-    // extraction, so counting it would tell the user to mine what map won't read.
-    //
-    // A fragments-basis material is never owed (0.11.0, census `unmapped`): it
-    // answers from its own lines, and map cards only what a document or a
-    // correction needs. With no record and no card it is listed apart, as census
-    // lists it ("answerable from fragments, no cards") — normal, not work.
-    const uncarded = (material: WeavedocMaterial): boolean => {
-      const id = canonId(material.id) ?? material.id;
-      return !cited.has(id) && !input.coveredMaterialIds.has(id);
-    };
-    derived.unminedMaterialIds = live
-      .filter((material) => material.status !== 'collected' && material.answerBasis !== 'fragments')
-      .filter(uncarded)
-      .map((material) => canonId(material.id) ?? material.id)
-      .sort();
-    derived.answerableMaterialIds = live
-      .filter((material) => material.answerBasis === 'fragments')
-      .filter(uncarded)
-      .map((material) => canonId(material.id) ?? material.id)
-      .sort();
+    // Live materials map still owes — the map offer's waiting-work gate. The
+    // runtime's own judgment when it answered whole (`list` summary.materials:
+    // coverage-model mappingState, the one judgment status and map read). When
+    // it could not — the list refused, the coverage ledger was unreadable, or
+    // the id list was cut — Hammoc's fallback, the same rule over what this
+    // reader sees: done means a coverage record or legacy exemption (a material
+    // can close with zero cards), or a card whose `source` is the material
+    // (materials mapped before coverage existed carry no section). `live` is
+    // already retracted-free. A card's evidence-only (corroborating) materials
+    // are not visible here — the runtime's answer covers them.
+    const materials = input.currentTruths.summary?.materials;
+    derived.unminedMaterialIds =
+      materials !== null && materials !== undefined && !materials.unmappedTruncated
+        ? [...materials.unmappedIds].sort()
+        : live
+            .map((material) => canonId(material.id) ?? material.id)
+            .filter((id) => !cited.has(id) && !input.coveredMaterialIds.has(id))
+            .sort();
 
     // The conflict lens takes BOTH axes: the cards an entry names, and the cards
     // grounded on a candidate's material. `targets: []` (nobody has ruled yet) is

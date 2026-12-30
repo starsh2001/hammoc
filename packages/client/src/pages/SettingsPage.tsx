@@ -6,13 +6,14 @@
  * Grouped nav: "Global" and "Account" are collapsible parents whose submenu
  * holds a Claude and a Codex subpage each. Global keeps its own page (the
  * engine-neutral settings); Account is a pure expander — clicking it lands on
- * the Claude subpage (and bare /settings/account redirects there).
+ * the Claude subpage (and bare /settings/account redirects there). Accessories (ISSUE-193)
+ * is another pure expander, with a G2 subpage.
  */
 
 import { useState, useRef, useEffect } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Settings, Bell, Send, Wrench, HelpCircle, Info, UserCog, User, Archive, Clock, ListOrdered, ChevronDown, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Settings, Bell, Send, Wrench, HelpCircle, Info, UserCog, User, Archive, Clock, ListOrdered, Glasses, ChevronDown, type LucideIcon } from 'lucide-react';
 import { LayoutToggleButton } from '../components/LayoutToggleButton';
 import { SettingsSection } from '../components/SettingsSection';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -30,6 +31,7 @@ import { RunnerSettingsSection } from '../components/settings/RunnerSettingsSect
 import { AccountSettingsSection } from '../components/settings/AccountSettingsSection';
 import { CodexAccountSection } from '../components/settings/CodexAccountSection';
 import { UserSettingsSection } from '../components/settings/UserSettingsSection';
+import { G2AccessorySection } from '../components/settings/G2AccessorySection';
 
 /** Sections that render content. Group children use `<group>-<engine>` ids;
  *  their URL form swaps the first hyphen for a slash (global-claude ⇄ global/claude). */
@@ -44,6 +46,7 @@ type SectionId =
   | 'backup'
   | 'schedules'
   | 'runner'
+  | 'accessories-g2'
   | 'advanced'
   | 'help'
   | 'about';
@@ -94,6 +97,14 @@ const sectionDefs: readonly SectionDef[] = [
   // Script-runner behavior trade-offs (2026-10-09) — global: a run's choices
   // are the user's, whichever project it runs in.
   { id: 'runner', titleKey: 'tabs.runner', icon: ListOrdered },
+  // ISSUE-193: hardware that drives this Hammoc — a pure expander, one page per accessory.
+  {
+    id: 'accessories',
+    titleKey: 'tabs.accessories',
+    icon: Glasses,
+    hasContent: false,
+    children: [{ id: 'accessories-g2', titleKey: 'tabs.accessoriesG2' }],
+  },
   { id: 'advanced', titleKey: 'tabs.advanced', icon: Wrench },
   { id: 'help', titleKey: 'tabs.help', icon: HelpCircle },
   { id: 'about', titleKey: 'tabs.about', icon: Info },
@@ -134,19 +145,19 @@ export function SettingsPage() {
   const isMobile = useIsMobile();
   const { tab, sub } = useParams<{ tab?: string; sub?: string }>();
   const requested = sub ? `${tab}-${sub}` : tab;
+  // A pure-expander group (Account, Accessories) has no page of its own — its first child stands in.
+  const expanderLanding = sectionDefs.find((s) => s.id === tab && s.children && !s.hasContent)?.children?.[0]?.id;
   const activeSection: SectionId =
     requested && contentIds.includes(requested)
       ? (requested as SectionId)
-      : tab === 'account'
-        ? 'account-claude'
-        : 'global';
+      : expanderLanding ?? 'global';
 
-  // Bare /settings/account has no page of its own anymore — land on Claude.
+  // Bare /settings/account (or /settings/accessories) — land on its first child.
   useEffect(() => {
-    if (tab === 'account' && !sub) {
-      navigate('/settings/account/claude', { replace: true });
+    if (expanderLanding && !sub) {
+      navigate(`/settings/${sectionPathOf(expanderLanding)}`, { replace: true });
     }
-  }, [tab, sub, navigate]);
+  }, [expanderLanding, sub, navigate]);
 
   // One-shot re-login request from the session-expiry banner. The Claude account section
   // latches it on mount; clearing it here keeps a reload or a Back visit from starting
@@ -340,6 +351,8 @@ export function SettingsPage() {
         return <ScheduleSettingsSection />;
       case 'runner':
         return <RunnerSettingsSection />;
+      case 'accessories-g2':
+        return <G2AccessorySection />;
       case 'advanced':
         return <AdvancedSettingsSection />;
       case 'account-claude':

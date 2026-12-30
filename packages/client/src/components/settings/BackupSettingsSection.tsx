@@ -55,6 +55,7 @@ import { BackupRestoreSection } from './BackupRestoreSection';
 import { BackupCapacitySection } from './BackupCapacitySection';
 import { BackupLossAlertBanner } from '../BackupLossAlertBanner';
 import { BackupAssistantChip } from './BackupAssistantChip';
+import { GoogleDriveDestinationForm, useGoogleDriveDraft } from './GoogleDriveDestinationForm';
 import { formatDateTime } from '../../utils/formatters';
 
 /**
@@ -88,6 +89,7 @@ export const VERIFY_REASON_KEY: Record<BackupVerifyFailureReason, string> = {
   network: 'backup.verify.network',
   'permission-denied': 'backup.verify.permissionDenied',
   'repo-locked': 'backup.verify.repoLocked',
+  'gdrive-signed-out': 'backup.verify.gdriveSignedOut',
   unknown: 'backup.verify.unknown',
 };
 
@@ -163,6 +165,11 @@ export function BackupSettingsSection() {
   const [probingHostKey, setProbingHostKey] = useState(false);
   // RU-13.4 v2 #29: the disconnect confirmation.
   const [disconnectOpen, setDisconnectOpen] = useState(false);
+  // Story BS-50: the Google Drive sign-in and folder choice.
+  const savedGdrive = settings?.destination?.kind === 'gdrive' ? settings.destination : undefined;
+  const gdrive = useGoogleDriveDraft(savedGdrive, Boolean(savedGdrive && settings?.hasCredentials));
+  // NAS and Google Drive reach their storage through the connector (BS-23 · BS-50).
+  const needsConnector = kind === 'nas' || kind === 'gdrive';
 
   useEffect(() => {
     void load();
@@ -185,7 +192,7 @@ export function BackupSettingsSection() {
       setRegion(destination.region ?? '');
       setBucket(destination.bucket);
       setPrefix(destination.prefix ?? '');
-    } else {
+    } else if (destination.kind === 'nas') {
       setNasProtocol(destination.protocol);
       setNasAddress(destination.address);
       setNasPort(destination.port !== undefined ? String(destination.port) : '');
@@ -220,7 +227,9 @@ export function BackupSettingsSection() {
 
   // The form's draft as a destination — ONE builder for the save and the reconnect, which both
   // submit the same fields (a second copy would be the same form twice, and would drift).
-  const buildDraft = useCallback((): BackupDestination => {
+  // Google Drive builds its destination asynchronously (a new folder is created first) —
+  // `withConfirmedDestination` asks the Drive draft for it, so this builder covers the rest.
+  const buildDraft = useCallback((): Exclude<BackupDestination, { kind: 'gdrive' }> => {
     if (kind === 'local') return { kind: 'local', path: localPath.trim() };
     if (kind === 's3') {
       return {
@@ -256,7 +265,9 @@ export function BackupSettingsSection() {
       ? localPath.trim().length > 0
       : kind === 's3'
         ? endpoint.trim().length > 0 && bucket.trim().length > 0
-        : nasAddress.trim().length > 0 && nasUser.trim().length > 0 && nasPortValid;
+        : kind === 'gdrive'
+          ? gdrive.ready && binary?.gdriveAvailable === true
+          : nasAddress.trim().length > 0 && nasUser.trim().length > 0 && nasPortValid;
 
   /**
    * BS-23 host-key pin: run `action` with the form's destination — for SFTP, carrying the
@@ -268,11 +279,18 @@ export function BackupSettingsSection() {
    * Cancelling, or a server that cannot be read, runs nothing.
    */
   const withConfirmedDestination = useCallback(
-    async (action: (destination: BackupDestination) => Promise<void>) => {
+    async (
+      action: (destination: BackupDestination, secrets?: { gdriveLogin?: string }) => Promise<void>,
+      options?: { existingOnly?: boolean },
+    ) => {
       // A new attempt begins here — before the host-key read, which can end it without a verdict
       // (unreachable server, a cancelled prompt): the previous attempt's result must not stay
       // under the new destination as if it were this one's (RU-13.5 v2 verify14 #20).
       clearVerifyResult();
+      if (kind === 'gdrive') {
+        const resolved = await gdrive.resolve(options);
+        return resolved ? action(resolved.destination, resolved.secrets) : undefined;
+      }
       const draft = buildDraft();
       if (draft.kind !== 'nas' || draft.protocol !== 'sftp') return action(draft);
       const port = draft.port ?? 22;
@@ -324,23 +342,24 @@ export function BackupSettingsSection() {
         },
       });
     },
-    [buildDraft, settings?.destination, confirmedHostKey, probeNasHostKey, clearVerifyResult, t],
+    [kind, gdrive, buildDraft, settings?.destination, confirmedHostKey, probeNasHostKey, clearVerifyResult, t],
   );
 
   const handleSaveDestination = useCallback(
     (confirmNewIdentity?: boolean) =>
-      withConfirmedDestination(async (destination) => {
+      withConfirmedDestination(async (destination, gdriveSecrets) => {
         try {
-          await setDestination(destination, buildDraftSecrets(), confirmNewIdentity);
+          await setDestination(destination, { ...buildDraftSecrets(), ...gdriveSecrets }, confirmNewIdentity);
           // Secrets are written; drop the in-form copies so they do not linger in the DOM.
           setAccessKeyId('');
           setSecretAccessKey('');
           setNasPassword('');
+          if (gdriveSecrets) gdrive.afterSave();
         } catch {
           toast.error(t('backup.destination.saveFailed'));
         }
       }),
-    [withConfirmedDestination, buildDraftSecrets, setDestination, t],
+    [withConfirmedDestination, buildDraftSecrets, setDestination, gdrive, t],
   );
 
   const handleDisconnect = useCallback(async () => {
@@ -370,13 +389,15 @@ export function BackupSettingsSection() {
   // Reuses the destination form drafts — the reconnect destination IS a destination.
   const handleReconnect = useCallback(
     () =>
-      withConfirmedDestination((destination) =>
+      withConfirmedDestination((destination, gdriveSecrets) =>
         reconnect({
           destination,
           password: reconnectPassword,
           ...(reconnectMachineId.trim() ? { machineId: reconnectMachineId.trim() } : {}),
           ...buildDraftSecrets(),
+          ...gdriveSecrets,
         }),
+        { existingOnly: true },
       ),
     [withConfirmedDestination, buildDraftSecrets, reconnectPassword, reconnectMachineId, reconnect],
   );
@@ -412,7 +433,7 @@ export function BackupSettingsSection() {
         ? t('backup.run.blocked.versionUnsupported')
         : !settings?.destination
           ? t('backup.run.blocked.noDestination')
-          : settings.destination.kind === 'nas' && binary?.connectorInstalled !== true
+          : (settings.destination.kind === 'nas' || settings.destination.kind === 'gdrive') && binary?.connectorInstalled !== true
             ? t('backup.run.blocked.connectorMissing')
           : !settings?.hasCredentials
             ? t('backup.run.blocked.noCredentials')
@@ -617,7 +638,7 @@ export function BackupSettingsSection() {
 
         {/* Every kind says what it is in one line (BS-23 AC15) — the owner picks by meaning,
             not by a format name they may never have heard of. */}
-        <div className="grid gap-2 sm:grid-cols-3" role="tablist" aria-label={t('backup.destination.title')}>
+        <div className="grid gap-2 sm:grid-cols-2" role="tablist" aria-label={t('backup.destination.title')}>
           {BACKUP_DESTINATION_KINDS.map((value) => (
             <button
               key={value}
@@ -646,9 +667,9 @@ export function BackupSettingsSection() {
           ))}
         </div>
 
-        {kind === 'nas' && (
+        {needsConnector && (
           // The connector appears HERE and only here: a local/S3 owner never meets it, and a
-          // NAS owner meets it as a role ("connector"), not as a tool to learn.
+          // NAS or Google Drive owner meets it as a role ("connector"), not as a tool to learn.
           <div
             className={`flex items-start gap-2 p-3 rounded-md border ${
               binary?.connectorInstalled
@@ -787,6 +808,8 @@ export function BackupSettingsSection() {
               />
             </label>
           </div>
+        ) : kind === 'gdrive' ? (
+          <GoogleDriveDestinationForm draft={gdrive} available={binary?.gdriveAvailable === true} />
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="backup-nas-form">
             <label className="block">

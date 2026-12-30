@@ -1,17 +1,41 @@
 /**
  * HamiBubble (Story 63.5) — new Hami news, told next to Hami's button for a few
  * seconds: one item as "project · title" with its kind, several as one "N new"
- * bubble. Pressing it is pressing the button; × closes it. Neither reads anything
- * (Epic 63 hard constraint 3). useHamiAlertText is the same wording the small alert
- * uses on screens without the button.
+ * bubble. × closes it; showing it reads nothing (Epic 63 hard constraint 3).
+ * useHamiAlertText is the same wording the small alert uses on screens without the button.
+ *
+ * Its tap works like a phone's notification (owner request 2026-12-23): one piece of
+ * news goes straight to its conversation (a run's news: its run) and reads it; several
+ * open the notifications list on this screen (useOpenHamiAlert — the small alert's
+ * [Open] does the same).
  */
 
 import { useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import type { HamiAlert } from '../../utils/hamiBubbles';
 import { useProjectLabel } from '../../hooks/useProjectLabel';
 import { useRepresentativeName } from '../../hooks/useRepresentativeName';
+import { representativeApi } from '../../services/api/representative';
+import { useHamiAlertStore } from '../../stores/hamiAlertStore';
+import { openHami, type HamiCounts, type HamiSurface } from '../../stores/hamiTabStore';
+
+/** The tap on a bubble or a small alert: go to the one piece of news, or open the notifications. */
+export function useOpenHamiAlert(): (alerts: HamiAlert[], surface: HamiSurface, counts: HamiCounts, opts?: { raised?: boolean }) => void {
+  const navigate = useNavigate();
+  return useCallback((alerts, surface, counts, opts = {}) => {
+    useHamiAlertStore.getState().dismiss();
+    const only = alerts.length === 1 ? alerts[0] : undefined;
+    if (only?.path) {
+      // The person went to see it — its read, as a tap in the notifications list.
+      if (only.news) void representativeApi.newsRead({ items: [only.news] }).catch(() => {});
+      navigate(only.path);
+      return;
+    }
+    openHami(surface, counts, { pick: 'notifications', raised: opts.raised });
+  }, [navigate]);
+}
 
 export interface HamiAlertText {
   /** The kind (one item) or "N new" (several). */

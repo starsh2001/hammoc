@@ -36,7 +36,7 @@ Messages support full GitHub-flavored markdown:
 - Ordered and unordered lists
 - Tables
 - Blockquotes
-- Links (open in new tab)
+- Links — web links open in a new tab; links to files and folders open inside Hammoc (below)
 - Inline code and fenced code blocks
 
 **HTML support:**
@@ -46,8 +46,11 @@ Messages support full GitHub-flavored markdown:
 **Relative path resolution:**
 - File links and image references in markdown resolve relative to the source file's directory
 - Parent traversal (`../`) is supported (e.g., `../../config.json` navigates up two levels)
-- Clicking resolved file links opens them in the text editor; images open in the image viewer
-- An image that cannot load — an external address, or a file that does not exist — shows a small broken-image icon with its alt text (tooltip "Image failed to load") instead of disappearing
+- Clicking a file link opens it where it belongs: text files in the text editor, images in the image viewer (§6.4), PDFs in the PDF viewer (§6.6), and video and audio files in the media player, which starts playing right away (§6.7)
+- **Folder links** — A link to a folder shows that folder instead of failing as a file. In an ordinary project conversation the quick panel's Files tab opens with the folder expanded, highlighted and scrolled into view; elsewhere (a Hami conversation, project screens, a folder of another project) the project's Files tab opens at that folder (the List view expands and highlights it, the Grid view goes into it). A link ending in `/` is always a folder; a name without an extension (`src/utils`, `Makefile`) is checked with the server when you click it, and opens as a file if it is one
+- **Every common link shape works** — relative (`a/b`, `./a`, `a\b`, `../x`), Windows absolute (`D:/x`, `D:\x`, `/D:/x`), Unix absolute, `~/x` (your home folder), and `file:` URLs, with or without a trailing slash or backslash, all open the same target. A path inside another registered project opens in that project; a file of the current project named by its absolute path opens as a project file, so it can be saved. A folder outside every project shows a notice ("This folder is outside every project…") instead of an editor error
+- **Network share links** (`\\server\share\…`, `//server/share/…`) are not opened: reaching a share can send this computer's Windows sign-in to that server. A notice says so — or, with **Open past security blocks after a warning** on (the default, §13.28), a warning dialog lets you open that one path anyway (**Open anyway (I understand the risk)**); the permission lasts about 15 minutes
+- An image that cannot load — an external address, or a file that does not exist — shows a small broken-image icon with its alt text (tooltip "Image failed to load") instead of disappearing. External images (`http`/`https`) are blocked because loading one tells that site you are viewing it; with the warning switch on (§13.28), a **Show external image** button appears in place of the broken one, and after a warning Hammoc's server fetches the image for you (image files only, up to 20 MB; SVG is not relayed)
 
 **Code blocks** have:
 - Language-specific syntax highlighting
@@ -95,6 +98,8 @@ When Claude runs background tasks (e.g., Agent sub-tasks), a notification card a
 - **Status indicators** — Completed (green checkmark), Failed (red alert), Stopped (bell icon)
 - **Summary text** — Brief description of the task outcome. A long summary (an agent's final report) collapses into a box with a one-line preview; expand it to read the report rendered as markdown. On such a card the **Go to agent card** button does the scrolling described below
 - **Clickable** — When linked to a tool call, clicking the card scrolls to the associated tool card (Agent, background Bash, …) and highlights it briefly. If that card is in an earlier part of a long conversation that has not loaded yet, the earlier messages up to it load first
+
+**Runner watch reports** — When a conversation asked to be told about script runs (`hammoc_runner_wait`, §17.8), the server's report arrives as a message to the AI, not something you typed. It shows as a single row — **Runner watch report · all N settled**, or **watch expired · M of N settled** when the watch ran out first — instead of a full-width message bubble. Click the row to read the full report, with the usual message actions.
 
 ### 2.7 Diff Viewer
 
@@ -220,9 +225,9 @@ The model selector button is located in the chat input toolbar. The button shows
 
 **1M context window** — For models that support a 1-million-token context window, a **"1M context"** toggle appears near the top of the dropdown:
 
-- **Opus 5.5 / Opus 5 / Opus 4.8 / Opus 4.7 / Opus 4.6 / Sonnet 5.5 / Sonnet 5 / Haiku 5.5** — Locked on. Their 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
+- **Opus 5.6 / Opus 5.5 / Opus 5 / Opus 4.8 / Opus 4.7 / Opus 4.6 / Sonnet 5.6 / Sonnet 5.5 / Sonnet 5 / Haiku 5.5** — Locked on. Their 1M window is included with your Max subscription at no extra cost, so it is always engaged and cannot be switched off (the toggle shows "Included with Max").
 - **Sonnet 4.6** — Off by default. Its 1M window bills to usage credits rather than your subscription, so you opt in explicitly. The toggle shows a "Requires usage credits" hint that turns amber once enabled. Left off, Sonnet 4.6 runs at the standard 200K context window.
-- **Opus / Sonnet / Haiku (the "Latest" aliases)** — Locked on, like the models they resolve to. Hammoc pins the engine to an exact version, so `Opus` means Opus 5.5, `Sonnet` means Sonnet 5.5 and `Haiku` means Haiku 5.5 — picking the alias gives you the same 1M window as picking the model by name.
+- **Opus / Sonnet / Haiku (the "Latest" aliases)** — Locked on, like the models they resolve to. Hammoc pins the engine to an exact version, so `Opus` means Opus 5.6, `Sonnet` means Sonnet 5.6 and `Haiku` means Haiku 5.5 — picking the alias gives you the same 1M window as picking the model by name.
 - **Fable 5.2 / Fable 5.1 / Fable 5** — No toggle at all. Mythos-class models always run at 1M, so the window is not user-toggleable. Whether they bill to your plan or to usage credits depends on your subscription (see §13.3).
 
 The toggle only appears for 1M-capable models; every other model uses its native context window and shows no toggle.
@@ -233,7 +238,7 @@ Control how much Claude "thinks" before responding. The intensity bar appears in
 
 - **Low / Medium / High** — 3 levels, available for all models
 - **Max** — added for Opus 4.6 and Sonnet 4.6 (4 bars: Low, Medium, High, Max)
-- **XHigh + Max** — **Opus 4.7+**, **Opus 5.5/5**, **Sonnet 5.5/5**, **Haiku 5.5**, **Fable** and the "Latest" aliases show 5 bars: Low, Medium, High, XHigh, Max (the default effort is XHigh only on Opus 4.7; Opus 5.5, Sonnet 5.5, Haiku 5.5, and Fable 5.2 default to Medium, and the other models to High)
+- **XHigh + Max** — **Opus 4.7+**, **Opus 5.6/5.5/5**, **Sonnet 5.6/5.5/5**, **Haiku 5.5**, **Fable** and the "Latest" aliases show 5 bars: Low, Medium, High, XHigh, Max (the default effort is XHigh only on Opus 4.7; Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5, Haiku 5.5, and Fable 5.2 default to Medium, and the other models to High)
 
 Behavior:
 
@@ -385,7 +390,7 @@ Hammoc can run a session on **OpenAI Codex** instead of Claude. A session's engi
 
 Codex sessions need Codex installed and signed in. Hammoc installs Codex itself — there is no terminal step:
 
-- **Install** — where Codex is not installed (engine selector, the onboarding Codex step, Settings › Account › ChatGPT Account (Codex)), press **Install**. Hammoc downloads the Codex version it was verified against (currently 0.164.0, a download of up to about 170 MB depending on the platform) from the npm registry, checks it against the published checksum, and keeps it at `~/.hammoc/bin/codex/<version>/` on the server machine. Progress shows on screen, and the screen moves on to sign-in by itself when the install finishes. If it fails, the reason (network, checksum mismatch, disk) and a **Try again** button appear; a checksum mismatch means the downloaded file was not the official release, so check your network path (e.g. a proxy) before retrying
+- **Install** — where Codex is not installed (engine selector, the onboarding Codex step, Settings › Account › ChatGPT Account (Codex)), press **Install**. Hammoc downloads the Codex version it was verified against (currently 0.177.4, a download of up to about 170 MB depending on the platform) from the npm registry, checks it against the published checksum, and keeps it at `~/.hammoc/bin/codex/<version>/` on the server machine. Progress shows on screen, and the screen moves on to sign-in by itself when the install finishes. If it fails, the reason (network, checksum mismatch, disk) and a **Try again** button appear; a checksum mismatch means the downloaded file was not the official release, so check your network path (e.g. a proxy) before retrying
 - **Pinned version** — Hammoc runs only this managed copy, never a `codex` on `PATH` or in the npm global folder, so Codex keeps working whatever version (if any) you have installed in a terminal. When a Hammoc update pins a newer version, Hammoc downloads it in the background at the next start for anyone who already used Codex; Codex shows **Preparing** until it is ready, and the old copy is removed afterwards
 - **Terminal codex is separate** — a `codex` you install yourself for terminal use is unrelated to Hammoc and not needed. Both use the same `~/.codex` folder, so the sign-in, session history and settings are shared
 
@@ -427,9 +432,10 @@ ChatGPT accounts accrue a small stock of **reset credits** — each one clears a
 
 On a Codex session the input bar carries Codex's own controls instead of Claude's:
 
-- **Sandbox policy** — `Read` (file writes blocked) / `Write` (writes allowed inside the workspace, default) / `Full` (no sandbox — requires an explicit confirmation, styled red)
+- **Sandbox policy** — `Read` (file writes blocked) / `Write` (writes allowed inside the workspace, default) / `Full` (no sandbox — requires an explicit confirmation, styled red). On Windows, Codex needs a Windows sandbox for `Write`; when your Codex config (`[windows] sandbox`) names none, Hammoc runs Codex's `unelevated` sandbox (no administrator rights needed) for its conversations without writing that into your config — a sandbox your config names, such as `elevated`, is kept
 - **Approval policy** — `Ask` (every non-trusted action asks) / `OnReq` (the model decides when to ask — in practice, when an action needs to leave the sandbox, such as writing outside the workspace or using the network) / `Auto` (the same moments, but Codex's **auto-review** answers instead of you: a reviewer agent weighs the risk and whether you asked for it, then lets the action run or refuses it — the Codex counterpart of Claude's Auto, same cyan color; default) / `Never` (skips ALL approvals, styled amber). `Shift+Tab` cycles this, the same muscle memory as Claude's permission mode
 - **Auto-review lines** — at `Auto`, each review shows one line in the conversation: approved or denied, the risk level, how clearly you authorized it, and what was reviewed (a Hammoc tool name, a command, files, a host). Click the line for the reviewer's reasoning. Approved lines are gray like an API-retry line; anything else is amber. Each review takes a few seconds and some extra usage. The lines show only while the turn is running — Codex does not keep the verdicts in the conversation's own history, so when the turn ends (or you reload) they are gone; every verdict also goes to the server log (§16) as one line, which is the lasting record
+- **Withheld answers** — when Codex marks an answer to be hidden or blocked under OpenAI's safety policy, the conversation shows one line saying so (for a hidden answer, with a pointer to a crisis line) in place of the answer, both while it runs and when reopened
 - **Model selector** — Codex models only, fetched from your Codex CLI (plus a "Default (Codex config)" option that uses whatever your `~/.codex` config pins). The list is kept for 10 minutes; which model is the default is read again as soon as your Codex config files change. Switching back to "Default (Codex config)" after picking a model — or clearing a picked effort level — makes the next message run your config's model and level again, and follows the config if you change it later. If the configured default is not available on your ChatGPT plan, the send fails with the exact upstream reason — pick a listed model and resend
 - **Reasoning level** — inside the model dropdown, the levels the selected (or config-default) model's catalog advertises, shown as-is (e.g. `low` … `xhigh`). With none picked, the level a message runs at is shown as "Default: <level>". Click the picked level again to clear it; switching to a model that lacks the level clears it. If the reasoning level is refused ("Unsupported value: '<level>' is not supported with the '<model>' model…"), the error lists the levels that model accepts — pick one here (or fix `model_reasoning_effort` in your Codex config if you sent at Default) and resend; switching the model alone does not help
 - **Speed** — inside the model dropdown, under the reasoning level: **"Default"** (whatever speed your Codex config sets) plus the speed tiers the selected model's catalog advertises — today **Fast**, shown with the catalog's own description (e.g. "2x speed, increased usage" — the multiplier differs per model). Faster tiers use up your usage faster, so while one is active a small lightning badge stays on the model button even with the dropdown closed. The tier applies to each message you send with it; going back to "Default" really returns the next message to standard speed. Switching to a model that doesn't offer your tier resets it to "Default" and tells you so
@@ -470,3 +476,12 @@ Codex sessions fork from the **latest point only** (the whole conversation is co
 **Recognizing Codex sessions**
 
 Every session carries an engine badge in the session list and quick panel — **Claude** (blue) or **Codex** (green); a session opened but not sent to yet has none, because its first message decides the engine. There is no engine filter or grouping — the badge is read-only identity.
+
+### 2.28 Applying MCP and Harness Changes Mid-conversation
+
+A Claude conversation keeps its engine running between messages, and the engine reads its MCP servers, plugins, hooks and `CLAUDE.md` only when it starts. So an MCP server you add (`claude mcp add`, the Harness Workbench, `.mcp.json`) or log in to (`/mcp`) during a conversation is not visible to that conversation until its engine restarts. Two items in the chat header's ⋮ menu apply such a change without opening a new session:
+
+- **Reload MCP** — Attaches the MCP servers configured since the engine started to the running engine, and reconnects servers that had failed or needed a login; the engine keeps running, so a turn in progress continues. A toast names what was attached, reconnected or could not connect. Servers come from your user and local settings and from the project's `.mcp.json` — only the `.mcp.json` servers you approved. A server's saved login is reused.
+- **Restart engine** — For plugins, hooks and `CLAUDE.md` (or anything else read only at start): closes this conversation's engine, and the next message continues the same conversation on a new engine. If a turn is running, the engine closes after that turn ends — the turn is never cut off.
+
+The AI can do the same with the Hammoc tools `hammoc_session_mcp_reload` and `hammoc_session_engine_restart` (§12.21): after adding an MCP server mid-conversation it can attach the server and use its tools in the same turn. The items appear only in Claude conversations that have started — a Codex conversation starts a fresh engine with every message, so changed settings apply from the next message by themselves. On a wide screen they sit in a ⋮ menu at the end of the header.

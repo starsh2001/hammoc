@@ -12,7 +12,7 @@ import { Router, Request, Response } from 'express';
 import { createReadStream } from 'fs';
 import path from 'path';
 import { getMimeType } from '../utils/pathUtils.js';
-import { resolveHtmlPreviewAsset } from '../services/htmlPreviewAssetService.js';
+import { htmlPreviewGrantReadsAll, resolveHtmlPreviewAsset } from '../services/htmlPreviewAssetService.js';
 
 const router = Router();
 
@@ -52,7 +52,8 @@ router.get('/:token/*', async (req: Request, res: Response) => {
   // middleware set (off in production, credentialed origin reflection in dev). Other
   // files get no allow header, so a script's fetch() of them stays unreadable.
   res.removeHeader('Access-Control-Allow-Credentials');
-  if (CORS_ASSET_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+  // BS-49: a preview the person let read its data (after a warning) gets every file.
+  if (htmlPreviewGrantReadsAll(req.params.token) || CORS_ASSET_EXTENSIONS.has(path.extname(file).toLowerCase())) {
     res.setHeader('Access-Control-Allow-Origin', '*');
   } else {
     res.removeHeader('Access-Control-Allow-Origin');

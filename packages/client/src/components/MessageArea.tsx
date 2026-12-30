@@ -307,42 +307,50 @@ function useAutoScroll(
     isAtBottomRef.current && !userTouchActiveRef.current && commandRef.current?.heading !== 'elsewhere'
   ), []);
 
-  // Set while the reading hold writes and tells the list of it (writeHeld) — the layout
-  // pass that telling may start must not write again inside it.
-  const applyingReadingAnchorRef = useRef(false);
+  // Set while a write is told to the list (writeAndTell) — the layout pass that telling may
+  // start must not write again inside it.
+  const tellingListRef = useRef(false);
 
-  // Write a hold's target and tell the list at once: the virtualizer keeps its own copy of
-  // the scroll position, updated from scroll events a frame later, and corrects the
-  // position from that copy when it re-measures rows — a stale copy undid the write and
-  // threw the reader thousands of px away.
-  const writeHeld = useCallback((container: HTMLElement, hold: ScrollCommand, target: number) => {
+  // Every instant write of the view goes through here: write the command's target and tell
+  // the list at once. The virtualizer keeps its own copy of the scroll position, updated
+  // from scroll events a frame later, and corrects the position from that copy when it
+  // re-measures rows — a stale copy undid the write: the reading hold's threw the reader
+  // thousands of px away, and the bottom-keeping's left a just-opened conversation stuck
+  // hundreds of px above its end (the rows above the view re-measured in the frame the
+  // bottom was written).
+  const writeAndTell = useCallback((container: HTMLElement, cmd: ScrollCommand, target: number) => {
     if (Math.abs(target - container.scrollTop) < 1) return;
-    applyingReadingAnchorRef.current = true;
+    tellingListRef.current = true;
     try {
       container.scrollTop = target;
-      hold.wrote = container.scrollTop;
+      cmd.wrote = container.scrollTop;
       container.dispatchEvent(new Event('scroll'));
     } finally {
-      applyingReadingAnchorRef.current = false;
+      tellingListRef.current = false;
     }
   }, []);
+
+  // An instant move to the end: the bottom-keeping corrections, the bottom button.
+  const writeBottom = useCallback((container: HTMLElement) => {
+    writeAndTell(container, startCommand('bottom', 'frame'), container.scrollHeight - container.clientHeight);
+  }, [writeAndTell, startCommand]);
 
   // While the bottom hold is the command (RU-03.2.1 v2 #43), the bottom-keeping corrections
   // (new content, the content and container resizes, the keyboard, returning to the tab)
   // do not stand aside as they do for a command headed elsewhere: the hold's aim is the
   // end, so an end that moves — a reply streaming in, the input box growing — is followed.
-  // The write goes through the hold (writeHeld tells the list), so the list's copy of the
+  // The write goes through the hold (writeAndTell tells the list), so the list's copy of the
   // position stays the end (RU-03.2.1 v2 verify40 신규-A). True when the hold took the
   // correction — the caller then does nothing of its own; never mid-touch.
   const followHeldBottom = useCallback((): boolean => {
     const container = containerRef.current;
     const hold = commandRef.current;
     if (!holdingBottomRef.current || !hold || !container) return false;
-    if (!userTouchActiveRef.current && !applyingReadingAnchorRef.current) {
-      writeHeld(container, hold, container.scrollHeight - container.clientHeight);
+    if (!userTouchActiveRef.current && !tellingListRef.current) {
+      writeAndTell(container, hold, container.scrollHeight - container.clientHeight);
     }
     return true;
-  }, [writeHeld]);
+  }, [writeAndTell]);
 
   // The reader's input marks the scroll events after it as the reader's (handleScroll).
   // The input itself judges nothing: one that does not scroll (a click, a copy) changes
@@ -375,8 +383,36 @@ function useAutoScroll(
       if (e.key === ' ' && target?.closest('button, summary, [role="button"]')) return;
       if (scrollsContainer(container, target, way === 'up' || (e.key === ' ' && e.shiftKey))) markInput();
     };
-    const handleTouchStart = () => { userTouchActiveRef.current = true; };
-    const handleTouchEnd = () => { userTouchActiveRef.current = false; };
+    // A touch is the reader's until the finger lifts (touchend). Some browsers (Samsung
+    // Internet) cancel the touch when they take it over for a pan instead: the finger is
+    // still on the list, and no touchend follows. A cancelled touch that moved the way the
+    // list can go is such a pan — it stays the reader's until its scroll ends (the finger
+    // lifted and the momentum stopped). Taken for the finger lifting, the rest of the drag
+    // read as the layout's small moves and was put back on the bottom under the finger.
+    let touchStartY = 0;
+    let touchLastY = 0;
+    let touchTarget: EventTarget | null = null;
+    let panTakenOver = false;
+    const handleTouchStart = (e: TouchEvent) => {
+      userTouchActiveRef.current = true;
+      panTakenOver = false;
+      touchStartY = touchLastY = e.touches[0]?.clientY ?? 0;
+      touchTarget = e.target;
+    };
+    const handleTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (touch) touchLastY = touch.clientY;
+    };
+    const handleTouchEnd = () => {
+      userTouchActiveRef.current = false;
+      panTakenOver = false;
+    };
+    const handleTouchCancel = () => {
+      // The finger moving down scrolls the list up.
+      const dy = touchLastY - touchStartY;
+      panTakenOver = Math.abs(dy) > TOUCH_PAN_SLOP && scrollsContainer(container, touchTarget, dy > 0);
+      if (!panTakenOver) userTouchActiveRef.current = false;
+    };
     // The main button marks while held — another one drags no scrollbar and selects no text.
     const handlePress = (e: PointerEvent) => {
       if (!(e.button > 0)) pressActiveRef.current = true;
@@ -419,13 +455,21 @@ function useAutoScroll(
       else autoscrollRef.current = null;
     };
     const endAutoscroll = () => { autoscrollRef.current = null; };
-    // A wheel or key whose scroll ended without a scroll event reaching us is done too.
-    const handleScrollEnd = () => { pendingInputRef.current = false; };
+    // A wheel or key whose scroll ended without a scroll event reaching us is done too —
+    // and so is a pan the browser took over from a touch.
+    const handleScrollEnd = () => {
+      pendingInputRef.current = false;
+      if (panTakenOver) {
+        panTakenOver = false;
+        userTouchActiveRef.current = false;
+      }
+    };
 
     container.addEventListener('wheel', handleWheel, { passive: true });
     container.addEventListener('touchstart', handleTouchStart, { passive: true });
+    container.addEventListener('touchmove', handleTouchMove, { passive: true });
     container.addEventListener('touchend', handleTouchEnd, { passive: true });
-    container.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+    container.addEventListener('touchcancel', handleTouchCancel, { passive: true });
     container.addEventListener('keydown', handleKey);
     container.addEventListener('pointerdown', handlePress);
     container.addEventListener('contextmenu', handlePressEnd);
@@ -441,8 +485,11 @@ function useAutoScroll(
     return () => {
       container.removeEventListener('wheel', handleWheel);
       container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
       container.removeEventListener('touchend', handleTouchEnd);
-      container.removeEventListener('touchcancel', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchCancel);
+      // A pan still held when the list goes leaves no touch behind.
+      if (panTakenOver) userTouchActiveRef.current = false;
       container.removeEventListener('keydown', handleKey);
       container.removeEventListener('pointerdown', handlePress);
       container.removeEventListener('contextmenu', handlePressEnd);
@@ -560,8 +607,7 @@ function useAutoScroll(
     // let go (the state does not change), it is not pulled back down.
     if (byList || (movedUp && isNearBottom)) {
       if (keepsBottom() && distanceFromBottom > 1) {
-        startCommand('bottom', 'frame');
-        container.scrollTop = container.scrollHeight;
+        writeBottom(container);
       }
       return;
     }
@@ -608,8 +654,7 @@ function useAutoScroll(
       if (!useSmooth && container) {
         // Instant scroll: use scrollTop instead of scrollIntoView to prevent
         // mobile browsers from scrolling the entire page (pushing InputArea off-screen)
-        startCommand('bottom', 'frame');
-        container.scrollTop = container.scrollHeight;
+        writeBottom(container);
       } else if (container) {
         // Smooth scroll: use container.scrollTo instead of scrollIntoView to prevent
         // mobile browsers from scrolling ancestor containers / the entire page
@@ -626,17 +671,15 @@ function useAutoScroll(
     const container = containerRef.current;
     if (!container) return;
 
-    const useSmooth = options?.smooth ?? true;
-    startCommand('bottom', useSmooth ? 'smooth' : 'frame');
-
-    if (useSmooth) {
+    if (options?.smooth ?? true) {
+      startCommand('bottom', 'smooth');
       container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
     } else {
-      container.scrollTop = container.scrollHeight;
+      writeBottom(container);
     }
 
     setPinned(true);
-  }, [startCommand, setPinned]);
+  }, [startCommand, writeBottom, setPinned]);
 
   // A smooth jump to an element keeps hold of the view until it reaches its target
   // (RU-03.2.3 v2 verify22 #24). Rows above the target taking their real height move it,
@@ -760,8 +803,7 @@ function useAutoScroll(
     if (!container || deltaY === 0) return;
 
     if (keepsBottom()) {
-      startCommand('bottom', 'frame');
-      container.scrollTop = container.scrollHeight;
+      writeBottom(container);
       return;
     }
     startCommand('elsewhere', 'frame');
@@ -774,9 +816,9 @@ function useAutoScroll(
   const endBottomHold = useCallback((hold: ScrollCommand) => {
     if (commandRef.current !== hold) return;
     const container = containerRef.current;
-    if (container) writeHeld(container, hold, container.scrollHeight - container.clientHeight);
+    if (container) writeAndTell(container, hold, container.scrollHeight - container.clientHeight);
     endCommand(hold);
-  }, [writeHeld, endCommand]);
+  }, [writeAndTell, endCommand]);
 
   // The card hold's end (its time, or the first layout pass past it): judged pinned, the
   // hold is what took the view to the bottom — recorded on the card as a fact, since the
@@ -861,15 +903,15 @@ function useAutoScroll(
   // Put the held card (or the held end) back where the reader had it. Runs when the toggle
   // commits and again whenever the list places or re-measures its rows (onLayoutChange) —
   // rows get their real height a frame or two later and would otherwise push the card away.
-  // Each write is told to the list at once (writeHeld).
+  // Each write is told to the list at once (writeAndTell).
   const applyReadingAnchor = useCallback(() => {
     const anchor = readingAnchorRef.current;
     const container = containerRef.current;
     const hold = commandRef.current;
-    if (!container || !hold || applyingReadingAnchorRef.current) return;
+    if (!container || !hold || tellingListRef.current) return;
     if (holdingBottomRef.current) {
       if (performance.now() > readingHoldUntilRef.current) endBottomHold(hold);
-      else writeHeld(container, hold, container.scrollHeight - container.clientHeight);
+      else writeAndTell(container, hold, container.scrollHeight - container.clientHeight);
       return;
     }
     if (!anchor) return;
@@ -890,11 +932,11 @@ function useAutoScroll(
       at = anchor.edge === 'bottom' ? span.end : span.start;
     }
     const target = Math.max(0, Math.min(at - anchor.offset, container.scrollHeight - container.clientHeight));
-    writeHeld(container, hold, target);
+    writeAndTell(container, hold, target);
     // Cut short by an end of the list, the card is not where the hold asked: toggling back
     // without scrolling is judged against where it is (RU-03.2.1 v2 verify36 #42).
     anchor.landed = at - container.scrollTop;
-  }, [endCardHold, endBottomHold, writeHeld, historyJumpRef]);
+  }, [endCardHold, endBottomHold, writeAndTell, historyJumpRef]);
 
   // The history list's virtualizer keeps its own copy of the scroll position, updated from
   // scroll events; when that copy is past the reachable end the list sends one to have it
@@ -927,8 +969,7 @@ function useAutoScroll(
       // Skip while the user is touch-dragging: mobile URL bar collapse/expand
       // resizes the container mid-gesture, and snapping here would abort it.
       if (keepsBottom() && containerRef.current) {
-        startCommand('bottom', 'frame');
-        containerRef.current.scrollTop = containerRef.current.scrollHeight;
+        writeBottom(containerRef.current);
       }
     });
 
@@ -949,8 +990,7 @@ function useAutoScroll(
       if (followHeldBottom()) return;
       if (!container || !keepsBottom() || commandRef.current) return;
       if (container.scrollHeight - container.scrollTop - container.clientHeight <= 1) return;
-      startCommand('bottom', 'frame');
-      container.scrollTop = container.scrollHeight;
+      writeBottom(container);
     });
 
     observer.observe(content);
@@ -982,8 +1022,7 @@ function useAutoScroll(
         // during scroll gestures, and snapping would abort the gesture.
         if (followHeldBottom()) return;
         if (keepsBottom()) {
-          startCommand('bottom', 'frame');
-          container.scrollTop = container.scrollHeight;
+          writeBottom(container);
           setPinned(true);
         }
       }, 100);
@@ -1007,8 +1046,7 @@ function useAutoScroll(
       const container = containerRef.current;
       if (followHeldBottom()) return;
       if (!container || !keepsBottom()) return;
-      startCommand('bottom', 'frame');
-      container.scrollTop = container.scrollHeight;
+      writeBottom(container);
       setPinned(true);
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1083,6 +1121,10 @@ interface ScrollCommand {
 /** How far (px, each axis) a held middle press moves before the browser takes it for a drag
  *  — Chromium's no-autoscroll radius: inside it the release leaves the autoscroll running. */
 const AUTOSCROLL_DEAD_ZONE = 15;
+
+/** How far (px) a touch moves before a cancel of it is a pan the browser took over, not a
+ *  long press (a menu, a selection) that ended it. */
+const TOUCH_PAN_SLOP = 10;
 
 /** The keys that scroll the view the focus is in, and which way. */
 const SCROLL_KEYS: Record<string, 'up' | 'down' | undefined> = {

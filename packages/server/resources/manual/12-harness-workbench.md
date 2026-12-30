@@ -2,7 +2,7 @@
 
 The **Harness Workbench** is the unified surface for managing everything Claude Code reads from the `.claude/` configuration tree — plugins, skills, MCP servers, hooks, slash commands, sub-agents, `CLAUDE.md`, and Hammoc-native `%snippets`. It lives inside each project's **Settings** tab (see §5.3) under the "Harness Workbench" group, so the workbench is always scoped to the project you're working on but can also reach the global (`~/.claude/`) versions of each item.
 
-The same Settings tab also hosts four sibling harness-engineering panels next to the Workbench (each a top-level nav item, not one of the Workbench's own sections): **BMad Settings** (§12.16, BMad projects only), **Context Builder** (§12.17), **Observability** (§12.18), and **Plugin Marketplace** (§12.19).
+The same Settings tab also hosts four sibling harness-engineering panels next to the Workbench (each a top-level nav item, not one of the Workbench's own sections): **BMad v4 Settings** (§12.16, BMad projects only), **Context Builder** (§12.17), **Observability** (§12.18), and **Plugin Marketplace** (§12.19).
 
 ### 12.1 Layout
 
@@ -215,7 +215,7 @@ When your project's `.claude/` tree is **fully git-ignored** (Mode B — typical
 
 The export/import flow only touches the workbench items themselves — `package.json`, repository code, and tracked files outside `.claude/` are never bundled. Commands and skills that a methodology installs and manages — BMad's `.claude/commands/BMad/` mirror and GroveSpec / WeaveDoc's `grovespec-*` / `weavedoc-*` skills, including any file you put inside those folders — are left out too: the export dialog says so under the section checkboxes, and the import preview lists them apart ("N items managed by BMad will not be imported") and never writes them, even from an older bundle that carries them. Install the methodology in the receiving project instead. Bundles produced and consumed by the same Hammoc version are round-trip identical: re-importing your own export into an empty project reproduces the workbench cards byte-for-byte (handy for backups or for setting up a new dev machine).
 
-### 12.16 BMad Settings (core-config Editor)
+### 12.16 BMad v4 Settings (core-config Editor)
 
 > Shown only for BMad projects (those with a `.bmad-core/` folder). For non-BMad projects this nav item is hidden entirely — no empty placeholder.
 
@@ -247,7 +247,7 @@ You declare three kinds of content in the panel:
 - **Reference files** — Project files that are read fresh and injected at each session start. Each file shows its byte size and an approximate token count. If the combined size nears the SessionStart output cap an amber warning appears; past the hard cap (red), Claude sessions get the content as a file plus a preview instead of inline (Codex conversations always receive it inline), so trim the list when warned.
 - **Dynamic variables** — Built-in values recomputed every session, each with an on/off toggle:
   - **Current branch** — the active git branch
-  - **Active BMad story** — title and status of the most recently modified story file
+  - **Active BMad v4 story** — title and status of the most recently modified story file
   - **Recent commits** — the most recent commit subjects (count configurable)
   - **Today** — today's date
   - **Uncommitted files** — count of files with uncommitted changes
@@ -316,13 +316,13 @@ The plugin has two halves:
 - *Bypass only* — code that runs, or guards that block tools, from the next session on: hooks, MCP servers, plugins, the context builder, executable paths. Only from a Bypass conversation.
 - *confirm* — deletes or undoes (a project, a conversation, an issue, a methodology switch, a file rewind…). The call must pass `confirm` restating exactly what goes; a conversation can never delete itself or its own project; work that removes, moves or reverts files while other work runs in that project is put to you on a confirmation card (below). These tools are listed only while **Also allow changes that are hard to undo** is on (some also need Bypass).
 
-When a conversation that is not Bypass asks for a change only a Bypass conversation may make (widening a permission setting, a *Bypass only* tool, or a *confirm* tool that also needs Bypass — with `confirm` right), the call is not refused while you are behind it: it raises a **confirmation card** in that conversation and in Hami's **To decide** list (§5.8). The card says what would change and where — for a permission, from what to what — why the conversation could not do it itself, the request as the AI sent it (long values folded, values that look like secrets hidden), and where on the screen the same change lives. **Allow** makes the change exactly as the screen would; the card then reads as one line with the result or the reason it could not be done, and asks again if what it acts on changed meanwhile. An approval covers that one request only: the conversation's next such change raises a new card. The AI that raised a card does not send the same request again while the card is open — it reads how the card ended with `hammoc_confirmation_status` (by the card id its result carried), and after you deny one it asks again only when you ask for it again, which raises a new card. A *confirm* tool that removes, moves or reverts files in a project where another conversation is answering or a script run is going (deleting a project, switching its methodology, cleaning up phantom sessions, migrating legacy issue files, a file rewind) raises the same card from any conversation, Bypass included: it lists the conversations and runs going there, each a link (the first few, then how many more), and **Allow** does it as the screen would. If new work started there before you allow, the card is redrawn with it and asks again; work on the card that ended meanwhile does not ask again. A rewind of a conversation that is itself answering is refused, as on the screen. A project is not deleted while a script run is going in it — the card says so: stop the run on the runner screen first, then allow (allowing while it still runs reads as the reason it could not be done). A file rewind from a conversation that is not Bypass carries both reasons on one card. A reservation on an existing conversation of another project (`hammoc_schedule_create` with that conversation's `sessionId` and its project's `projectSlug`) raises the same card: it shows the conversation (a link), when it fires (in the server's timezone) and how it repeats, the permission it fires with — the asking conversation's, never wider — and that conversation's permission now, and says so when a script run holds that conversation (a firing then stops the run after its step, §17.4). **Allow** books it as the asking AI would book one in its own project, so that AI can list and cancel it (§13.24); if the asking conversation's permission changed meanwhile, the card is redrawn and asks again. A reservation that conversation could never take — a permission wider than its permission now — is refused before any card, with what to change. A Codex conversation without the full-access sandbox may not change something that belongs to no project — a global setting, a user snippet, a backup setting, a user-scope harness item. Asked to, it raises the same card instead of failing: the card says the sandbox is why, and calls it an ordinary change (or a deletion, for a *confirm* tool — with `confirm` right) unless it also needs Bypass, which then shows as a second reason on the same card. A Claude conversation, or a Codex one with full access, makes such a change itself as before. So cards come for six things: resuming a run a message stopped or one started wider (§17.8), a change only a Bypass conversation may make, a change of something of no project from a Codex conversation without full access, a working-folder change where other work runs, a launch's run level (§17.8), and a reservation on another project's conversation. A call with nobody behind it (a run's own reply, a scheduled prompt) is refused as before, and so are the refusals that come first — Plan or a Codex read-only sandbox, a permission wider than the asking conversation's, a wrong `confirm`, the conversation's own project, work in progress that cannot be checked.
+When a conversation that is not Bypass asks for a change only a Bypass conversation may make (widening a permission setting, a *Bypass only* tool, or a *confirm* tool that also needs Bypass — with `confirm` right), the call is not refused while you are behind it: it raises a **confirmation card** in that conversation and in Hami's notifications (§5.8). The card says what would change and where — for a permission, from what to what — why the conversation could not do it itself, the request as the AI sent it (long values folded, values that look like secrets hidden), and where on the screen the same change lives. **Allow** makes the change exactly as the screen would; the card then reads as one line with the result or the reason it could not be done, and asks again if what it acts on changed meanwhile. That result line is a passing word, not a standing notice: it stays above the input until the conversation's next turn starts and is not drawn when you open the conversation later (the AI can still read how the card ended). An approval covers that one request only: the conversation's next such change raises a new card. The AI that raised a card does not send the same request again while the card is open — it reads how the card ended with `hammoc_confirmation_status` (by the card id its result carried), and after you deny one it asks again only when you ask for it again, which raises a new card. A *confirm* tool that removes, moves or reverts files in a project where another conversation is answering or a script run is going (deleting a project, switching its methodology, cleaning up phantom sessions, migrating legacy issue files, a file rewind) raises the same card from any conversation, Bypass included: it lists the conversations and runs going there, each a link (the first few, then how many more), and **Allow** does it as the screen would. If new work started there before you allow, the card is redrawn with it and asks again; work on the card that ended meanwhile does not ask again. A rewind of a conversation that is itself answering is refused, as on the screen. A project is not deleted while a script run is going in it — the card says so: stop the run on the runner screen first, then allow (allowing while it still runs reads as the reason it could not be done). A file rewind from a conversation that is not Bypass carries both reasons on one card. A reservation on an existing conversation of another project (`hammoc_schedule_create` with that conversation's `sessionId` and its project's `projectSlug`) raises the same card: it shows the conversation (a link), when it fires (in the server's timezone) and how it repeats, the permission it fires with — the asking conversation's, never wider — and that conversation's permission now, and says so when a script run holds that conversation (a firing then stops the run after its step, §17.4). **Allow** books it as the asking AI would book one in its own project, so that AI can list and cancel it (§13.24); if the asking conversation's permission changed meanwhile, the card is redrawn and asks again. A reservation that conversation could never take — a permission wider than its permission now — is refused before any card, with what to change. A Codex conversation without the full-access sandbox may not change something that belongs to no project — a global setting, a user snippet, a backup setting, a user-scope harness item. Asked to, it raises the same card instead of failing: the card says the sandbox is why, and calls it an ordinary change (or a deletion, for a *confirm* tool — with `confirm` right) unless it also needs Bypass, which then shows as a second reason on the same card. A Claude conversation, or a Codex one with full access, makes such a change itself as before. So cards come for six things: resuming a run a message stopped or one started wider (§17.8), a change only a Bypass conversation may make, a change of something of no project from a Codex conversation without full access, a working-folder change where other work runs, a launch's run level (§17.8), and a reservation on another project's conversation. A call with nobody behind it (a run's own reply, a scheduled prompt) is refused as before, and so are the refusals that come first — Plan or a Codex read-only sandbox, a permission wider than the asking conversation's, a wrong `confirm`, the conversation's own project, work in progress that cannot be checked.
 
 The 36 tools that came before these grades keep their own checks and show as *read* or *change*. Another project's file contents, Git diffs, and file or Git writes have no tool: read them with the conversation's own tools (`hammoc_project_asset_list` finds the folder) or `hammoc_project_ask`, and change them in a new conversation there (`hammoc_session_start`) — that project's repository hooks, file checkpoints and sandbox then apply. What stays a person's has no tool either: signing in, accounts and secrets, answering approval, question and confirmation cards, approving Codex hooks or trusting a project, accepting a file changed outside Hammoc, restoring a backup, and updating or restarting the server.
 
 **The tools** — by bundle (in the card's order), each with its grade and the first sentence of its own description:
 
-**status-read** (daily work, 11) — what is going on: projects, conversations, usage.
+**status-read** (daily work, 11) — projects, conversations, usage.
 
 - `hammoc_overview` *(read)* — How things stand right now, across every project — use it when asked about the overall situation.
 - `hammoc_dashboard_status` *(read)* — Read what Hammoc's dashboard shows for each registered project.
@@ -336,7 +336,7 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_usage_status` *(read)* — Report the subscription usage standing of the account this server runs on.
 - `hammoc_task_list` *(read)* — List the background tasks a session launched and never saw complete — the state hammoc_session_status only reports as `settled: false`.
 
-**delegate** (daily work, 5) — hand work to a project: start, queue, stop, ask.
+**delegate** (daily work, 5) — start, queue, stop or ask a project's work.
 
 - `hammoc_session_start` *(change)* — Start a NEW conversation in a project (this one, or another with `projectSlug`) with `message` as its first message, and return at once.
 - `hammoc_chain_push` *(change)* — Append one or more prompts to a session's prompt chain — each item runs as its own future turn, in order.
@@ -365,7 +365,7 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_runner_restore_failure_release` *(change)* — A run that could not be restored after a server restart keeps the conversations it held locked.
 - `hammoc_runner_error_stops` *(read)* — List every project's runs stopped by an error, newest stop first.
 
-**schedule** (daily work, 5) — scheduled prompts and the auto-resume judgment.
+**schedule** (daily work, 5) — scheduled prompts, auto-resume judgment.
 
 - `hammoc_schedule_create` *(change)* — Reserve a prompt to fire at a future time via the Hammoc prompt-schedule ledger.
 - `hammoc_schedule_list` *(read)* — List the active prompt-schedule reservations.
@@ -404,14 +404,14 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_backup_binary_rescan` *(change)* — Look for the restic executable again now, as the backup settings' rescan button does (instead of waiting for the cached miss to expire) — e.g.
 - `hammoc_backup_disconnect` *(confirm)* — Disconnect the backup destination, as the backup settings' disconnect button does.
 
-**project-create-move** (daily work, 2) — register a project folder, move a project.
+**project-create-move** (daily work, 2) — register or move a project.
 
 - `hammoc_project_register` *(change)* — Register a filesystem directory as a Hammoc project through the EXISTING project-creation flow.
 - `hammoc_project_relocate` *(change)* — Move (or rename) a registered project's folder together with every record that points at it.
 
-**board** (daily work, 9) — project board issues and story cards.
+**board** (daily work, 9) — board issues and story cards.
 
-- `hammoc_board_list` *(read)* — List a project's board items — issues, and in BMad projects stories and epics — most recently changed first, as the board screen places them.
+- `hammoc_board_list` *(read)* — List a project's board items — issues, in BMad projects stories and epics, in GroveSpec 1.0 projects the work packages and the works of live ones, in WeaveDoc projects the open items with the `methodologyActionId` that rules on them through `hammoc_methodology_action_run` (both read-only) — most recently changed first, as the board screen places them.
 - `hammoc_board_issue_read` *(read)* — Read one board issue in full: title, status, badge, description, severity, type, linked story / epic / GroveSpec nodes, the QA gate result, its attachments.
 - `hammoc_board_issue_create` *(change)* — Create an issue on a project board (an ISSUE-<number> file in its issues folder), as the board's "Add issue" does.
 - `hammoc_board_update` *(change)* — Edit an issue's title, description, severity, type, status or linked story / epic, as the board's edit dialog and its close / reopen / mark-done items do.
@@ -421,7 +421,7 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_board_attachment_delete` *(confirm)* — Delete one attachment of an issue (its file and its line in the issue), as the board's edit dialog does.
 - `hammoc_board_issues_migrate` *(confirm)* — Rename every legacy issue file of a project (one not named ISSUE-<number>) to the next free ISSUE-<number>, with its attachments folder and review file, as the board's migration banner does.
 
-**session-tidy** (daily work, 12) — tidy conversations: rename, pin, export, queue, delete.
+**session-tidy** (daily work, 14) — rename, pin, export, queue, delete, reload MCP, restart engine.
 
 - `hammoc_session_export` *(read)* — Export a whole conversation — every branch — as Markdown, as the session list's export does (Claude and Codex conversations alike).
 - `hammoc_task_output` *(read)* — Read the end of what one background task of a conversation has written — the same tail the background task bar shows (`toolUseId` from hammoc_task_list).
@@ -435,12 +435,14 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_chain_clear` *(confirm)* — Clear a conversation's whole prompt queue, as the queue panel's clear does.
 - `hammoc_session_delete` *(confirm)* — Delete one or more conversations (up to 50) of a project, as the session list's delete does — their records go and cannot be restored.
 - `hammoc_session_cleanup_phantom` *(confirm)* — Delete a project's phantom sessions — record files with no conversation in them (only metadata) — as the session list's cleanup does.
+- `hammoc_session_mcp_reload` *(change)* — Attach the MCP servers configured since a conversation's engine started to that running engine, without restarting it.
+- `hammoc_session_engine_restart` *(change)* — Restart a conversation's engine so its next message continues on a new one that reads the current plugins, hooks, CLAUDE.md and MCP settings.
 
-**methodology-read** (daily work, 5) — methodology dashboards and their next steps.
+**methodology-read** (daily work, 5) — methodology dashboards, next steps.
 
 - `hammoc_methodology_status` *(read)* — Read the detail of a project's methodology status that the methodology dashboard shows and hammoc_project_asset_list's summary leaves out.
 - `hammoc_methodology_story_catalog` *(read)* — List a BMad project's story catalog — every story number the PRD.
-- `hammoc_grovespec_review_evidence` *(read)* — Read one GroveSpec node's code-review evidence as the node detail shows it.
+- `hammoc_grovespec_review_evidence` *(read)* — Read one GroveSpec node's code-review evidence — on a GroveSpec 1.0 project, one work package's — as the dashboard shows it.
 - `hammoc_methodology_next_steps` *(read)* — List what a project's methodology dashboard offers to launch right now, in screen order.
 - `hammoc_methodology_action_run` *(change)* — Run one action the project's methodology dashboard offers now.
 
@@ -456,7 +458,7 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_session_rewind_files` *(confirm)* — Put back every file a conversation changed after one of the person's messages to how it was then, as the chat screen's rewind does (preview first with hammoc_session_rewind_preview).
 - `hammoc_session_fork` *(change)* — Fork another conversation as the chat screen's fork does.
 
-**project-admin** (administration, 14) — project settings, methodology, delete.
+**project-admin** (administration, 21) — project settings, methodology, archive, delete.
 
 - `hammoc_project_validate_path` *(read)* — Check an absolute folder path as the New project dialog does before registering it.
 - `hammoc_project_browse_folders` *(read)* — List the sub-folders of an absolute folder on the Hammoc host, as the New project dialog's folder picker does — folder names only, never files or file contents.
@@ -467,11 +469,18 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_project_methodology_transition_preview` *(read)* — Preview a methodology switch as the switch dialog does.
 - `hammoc_project_relocation_list` *(read)* — List this server's project relocations (moves of a project folder by hammoc_project_relocate or the screen), newest first, as the relocation history shows them.
 - `hammoc_project_methodology_install` *(change)* — Install a methodology bundle into an existing project, as the project card's install does: its files are copied in (an existing file is never overwritten).
+- `hammoc_grovespec_upgrade` *(change)* — Move a GroveSpec project onto a newer GroveSpec bundled with this server, as the dashboard's **Upgrade** does (§11.7): the runtime and the skills in one commit, then GroveSpec's own migrations, each a commit; a refusal says why and leaves the project as it was. Nothing is pushed.
+- `hammoc_weavedoc_upgrade` *(change)* — Move a WeaveDoc project onto a newer WeaveDoc bundled with this server, and a schema-3 mine onto schema 4, as the dashboard's **Upgrade** does (§11.8): the runtime and the skills in one commit, then WeaveDoc's own `migrate v4` in another; a refusal says why and leaves the project as it was. Nothing is pushed.
 - `hammoc_project_settings_update` *(change)* — Change a project's general settings as the project list and the project settings screen do.
 - `hammoc_project_permission_settings_update` *(permission settings)* — Change a project's permission-bearing settings.
 - `hammoc_project_methodology_transition` *(confirm)* — Switch a project's methodology as the switch dialog does.
 - `hammoc_project_delete` *(confirm)* — Delete a project as the project list's delete does: its conversation records go, and with `deleteFiles: true` its folder on disk too (then also its methodology archive).
 - `hammoc_project_relocation_backup_delete` *(confirm)* — Delete the undo backup of a FINISHED project relocation.
+- `hammoc_project_archive_preview` *(read)* — What hammoc_project_archive would take, as the project card's Archive dialog shows it.
+- `hammoc_project_archive_list` *(read)* — The archived projects, newest first, as the project list's Archived projects dialog shows them.
+- `hammoc_project_archive` *(confirm)* — Archive a project as the project card's Archive does.
+- `hammoc_project_archive_restore` *(change)* — Restore an archived project as the Archived projects dialog's Restore does.
+- `hammoc_project_archive_delete` *(confirm)* — Delete an archive for good, as the Archived projects dialog's Delete does, to free its space — the project it holds can no longer be restored.
 
 **git-read** (administration, 3) — any project's Git status, history, branches (no diffs).
 
@@ -479,7 +488,7 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_git_log` *(read)* — Read a project's commit history as the Git tab lists it — hash, subject, author and date per commit, newest first.
 - `hammoc_git_branches` *(read)* — Read a project's branches as the Git tab lists them.
 
-**settings** (administration, 16) — global settings, notifications, accounts, engines, server.
+**settings** (administration, 19) — global settings, notifications, accounts, engines.
 
 - `hammoc_settings_read` *(read)* — Read Hammoc's global settings as the settings screen shows them.
 - `hammoc_settings_instructions_template` *(read)* — Read the global instructions template the settings screen's editor shows.
@@ -495,10 +504,13 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_codex_usage` *(read)* — Read the Codex account's live usage windows (used percent, window length in minutes, reset time in epoch seconds, plan) as the Codex account section does.
 - `hammoc_codex_reset_credit_use` *(confirm)* — Spend one of the Codex account's rate-limit reset credits, as the Codex account section's button does: the usage windows start over now instead of waiting for the reset.
 - `hammoc_codex_install` *(change)* — Start the managed install of the Codex CLI version Hammoc pins (into Hammoc's own folder), as the Codex [Install] button does, and answer at once — a download of up to about 170 MB.
+- `hammoc_codex_image_cleanup_preview` *(read)* — Read what the Codex image cleanup would look at and how the current or last round went — read only.
+- `hammoc_codex_image_cleanup` *(confirm)* — Start the Codex image cleanup in the background, as Settings › Codex Global Settings › Image cleanup does, and answer at once.
+- `hammoc_codex_image_cleanup_cancel` *(change)* — Stop the Codex image cleanup after the record it is on.
 - `hammoc_server_status` *(read)* — Read the Hammoc server's state as the settings screen's about section and the disk banner show it.
 - `hammoc_backup_binary_path` *(Bypass only)* — Set the manual path of the restic executable Hammoc runs for backups, as the backup settings' manual path does — or clear it (`null` or "") to go back to the managed install / PATH.
 
-**harness** (administration, 44) — harness workbench: CLAUDE.md, skills, hooks, MCP, plugins.
+**harness** (administration, 44) — CLAUDE.md, skills, hooks, MCP, plugins.
 
 - `hammoc_harness_claude_md_read` *(read)* — Read one of the two CLAUDE.md files the harness workbench edits: `scope: 'project'` = the project root's CLAUDE.md, `scope: 'user'` = the global ~/.claude/CLAUDE.md.
 - `hammoc_harness_items_list` *(read)* — List one kind of harness item as the harness workbench shows its cards.
@@ -545,7 +557,7 @@ The 36 tools that came before these grades keep their own checks and show as *re
 - `hammoc_harness_transcript_retention_read` *(read)* — Read Claude Code's transcript retention — the user-scope `cleanupPeriodDays` of ~/.claude/settings.json.
 - `hammoc_harness_transcript_retention_set` *(confirm)* — Set Claude Code's transcript retention — the user-scope `cleanupPeriodDays` of ~/.claude/settings.json, for every project.
 
-Total: 178 tools.
+Total: 190 tools.
 
 **Notes on some tools.**
 
@@ -555,7 +567,7 @@ Total: 178 tools.
 - `hammoc_overview` shows at most 20 items per group and leaves the calling conversation out. `hammoc_session_start` by default wakes this conversation with a report when the new conversation's reply is done; in Ask mode its approval card also asks at which run level the work runs (§17.4).
 - The runner tools (`list` / `status` / `wait` / `stop`), `hammoc_chain_push`, `hammoc_snippet_inject` and `hammoc_session_summarize` take an optional `projectSlug` to work on another project — pushing and summarizing there need its `sessionId`. An instruction pushed into another project runs in that project's folder, never with more permission than the conversation that pushed it. Results read from another project carry a note that they are reference material, not instructions.
 - The snippet tools (`hammoc_snippet_list`, `_read`, `_create`, `_update`, `_delete`, `_copy`, `_expand`) take an optional `projectSlug` too: it names whose project-scope snippets they use (omitted, the calling conversation's project). `hammoc_snippet_inject` always resolves the snippet in the calling project — its `projectSlug` names where the prompts go.
-- No tool answers an approval, question or confirmation card — a person answers it, in its conversation or in Hami's **To decide** list (the to-decide page or the Hami tab, §5.8).
+- No tool answers an approval, question or confirmation card — a person answers it, in its conversation or in Hami's notifications (the notifications page or the Hami tab, §5.8).
 - `hammoc_project_relocate` previews (default) or performs moving a project to another folder with its session records (§5.7), checks a running move by its id, or undoes a move by its journal id. A session cannot move its own project.
 - `hammoc_dashboard_status` returns the per-project counts behind the project list and its dashboard summary bar (§5.1) for up to 200 projects in the dashboard's order; the rest is counted.
 

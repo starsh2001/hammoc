@@ -91,6 +91,14 @@ const failOnExitCode: SimpleGitOptions['errors'] = (error, result) => {
   return output.length > 0 ? output : Buffer.from(`git exited with code ${result.exitCode}`);
 };
 
+/**
+ * A simple-git instance for commands that change the repository, outside the Git panel's
+ * routes (Story BS-52's upgrade commits and rollback): the runtime above, judged by exit code.
+ */
+export function createWriteGit(baseDir: string): SimpleGit {
+  return createGit(baseDir, { errors: failOnExitCode });
+}
+
 /** Longest git output passed on to the client with a failure. */
 const MAX_FAILURE_DETAILS = 4096;
 

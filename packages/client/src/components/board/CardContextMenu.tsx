@@ -36,6 +36,9 @@ export interface CardContextMenuProps {
   onCommitAndComplete?: (item: BoardItem) => void;
   /** GroveSpec projects only (Story BS-42). */
   onGrovespecIssue?: (item: BoardItem) => void;
+  /** A WeaveDoc card: open its processing dialog · its ledger file (Story BS-57). */
+  onOpenWeavedocItem?: (item: BoardItem) => void;
+  onOpenWeavedocLedger?: (item: BoardItem) => void;
   /** Linked GroveSpec node state — `complete` unlocks the manual "Complete Issue". */
   linkStatus?: IssueLinkStatus;
   onMenuClose?: () => void;
@@ -97,6 +100,8 @@ export function CardContextMenu({
   onIssueStatusChange,
   onCommitAndComplete,
   onGrovespecIssue,
+  onOpenWeavedocItem,
+  onOpenWeavedocLedger,
   linkStatus,
   onMenuClose,
 }: CardContextMenuProps) {
@@ -201,6 +206,10 @@ export function CardContextMenu({
       menuItems.push({ label: t('epic.viewSubStories'), action: () => onViewEpicStories(item) });
     }
     pushCardActions();
+  } else if (item.type === 'weavedoc') {
+    // No card action: a ruling needs its argument, which the processing dialog takes (Story BS-57).
+    if (onOpenWeavedocItem) menuItems.push({ label: t('weavedoc.openDialog'), action: () => onOpenWeavedocItem(item) });
+    if (onOpenWeavedocLedger) menuItems.push({ label: t('weavedoc.openLedger'), action: () => onOpenWeavedocLedger(item) });
   }
 
   const closeMenu = useCallback(() => {

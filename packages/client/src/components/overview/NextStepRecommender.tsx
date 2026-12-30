@@ -5,7 +5,7 @@
  *
  * Each button records its action with the conversation it starts. While that
  * action has a conversation going the button opens it instead of starting the
- * step again (LaunchedWork); a bmad-auto run that has not ended shows above the
+ * step again (LaunchedWork); a bmad-auto run that has not ended shows below the
  * buttons and a step started meanwhile asks first. A start in flight (start-dev
  * waits on its status change) holds every button until it has sent.
  *
@@ -236,12 +236,6 @@ export function NextStepRecommender({ data, projectSlug, isRefreshing, engine, l
             <span>{t('nextSteps.refreshing')}</span>
           </div>
         )}
-        {loopWork && loopWork.length > 0 && (
-          <div data-testid="bmad-next-loop-active">
-            <p className="px-1 text-xs text-amber-800 dark:text-amber-200">{t('overview.launched.loopActive')}</p>
-            <LaunchedWorkNotes projectSlug={projectSlug} work={loopWork} />
-          </div>
-        )}
         {recommendations.map((rec) => {
           const actionId = bmadRecommendationActionId(rec);
           const sessionWork = launchedSessions(
@@ -258,6 +252,12 @@ export function NextStepRecommender({ data, projectSlug, isRefreshing, engine, l
             </div>
           );
         })}
+        {/* A loop going sits under the buttons it may overlap, like every launch box. */}
+        {loopWork && loopWork.length > 0 && (
+          <div data-testid="bmad-next-loop-active">
+            <LaunchedWorkNotes projectSlug={projectSlug} work={loopWork} overlap />
+          </div>
+        )}
       </div>
       {launchedDialog}
     </div>

@@ -7,6 +7,7 @@
  * other entries draw a line icon (the side panel tab, the Hami window title).
  */
 
+import type { ReactNode } from 'react';
 import hamiAvatarUrl from '../../assets/hami-avatar.webp';
 
 const SIZES = {
@@ -38,6 +39,51 @@ export function HamiGlyph({ className = '' }: { className?: string; 'aria-hidden
   return (
     <span aria-hidden="true" className={`inline-flex shrink-0 overflow-hidden rounded-full ${className}`}>
       <img src={hamiAvatarUrl} alt="" draggable={false} className="h-full w-full scale-[1.55]" />
+    </span>
+  );
+}
+
+/**
+ * Hami at work (owner request 2026-12-24): a sky light running round the avatar while
+ * one of Hami's conversations has a turn in progress. It draws just outside the avatar
+ * — the box it takes stays the same. `radius` follows the avatar's corner; a reduced-
+ * motion setting keeps the ring still.
+ */
+export function HamiWorkingRing({ working, radius = 'rounded-2xl', className = '', children }: {
+  working: boolean;
+  radius?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className={`relative inline-flex shrink-0 ${className}`}>
+      {working && (
+        <span aria-hidden="true" data-testid="hami-working-ring" className={`pointer-events-none absolute -inset-[3px] overflow-hidden ${radius}`}>
+          <span
+            className="absolute left-1/2 top-1/2 aspect-square w-[200%] -translate-x-1/2 -translate-y-1/2 animate-spin motion-reduce:animate-none"
+            style={{
+              animationDuration: '1.6s',
+              background: 'conic-gradient(from 0deg, transparent 0deg 190deg, rgb(56 189 248 / 0.25) 230deg, rgb(56 189 248) 320deg, rgb(224 242 254) 352deg, transparent 360deg)',
+            }}
+          />
+        </span>
+      )}
+      <span className="relative inline-flex h-full w-full">{children}</span>
+    </span>
+  );
+}
+
+/** Three dots taking turns — "working" said beside a word. */
+export function HamiWorkingDots({ className = '' }: { className?: string }) {
+  return (
+    <span aria-hidden="true" className={`inline-flex items-center gap-0.5 ${className}`}>
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="h-1 w-1 rounded-full bg-current animate-bounce motion-reduce:animate-none"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
     </span>
   );
 }

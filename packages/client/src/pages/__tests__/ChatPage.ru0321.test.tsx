@@ -489,7 +489,7 @@ describe('ChatPage — RU-03.2.1 v2 verdict fixes', () => {
     act(() => { inputProps.current.onSend('hello'); });
 
     expect(sendMessage).toHaveBeenCalledWith('hello', expect.anything());
-    expect(scroller.scrollTop).toBe(2000);
+    expect(scroller.scrollTop).toBe(1500); // the reachable end (jsdom does not clamp)
     await waitFor(() => expect(screen.queryByLabelText('최신 메시지로 스크롤')).toBeNull());
   });
 });

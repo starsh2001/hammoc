@@ -19,6 +19,10 @@ import { SettingsSyncNotice } from './SettingsSyncNotice';
 import { CommittedNumberInput } from './CommittedNumberInput';
 import { CliModeSettingsPanel } from './CliModeSettingsPanel';
 import { DebugSettingsPanel, type DebugDefaults } from './DebugSettingsPanel';
+import { SafeRestartBanner } from '../SafeRestartBanner';
+import { useSafeRestartStore } from '../../stores/safeRestartStore';
+import { safeRestartApi } from '../../services/api/safeRestart';
+import type { SafeRestartKind, SafeRestartMode } from '@hammoc/shared';
 
 /**
  * A system variable's description in the screen language. The server's sentence is English (it
@@ -84,6 +88,10 @@ export function pollServerHealth({ successMessage, onServerDown, onFailed, onTim
           window.location.reload();
           return;
         }
+        // Still preparing (Story BS-53): the build or the staged install runs while this server
+        // stays up — progress, not silence. It ends in a restart or in `failed` (the server
+        // bounds both with its own timeout).
+        if (state === 'building' || state === 'updating') return;
         // State unreadable: after a minute of uninterrupted health, reload —
         // against a healthy server a reload is correct either way.
         healthyPollsWithoutDown++;
@@ -617,8 +625,41 @@ export function AdvancedSettingsSection() {
     },
   }), [stopProcessing, t]);
 
-  const handleServerRestart = useCallback(() => {
-    if (!window.confirm(t('confirm.serverRestart'))) return;
+  // Story BS-53: the restart / update asks how to apply first — when the running work is
+  // done, now with the running conversations asked to stop, or at once (cutting them).
+  const [chooser, setChooser] = useState<SafeRestartKind | null>(null);
+  const planPhase = useSafeRestartStore((s) => s.status?.phase ?? 'idle');
+  const planActive = planPhase !== 'idle' && planPhase !== 'failed';
+
+  const startSafeRestart = useCallback((kind: SafeRestartKind, mode: SafeRestartMode) => {
+    setChooser(null);
+    safeRestartApi.start(kind === 'update'
+      ? { kind, mode, version: latestVersion ?? '' }
+      : { kind, mode, debugMode: debugModeToggle })
+      .then((status) => useSafeRestartStore.getState().apply(status))
+      .catch((err: unknown) => toast.error(err instanceof Error ? err.message : t('toast.serverRestartFailed')));
+  }, [debugModeToggle, latestVersion, t]);
+
+  /**
+   * The confirmation of an immediate restart, with what it would cut now (Story BS-53). The
+   * counts are left out when they cannot be read — the warning in the question still stands.
+   */
+  const confirmImmediate = useCallback(async (question: string): Promise<boolean> => {
+    let cuts = '';
+    try {
+      const { conversations, runners, jobs = [] } = await safeRestartApi.activity();
+      if (conversations > 0 || runners > 0) cuts = `\n\n${t('advanced.safeRestart.immediateCuts', { conversations, runners })}`;
+      // ISSUE-197: background work (backup, move…) an immediate restart cuts, by name.
+      if (jobs.length > 0) {
+        const list = jobs.map((kind) => t(`common:safeRestart.job.${kind}`)).join(', ');
+        cuts += `\n\n${t('advanced.safeRestart.immediateCutsJobs', { list })}`;
+      }
+    } catch { /* counts unknown */ }
+    return window.confirm(question + cuts);
+  }, [t]);
+
+  const handleServerRestart = useCallback(async () => {
+    if (!(await confirmImmediate(t('confirm.serverRestart')))) return;
     setIsProcessing(true);
     setProcessPhase('building');
     setBuildElapsed(0);
@@ -632,7 +673,7 @@ export function AdvancedSettingsSection() {
       stopProcessing();
       toast.error(t('toast.serverRestartFailed'));
     });
-  }, [debugModeToggle, startHealthPoll, stopProcessing]);
+  }, [confirmImmediate, debugModeToggle, startHealthPoll, stopProcessing]);
 
   const handleCheckUpdate = useCallback(async () => {
     setIsCheckingUpdate(true);
@@ -650,19 +691,19 @@ export function AdvancedSettingsSection() {
     }
   }, []);
 
-  const handleUpdate = useCallback(() => {
-    if (!window.confirm(t('confirm.updateVersion', { version: latestVersion }))) return;
+  const handleUpdate = useCallback(async () => {
+    if (!(await confirmImmediate(t('confirm.updateVersion', { version: latestVersion })))) return;
     setIsProcessing(true);
     setProcessPhase('building');
     setBuildElapsed(0);
     timerRef.current = setInterval(() => setBuildElapsed((prev) => prev + 1), 1000);
     const cancelPoll = startHealthPoll(t('toast.updateComplete'));
-    api.post('/server/update').catch(() => {
+    api.post('/server/update', latestVersion ? { version: latestVersion } : {}).catch(() => {
       cancelPoll();
       stopProcessing();
       toast.error(t('toast.serverRestartFailed'));
     });
-  }, [latestVersion, startHealthPoll, stopProcessing]);
+  }, [confirmImmediate, latestVersion, startHealthPoll, stopProcessing]);
 
   return (
     <div className="space-y-8">
@@ -692,8 +733,8 @@ export function AdvancedSettingsSection() {
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={handleServerRestart}
-                  disabled={isProcessing}
+                  onClick={() => setChooser((c) => (c === 'rebuild' ? null : 'rebuild'))}
+                  disabled={isProcessing || planActive}
                   className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors
                     ${isProcessing
                       ? 'bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed'
@@ -743,8 +784,8 @@ export function AdvancedSettingsSection() {
               {updateAvailable && latestVersion && (
                 <button
                   type="button"
-                  onClick={handleUpdate}
-                  disabled={isProcessing}
+                  onClick={() => setChooser((c) => (c === 'update' ? null : 'update'))}
+                  disabled={isProcessing || planActive}
                   className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors
                     ${isProcessing
                       ? 'bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed'
@@ -764,6 +805,47 @@ export function AdvancedSettingsSection() {
                   {t('advanced.latestVersion')}
                 </span>
               )}
+            </div>
+          )}
+
+          {chooser && !planActive && (
+            <div className="mt-3 space-y-2 rounded-lg border border-gray-200 dark:border-surface-line p-3" data-testid="safe-restart-chooser">
+              <p className="text-xs text-gray-600 dark:text-gray-300">{t('advanced.safeRestart.question')}</p>
+              {([
+                ['when-idle', 'whenIdle'],
+                ['now', 'now'],
+              ] as const).map(([mode, key]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  data-testid={`safe-restart-choose-${mode}`}
+                  onClick={() => startSafeRestart(chooser, mode)}
+                  className="block w-full text-left rounded-md border border-gray-300 dark:border-surface-line-strong px-3 py-2 hover:bg-gray-50 dark:hover:bg-surface-subtle"
+                >
+                  <span className="block text-sm font-medium text-gray-900 dark:text-white">{t(`advanced.safeRestart.${key}`)}</span>
+                  <span className="block text-xs text-gray-500 dark:text-gray-300">{t(`advanced.safeRestart.${key}Desc`)}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                data-testid="safe-restart-choose-immediate"
+                onClick={() => {
+                  const kind = chooser;
+                  setChooser(null);
+                  if (kind === 'update') void handleUpdate();
+                  else void handleServerRestart();
+                }}
+                className="block w-full text-left rounded-md border border-red-200 dark:border-red-800 px-3 py-2 hover:bg-red-50 dark:hover:bg-red-900/20"
+              >
+                <span className="block text-sm font-medium text-red-600 dark:text-red-400">{t('advanced.safeRestart.immediate')}</span>
+                <span className="block text-xs text-gray-500 dark:text-gray-300">{t('advanced.safeRestart.immediateDesc')}</span>
+              </button>
+            </div>
+          )}
+
+          {planPhase !== 'idle' && (
+            <div className="mt-3 overflow-hidden rounded-lg">
+              <SafeRestartBanner />
             </div>
           )}
         </div>

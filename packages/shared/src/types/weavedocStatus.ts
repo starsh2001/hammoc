@@ -5,8 +5,9 @@
  * methodology-status endpoint — the wire shape is
  * `MethodologyStatusEnvelope<WeavedocStatus>`. Sibling of `bmadStatus.ts` and
  * `grovespecStatus.ts`. Shapes mirror the on-disk artifacts fixed by the
- * WeaveDoc schema-v3 contract (FORMATS.md / schema / PARSER-MODEL.md): stateless
- * truth cards, the machine-owned state under `.weavedoc-state/`, the three
+ * WeaveDoc schema-v4 contract (FORMATS.md / schema / PARSER-MODEL.md, WeaveDoc
+ * 0.12.0): current-fact truth cards (frontmatter only — quotes and history live in
+ * machine-owned JSON the runtime reads), the machine-owned state under `.weavedoc-state/`, the three
  * out-of-card ledgers (verify · intake · changelog), materials, documents, and
  * server-side derived rollups. The provider never throws — every malformed input
  * degrades into `parseErrors` inside a still-complete response.
@@ -16,8 +17,10 @@
  * store reads as UNKNOWN and never as zero.
  */
 
+import type { WeavedocUpgradeOffer } from './weavedocUpgrade.js';
+
 /** The WeaveDoc artifact schema version this parser reads. */
-export const WEAVEDOC_SCHEMA_VERSION = 3;
+export const WEAVEDOC_SCHEMA_VERSION = 4;
 
 export const WEAVEDOC_PROVENANCES = ['stated', 'adopted', 'derived'] as const;
 export const WEAVEDOC_MATERIAL_ORIGINS = [
@@ -35,16 +38,6 @@ export const WEAVEDOC_MATERIAL_STATUSES = [
   'retracted',
 ] as const;
 export const WEAVEDOC_DOC_STATUSES = ['planned', 'drafting', 'reviewing', 'done', 'stale'] as const;
-/**
- * What a material may ANSWER with (WeaveDoc 0.11.0, frontmatter `answer_basis`).
- * `fragments` — its own lines may ground an answer (subject to the current
- * effect: retraction, `corrects`, `[displaced]`). `truths` — it answers only
- * through its cards; its lines are discovery and audit. Absent reads `truths`:
- * every material older than the field answers that way, because nothing on disk
- * records which of its lines a past ruling already rejected.
- */
-export const WEAVEDOC_ANSWER_BASES = ['fragments', 'truths'] as const;
-export type WeavedocAnswerBasis = (typeof WEAVEDOC_ANSWER_BASES)[number];
 export const WEAVEDOC_GAP_KINDS = ['declared', 'reference', 'enumeration', 'symmetry'] as const;
 export const WEAVEDOC_HQ_OWNERSHIPS = ['user-only', 'recommended', 'machine'] as const;
 
@@ -60,7 +53,7 @@ export interface WeavedocMineVersion {
   /** .weavedoc/config.yaml `version` — null when absent or not an integer. */
   configVersion: number | null;
   /** WeaveDoc diagnostic code (only codes the FORMATS table defines). */
-  code?: 'VER-DISAGREE' | 'VER-FUTURE' | 'VER-V1-BRIDGE' | 'VER-V2-UPGRADE' | 'VER-NOT-INT';
+  code?: 'VER-DISAGREE' | 'VER-FUTURE' | 'VER-V1-BRIDGE' | 'VER-V2-UPGRADE' | 'VER-V3-MIGRATE' | 'VER-NOT-INT';
 }
 
 /**
@@ -88,26 +81,61 @@ export type WeavedocVerification = 'verified' | 'stale' | 'failed' | 'legacy-unb
  */
 export type WeavedocIntake = 'declared' | 'anchored' | 'no-source' | 'legacy-unbound' | 'undeclared';
 
+/**
+ * The runtime's one category per card (WeaveDoc 0.12.0 `current-truth.mjs`
+ * CATEGORIES), mutually exclusive, in this order: eligible — may be used as a
+ * fact; pending — an open conflict names it; review — a pre-v4 scoped/record
+ * awaits re-judgment; unknown — an axis cannot be read; inflight — a truth apply
+ * on it is unfinished; blocked — failed, broken or retracted grounding, an
+ * unreadable card; uncurated — grounding needs a look (cleanup debt);
+ * unverified — (strict authority only) recorded but not verified.
+ */
+export const WEAVEDOC_TRUTH_CATEGORIES = [
+  'eligible', 'pending', 'review', 'unknown', 'inflight', 'blocked', 'uncurated', 'unverified',
+] as const;
+export type WeavedocTruthCategory = (typeof WEAVEDOC_TRUTH_CATEGORIES)[number];
+
+/**
+ * How the bundled runtime judges one card now (`list --json` / `search --json`
+ * compact fact, protocol 2). Hammoc shows it verbatim and never re-derives it —
+ * the V/S/C/W model is the runtime's alone (handoff §1).
+ */
+export interface WeavedocTruthJudgment {
+  /** A word outside WEAVEDOC_TRUTH_CATEGORIES is kept verbatim. */
+  category: WeavedocTruthCategory | string;
+  eligible: boolean;
+  /** V verification · S grounding · C currentness · W write — the runtime's state words. */
+  axes: { V: string; S: string; C: string; W: string };
+  /** Why it is not eligible, in the runtime's words. */
+  blockers: string[];
+  verification?: { state: string; reason: string | null; limit: string | null };
+  /** Primary citation; null for a card the runtime could not read. */
+  cite?: { material: string; title: string | null; location: string | null } | null;
+  evidence?: { count: number; live: number; legacy: number };
+  /** Open conflict ids naming the card (pending). */
+  conflicts?: string[];
+}
+
 export interface WeavedocTruth {
   id: string;
   claim: string;
-  /** Source material id (mNNN) — undefined when absent/unusable (+ parseError). */
+  /** Primary material id (mNNN, mirrors the primary evidence) — undefined when absent/unusable (+ parseError). */
   source?: string;
-  location?: string;
   tags: string[];
   /** Verbatim: 'stated' | 'adopted' | 'derived' | an out-of-enum value. Unset reads as 'stated'. */
   provenance: string;
   derivedFrom?: string[];
   assumptions?: string[];
   asOf?: string;
-  corroboratedBy?: string[];
-  /** The verbatim quoted body — newlines preserved, never trimmed or rewritten. */
-  body: string;
   /** Project-relative path. */
   filePath: string;
-  /** Display-only heuristic (AC6) — never an input to a derived judgment. */
+  /** Frontmatter `full_text: true` — the primary quote IS the fact (a lyric, a clause). */
   fullText: boolean;
-  verification: WeavedocVerification;
+  /**
+   * The runtime's judgment (`list --json`). Absent when the list could not be
+   * read — `status.currentTruths` says why; never read absent as eligible.
+   */
+  judgment?: WeavedocTruthJudgment;
 }
 
 export interface WeavedocMaterial {
@@ -138,13 +166,6 @@ export interface WeavedocMaterial {
   /** LIVE MATERIALS ONLY — same scope as `intake`: on a retracted material `'unrecorded'` is the default, not a verdict. */
   verification: WeavedocVerification;
   /**
-   * What the material answers with. Absent `answer_basis` and a word outside the
-   * vocabulary both read `truths` — the closed direction the runtime takes; the
-   * unknown word also rides in `parseErrors` (MAT-ENUM). Absent from an older
-   * (pre-0.11.0) server — read that as `truths` too.
-   */
-  answerBasis?: WeavedocAnswerBasis;
-  /**
    * The originals intake moved into the folder (`source.*`), names only. Empty
    * when the material has none (a conversation, a user answer) or the folder
    * could not be listed — `sourcePath` still says where it came from. Absent
@@ -161,7 +182,7 @@ export interface WeavedocMaterial {
  * `full`: a `## m<id>` section with no `- mode:` line or `- mode: full` (every
  * section written before 0.11.0 reads full). `selected`: map extracted only the
  * facts it was asked for (a document's facts, a correction) — never full
- * extraction, and never a change to the material's answer basis. `legacy`: the
+ * extraction. `legacy`: the
  * id leads a `## legacy` bullet — the user ruled the material exempt.
  */
 export interface WeavedocMaterialCoverage {
@@ -175,72 +196,14 @@ export interface WeavedocMaterialCoverage {
 }
 
 /**
- * One `[displaced]` line in `truths/verify.md` `## Adjudications`, as the
- * bundled runtime's `weavedoc effects --json` reads it now (WeaveDoc 0.11.0).
- * A user ruling that put one quoted span of a material out of force.
- */
-export interface WeavedocDisplacement {
-  key: string;
-  /**
-   * `in-force` — the span answers nothing. `pending` — the fragment changed or
-   * moved, so every fragment under that heading answers nothing until the user
-   * rebinds or releases it (DISPLACED-PENDING). `released` / `rebound` — history.
-   */
-  state: 'in-force' | 'pending' | 'released' | 'rebound';
-  material: string;
-  /** The line's `mNNN §location [↔ tNNN]` lead, verbatim. */
-  sides: string;
-  date: string;
-  /** Why a pending line is pending, in the runtime's words. */
-  reason?: string;
-  /** The card now carrying the current value, when the ruling named one. */
-  by?: string;
-}
-
-/** A material's `corrects:` reference as the runtime resolves it against its target's headings. */
-export interface WeavedocCorrection {
-  target: string;
-  by: string;
-  section: string;
-  /**
-   * `section` — exactly one heading subtree of the target is out of force.
-   * `needs-check` — the reference matched no heading, several, or named no
-   * section: the target answers nothing until someone looks (never read as a
-   * whole-material retraction).
-   */
-  scope: 'section' | 'needs-check';
-}
-
-/**
- * What rulings and corrections put out of force now. Computed by the bundled
- * runtime (`weavedoc effects --json`) — the dashboard never re-derives it, since
- * telling a pending displacement from one in force means cutting fragments the
- * runtime's way.
- */
-export interface WeavedocEffects {
-  /**
-   * `none` — nothing on disk carries an effect a reader must compute (no
-   * displaced/released line; no `corrects:` in a mine with fragments-basis
-   * materials), so the runtime was not run. `ok` — it answered. `unknown` — it
-   * could not be read (`parseErrors` says why): never read as "nothing pending".
-   */
-  state: 'none' | 'ok' | 'unknown';
-  displaced: WeavedocDisplacement[];
-  corrections: WeavedocCorrection[];
-  /** Line numbers in `## Adjudications` the runtime cannot parse (ADJ-EFFECT-MALFORMED). */
-  malformedLines: number[];
-}
-
-/**
- * Trigger C — material changes since the last `weavedoc propagate` (0.11.0), as
- * the bundled runtime's `propagate --check --json` reports them. A new material
- * that answers from its own lines creates no card, so without this record every
- * document would drift in silence.
+ * Trigger C — material changes since the last `weavedoc propagate`, as the
+ * bundled runtime's `propagate --check --json` reports them. Schema 4: a
+ * document is marked when grounding material of its `cited ∪ required` truths
+ * changes; with no record yet (first run) every document is marked once.
  */
 export interface WeavedocPropagation {
   /**
-   * `not-applicable` — no documents, or a card-only mine with no record (the
-   * card triggers cover it; the runtime's own rule). `ok` — computed.
+   * `not-applicable` — no documents. `ok` — computed.
    * `unknown` — it could not be computed (`parseErrors` says why).
    */
   state: 'not-applicable' | 'ok' | 'unknown';
@@ -410,6 +373,8 @@ export interface WeavedocDocument {
   /** Verbatim: planned|drafting|reviewing|done|stale. */
   status?: string;
   citedTruths: string[];
+  /** plan.md `required_truths` (schema 4) — the facts the document must carry. */
+  requiredTruths: string[];
   scopeTags: string[];
   /** The settled output shape on disk. */
   outputMode: 'single' | 'multi' | 'none';
@@ -441,14 +406,8 @@ export interface WeavedocDerived {
     tags: number;
     materials: number;
     documents: number;
+    /** Cards marked `full_text: true`. */
     fullText: number;
-    verifiedBound: number;
-    /**
-     * Live materials answering from their own fragments — census's
-     * `answer basis` line; `materials - fragmentsBasis` answer through cards only.
-     * Absent from an older (pre-0.11.0) server.
-     */
-    fragmentsBasis?: number;
   };
   /**
    * Coverage records by extraction mode, census's split: `## m<id>` records of
@@ -470,23 +429,11 @@ export interface WeavedocDerived {
     humanQueueOpen: { userOnly: number; recommended: number; machine: number; untagged: number };
     unconfirmedDeltaBlocks: number;
     staleDocuments: number;
-    /**
-     * Displacements whose fragment changed or moved — their section answers
-     * nothing until the user rebinds or releases them. null = effects unknown.
-     * Absent from an older (pre-0.11.0) server, which reads no effects.
-     */
-    pendingDisplacements?: number | null;
-    /**
-     * `corrects:` references on fragments-basis targets whose section matched no
-     * heading or several — the target answers nothing until someone looks.
-     * null = effects unknown. Absent from an older (pre-0.11.0) server.
-     */
-    correctionsToCheck?: number | null;
     /** A propagation run is owed. null = it could not be computed. Absent from an older (pre-0.11.0) server. */
     propagationOwed?: boolean | null;
   };
+  /** Material conversion verification (verify-ledger material rows). Card judgments live in `status.currentTruths`. */
   verification: {
-    truths: Record<WeavedocVerification, number>;
     materials: Record<WeavedocVerification, number>;
   };
   /** 'adopted' + 'derived' = the priority re-verify set. */
@@ -495,28 +442,13 @@ export interface WeavedocDerived {
   tagFrequency: Array<{ tag: string; count: number }>;
   truthsBySource: Array<{ materialId: string; count: number }>;
   /**
-   * Live materials map still owes: no `## m<id>` record in `truths/coverage.md`,
-   * no `## legacy` exemption, AND no truth citing them (`source` or
-   * `corroborated_by`). Coverage is the mine's own "extraction done" ledger
-   * (what `weavedoc census` counts) — a material can finish with zero cards
-   * (re-grounded elsewhere, value rejected by a ruling, skipped with a reason),
-   * and only coverage says so. Citations stay as a fallback for materials
-   * mapped before coverage existed, which map will not re-mine either.
-   * Retracted materials are already out (livePopulation). Sorted. This is the
-   * "waiting work" signal behind the map offer, so the card never invites
-   * extraction a clean mine does not owe.
-   *
-   * A fragments-basis material is never here (0.11.0, census `unmapped`): it
-   * answers from its own lines, and cards are made only for what a document or
-   * a correction needs — see `answerableMaterialIds`.
+   * Live materials map still owes (material cleanup debt): the runtime's
+   * `list --json` `summary.materials.unmapped_ids` when it answered whole;
+   * otherwise Hammoc's fallback — no `## m<id>` record in `truths/coverage.md`,
+   * no `## legacy` exemption, and no card whose `source` is the material.
+   * Sorted. The "waiting work" signal behind the map offer.
    */
   unminedMaterialIds: string[];
-  /**
-   * Live fragments-basis materials with no coverage record and no citing card —
-   * census's "answerable from fragments, no cards". Normal, not owed work.
-   * Absent from an older (pre-0.11.0) server.
-   */
-  answerableMaterialIds?: string[];
   /**
    * The "conflict-involved" lens: every open conflict's `targets[]` UNION the
    * cards whose `source` is one of its candidates' materials, deduped and sorted.
@@ -570,6 +502,44 @@ export interface WeavedocParseError {
   severity?: 'error' | 'notice';
 }
 
+/** `list --json` `summary`, mapped (protocol 2). */
+export interface WeavedocListSummary {
+  /** The authority the range was judged at (strict | standard | delegated). */
+  authority: string;
+  total: number;
+  /** Cards per category; every WEAVEDOC_TRUTH_CATEGORIES key is present. */
+  counts: Record<WeavedocTruthCategory, number>;
+  byTag: Array<{ tag: string; total: number; counts: Record<WeavedocTruthCategory, number> }>;
+  /** Open conflicts in range, and conflicts with no target card (unknown scope). */
+  conflicts: number;
+  unknownScope: number;
+  /** Material cleanup debt; null when the runtime could not tell (`materials.unknown`). */
+  materials: {
+    live: number;
+    unmapped: number;
+    unmappedIds: string[];
+    unmappedTruncated: boolean;
+    cardedWithoutRecord: number;
+  } | null;
+  /** Snapshot fingerprint the summary was judged on. */
+  fingerprint: string;
+}
+
+/** The runtime's account of the current truths. */
+export interface WeavedocCurrentTruths {
+  /**
+   * `ok` — read whole. `unknown` — the runtime refused (`reason` is its error
+   * code, e.g. `conflicts-unreadable`, `currency-unreadable`,
+   * `inflight-unreadable`, `relations-unreadable`) or failed: never read as zero.
+   */
+  state: 'ok' | 'unknown';
+  reason?: string;
+  message?: string;
+  summary?: WeavedocListSummary;
+  /** The runtime's warnings verbatim (e.g. UNMAPPED-MATERIALS). */
+  warnings: Array<{ code: string; message: string }>;
+}
+
 export interface WeavedocStatus {
   mineVersion: WeavedocMineVersion;
   config: WeavedocConfig;
@@ -586,8 +556,13 @@ export interface WeavedocStatus {
    * waiting · effects `none` · propagation `not-applicable`.
    */
   inbox?: string[];
-  effects?: WeavedocEffects;
   propagation?: WeavedocPropagation;
+  /**
+   * The runtime's judgment of the current truths (`list --json`, protocol 2) —
+   * the counts the dashboard shows and the source of every `truth.judgment`.
+   * Absent on a closed version gate.
+   */
+  currentTruths?: WeavedocCurrentTruths;
   catalog: { exists: boolean; rows: WeavedocCatalogRow[] };
   documents: WeavedocDocument[];
   machineState: WeavedocMachineState;
@@ -598,4 +573,10 @@ export interface WeavedocStatus {
   derived: WeavedocDerived;
   /** Omitted entirely when every artifact parsed clean (BMad gateParseErrors idiom). */
   parseErrors?: WeavedocParseError[];
+  /**
+   * Story BS-54: a newer bundled WeaveDoc this project can move onto, or a schema-3
+   * mine the bundled runtime can move to schema 4. Carried on a closed v3 gate too —
+   * that is where the move is needed. Absent otherwise (and from an older server).
+   */
+  upgrade?: WeavedocUpgradeOffer;
 }

@@ -80,6 +80,11 @@
     "viewSubStories": "하위 스토리 보기",
     "createNextStory": "다음 스토리 생성"
   },
+  "package": {
+    "works": "패키지 작업 항목",
+    "noWorks": "작업 항목이 없습니다",
+    "openFile": "패키지 파일 열기"
+  },
   "story": {},
   "workflow": {
     "validateStoryOnly": "스토리 검증",
@@ -120,6 +125,7 @@
     "migrationFailed": "이슈 마이그레이션에 실패했습니다."
   },
   "storyScanError": "스토리를 읽지 못해({{code}}) 이슈만 표시합니다. 원인은 프로젝트 개요에서 확인하세요.",
+  "packageScanError": "작업 패키지를 읽지 못해 이슈만 표시합니다. 원인은 프로젝트 개요에서 확인하세요.",
   "migration": {
     "legacyIssues": "레거시 형식의 이슈가 {{count}}개 있습니다. 새로운 ISSUE-N 형식으로 변환하시겠습니까?",
     "migrate": "변환하기",
@@ -134,6 +140,39 @@
     "list": "리스트 뷰",
     "lessColumns": "표시 컬럼 줄이기",
     "moreColumns": "표시 컬럼 늘리기"
+  },
+  "grouping": {
+    "label": "칸 나누는 기준",
+    "status": "상태별 칸",
+    "category": "카테고리별 칸"
+  },
+  "category": {
+    "epic": "에픽",
+    "story": "스토리",
+    "package": "작업 패키지",
+    "work": "작업 항목",
+    "conflict": "충돌",
+    "question": "질문",
+    "gap": "갭",
+    "humanQueue": "판정 대기 큐",
+    "bug": "버그",
+    "improvement": "개선",
+    "issue": "미분류 이슈",
+    "other": "기타"
+  },
+  "closedFold": "닫힘 {{count}}",
+  "weavedoc": {
+    "openDialog": "처리하기",
+    "openLedger": "장부 파일 열기",
+    "scanError": "WeaveDoc 항목을 읽지 못해 나머지 카드만 보여 줍니다. ({{message}})",
+    "conflictsUnknown": ".weavedoc-state/conflicts.json 을 읽지 못해 열린 충돌을 확인할 수 없습니다. 충돌 카드가 없다고 충돌이 없는 것은 아닙니다.",
+    "weakSignal": "약한 신호",
+    "ownership": {
+      "userOnly": "나만 판정 가능",
+      "recommended": "사람 판정 권장",
+      "machine": "기계 판정 가능",
+      "untagged": "소유권 태그 없음"
+    }
   },
   "sort": {
     "label": "정렬 방식",

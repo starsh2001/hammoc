@@ -17,7 +17,7 @@
  * card shows its result. Nothing here lets the model answer (Epic 64 hard constraint 1).
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Check, FileDiff, Hand, Loader2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
@@ -652,21 +652,47 @@ export function HumanConfirmationCardView({ card, inConversation, sending = fals
 
 interface CardsProps {
   sessionId: string | undefined;
+  /** The conversation's turn is running — a new turn retires the ended cards' result lines. */
+  isStreaming?: boolean;
 }
 
-/** The requesting conversation's cards, above its input. */
-export function HumanConfirmationCards({ sessionId }: CardsProps) {
+const isEnded = (card: HumanConfirmationCard) => card.status !== 'open' && card.status !== 'settling';
+
+/**
+ * The requesting conversation's cards, above its input. An ended card's result line is only a
+ * passing word here, not a standing notice: one already ended when the conversation opened is
+ * not drawn, and one that ends while it is open stays until the next turn starts. The server
+ * still keeps the ended cards (SM decision 5) — this only decides what the pinned place shows.
+ */
+export function HumanConfirmationCards({ sessionId, isStreaming = false }: CardsProps) {
   const { t } = useTranslation('chat');
   const [cards, setCards] = useState<HumanConfirmationCard[]>([]);
   const [sending, setSending] = useState<Record<string, boolean>>({});
   const [offline, setOffline] = useState(false);
+  const [retired, setRetired] = useState<ReadonlySet<string>>(() => new Set());
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+
+  // A new turn starting retires every result line drawn so far.
+  const wasStreaming = useRef(isStreaming);
+  useEffect(() => {
+    if (isStreaming && !wasStreaming.current) {
+      const ended = cardsRef.current.filter(isEnded);
+      if (ended.length > 0) setRetired((prev) => new Set([...prev, ...ended.map((c) => c.id)]));
+    }
+    wasStreaming.current = isStreaming;
+  }, [isStreaming]);
 
   // REST once on entry, the socket afterwards; a reconnect re-reads what it may have missed.
   useEffect(() => {
     setCards([]);
     setSending({});
+    setRetired(new Set());
     if (!sessionId) return;
     let cancelled = false;
+    // The entry read tells which cards had already ended before the conversation opened —
+    // even when a newer push keeps that read from being applied.
+    let entryRead = true;
     // Every push is the whole, current state; a read asked before the latest push may carry
     // an older one, so it lands only when no push came after it was asked (RU-03.2.2 v2 #3).
     let pushes = 0;
@@ -681,10 +707,17 @@ export function HumanConfirmationCards({ sessionId }: CardsProps) {
     };
     const read = () => {
       const asked = pushes;
+      const onEntry = entryRead;
+      entryRead = false;
       confirmationsApi
         .list(sessionId)
         .then((state) => {
-          if (!cancelled && asked === pushes) apply(state);
+          if (cancelled) return;
+          if (onEntry) {
+            const ended = state.cards.filter(isEnded);
+            if (ended.length > 0) setRetired((prev) => new Set([...prev, ...ended.map((c) => c.id)]));
+          }
+          if (asked === pushes) apply(state);
         })
         .catch(() => {});
     };
@@ -720,7 +753,8 @@ export function HumanConfirmationCards({ sessionId }: CardsProps) {
     };
   }, [sessionId]);
 
-  if (!sessionId || cards.length === 0) return null;
+  const shown = cards.filter((card) => !retired.has(card.id));
+  if (!sessionId || shown.length === 0) return null;
 
   const respond = (card: HumanConfirmationCard, approved: boolean, runLevel?: RunnerRunLevel) => {
     // A card that still waits once the server handled the answer is answerable again.
@@ -744,7 +778,7 @@ export function HumanConfirmationCards({ sessionId }: CardsProps) {
   return (
     <div className="px-3 sm:px-4 pb-2" data-testid="confirmation-cards">
       <div className="max-w-4xl mx-auto min-w-0 space-y-2">
-        {cards.map((card) => (
+        {shown.map((card) => (
           <HumanConfirmationCardView
             key={card.id}
             card={card}

@@ -281,3 +281,20 @@ describe('HTML preview assets in the real app (RU-12.2 v2 #22)', () => {
     expect(res.headers['referrer-policy']).toBe('same-origin');
   });
 });
+
+// A file opened in full in the editor can be tens of MB (inlined images and video). The
+// preview posts that whole text; an over-limit body came back as a JSON 413 under the
+// app-wide `frame-ancestors 'none'`, which the browser shows in the frame only as
+// "localhost refused to connect".
+describe('HTML preview body size', () => {
+  it('renders a preview larger than the old 5MB form limit through the real route', async () => {
+    const { default: fileSystemRoutes } = await import('../fileSystem.js');
+    const app = express();
+    app.use('/api/projects', fileSystemRoutes);
+    const content = `<html><head></head><body>${'x'.repeat(8 * 1024 * 1024)}</body></html>`;
+    const res = await request(app).post('/api/projects/demo/fs/html-preview').type('form').send({ content });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/html/);
+    expect(res.text.length).toBeGreaterThan(8 * 1024 * 1024);
+  });
+});

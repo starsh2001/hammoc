@@ -51,17 +51,17 @@ const log = createLogger('codexInstallService');
 const HOME_OVERRIDE_ENV = 'HAMMOC_HOME_OVERRIDE';
 
 /**
- * The pinned release. 0.164.0 is the version the codex-upstream-contract probes last ran against
- * (2026-10-24 re-run, every earlier measurement re-checked). A bump re-runs those probes — the
+ * The pinned release. 0.177.4 is the version the codex-upstream-contract probes last ran against
+ * (2026-12-14 re-run, every earlier measurement re-checked). A bump re-runs those probes — the
  * default question mode rides an under-development feature (codex-upstream-contract.md, "Bumping").
  */
-export const MANAGED_CODEX_VERSION = '0.164.0';
+export const MANAGED_CODEX_VERSION = '0.177.4';
 
 /**
  * The largest of the pinned version's six platform tarballs, in MB (10^6 bytes), rounded to what
  * every text that states the download size says ("a download of up to about N MB"): the MCP install
  * tool's description is built from it, and the screen copy and manual §1.2 · §2.27 are tested to say
- * the same N. 0.164.0 measured 140.7–172.9MB (codex-upstream-contract.md). Bumping the version means
+ * the same N. 0.177.4 measured 141.4–165.9MB (codex-upstream-contract.md). Bumping the version means
  * re-measuring the tarballs and updating this with them (codex-upstream-contract.md, "Bumping").
  */
 export const MANAGED_CODEX_DOWNLOAD_MB = 170;
@@ -86,37 +86,37 @@ export interface ManagedCodexAsset {
 
 /**
  * `platform-arch` → tarball, for every platform the npm package publishes. Integrity values are
- * from `npm view @openai/codex@0.164.0-<platform> dist.integrity`, fetched 2026-10-24.
+ * from `npm view @openai/codex@0.177.4-<platform> dist.integrity`, fetched 2026-12-14.
  */
 export const MANAGED_CODEX_ASSETS: Record<string, ManagedCodexAsset> = {
   'win32-x64': {
     file: `codex-${MANAGED_CODEX_VERSION}-win32-x64.tgz`,
-    integrity: 'sha512-urWPhwh9YavuoAPIkmVYKBTtd5OtGVL4Ki0Fb28dhK/Mz6Pt4LSy+gbRrZFz5+RXrw9ubvXuXDCcd8beYcWhDg==',
+    integrity: 'sha512-DYswDG//5F6E1/a5g16ymZV5lx5/zdhiY0tIMGqj2mYOD2/LO3/ymubqjP/HFdMfYv3Lx30mYrz8Fx/YscL+dg==',
     triple: 'x86_64-pc-windows-msvc',
   },
   'win32-arm64': {
     file: `codex-${MANAGED_CODEX_VERSION}-win32-arm64.tgz`,
-    integrity: 'sha512-Zkzt8HNmB/vOnlDo5D7IOlrt5rHaxYQB7iGbNP7bHcXZtrk6gaD7UriwaieGYJpcf8DqAT/0tqzY4xbs8ZwbmQ==',
+    integrity: 'sha512-c4edkyME8PO+dq1lz5W9KsEqjcnGG3YpOS/lHKqgw0G9N9YMiRkAxHGlXVcA8xpVyl1rO3hYeLrN4vDWHNdAhg==',
     triple: 'aarch64-pc-windows-msvc',
   },
   'darwin-x64': {
     file: `codex-${MANAGED_CODEX_VERSION}-darwin-x64.tgz`,
-    integrity: 'sha512-lIe+udnguPGzBezkgbkj2Eaz0YqOhNXT7jja136Fj0sXfI+UKNS2icmaK14GcoRAgeVEpDTtC1ftamWBPmD1zg==',
+    integrity: 'sha512-bOV0V5q7fUYrZngA2WTbhifGigA1OR4ihub5oBkiokG8uBtoeBoZm7cg4icYQPhqpcB/tuR2doKMa9xZKSFpuQ==',
     triple: 'x86_64-apple-darwin',
   },
   'darwin-arm64': {
     file: `codex-${MANAGED_CODEX_VERSION}-darwin-arm64.tgz`,
-    integrity: 'sha512-pDizgOUAtq3/k3AbUFHbaU19WpYKCja+oFpNSTLKrDQj4lTUNSDuTPJip4uQVn2/1EipQdpQrGMOQBVuI1znAA==',
+    integrity: 'sha512-3oTLmYi96o82dAFaxdxj0k1csY1Jw4if54aIrYUB1rE5UWNPv/mLzCQW9R4HjsVkuAOn4PUltYc41IJMDBh/9Q==',
     triple: 'aarch64-apple-darwin',
   },
   'linux-x64': {
     file: `codex-${MANAGED_CODEX_VERSION}-linux-x64.tgz`,
-    integrity: 'sha512-XLAoaWsGOT2khzl+P4FYDPTkzAr9W0VFXFaVkqlFdkM0soa1gH/4S0wSD57Ek3HHwkirAEGz2/Mwehseh+l5Mg==',
+    integrity: 'sha512-DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw==',
     triple: 'x86_64-unknown-linux-musl',
   },
   'linux-arm64': {
     file: `codex-${MANAGED_CODEX_VERSION}-linux-arm64.tgz`,
-    integrity: 'sha512-LL5iTQjyDL4YRX44EWqhIfEQ5uGnmgxkQBJSxjZSeJ8L1Og83pdlzUJW/PRJ76oaVwOVgh6HXwuPEiBNEHU4lg==',
+    integrity: 'sha512-vjnkpPe0ZsQRgJSin3gjQ7pxkwXwjNKl6JCVna1aATurelz76ezktRGvjhkZY+T8GK/bGsjFiBgVAtOXt1nM1Q==',
     triple: 'aarch64-unknown-linux-musl',
   },
 };

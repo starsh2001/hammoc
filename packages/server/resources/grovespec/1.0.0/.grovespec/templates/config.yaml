@@ -1,0 +1,128 @@
+# The FORMAT version — the negotiation handle for every reader of this project's
+# artifacts, the runtime and outside tools alike. Declared here, top level, exactly
+# once — never copied into another file. The reader contract (what bumps it, how a
+# missing/duplicate/unknown value is read) is templates/FORMATS.md "The format
+# version". Distinct from .grovespec/VERSION, which names the runtime bundle.
+version: 2
+
+# Language for the CONTENT of generated artifacts (specs, brief, conventions, reviews).
+# Headers and field names stay fixed (English) — only the prose is written in this language.
+# Set once at init: match existing docs if any, otherwise the language the user works in. en | ko | ja | ...
+language: en
+
+# Disposition — how this project wants to be asked and how hard to check. init asks it in
+# plain words (re-run init to change it); absent → the defaults below (older projects).
+disposition:
+  ask: decisions     # how often a product decision stops for you: decisions (only the real ones) | details (smaller
+                     #   choices too) | auto (take the recommended option, record why). Risky ones are always asked.
+  found: record      # a problem found outside the work at hand: record (backlog, picked at a later plan) |
+                     #   related (fixed with the change when it sits in code the change touches) | proactive (fixed
+                     #   with the change when the change can carry it). A must-fix in the target is fixed whatever this says.
+  rigor: balanced    # cost vs thoroughness: light | balanced | thorough — init derives the streaks below from it.
+
+# Posting work (0.33.0) — a closed work package is posted once: `grovespec post WP-N` scans what the push
+# would send for secrets, then pushes to this remote and branch only — never forced, never elsewhere.
+# init asks once. Empty remote or branch = work stays local.
+publish:
+  remote: ""         # a remote of this repository, e.g. origin
+  branch: ""         # the branch work is posted to
+  auto: false        # true: post pushes by itself; false: it prints the git push command for you
+  deploys: false     # true when a push to that branch deploys something — post then never pushes (that is a version)
+
+# Structure profile — the standard layout conventions.md's Structure is drawn from
+# (templates/profiles/<name>.md). Greenfield only: brownfield maps the layout it finds and
+# leaves this empty. web-service | game | native-app | library | sdk | cli | "" (not chosen yet — plan #0 picks it).
+# A profile also carries the start questions plan #0 covers, its recommended order of work and its version checks.
+profile: ""
+
+# Only the paths (locations) are changeable. The structure is fixed.
+# Every path below is a RELATIVE path inside the project, spelled the way the
+# filesystem spells it (case included). Absolute · drive-relative (C:src) · '..'
+# escaping the project · the project root itself ('.') are refused: these paths are
+# compared against git's own output, and a spelling git never prints is a comparison
+# that never matches — which reads as "nothing to report", not as an error.
+# `./x/`, `x//`, `a/../x` are accepted (one canonical form), just never needed.
+paths:
+  brief: docs/brief.md
+  tree: docs/tree.md
+  conventions: docs/conventions.md
+  specs: docs/specs/
+  ref: docs/ref/
+  issues: docs/issues/                # the backlog — one ISSUE-N.md per found problem or put-off request (FORMATS.md "Issues")
+  packages: docs/packages/            # the work packages — one WP-N.md each, the only unit of work (FORMATS.md "Work packages")
+  src: src/                 # where implemented code goes
+  tests: tests/             # where tests go
+  review: .grovespec/review/  # cold-review state (tree.verify.yaml + WP-N.review.yaml per package)
+
+# Cold-review defaults. TWO cold-review steps share one engine:
+#   verify = the TREE gate — the decomposition (plan) and the brownfield survey's fidelity (init).
+#   review = a work package's DIFF only (code and spec changes together) + the test results.
+# Findings are classified by CATEGORY with fixed handling (reviewers.md §Categories):
+# the five must-fix categories block; improvement · harmless-bug are recorded, never queued.
+
+# verify — the tree gate's cold check: the decomposition (D1–D5) after plan, the survey's fidelity (F1–F4) after a brownfield init.
+verify:
+  find_streak: 2     # carried on the tree record — the tree gate itself is ONE cold wave, then the
+                     # person's look: no streak, no fix phase (grovespec-plan §Tree gate).
+                     # Derived at init from disposition.rigor and the model (light 1 · balanced 1 on a
+                     # Claude 5.5-generation or newer model, else 2 · thorough 2) — a default, editable by
+                     # hand.
+  max_rounds: 30     # carried on the tree record (every gate record names one).
+  # Reviewer model — OPTIONAL, never written by init. Omit → every reviewer inherits the session model.
+  # A split if you customize: keep the broad finders on a cheap model (they drive recall), and lift only
+  # the deepest-reasoning lens to a stronger one (it sets the ceiling). Use model ids your host accepts:
+  # models:
+  #   default: <fast-model-id>       # finder breadth — system-architect · boundary-checker · non-expert
+  #   coverage-mapper: <strong-model-id>  # the lens needing the most reasoning (source→node map · ownership)
+  # reviewer count per wave, scaled to the change’s reach. The tree gate picks the level.
+  scale:
+    skip:     { reviewers: 0 }   # unused by the tree gate (kept for older configs)
+    light:    { reviewers: 2 }   # a small structural change (one move, a reassigned heading)
+    standard: { reviewers: 3 }   # a first tree · a split or merge · a survey
+    full:     { reviewers: 5 }   # a big tree
+
+# review — a package's cold review on its DIFF only (never the whole codebase) + tests.
+review:
+  test: ""           # command to run this project's tests (e.g. "pytest -q", "npm test"). NOT asked at init — auto-detected:
+                     #   brownfield: filled from the project at init · greenfield: empty until the first package's build derives it from the stack (asked only if undeterminable).
+                     #   Every package's review runs it: keep it to the fast per-unit tests — the slow integration ones go to milestone.test.
+  find_streak: 2     # N — find closes after N CONSECUTIVE waves that confirm no NEW must-fix finding
+                     # (a new one resets the counter; re-finds and record-only items don't count either
+                     # way — reviewers.md §The cycle).
+  plan_streak: 2     # M — a fix PLAN is applied only after M consecutive clean cold reviews of
+                     # that plan (editing the plan resets its counter — grovespec-fix).
+                     # Both derived at init like verify.find_streak (same value); editable by hand.
+  max_rounds: 30     # the escalation trigger on FIND waves, not the terminator (reaching it is never a pass;
+                     # a fix whose confirmation fails twice in a row escalates that item alone).
+  # Reviewer model — OPTIONAL, never written by init. Omit → every reviewer inherits the session model.
+  # A split if you customize: cheap model for the broad finders (recall), a stronger one only on the
+  # lenses that need deep reasoning (ceiling). Use model ids your host accepts:
+  # models:
+  #   default: <fast-model-id>        # finder breadth — the-6-month-maintainer · breaker · test-quality
+  #   correctness: <strong-model-id>  # subtle logic / contract-violation reasoning
+  #   security: <strong-model-id>     # exploit paths the tests rarely cover
+  # reviewer count per wave, scaled to the diff’s size·risk. review picks the level.
+  scale:
+    skip:     { reviewers: 0 }   # trivial diff (format·comment·≤2 lines)
+    light:    { reviewers: 2 }   # small diff — one or two works, a few files
+    standard: { reviewers: 3 }   # a normal package
+    full:     { reviewers: 5 }   # security-touching / large
+
+# milestone — the close run: once per milestone, at the front of grovespec-retro, on the code
+# the milestone closes on. A failure becomes a package that fixes it; the milestone closes only on a pass.
+milestone:
+  test: ""           # the whole suite, slow integration tests included (grovespec test milestone). Empty → review.test runs.
+
+# Work packages — the implementer models a plan may hand a package to (several nodes, one session),
+# each with its budget: how many AC items one session of that model covers. grovespec-plan sizes
+# each package to its model; `next` names the model and the driver opens the session with it; the
+# retro proposes new budgets from what the packages cost. Empty: any model name goes, with no budget to report against.
+packages:
+  # opus: 120
+  # sonnet: 50
+
+# Edit-routing hook — advisory context injected on src/tests edits (see `grovespec
+# hooks install|remove|status`; the registration itself lives in .claude/settings.json
+# and .codex/hooks.json and is managed by that command, never by hand). 'off' silences
+# an installed hook without touching the registration. on | off.
+hooks: off

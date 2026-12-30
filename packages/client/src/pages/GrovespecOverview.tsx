@@ -7,12 +7,30 @@
  * card — the provider degrades into `parseErrors` inside a 200 response
  * (Story 42.1), so the error card is for network/HTTP failures only and the
  * amber banner carries partial-parse failures.
+ *
+ * Format 2 (GroveSpec 1.0) answers on the same endpoint with its own response
+ * (`isGrovespecV2`): the same gate, notices and engine select, its own summary,
+ * next-step, packages and spec-docs cards, and the tree and loop cards that
+ * read both formats. When its runtime did not answer (`runtimeProblem`) a
+ * banner says so above the cards — every runtime-owned value below is then
+ * unknown, not empty.
+ *
+ * A newer bundled GroveSpec (`upgrade`, Story BS-52) is offered above the
+ * cards of either format — one panel outside the format branches, so its
+ * outcome stays on screen when the upgrade turns a format-1 answer into a
+ * format-2 one.
  */
 
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Info, PackageOpen } from 'lucide-react';
-import { GROVESPEC_FORMAT_VERSION, type GrovespecFormatVersion, type GrovespecStatusResponse } from '@hammoc/shared';
+import {
+  GROVESPEC_FORMAT_VERSION,
+  GROVESPEC_FORMAT_VERSIONS,
+  isGrovespecV2,
+  type GrovespecAnyStatusResponse,
+  type GrovespecFormatVersion,
+} from '@hammoc/shared';
 
 import { useProjectStore } from '../stores/projectStore.js';
 import { useMethodologyStatus } from '../hooks/useMethodologyStatus.js';
@@ -31,6 +49,20 @@ import { GrovespecNextStepCard } from '../components/overview/grovespec/Grovespe
 import { GrovespecLoopCard } from '../components/overview/grovespec/GrovespecLoopCard.js';
 import { GrovespecTreeCard } from '../components/overview/grovespec/GrovespecTreeCard.js';
 import { GrovespecSpecDocsCard } from '../components/overview/grovespec/GrovespecSpecDocsCard.js';
+import { GrovespecSummaryCardV2 } from '../components/overview/grovespec/GrovespecSummaryCardV2.js';
+import { GrovespecNextStepCardV2 } from '../components/overview/grovespec/GrovespecNextStepCardV2.js';
+import { GrovespecPackagesCard } from '../components/overview/grovespec/GrovespecPackagesCard.js';
+import { GrovespecSpecDocsCardV2 } from '../components/overview/grovespec/GrovespecSpecDocsCardV2.js';
+import { GrovespecUpgradePanel } from '../components/overview/grovespec/GrovespecUpgradePanel.js';
+
+/** The formats this dashboard reads, as the reader's language lists them ("1 and 2"). */
+function supportedFormats(language: string): string {
+  try {
+    return new Intl.ListFormat(language, { type: 'conjunction' }).format([...GROVESPEC_FORMAT_VERSIONS]);
+  } catch {
+    return GROVESPEC_FORMAT_VERSIONS.join(', ');
+  }
+}
 
 /**
  * Format-version gate banner (FORMATS.md "The format version", WeavedocVersionBanner
@@ -41,7 +73,7 @@ import { GrovespecSpecDocsCard } from '../components/overview/grovespec/Grovespe
  * Display and guidance only — the dashboard never runs the project's own CLI.
  */
 function GrovespecVersionBanner({ version }: { version: GrovespecFormatVersion }) {
-  const { t } = useTranslation('common');
+  const { t, i18n } = useTranslation('common');
   const mismatch = version.state === 'mismatch';
   return (
     <div
@@ -67,7 +99,7 @@ function GrovespecVersionBanner({ version }: { version: GrovespecFormatVersion }
         {mismatch
           ? t('overview.grovespecVersion.mismatchBody', {
               declared: version.declared ?? '?',
-              supported: GROVESPEC_FORMAT_VERSION,
+              supported: supportedFormats(i18n.language),
             })
           : t('overview.grovespecVersion.ambiguousBody')}
       </p>
@@ -87,6 +119,30 @@ function GrovespecPreVersioningNotice() {
       <p className="text-xs opacity-90">
         {t('overview.grovespecVersion.preVersioningBody', { supported: GROVESPEC_FORMAT_VERSION })}
       </p>
+    </div>
+  );
+}
+
+/**
+ * Format 2: the runtime's `status --json` failed. The tree and the documents
+ * below are still read from the files, but the next step, the packages, the
+ * gates and the backlog are the runtime's — unknown until it answers, so the
+ * banner says that before any card can be misread as "nothing to do".
+ */
+function GrovespecRuntimeProblemBanner({ problem }: { problem: string }) {
+  const { t } = useTranslation('common');
+  return (
+    <div
+      role="alert"
+      data-testid="grovespec-runtime-problem"
+      className="border rounded-xl p-4 bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+    >
+      <div className="flex items-center gap-2 mb-1">
+        <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+        <span className="text-sm font-medium">{t('overview.grovespecV2.runtimeProblemTitle')}</span>
+      </div>
+      <p className="text-xs opacity-90">{t('overview.grovespecV2.runtimeProblemBody')}</p>
+      <p className="mt-2 text-xs font-mono whitespace-pre-wrap break-words opacity-90">{problem}</p>
     </div>
   );
 }
@@ -145,7 +201,7 @@ function GrovespecSection({
   retry,
   projectSlug,
 }: {
-  data: GrovespecStatusResponse | null;
+  data: GrovespecAnyStatusResponse | null;
   isLoading: boolean;
   isRefreshing: boolean;
   error: string | null;
@@ -210,7 +266,41 @@ function GrovespecSection({
         </>
       )}
 
+      {/* BS-52: a newer bundled GroveSpec, offered for either format. */}
       {data && !gateClosed && (
+        <GrovespecUpgradePanel
+          projectSlug={projectSlug}
+          offer={data.upgrade}
+          onSettled={retry}
+          surface="dashboard"
+          engine={engineState.engine}
+        />
+      )}
+
+      {data && !gateClosed && isGrovespecV2(data) && (
+        <>
+          <MethodologyEngineSelect state={engineState} />
+          <GrovespecSummaryCardV2 data={data} isRefreshing={isRefreshing} />
+          {data.runtimeProblem !== undefined && <GrovespecRuntimeProblemBanner problem={data.runtimeProblem} />}
+          {parseNotice}
+          <GrovespecNextStepCardV2
+            data={data}
+            projectSlug={projectSlug}
+            isRefreshing={isRefreshing}
+            isStale={error !== null}
+            engine={engineState.engine}
+            launches={launches}
+          />
+          <GrovespecLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} isRefreshing={isRefreshing} isStale={error !== null} launches={launches} />
+          <GrovespecPackagesCard data={data} projectSlug={projectSlug} />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <GrovespecTreeCard data={data} projectSlug={projectSlug} />
+            <GrovespecSpecDocsCardV2 data={data} projectSlug={projectSlug} />
+          </div>
+        </>
+      )}
+
+      {data && !gateClosed && !isGrovespecV2(data) && (
         <>
           <MethodologyEngineSelect state={engineState} />
           {gate?.state === 'pre-versioning' && <GrovespecPreVersioningNotice />}
@@ -250,10 +340,10 @@ export function GrovespecOverview() {
   // The dispatcher (Story 43.3) routes here for STORE methodology === 'grovespec',
   // but the endpoint re-resolves from disk — after an external transition (other
   // device / CLI) the envelope can carry a different methodology's payload, and
-  // casting that into GrovespecStatusResponse would crash the derived readers.
+  // casting that into a GroveSpec response would crash the derived readers.
   // Gate the cast on the envelope's own discriminator; a mismatch renders the
   // empty state until the store catches up.
-  const data = methodology === 'grovespec' ? (status as GrovespecStatusResponse | null) : null;
+  const data = methodology === 'grovespec' ? (status as GrovespecAnyStatusResponse | null) : null;
 
   return (
     <>

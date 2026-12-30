@@ -157,3 +157,23 @@ describe('buildGrovespecTreeMeta — degradation', () => {
     expect(meta.ordered).toHaveLength(5);
   });
 });
+
+describe('buildGrovespecTreeMeta — the finished status (doneStatus)', () => {
+  const tree = () => [
+    node('TASK-1', 'root', 'built', {
+      children: [
+        node('TASK-2', 'built-dep', 'built'),
+        node('TASK-3', 'wip-dep', 'in-progress'),
+        node('TASK-4', 'consumer', 'planned', { blockedBy: ['TASK-2', 'TASK-3'] }),
+      ],
+    }),
+  ];
+
+  it('resolves a blocker at the given finished status (format 2: built)', () => {
+    expect(buildGrovespecTreeMeta(tree(), { doneStatus: 'built' }).unresolvedBlockedBy.get('TASK-4')).toEqual(['TASK-3']);
+  });
+
+  it('defaults to done, so a built blocker stays unresolved under format-1 reading', () => {
+    expect(buildGrovespecTreeMeta(tree()).unresolvedBlockedBy.get('TASK-4')).toEqual(['TASK-2', 'TASK-3']);
+  });
+});

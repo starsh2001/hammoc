@@ -22,10 +22,11 @@
 import {
   bmadStoryNum,
   buildGrovespecTreeMeta,
+  isGrovespecV2,
   methodologyActionSettledId,
   methodologyActionTarget,
   type BmadStatusResponse,
-  type GrovespecStatusResponse,
+  type GrovespecAnyStatusResponse,
   type RunnerInstanceRow,
   type SessionOriginEntry,
 } from '@hammoc/shared';
@@ -90,20 +91,23 @@ const GROVESPEC_REPEATING_STEPS = new Set(['review', 'fix']);
 
 /**
  * GroveSpec review / fix (review → fix → review → fix keeps each id): the
- * node's status and its review record's progress. A pass that moved the record, even partway, is
+ * target's status — the node's (format 1) or the work package's (format 2) —
+ * and its review record's progress. A pass that moved the record, even partway, is
  * progress — the next press resumes the cycle. See bmadLaunchRound.
  */
-export function grovespecLaunchRound(data: GrovespecStatusResponse, actionId: string): string | null {
+export function grovespecLaunchRound(data: GrovespecAnyStatusResponse, actionId: string): string | null {
   const [kind, step, ...rest] = actionId.split(':');
   if (kind !== 'grovespec' || !GROVESPEC_REPEATING_STEPS.has(step)) return null;
   const target = rest.join(':');
-  const node = buildGrovespecTreeMeta(data.tree).byId.get(target)?.node;
-  if (!node) return null;
+  const owner = isGrovespecV2(data)
+    ? data.packages.find((p) => p.id === target)
+    : buildGrovespecTreeMeta(data.tree).byId.get(target)?.node;
+  if (!owner) return null;
   const cycle = data.reviews.find((r) => r.nodeId === target && r.kind === 'review');
   const record = cycle
     ? [cycle.round ?? '', cycle.status ?? '', cycle.consecutivePasses ?? '', cycle.openIssues.length, cycle.approvedBy ?? '', cycle.reviewedCommit ?? ''].join(',')
     : 'none';
-  return `${node.status ?? ''}|${record}`;
+  return `${owner.status ?? ''}|${record}`;
 }
 
 /**

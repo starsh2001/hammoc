@@ -103,6 +103,15 @@ describe('RU-08 v2 #43 · #44 · #45 — withStoppedTurns', () => {
     expect(withStoppedTurns(before, [stop(['gone'])], SID)).toBe(before);
   });
 
+  it('⑸b nothing lands on a turn before the auto-compaction the shown list begins with', () => {
+    // A Claude reload shows only the newest compact epoch: its first message (the boundary)
+    // comes after the stopped turn ended. Before, the span opened on it and the turn's whole
+    // text was put in right after the boundary.
+    const boundary: HistoryMessage = { id: 'boundary', type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', timestamp: ts(40) };
+    const epoch = [boundary, user('summary', 39), said('a5', 'after compaction', 41)];
+    expect(withStoppedTurns(epoch, [stop(['gone'])], SID)).toBe(epoch);
+  });
+
   it('⑹ the same record builds the same list on every reload, and a merged list is left as it is', () => {
     const messages = () => [...earlier(), user('u2', 11), user('u3', 30)];
     const once = withStoppedTurns(messages(), [stop(['half'])], SID);

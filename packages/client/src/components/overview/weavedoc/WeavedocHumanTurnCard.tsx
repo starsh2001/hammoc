@@ -11,14 +11,19 @@
  * SM Decision 4) until Story 45.4 built the open-item sections and the documents
  * card; they now point there, and since ISSUE-131 the open-item sections carry
  * the dispositions themselves — so a row is the index entry and the section it
- * lands on is the workbench. Repeating a count the section also prints is what
+ * lands on is the workbench. Since Story BS-57 that workbench is the board: the
+ * conflict, human-queue, question and gap rows go to the board, where each item
+ * is a card with its processing dialog; the delta row still goes to its section. Repeating a count the section also prints is what
  * an index is FOR; it stops being that the moment a row names something the
- * reader cannot then act on. The two WeaveDoc 0.11.0 effect rows (a ruling
- * whose span moved, a correction of unclear scope) land on the materials card,
- * which opens the rows they name — the detail there says why each one waits.
- * When either is unknown no material carries the flag, so the row lands on the
- * parse-error alert instead: the server leaves one diagnostic there on every
- * path that makes them unknown, and its sentence says why.
+ * reader cannot then act on.
+ *
+ * Schema 4 (WeaveDoc 0.12.0) adds the runtime's review work: cards awaiting a
+ * re-judgment (`review`) and cards whose grounding needs a look (`uncurated`) —
+ * neither may answer until someone does it. Both numbers are the runtime's
+ * `list` summary verbatim, and each jumps to the truth browser opened on that
+ * category. When the runtime could not judge the mine the row says so with its
+ * reason: unknown is not zero, as with conflicts. (The 0.11.0 rows for moved
+ * rulings and unclear corrections are gone — displacement has no schema-4 role.)
  *
  * Which is why the full-text row is gone (ISSUE-131). It counted cards whose
  * body is itself the fact — lyrics, a prompt in full — and nothing is pending on
@@ -53,7 +58,7 @@
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { OverviewNotice } from '../OverviewNotice';
-import { weavedocCanonId, type WeavedocStatus } from '@hammoc/shared';
+import type { WeavedocStatus } from '@hammoc/shared';
 
 import type { WeavedocJumpTarget } from '../../../utils/weavedocArtifacts.js';
 
@@ -72,6 +77,9 @@ function Row({ id, children }: { id: string; children: React.ReactNode }) {
 }
 
 /** The shared jump chrome — the same underline the full-text row has always had. */
+/** The rows whose items are ruled on the board (Story BS-57) — their hint says so. */
+const BOARD_TARGETS: ReadonlySet<WeavedocJumpTarget> = new Set(['conflicts', 'humanQueue', 'questions', 'gaps']);
+
 const JUMP_CLASS =
   'underline underline-offset-2 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer';
 
@@ -86,13 +94,10 @@ export function WeavedocHumanTurnCard({ data, onJump }: WeavedocHumanTurnCardPro
     gaps,
     gapsLowConf,
     staleDocuments,
-    // Absent from an older (pre-0.11.0) server: it reads no effects, so there
-    // is nothing to show — never "unknown", which is null.
-    pendingDisplacements = 0,
-    correctionsToCheck = 0,
   } = openItems;
-  const displaced = data.effects?.displaced ?? [];
-  const corrections = data.effects?.corrections ?? [];
+  // Absent (an older server) is unknown too: the runtime's account was never read.
+  const current = data.currentTruths;
+  const summary = current?.state === 'ok' ? current.summary : undefined;
 
   // Ownership says WHO is allowed to rule, so `user-only 2` and `machine 2`
   // mean entirely different things to the reader — they are never summed into
@@ -113,7 +118,9 @@ export function WeavedocHumanTurnCard({ data, onJump }: WeavedocHumanTurnCardPro
   const jump = (
     target: WeavedocJumpTarget,
     label: React.ReactNode,
-    titleKey = 'overview.weavedocHumanTurn.jumpToDetail',
+    titleKey = BOARD_TARGETS.has(target)
+      ? 'overview.weavedocHumanTurn.jumpToBoard'
+      : 'overview.weavedocHumanTurn.jumpToDetail',
   ): React.ReactNode =>
     onJump ? (
       <button onClick={() => onJump(target)} title={t(titleKey)} className={JUMP_CLASS}>
@@ -202,76 +209,49 @@ export function WeavedocHumanTurnCard({ data, onJump }: WeavedocHumanTurnCardPro
     );
   }
 
-  // ⑥ rulings whose span moved (0.11.0): a [displaced] line whose fragment
-  // changed keeps its whole section from answering until the user rebinds or
-  // releases it with their own words — a decision only they can make. Unknown
-  // is not zero, as with conflicts. The count jumps to the materials card,
-  // which opens the rows it names: their detail says why each ruling waits.
-  // Unknown jumps to the parse-error alert, whose diagnostic says why.
-  const pendingMaterials = [
-    ...new Set(displaced.filter((d) => d.state === 'pending').map((d) => d.material)),
-  ];
-  if (pendingDisplacements === null) {
+  // ⑥ the runtime's review work (schema 4): re-judgments and grounding to look
+  // at. Unknown is a row of its own, with the runtime's reason — never a zero.
+  if (summary === undefined) {
     rows.push(
-      <Row id="displaced" key="displaced">
-        {jump(
-          'parseErrors',
-          <b>{t('overview.weavedocHumanTurn.displacedUnknown')}</b>,
-          'overview.weavedocHumanTurn.jumpToParseErrors',
+      <Row id="current" key="current">
+        <b>
+          {t('overview.weavedocHumanTurn.currentUnknown', {
+            reason: current?.reason ?? t('overview.weavedocCurrent.noReason'),
+          })}
+        </b>
+        {current?.message !== undefined && (
+          <span className="text-gray-500 dark:text-gray-400"> ({current.message})</span>
         )}
       </Row>,
     );
-  } else if (pendingDisplacements > 0) {
-    rows.push(
-      <Row id="displaced" key="displaced">
-        {jump(
-          'materialsPending',
-          <b>{t('overview.weavedocHumanTurn.displaced', { count: pendingDisplacements })}</b>,
-          'overview.weavedocHumanTurn.jumpToMaterials',
-        )}{' '}
-        <span className="text-gray-500 dark:text-gray-400">({pendingMaterials.join(', ')})</span>
-      </Row>,
-    );
-  }
-  // ⑦ corrections that resolve to no single section on a material that answers
-  // from its own lines — the material answers nothing until someone looks. The
-  // count jumps to those materials, as ⑥ does.
-  // Unknown with the rulings known: a correction targets a material this
-  // dashboard could not list (a linked folder), so whether it answers is not known.
-  if (correctionsToCheck === null && pendingDisplacements !== null) {
-    rows.push(
-      <Row id="corrections" key="corrections">
-        {jump(
-          'parseErrors',
-          <b>{t('overview.weavedocHumanTurn.correctionsUnknown')}</b>,
-          'overview.weavedocHumanTurn.jumpToParseErrors',
-        )}
-      </Row>,
-    );
-  } else if (correctionsToCheck !== null && correctionsToCheck > 0) {
-    // The same set the server counted: needs-check corrections on live
-    // fragments-basis targets (a truths-basis target answers through its cards).
-    const answering = new Set(
-      data.materials
-        .filter((m) => m.status !== 'retracted' && m.answerBasis === 'fragments')
-        .map((m) => weavedocCanonId(m.id) ?? m.id),
-    );
-    const unclear = corrections
-      .filter((c) => c.scope === 'needs-check' && answering.has(c.target))
-      .map((c) => `${c.by} → ${c.target}`);
-    rows.push(
-      <Row id="corrections" key="corrections">
-        {jump(
-          'materialsUnclear',
-          <b>{t('overview.weavedocHumanTurn.corrections', { count: correctionsToCheck })}</b>,
-          'overview.weavedocHumanTurn.jumpToMaterials',
-        )}{' '}
-        <span className="text-gray-500 dark:text-gray-400">({unclear.join(', ')})</span>
-      </Row>,
-    );
+  } else {
+    const work = [
+      { key: 'review', target: 'truthsReview', count: summary.counts.review ?? 0 },
+      { key: 'uncurated', target: 'truthsUncurated', count: summary.counts.uncurated ?? 0 },
+    ].filter((w) => w.count > 0) as Array<{ key: string; target: WeavedocJumpTarget; count: number }>;
+    if (work.length > 0) {
+      rows.push(
+        <Row id="truthWork" key="truthWork">
+          <b>{t('overview.weavedocHumanTurn.truthWork')}</b>
+          {' — '}
+          {work.map((w, i) => (
+            <Fragment key={w.key}>
+              {i > 0 && <span>{' · '}</span>}
+              <span data-testid={`weavedoc-human-${w.key}`}>
+                {jump(
+                  w.target,
+                  t(`overview.weavedocHumanTurn.${w.key}`, { count: w.count }),
+                  'overview.weavedocHumanTurn.jumpToTruths',
+                )}
+              </span>
+            </Fragment>
+          ))}
+        </Row>,
+      );
+    }
   }
 
-  // ⑧ stale documents
+  // ⑦ stale documents
   if (staleDocuments > 0) {
     rows.push(
       <Row id="stale" key="stale">

@@ -18,6 +18,7 @@ import {
 } from '../components/settings/HarnessWorkbenchSection';
 import { BmadConfigPanel } from '../components/settings/BmadConfigPanel';
 import { MethodologyLoopMaxSetting } from '../components/settings/MethodologyLoopMaxSetting';
+import { GrovespecVersionSetting } from '../components/settings/GrovespecVersionSetting';
 import { ContextBuilderPanel } from '../components/settings/ContextBuilderPanel';
 import { ObservabilityPanel } from '../components/settings/ObservabilityPanel';
 import { MarketplacePanel } from '../components/settings/MarketplacePanel';
@@ -95,7 +96,7 @@ export function ProjectSettingsPage() {
     { key: 'general', label: t('settings:harness.workbench.nav.general', 'General') },
     { key: 'harness', label: t('common:tabs.harnessWorkbench', 'Harness Workbench') },
     ...(isBmadProject
-      ? [{ key: 'bmad' as const, label: t('settings:harness.bmad.nav.title', 'BMad 설정') }]
+      ? [{ key: 'bmad' as const, label: t('settings:harness.bmad.nav.title', 'BMad v4 설정') }]
       : []),
     ...(isGrovespecProject
       ? [{ key: 'grovespec' as const, label: t('settings:harness.grovespec.nav.title', 'GroveSpec 설정') }]
@@ -244,7 +245,10 @@ export function ProjectSettingsPage() {
             </div>
           )}
           {activeSection === 'grovespec' && (
-            <MethodologyLoopMaxSetting projectSlug={projectSlug} settingKey="grovespecLoopMax" />
+            <div className="space-y-8">
+              <GrovespecVersionSetting projectSlug={projectSlug} />
+              <MethodologyLoopMaxSetting projectSlug={projectSlug} settingKey="grovespecLoopMax" />
+            </div>
           )}
           {activeSection === 'contextBuilder' && <ContextBuilderPanel projectSlug={projectSlug} />}
           {activeSection === 'observability' && <ObservabilityPanel projectSlug={projectSlug} />}

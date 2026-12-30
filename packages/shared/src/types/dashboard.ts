@@ -12,11 +12,16 @@ export interface DashboardProjectStatus {
    */
   unreadSessionCount?: number;
   /**
-   * Story 53.2: script-runner instance TREES (grouped by root identity) with
-   * at least one running/awaiting-children member. Emitted only when > 0 —
-   * with zero instances the field is absent and the card looks like today.
+   * Script-runner INSTANCES (children included) in the running state. An
+   * awaiting-children parent is not counted — its children are. Emitted only
+   * when > 0 — with zero instances the field is absent and the card looks
+   * like today.
    */
   runnerRunningCount?: number;
+  /** Runner instances in the paused state. Emitted only when > 0. */
+  runnerPausedCount?: number;
+  /** Runner instances in the error-paused state. Emitted only when > 0. */
+  runnerErrorPausedCount?: number;
 }
 
 export interface DashboardStatusResponse {

@@ -148,6 +148,8 @@
       "preview": "Visualizar"
     },
     "markdownDesc": "Modo padrão ao abrir arquivos markdown.",
+    "largeFileThreshold": "Tamanho de arquivo grande",
+    "largeFileThresholdDesc": "Um arquivo de texto maior que isto pergunta antes de abrir no editor; se não abrir, você pode baixá-lo. 0 = sempre abrir sem perguntar. Deixe vazio para usar o padrão ({{default}} MB). O arquivo nunca é cortado.",
     "fileExplorerView": "Visualização padrão do explorador de arquivos",
     "fileExplorerOption": {
       "grid": "Visualização Finder",
@@ -225,7 +227,9 @@
     "cliBinaryPathDesc": "Substituição manual do caminho do executável claude. Deixe vazio para a detecção automática.",
     "cliBinaryPathPlaceholder": "Detecção automática (deixar vazio)",
     "cliPtyMirror": "Espelho de tela do claude",
-    "cliPtyMirrorDesc": "Mostra um terminal somente leitura espelhando a tela do claude durante conversas no modo CLI (ativado por padrão — desative aqui). Navegadores novos ou recarregados sincronizam com a tela atual, então todos os dispositivos mostram a mesma visão."
+    "cliPtyMirrorDesc": "Mostra um terminal somente leitura espelhando a tela do claude durante conversas no modo CLI (ativado por padrão — desative aqui). Navegadores novos ou recarregados sincronizam com a tela atual, então todos os dispositivos mostram a mesma visão.",
+    "securityOverride": "Abrir o bloqueado por segurança após um aviso",
+    "securityOverrideDesc": "Quando algo é bloqueado por segurança (o isolamento de uma visualização HTML, um caminho de rede compartilhado, uma imagem externa), um aviso aparece no local e permite abrir aquele item. Desligado: bloqueia sem aviso."
   },
   "toast": {
     "themeChanged": "Tema alterado",
@@ -362,11 +366,22 @@
     "debugClientLogLevelDesc": "Substitui o nível de log do console do navegador",
     "debugTestEndpoints": "Endpoints de teste",
     "debugTestEndpointsDesc": "Habilita as rotas de diagnóstico /api/debug/*",
-    "nextSession": "Aplica-se a partir da próxima sessão"
+    "nextSession": "Aplica-se a partir da próxima sessão",
+    "safeRestart": {
+      "question": "Como aplicar?",
+      "whenIdle": "Quando o trabalho em andamento terminar",
+      "whenIdleDesc": "A fila e as execuções aguardam; reinicia quando nada estiver em andamento e depois tudo continua.",
+      "now": "Agora, com segurança",
+      "nowDesc": "As conversas em andamento são solicitadas a parar em um ponto seguro e continuam após o reinício. O trabalho que não parar em 10 minutos é interrompido.",
+      "immediate": "Imediatamente",
+      "immediateDesc": "Reinicia assim que a compilação ou a instalação estiver pronta. Conversas e execuções em andamento são interrompidas.",
+      "immediateCuts": "Em andamento agora: {{conversations}} conversa(s) e {{runners}} execução(ões) — serão interrompidas pelo reinício.",
+      "immediateCutsJobs": "Isto também interrompe: {{list}}. Um backup interrompido recomeça quando o servidor volta e continua do que já foi enviado; o resto precisa ser iniciado de novo."
+    }
   },
   "confirm": {
-    "serverRestart": "Isso irá recompilar e reiniciar o servidor. Continuar?",
-    "updateVersion": "Isso irá atualizar para v{{version}} e reiniciar o servidor. Continuar?",
+    "serverRestart": "Isso compila o servidor à parte do que está em execução e o reinicia assim que a compilação estiver pronta. Se a compilação falhar, o servidor atual continua rodando. Continuar?",
+    "updateVersion": "Isso instala primeiro a v{{version}} em uma pasta à parte para conferir e reinicia o servidor assim que ela for instalada. Se não instalar, a versão atual continua rodando. Continuar?",
     "resetAllSettings": "Redefinir todas as configurações do projeto.\n\n• Todas as sobrescritas de motor (Claude, Codex, motor padrão) serão removidas\n• A ocultação do projeto será desabilitada\n\nContinuar?",
     "codexDangerSandbox": "danger-full-access remove por padrão o sandbox do sistema de arquivos para novas sessões do Codex. Continuar?"
   },
@@ -463,11 +478,11 @@
     "permissionMode": "Modo de permissão",
     "permissionDefaultTag": "padrão",
     "permissionNote": "Você pode alterar o modo de permissão padrão em {{settings}} > {{global}} > {{claudeGlobal}} ou em {{project}}. Esses modos se aplicam às conversas do Claude; as do Codex seguem as políticas de aprovação e sandbox de {{codexGlobal}}.",
-    "bmadMethod": "Integração com BMad Method",
+    "bmadMethod": "Integração com BMad Method v4",
     "bmadMethodItems": [
-      "BMad Method é um framework de fluxo de trabalho de desenvolvimento com IA",
-      "Instale o BMad Core em um projeto pelo botão \"BMad Setup\" na página do projeto",
-      "Após a instalação, invoque rapidamente agentes especializados pelo botão de agente BMad (canto inferior direito do chat)",
+      "BMad Method v4 é um framework de fluxo de trabalho de desenvolvimento com IA",
+      "Instale o BMad v4 Core em um projeto pelo botão \"BMad v4 Setup\" na página do projeto",
+      "Após a instalação, invoque rapidamente agentes especializados pelo botão de agente BMad v4 (canto inferior direito do chat)",
       "Agentes: SM (Scrum Master), PM (Gerente de Projeto), Dev (Desenvolvedor), QA (Garantia de Qualidade), etc."
     ],
     "keyboardShortcuts": "Atalhos de teclado",
@@ -636,17 +651,19 @@
     "help": "Ajuda",
     "about": "Sobre",
     "schedules": "Agendamentos",
-    "runner": "Executor de scripts"
+    "runner": "Executor de scripts",
+    "accessories": "Acessórios",
+    "accessoriesG2": "G2"
   },
   "harness": {
     "lateSaveFailed": "Não foi possível salvar sua última alteração em {{file}}: {{message}}",
     "bmad": {
       "nav": {
-        "title": "Configurações do BMad"
+        "title": "Configurações do BMad v4"
       },
-      "title": "BMad core-config.yaml",
+      "title": "BMad v4 core-config.yaml",
       "loading": "Carregando…",
-      "requiredKeyEmptyWarning": "O BMad exige esta chave — salvar um valor vazio pode impedir que os agentes carreguem corretamente.",
+      "requiredKeyEmptyWarning": "O BMad v4 exige esta chave — salvar um valor vazio pode impedir que os agentes carreguem corretamente.",
       "groupTitles": {
         "general": "Geral",
         "qa": "QA",
@@ -733,7 +750,7 @@
         },
         "slashPrefix": {
           "label": "Prefixo de barra",
-          "description": "Prefixo dos comandos de barra do BMad (ex.: BMad → /BMad:agents:dev)."
+          "description": "Prefixo dos comandos de barra do BMad v4 (ex.: BMad → /BMad:agents:dev)."
         }
       },
       "widgets": {
@@ -760,14 +777,14 @@
       },
       "unknownKeys": {
         "title": "Chaves desconhecidas",
-        "description": "Chaves que este editor não reconhece (extensões do esquema BMad ou chaves personalizadas). São preservadas como estão ao salvar.",
+        "description": "Chaves que este editor não reconhece (extensões do esquema BMad v4 ou chaves personalizadas). São preservadas como estão ao salvar.",
         "readOnly": "Somente leitura — edite-as no modo Raw."
       },
       "raw": {
         "toggleToRaw": "Raw",
         "toggleToForm": "Formulário",
         "parseError": "Erro de sintaxe YAML — corrija no modo Raw e tente novamente.",
-        "diskParseError": "Este arquivo não pode ser lido como configuração do BMad, então o formulário não está disponível. Corrija o texto aqui e salve — o formulário volta a abrir quando o arquivo puder ser lido.",
+        "diskParseError": "Este arquivo não pode ser lido como configuração do BMad v4, então o formulário não está disponível. Corrija o texto aqui e salve — o formulário volta a abrir quando o arquivo puder ser lido.",
         "save": "Salvar",
         "cancel": "Cancelar",
         "discardAndSwitch": "Descartar e alternar",
@@ -1227,7 +1244,7 @@
           "description": "Nome do branch git atual."
         },
         "activeBmadStory": {
-          "label": "História BMad ativa",
+          "label": "História BMad v4 ativa",
           "description": "Título + status do arquivo de história modificado mais recentemente."
         },
         "recentCommits": {
@@ -1597,7 +1614,7 @@
         "bashExec": "!cmd",
         "pluginRoot": "${CLAUDE_PLUGIN_ROOT}"
       },
-      "bmadMirrorMarker": "Espelho .bmad-core — gerenciado pelo BMad",
+      "bmadMirrorMarker": "Espelho .bmad-core — gerenciado pelo BMad v4",
       "banner": {
         "appliesNextMessage": "Salvo. Entrará em vigor na próxima mensagem.",
         "paletteCount_one": "1 comando disponível no chat / paleta.",
@@ -2270,7 +2287,7 @@
           "exportButton": "Exportar",
           "exporting": "Exportando…",
           "downloadSuccess": "Pacote baixado: {{filename}}",
-          "methodologyOwnedNote": "Comandos e skills que o BMad, o GroveSpec ou o WeaveDoc instalam e gerenciam (incluindo qualquer arquivo dentro das pastas deles) ficam de fora — instale a metodologia no projeto de destino."
+          "methodologyOwnedNote": "Comandos e skills que o BMad v4, o GroveSpec ou o WeaveDoc instalam e gerenciam (incluindo qualquer arquivo dentro das pastas deles) ficam de fora — instale a metodologia no projeto de destino."
         },
         "sections": {
           "claude-md": "CLAUDE.md",
@@ -2279,7 +2296,7 @@
           "agents": "Agentes",
           "hooks": "Hooks",
           "mcp": "MCP",
-          "bmad": "Configuração do BMad"
+          "bmad": "Configuração do BMad v4"
         },
         "secretsPolicy": {
           "excluded": "Excluídos (padrão)",
@@ -2602,7 +2619,7 @@
       "cancelling": "Cancelando…",
       "checkingDestination": "Verificando o destino… (até 1 minuto)",
       "incremental": "Incremental — apenas o que mudou é enviado.",
-      "cancelledDetail": "Nenhum snapshot foi criado. Os dados enviados antes do cancelamento permanecem no repositório e não são reaproveitados, porque o Hammoc nunca faz prune.",
+      "cancelledDetail": "Nenhum snapshot foi criado. O que foi enviado antes dos últimos ~10 minutos é reaproveitado pelo próximo backup, que continua a partir daí.",
       "scope": {
         "global": "global",
         "project": "projeto"
@@ -2768,11 +2785,13 @@
       "disconnectConfirm": "Desconectar",
       "disconnected": "O destino de backup foi desconectado. O backup está desligado.",
       "disconnectFailed": "Não foi possível desconectar o destino de backup.",
-      "verify": "Verificar novamente"
+      "verify": "Verificar novamente",
+      "gdrive": "Google Drive",
+      "gdriveHint": "Entre com sua conta do Google e o Hammoc guarda os backups em uma pasta própria no seu Drive. O Hammoc não consegue ver nada fora dessa pasta."
     },
     "connector": {
       "title": "Conector de armazenamento de rede",
-      "missing": "Conectar a um NAS exige um pequeno programa auxiliar (rclone). O Hammoc baixa uma cópia verificada para a própria pasta — um clique, sem configuração.",
+      "missing": "Conectar a um NAS ou ao Google Drive exige um pequeno programa auxiliar (rclone). O Hammoc baixa uma cópia verificada para a própria pasta — um clique, sem configuração.",
       "install": "Instalar conector",
       "installing": "Instalando…",
       "installed": "Conector instalado."
@@ -2781,7 +2800,7 @@
       "title": "Use uma credencial somente de anexação",
       "body": "Emita uma chave sem permissão de exclusão (no Backblaze B2, crie uma chave de aplicação excluindo deleteFiles). O Hammoc nunca executa um comando restic que apague dados, e uma credencial somente de anexação mantém essa garantia mesmo que outra coisa acesse o bucket.",
       "noGuaranteeTitle": "Este destino não tem proteção contra exclusão",
-      "noGuaranteeBody": "O Hammoc em si nunca apaga dados de backup. Mas uma pasta ou uma conta de NAS não pode receber uma chave sem permissão de exclusão, então qualquer outra coisa que alcance esse local — inclusive malware neste PC — pode remover os backups. Para proteção mais forte, use armazenamento em nuvem com uma chave append-only."
+      "noGuaranteeBody": "O Hammoc em si nunca apaga dados de backup. Mas uma pasta, uma conta de NAS ou o Google Drive não pode receber uma chave sem permissão de exclusão, então qualquer outra coisa que alcance esse local — inclusive malware neste PC — pode remover os backups. Para proteção mais forte, use armazenamento em nuvem com uma chave append-only."
     },
     "password": {
       "title": "Senha do repositório",
@@ -2821,7 +2840,8 @@
       "network": "Não foi possível alcançar o destino.",
       "permissionDenied": "Permissão negada no destino.",
       "repoLocked": "O repositório está bloqueado por uma operação interrompida. O Hammoc nunca remove um bloqueio sozinho — em um destino somente de anexação o bloqueio não se resolve sem permissão de exclusão, então apague o arquivo em locks/ no destino ou execute \"restic unlock\" você mesmo.",
-      "unknown": "A verificação falhou por um motivo não reconhecido."
+      "unknown": "A verificação falhou por um motivo não reconhecido.",
+      "gdriveSignedOut": "O login do Google não é mais válido (foi revogado ou expirou). Entre no Google novamente."
     },
     "existingRepository": {
       "title": "Já existe um repositório neste destino",
@@ -2836,7 +2856,7 @@
       "discover": "Procurar IDs de máquina",
       "noCandidates": "Nenhuma pasta de ID de máquina encontrada nesse caminho.",
       "machineId": "ID da máquina",
-      "machineIdManualHint": "Nome da pasta sob hammoc/ no destino (console do bucket ou navegador de arquivos do NAS)",
+      "machineIdManualHint": "Nome da pasta sob hammoc/ no destino (console do bucket, navegador de arquivos do NAS ou site do Drive)",
       "password": "Senha do repositório",
       "submit": "Verificar e reconectar",
       "close": "Fechar",
@@ -2977,8 +2997,9 @@
           "forget": "Marque para remoção os registros de snapshots fora da janela de retenção (ajuste 90d como preferir).",
           "prune": "Reescreva o repositório e libere o espaço de fato.",
           "unlock": "Libere um lock obsoleto (exige permissão de exclusão).",
-          "deleteLocks": "…ou apague diretamente os arquivos em locks/ no destino (no S3, pelo console do bucket; em um NAS, pelo navegador de arquivos).",
-          "noLockReads": "A lista e as comparações de snapshots do Hammoc nunca tomam locks, então continuam funcionando sob um lock obsoleto."
+          "deleteLocks": "…ou apague diretamente os arquivos em locks/ no destino (no S3, pelo console do bucket; em um NAS, pelo navegador de arquivos; no Google Drive, pelo site do Drive).",
+          "noLockReads": "A lista e as comparações de snapshots do Hammoc nunca tomam locks, então continuam funcionando sob um lock obsoleto.",
+          "envGdrive": "Faça o rclone abrir a mesma pasta do Drive. O login do Hammoc não pode ser reaproveitado aqui, então use o login do próprio rclone: execute \"rclone authorize drive\", entre no navegador e cole o token impresso no marcador. Isso dá ao rclone acesso a todo o seu Drive — remova-o no acesso de terceiros da sua conta do Google ao terminar."
         }
       }
     },
@@ -2989,6 +3010,30 @@
       "hamiOffLink": "Abrir Configurações globais",
       "toolsOff": "As ferramentas de backup do Hammoc estão desativadas para {{name}}. Ative-as nas configurações de {{name}}.",
       "toolsOffLink": "Abrir {{name}}"
+    },
+    "gdrive": {
+      "unavailable": "Esta versão do Hammoc ainda não consegue se conectar ao Google Drive. Escolha outro destino por enquanto.",
+      "account": "Conta do Google",
+      "accountUnknown": "(conectado)",
+      "switchAccount": "Entrar com outra conta",
+      "signIn": "Entrar com o Google",
+      "signInHint": "Você recebe um código curto para digitar em google.com/device — neste dispositivo ou em outro, como o celular.",
+      "starting": "Obtendo um código de login…",
+      "codeInstructions": "Abra este endereço em qualquer dispositivo, entre no Google e digite o código abaixo. Esta tela avança sozinha quando você aprovar.",
+      "waiting": "Aguardando sua aprovação…",
+      "cancel": "Cancelar",
+      "loginError": {
+        "denied": "O login foi recusado. Tente de novo se não foi intencional.",
+        "expired": "O código expirou antes de ser usado. Entre de novo para receber outro.",
+        "failed": "Não foi possível entrar no Google. Verifique a rede e tente novamente."
+      },
+      "folder": "Pasta de backup",
+      "newFolder": "Criar uma pasta nova",
+      "newFolderName": "Nome da pasta nova",
+      "reconnectNeedsFolder": "Reconectar adota um backup que já existe — escolha a pasta que o contém, não uma pasta nova.",
+      "defaultFolderName": "Hammoc Backup",
+      "folderHint": "Só aparecem as pastas que o Hammoc criou. Você pode mover ou renomear a pasta no Drive depois — os backups continuam.",
+      "createFolderFailed": "Não foi possível criar a pasta: {{message}}"
     }
   },
   "schedules": {
@@ -3129,5 +3174,107 @@
       "hammocToolsOverride": "Ferramentas do Hammoc",
       "sessionPermission": "Modo de permissão lembrado desta conversa"
     }
+  },
+  "g2": {
+    "intro": "Use este Hammoc a partir dos óculos Even Realities G2. O plugin dos óculos e o Hammoc se encontram por um servidor relay; as mensagens são criptografadas de ponta a ponta, então o relay não consegue lê-las. A voz vai direto do telefone para a Soniox.",
+    "enable": "Usar os óculos G2",
+    "enableHint": "Enquanto desativado, nada se conecta ao relay.",
+    "relayStatus": "Conexão com o relay",
+    "relayState": {
+      "off": "Desativado",
+      "connecting": "Conectando…",
+      "connected": "Conectado",
+      "disconnected": "Desconectado"
+    },
+    "glassesConnected": "Óculos conectados: {{count}}",
+    "relayError": "Último erro: {{error}}",
+    "soniox": {
+      "title": "Chave de API da Soniox",
+      "placeholder": "Cole sua chave de API da Soniox",
+      "saveVerify": "Verificar e salvar",
+      "verifying": "Verificando…",
+      "saved": "Salva (termina em {{hint}})",
+      "check": "Verificar",
+      "change": "Alterar",
+      "remove": "Remover",
+      "checkOk": "A chave funciona.",
+      "checkFailed": "A chave não funcionou: {{error}}",
+      "savedToast": "Chave da Soniox salva.",
+      "removedToast": "Chave da Soniox removida.",
+      "hint": "Usada para a entrada de voz nos óculos. O Hammoc emite uma chave temporária de uso único para cada fala, então sua chave nunca sai deste computador.",
+      "getKey": "Obtenha uma chave no console da Soniox"
+    },
+    "pairing": {
+      "title": "Pareamento",
+      "hint": "No plugin dos óculos escolha Parear e escaneie este QR com a câmera do telefone.",
+      "offHint": "Ative o G2 primeiro para que os óculos possam se conectar depois do pareamento.",
+      "show": "Mostrar QR de pareamento",
+      "close": "Fechar",
+      "qrAlt": "Código QR de pareamento do G2",
+      "warning": "Este QR é a chave deste Hammoc. Não o mostre a ninguém e feche-o quando terminar.",
+      "loadFailed": "Não foi possível carregar o QR de pareamento."
+    },
+    "reset": {
+      "title": "Chaves",
+      "button": "Criar novas chaves",
+      "hint": "Para um telefone perdido: os telefones pareados antes não conseguirão mais se conectar.",
+      "confirmTitle": "Criar novas chaves?",
+      "confirmMessage": "Os telefones pareados antes não conseguirão mais se conectar. Pareie cada telefone de novo com o novo QR.",
+      "done": "Novas chaves criadas. Pareie os óculos de novo."
+    },
+    "advanced": {
+      "title": "Avançado",
+      "relayUrl": "Endereço do relay",
+      "relayUrlHint": "Padrão: {{url}}. Altere apenas para usar seu próprio relay. Deve começar com wss:// e, depois de alterar, os óculos precisam ser pareados de novo.",
+      "useDefault": "Usar o padrão",
+      "invalid": "Digite um endereço que comece com wss://."
+    },
+    "toggledOn": "G2 ativado.",
+    "toggledOff": "G2 desativado.",
+    "saveFailed": "Não foi possível salvar: {{error}}",
+    "loadFailed": "Não foi possível carregar as configurações do G2."
+  },
+  "codexImageCleanup": {
+    "title": "Limpeza de imagens",
+    "description": "Libera espaço em disco removendo as imagens que os registros de conversas encerradas do Codex nunca mais usarão. As imagens que as ferramentas devolveram antes de uma compactação do contexto são removidas (o histórico mostra uma nota de \"removida\" no lugar), e das imagens geradas só a cópia dentro do registro é removida (o PNG permanece). As conversas ainda podem continuar.",
+    "idleLabel": "Conversas",
+    "idle1": "Sem uso há mais de 1 dia",
+    "idle7": "Sem uso há mais de 7 dias",
+    "idle30": "Sem uso há mais de 30 dias",
+    "check": "Verificar",
+    "checking": "Verificando…",
+    "candidates": "{{count}} conversas · {{size}} (de {{total}} · {{totalSize}})",
+    "candidates_one": "{{count}} conversa · {{size}} (de {{total}} · {{totalSize}})",
+    "skipped": "Ignoradas: {{list}}",
+    "skippedRecent": "usadas recentemente {{count}}",
+    "skippedRunning": "respondendo {{count}}",
+    "skippedForkSource": "referenciadas por posição a partir de outra conversa {{count}}",
+    "skippedZstd": "registros comprimidos (sem zstd) {{count}}",
+    "historyIndex": "Índice de histórico do Codex {{size}} — diminui na parte das conversas limpas.",
+    "lastBackup": "Último backup: {{when}}",
+    "noBackup": "Nunca houve um backup. As imagens removidas não podem ser recuperadas.",
+    "blocked": {
+      "backup-running": "Há um backup ou restauração em andamento. Você pode começar quando terminar.",
+      "already-running": "Uma limpeza já está em andamento.",
+      "sqlite-unsupported": "O Node.js deste servidor não consegue abrir o índice de histórico do Codex (é preciso Node.js 22.5 ou posterior)."
+    },
+    "start": "Iniciar limpeza",
+    "confirmTitle": "Limpar as imagens do Codex?",
+    "confirmMessage": "Imagens serão removidas de {{count}} conversas. As imagens removidas não podem ser recuperadas neste PC (um backup anterior as mantém). As conversas ainda podem continuar.",
+    "confirmMessage_one": "Imagens serão removidas de {{count}} conversa. As imagens removidas não podem ser recuperadas neste PC (um backup anterior as mantém). A conversa ainda pode continuar.",
+    "confirmButton": "Limpar",
+    "progress": "Limpando {{done}}/{{total}} · {{freed}} liberados",
+    "progressIndex": "Reduzindo o índice de histórico do Codex… · {{freed}} liberados",
+    "cancel": "Parar",
+    "resultCompleted": "Concluído: {{changed}} conversas limpas · {{freed}} liberados",
+    "resultCancelled": "Parado: {{changed}} conversas limpas · {{freed}} liberados",
+    "resultFailed": "A limpeza falhou: {{reason}}",
+    "resultBreakdown": "registros {{records}} · cópias de imagens do Hammoc {{copies}} · índice de histórico do Codex {{index}} · {{images}} imagens, {{generated}} cópias de imagens geradas",
+    "resultErrors": "{{count}} conversas não puderam ser limpas e foram mantidas como estavam.",
+    "resultErrors_one": "{{count}} conversa não pôde ser limpa e foi mantida como estava.",
+    "resultIndexDeferred": "Uma conversa do Codex estava respondendo, então o índice de histórico do Codex ficou como estava. Execute a limpeza de novo quando ela terminar para reduzi-lo.",
+    "resultChanged": "{{count}} conversas mudaram durante a leitura e foram ignoradas.",
+    "resultChanged_one": "{{count}} conversa mudou durante a leitura e foi ignorada.",
+    "startFailed": "Não foi possível iniciar a limpeza."
   }
 }

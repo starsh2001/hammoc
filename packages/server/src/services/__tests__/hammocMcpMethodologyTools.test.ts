@@ -110,7 +110,7 @@ function grovespec(): GrovespecStatusResponse {
 
 function weavedoc(): WeavedocStatus {
   return {
-    mineVersion: { state: 'supported', projectVersion: 3, configVersion: 3 },
+    mineVersion: { state: 'supported', projectVersion: 4, configVersion: 4 },
     config: { paths: { inbox: 'i', materials: 'm', truths: 't', documents: 'd' } },
     project: { exists: true, roles: [], requiredTags: [] },
     truths: [], materials: [], documents: [],
@@ -121,9 +121,9 @@ function weavedoc(): WeavedocStatus {
     questions: [{ status: 'open', text: 'Who owns billing?', waiting: true, unrecognized: false }],
     gaps: [],
     derived: {
-      counts: { truths: 1, tags: 0, materials: 1, documents: 0, fullText: 0, verifiedBound: 0 },
+      counts: { truths: 1, tags: 0, materials: 1, documents: 0, fullText: 0 },
       openItems: { conflicts: 1, questions: 1, questionsUnrecognized: 0, gaps: 0, gapsLowConf: 0, gapsMalformed: 0, humanQueueOpen: { userOnly: 0, recommended: 0, machine: 0, untagged: 0 }, unconfirmedDeltaBlocks: 0, staleDocuments: 0 },
-      verification: { truths: { verified: 1, stale: 0, failed: 0, 'legacy-unbound': 0, unrecorded: 0 }, materials: {} },
+      verification: { materials: {} },
       provenance: {}, intake: {}, tagFrequency: [], truthsBySource: [], unminedMaterialIds: [], conflictInvolvedTruthIds: [],
     },
   } as unknown as WeavedocStatus;

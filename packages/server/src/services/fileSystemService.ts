@@ -9,6 +9,7 @@ import { createReadStream } from 'fs';
 import type { ReadStream } from 'fs';
 import { randomBytes } from 'crypto';
 import path from 'path';
+import os from 'os';
 import {
   isInsideProjectOnDisk,
   realProjectRootOf,
@@ -16,7 +17,7 @@ import {
   validateReadPathOnDisk,
 } from '../middleware/pathGuard.js';
 import { fileWatcherService } from './fileWatcherService.js';
-import { detectTextEncoding, getMimeType, MAX_FILE_SIZE, isProtectedPath, textEncodingOfBytes } from '../utils/pathUtils.js';
+import { detectTextEncoding, getMimeType, isProtectedPath, textEncodingOfBytes } from '../utils/pathUtils.js';
 import { decodeText, encodeText, type TextEncoding } from '../utils/textEncoding.js';
 import { contentVersion, isStaleWrite, readTextGeneration, type ExpectedVersion } from '../utils/contentVersion.js';
 import type {
@@ -180,13 +181,20 @@ class FileSystemService {
 
   /**
    * Read a file's content within a project root.
-   * Binary files return metadata only (content: null).
-   * Large files (> 1MB) are truncated.
+   * Binary files return metadata only (content: null). A text file over
+   * `largeAtBytes` also returns metadata only (isLarge) unless `full` is set —
+   * the caller decides whether to load it; the text is never cut.
    * @param projectRoot Absolute path to the project root
    * @param relativePath Relative path to the file
+   * @param options.largeAtBytes Size above which a text file is large (absent or 0 = never)
+   * @param options.full Return the whole text even when the file is large
    * @returns FileReadResponse
    */
-  async readFile(projectRoot: string, relativePath: string): Promise<FileReadResponse> {
+  async readFile(
+    projectRoot: string,
+    relativePath: string,
+    options: { largeAtBytes?: number; full?: boolean } = {},
+  ): Promise<FileReadResponse> {
     // 1. Validate path (read access allows any local file)
     const absolutePath = await validateReadPathOnDisk(projectRoot, relativePath);
 
@@ -218,36 +226,31 @@ class FileSystemService {
     if (size > 0) {
       const detected = await detectTextEncoding(absolutePath);
       if (detected === null) {
-        return { content: null, isBinary: true, isTruncated: false, size, mimeType, mtime };
+        return { content: null, isBinary: true, isLarge: false, size, mimeType, mtime };
       }
       encoding = detected;
     }
 
-    // 4. Read content (truncate if > 1MB)
-    if (size > MAX_FILE_SIZE) {
-      const handle = await fs.open(absolutePath, 'r');
-      try {
-        const buffer = Buffer.alloc(MAX_FILE_SIZE);
-        await handle.read(buffer, 0, MAX_FILE_SIZE, 0);
-        const content = decodeText(buffer, encoding);
-        return { content, isBinary: false, isTruncated: true, size, mimeType, mtime };
-      } finally {
-        await handle.close();
-      }
+    // 4. A large text file: metadata only until the caller asks for the whole text
+    if (options.largeAtBytes && size > options.largeAtBytes && !options.full) {
+      return { content: null, isBinary: false, isLarge: true, size, mimeType, mtime };
     }
 
-    // 5. Normal read — the whole text, so it carries the content version the next
+    // 5. Whole read — the whole text, so it carries the content version the next
     // save is checked against (RU-15.1 v2 #3). The mtime and the text come from one
     // handle so the two name the same file generation.
     const generation = await readTextGeneration(absolutePath, encoding);
+    // Writes take only the project's own files (writeFile's check); say so up front.
+    const writable = await validateProjectPathOnDisk(projectRoot, relativePath).then(() => true, () => false);
     return {
       content: generation.content,
       isBinary: false,
-      isTruncated: false,
+      isLarge: false,
       size,
       mimeType,
       mtime: generation.mtime,
       version: contentVersion(generation.content),
+      ...(writable ? {} : { readOnly: true }),
     };
   }
 
@@ -1060,13 +1063,47 @@ class FileSystemService {
   }
 
   /**
-   * Get a readable stream for a file (for raw binary serving).
-   * Returns the stream along with file size and MIME type.
+   * Where a link's path points and what is there (Story BS-48): a project-relative,
+   * absolute or home (`~`, `~/x`) path resolved as a read would resolve it — any local
+   * path, network shares refused — and whether it is a file, a folder or nothing.
+   * The client maps the absolute path to the project that holds it.
+   */
+  async locatePath(projectRoot: string, requestedPath: string): Promise<{ kind: 'file' | 'directory' | 'missing'; path: string }> {
+    const home = /^~(?=$|[/\\])/.test(requestedPath) ? os.homedir() + requestedPath.slice(1) : requestedPath;
+    const absolutePath = await validateReadPathOnDisk(projectRoot, home);
+    let stat;
+    try {
+      stat = await fs.stat(absolutePath);
+    } catch {
+      return { kind: 'missing', path: absolutePath };
+    }
+    // A link typed in another case (`D:\Repo\SRC` for `D:\repo\src`) names the same entry
+    // on a case-insensitive disk: answer with the disk's own spelling, so the explorer
+    // finds the folder's row. Only case is taken, segment by segment from the end — the
+    // tail the asked path and the disk's path share. Where they part (a short 8.3 name, a
+    // link or junction, macOS `/var` → `/private/var`) the spelling asked is kept, which
+    // the projects' own paths are written in.
+    const onDisk = await fs.realpath(absolutePath).catch(() => absolutePath);
+    const asked = absolutePath.split(path.sep);
+    const disk = onDisk.split(path.sep);
+    for (let a = asked.length - 1, d = disk.length - 1; a >= 0 && d >= 0; a--, d--) {
+      if (asked[a].toLowerCase() !== disk[d].toLowerCase()) break;
+      asked[a] = disk[d];
+    }
+    const spelled = asked.join(path.sep);
+    return { kind: stat.isDirectory() ? 'directory' : 'file', path: spelled };
+  }
+
+  /**
+   * Resolve a file for raw binary serving: its size, MIME type and an opener for
+   * a stream over the whole file or one byte range (inclusive, for HTTP Range).
    * @param projectRoot Absolute path to the project root
    * @param relativePath Relative path to the file
-   * @returns Object with stream, size, and mimeType
    */
-  async readFileRaw(projectRoot: string, relativePath: string): Promise<{ stream: ReadStream; size: number; mimeType: string }> {
+  async readFileRaw(
+    projectRoot: string,
+    relativePath: string,
+  ): Promise<{ size: number; mimeType: string; open: (range?: { start: number; end: number }) => ReadStream }> {
     const absolutePath = await validateReadPathOnDisk(projectRoot, relativePath);
 
     let stat;
@@ -1088,8 +1125,9 @@ class FileSystemService {
     }
 
     const mimeType = getMimeType(absolutePath);
-    const stream = createReadStream(absolutePath);
-    return { stream, size: stat.size, mimeType };
+    const open = (range?: { start: number; end: number }) =>
+      createReadStream(absolutePath, range ? { start: range.start, end: range.end } : undefined);
+    return { size: stat.size, mimeType, open };
   }
 }
 

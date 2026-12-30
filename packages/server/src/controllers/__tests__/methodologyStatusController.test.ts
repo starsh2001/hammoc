@@ -36,6 +36,8 @@ vi.mock('../../services/methodologyStatusProvider', () => ({
 
 vi.mock('../../services/methodologyRegistry', () => ({
   resolveMethodology: mockResolveMethodology,
+  // pathUtils reads the markers at load (reached through the GroveSpec upgrade offer, BS-52).
+  getMethodologyMarkers: () => [],
 }));
 
 vi.mock('../../services/projectService', () => ({

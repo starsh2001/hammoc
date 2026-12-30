@@ -123,7 +123,8 @@ const snapshotId = z.string().regex(BACKUP_SNAPSHOT_ID_PATTERN).describe(`Snapsh
 
 /** Why a repository round-trip failed, with the next step. */
 function failureText(reason: string | undefined, errorMessage: string | undefined): string {
-  const hint: Partial<Record<BackupVerifyFailureReason | 'not-ready', string>> = {
+  // A full Record, not Partial: a new failure reason must come with its next step or this fails to compile.
+  const hint: Record<BackupVerifyFailureReason | 'not-ready', string> = {
     'not-ready': 'backup is not set up yet — see hammoc_backup_status',
     'binary-missing': 'the backup engine (restic) is not installed — hammoc_backup_install',
     'version-unsupported': 'the installed restic is too old — hammoc_backup_install',
@@ -138,6 +139,9 @@ function failureText(reason: string | undefined, errorMessage: string | undefine
       'the server answering at this address is not the one confirmed — save the destination again to re-confirm its fingerprint (hammoc_backup_set_destination)',
     'repository-missing':
       'the backup repository that was here is not there now — a person checks that the disk or network share is connected, then try again',
+    'gdrive-signed-out':
+      'the Google sign-in was revoked or expired — a person signs in again (hammoc_backup_request_input { kind: "google-drive" }, or Settings › Backup)',
+    unknown: 'unknown',
   };
   const why = (reason && hint[reason as BackupVerifyFailureReason]) ?? reason ?? 'unknown';
   return `${why}${errorMessage ? ` (${cutText(errorMessage, BACKUP_ADMIN_TOOL_LIMITS.errorChars)})` : ''}`;

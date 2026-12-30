@@ -131,7 +131,7 @@
     "lightMode": "Light mode",
     "darkMode": "Dark mode",
     "menuLabel": "Menu",
-    "missingClaudeCommands": "Slash commands won't work. BMad re-setup required. (.claude/commands missing)",
+    "missingClaudeCommands": "Slash commands won't work. BMad v4 re-setup required. (.claude/commands missing)",
     "navigateToExisting": "Navigating to existing project.",
     "createdButMethodologyFailed": "Project created but methodology install failed: {{error}}",
     "createdButMethodologyFailedRetry": "Project created but methodology install failed: {{error}} To try again, choose ⋮ → \"Install methodology\" on this project's card in the project list.",
@@ -139,7 +139,52 @@
     "installMethodology": "Install methodology",
     "methodologyInstallSuccess": "Methodology installed.",
     "methodologyInstallFailed": "Methodology install failed.",
-    "relocate": "Move location…"
+    "relocate": "Move location…",
+    "archive": {
+      "menu": "Archive…",
+      "title": "Archive project",
+      "listTitle": "Archived projects",
+      "listButton": "Archived projects ({{count}})",
+      "loading": "Loading…",
+      "previewFailed": "Could not read what the archive would hold.",
+      "includes": "Goes into the archive",
+      "includesFolder": "Project folder — {{size}}, {{files}} files",
+      "includesRecords": "Conversation records — {{size}} (Claude {{claude}}, Codex {{codex}})",
+      "includesRunner": "Script runner records — {{size}}",
+      "excluded": "Left out — {{size}}",
+      "excludedHint": "Rebuilt from the project files (dependency installs, build output, caches). Not restored.",
+      "stopsConversations": "Conversations still answering ({{count}}) will be stopped.",
+      "stopsConversations_one": "A conversation still answering will be stopped.",
+      "cancelsSchedules": "Scheduled sends of this project ({{count}}) will be cancelled.",
+      "cancelsSchedules_one": "A scheduled send of this project will be cancelled.",
+      "blocked": {
+        "runner-active": "A script run is live in this project. Stop it first.",
+        "self-protected": "This folder holds Hammoc itself or its data ({{path}}), so it cannot be archived.",
+        "nested-project": "Another project lives inside this folder ({{path}}). Archive or remove that one first.",
+        "relocation": "A location move of this project is running or unfinished. Finish or undo it first.",
+        "busy": "An archive or restore of this project is already running."
+      },
+      "explain": "The folder and its conversation records are packed into one compressed file in the Hammoc data folder. Only after the file is read back and verified are the originals deleted. You can restore it from Archived projects at any time.",
+      "running": "Compressing and verifying…",
+      "runningHint": "A large project can take a few minutes. Nothing is deleted until the archive is verified.",
+      "confirm": "Archive",
+      "done": "Archived {{name}} — {{size}} (was {{original}}).",
+      "leftBehind": "The archive is complete, but these could not be deleted (in use?): {{paths}}",
+      "failed": "Could not archive the project.",
+      "empty": "No archived projects.",
+      "listFailed": "Could not read the archived projects.",
+      "itemMeta": "{{date}} · {{size}} (was {{original}}) · Claude {{claude}}, Codex {{codex}}",
+      "folderLeft": "The project folder could not be deleted after archiving and is still on disk. Delete it before restoring.",
+      "restore": "Restore",
+      "restored": "Restored {{name}} to {{path}}.",
+      "restoreFailed": "Could not restore the archive.",
+      "delete": "Delete",
+      "deleted": "Deleted the archive of {{name}}.",
+      "deleteFailed": "Could not delete the archive.",
+      "deleteTitle": "Delete archive",
+      "deleteMessage": "The archive of {{name}} will be permanently deleted. The project and its conversation records can no longer be restored.",
+      "location": "Kept in {{path}}"
+    }
   },
   "newProjectDialog": {
     "title": "New project",
@@ -193,6 +238,92 @@
     "multipleDetectedRegister": "Multiple methodology markers detected ({{markers}}). It registers as {{active}}; after registering you can pick which dashboard to show at the top of the overview.",
     "dashboardPickerLabel": "Dashboard to show",
     "switchFailed": "Could not switch the dashboard."
+  },
+  "grovespecUpgrade": {
+    "offerTitle": "GroveSpec {{to}} is available (this project is on {{from}})",
+    "offerBodyMigrate": "Replaces the runtime and the skills, then moves the records to the new format. A commit per step; nothing is pushed.",
+    "offerBody": "Replaces the runtime and the skills in one commit. Nothing is pushed.",
+    "upgrade": "Upgrade",
+    "running": "Upgrading GroveSpec… this can take a moment on a project with many records.",
+    "confirmTitle": "Upgrade to GroveSpec {{to}}",
+    "confirmMessage": "This project's GroveSpec goes from {{from}} to {{to}}.",
+    "confirmSwap": "The runtime (.grovespec) and the grovespec-* skills are replaced by the new version and committed. Local edits to them are replaced too; the old content stays in git history.",
+    "confirmMigrate": "Then GroveSpec's own migrate (changelog → issues → packages → specs) moves the records to the new format, a commit per step.",
+    "confirmRefusal": "If work of the old model is still in flight, or files the migration moves have uncommitted changes, GroveSpec refuses the move; every commit made is then undone and the project is back where it is now.",
+    "confirmKeep": "Uncommitted changes to other files are left alone, and nothing is pushed.",
+    "doneTitle": "Upgraded to GroveSpec {{to}}",
+    "doneBody": "Upgraded from {{from}} in {{count}} commit(s). Nothing was pushed.",
+    "initHint": "The new version may ask setup questions the old one did not — run init again to see them (optional).",
+    "initButton": "Review the setup questions",
+    "refusedTitle": "Not upgraded — nothing changed",
+    "migrationTitle": "GroveSpec refused to move the records",
+    "migrationBody": "Work of the old model is still in flight. Finish it on the current version ({{from}}), then upgrade again. GroveSpec's own words are below.",
+    "finishOld": "Finish it on {{from}}",
+    "rolledBack": "Every commit made on the way was undone — the branch is back at {{start}} and the project on GroveSpec {{from}}.",
+    "undoFailedTitle": "The upgrade stopped and could not be undone",
+    "undoFailedBody": "The upgrade started at {{start}}. Check the branch before doing anything else.",
+    "failedTitle": "Could not upgrade",
+    "requestFailed": "The request did not reach the server. Check the connection and try again.",
+    "noNewer": "No GroveSpec bundled with Hammoc is newer than this project's.",
+    "settingsTitle": "GroveSpec version",
+    "settingsDescription": "Moves this project onto a newer GroveSpec bundled with Hammoc — the same as the dashboard banner's Upgrade.",
+    "reason": {
+      "notInstalled": ".grovespec/VERSION cannot be read, so there is no GroveSpec runtime to upgrade.",
+      "upToDate": "No GroveSpec bundled with Hammoc is newer.",
+      "busy": "A conversation, a queued chain item or a script runner is live in this project. Upgrade once it finishes.",
+      "notARepository": "The project folder is not in a git repository, and each upgrade step is a commit.",
+      "noCommit": "The repository has no commit yet. Make the first commit, then upgrade.",
+      "staged": "Staged changes would ride along in the upgrade commits. Commit or unstage them, then upgrade.",
+      "dirtyRuntime": "The GroveSpec runtime or skills have uncommitted changes the upgrade would replace. Commit or discard them first.",
+      "dirtyRecords": "Files GroveSpec's migration moves (the specs, the tree, the brief…) have uncommitted changes. Commit them or set them aside (git stash), then upgrade again. GroveSpec's words and the files are below.",
+      "files": "The new runtime could not be put in place; the old one was put back.",
+      "git": "A git step failed — see below."
+    }
+  },
+  "weavedocUpgrade": {
+    "offerTitle": "WeaveDoc {{to}} is available (now {{from}})",
+    "offerTitleMigrate": "The mine can move to schema 4 with WeaveDoc {{to}}",
+    "offerBody": "Replaces the runtime and skills with the new version and commits. Nothing is pushed.",
+    "offerBodyMigrate": "Moves the mine from schema 3 to schema 4 with the bundled runtime's migrate v4 (the runtime and skills are replaced first if older). One commit per step; nothing is pushed.",
+    "upgrade": "Upgrade",
+    "running": "Upgrading WeaveDoc… a large mine takes a while.",
+    "confirmTitle": "Upgrade to WeaveDoc {{to}}",
+    "confirmTitleMigrate": "Move the mine to schema 4",
+    "confirmMessage": "This project's WeaveDoc goes from {{from}} to {{to}}.",
+    "confirmMessageMigrate": "The mine moves to schema 4 with WeaveDoc {{to}}, which the project already carries.",
+    "confirmSwap": "The runtime (.weavedoc) and the weavedoc-* skills are replaced with the new version and committed. config.yaml stays as it is. Local edits to replaced files are overwritten, but stay in git history.",
+    "confirmMigrate": "Then migrate v4 moves the mine to schema 4 (structure only) and commits. Its backup goes to .weavedoc-migration-backup/ and is not committed.",
+    "confirmRefusal": "If WeaveDoc refuses or the move fails (an open verify round, unfinished truth apply or consecrate), every commit made is undone and the project returns to where it is now.",
+    "confirmKeep": "Uncommitted changes to other files are left alone, and nothing is pushed.",
+    "doneTitle": "Upgraded to WeaveDoc {{to}}",
+    "doneBody": "Made {{count}} commit(s) from {{from}}. Nothing was pushed.",
+    "doneTitleMigrate": "Moved the mine to schema 4",
+    "doneBodyMigrate": "Made {{count}} commit(s). Nothing was pushed.",
+    "cleanupHint": "The move is structural only. The semantic clean-up (corrections to review, pairs waiting for a new ruling) runs in map.",
+    "cleanupButton": "Run the clean-up",
+    "initHint": "Re-running init refreshes the hooks and the AGENTS.md guidance block for the new version (validate warns when they are stale).",
+    "initButton": "Run init again",
+    "refusedTitle": "Not upgraded — nothing changed",
+    "migrationTitle": "WeaveDoc refused to move the mine",
+    "migrationBody": "Something is still in flight on the current version ({{from}}). Finish it there, then upgrade again. WeaveDoc's own words are below.",
+    "rolledBack": "Every commit made on the way was undone — the branch is back at {{start}} and the project is on WeaveDoc {{from}}.",
+    "undoFailedTitle": "The upgrade stopped and could not be undone",
+    "undoFailedBody": "The upgrade started at {{start}}. Check the branch before doing anything else.",
+    "failedTitle": "Could not upgrade",
+    "requestFailed": "The request did not reach the server. Check the connection and try again.",
+    "reason": {
+      "notInstalled": ".weavedoc/VERSION could not be read, so there is no WeaveDoc runtime to upgrade.",
+      "upToDate": "No newer WeaveDoc is bundled with Hammoc, and the mine has nothing to move.",
+      "needsBridge": "The mine is schema 1 or 2. It reaches schema 3 only through the pinned bridge runtimes, which Hammoc does not carry — follow the steps in the banner.",
+      "busy": "A conversation, a queued chain or a script runner is running in this project. Upgrade again when it finishes.",
+      "notARepository": "The project folder is not a git repository. Each step is committed, so it cannot be upgraded.",
+      "noCommit": "The repository has no commit yet. Make a first commit, then upgrade again.",
+      "staged": "Staged changes would ride along in the upgrade's commits. Commit or unstage them, then upgrade again.",
+      "dirtyRuntime": "The WeaveDoc runtime or skills have uncommitted changes the upgrade would overwrite. Commit or discard them first.",
+      "dirtyMine": "Mine files that migrate v4 rewrites have uncommitted changes. Commit or discard them first.",
+      "files": "The new runtime could not be put in place, so the old one was put back.",
+      "git": "A git step failed. See below."
+    }
   },
   "directoryBrowser": {
     "title": "Select directory",
@@ -250,15 +381,15 @@
     "goToProjectList": "Go to project list"
   },
   "overview": {
-    "bmadLabel": "BMad",
+    "bmadLabel": "BMad v4",
     "completedStatus": "Complete",
     "epicsLabel": "Epics",
     "storiesLabel": "Stories",
-    "bmadLoadFailed": "Failed to load BMad status",
+    "bmadLoadFailed": "Failed to load BMad v4 status",
     "staleRefreshNotice": "Couldn't refresh the latest status. The content below is from the last successful load.",
     "gateParseErrorTitle": "QA gate parse error",
     "gateParseErrorBody": "{{count}} gate file(s) failed to parse as YAML, so some next-step recommendations may be inaccurate. Check the YAML syntax of:",
-    "bmadParseErrorTitle": "BMad files not read",
+    "bmadParseErrorTitle": "BMad v4 files not read",
     "bmadParseErrorBody": "{{count}} item(s) could not be read or have invalid values, so the status below may be incomplete. Check:",
     "totalSessions": "Total sessions",
     "totalMessages": "Total messages",
@@ -283,12 +414,12 @@
     "grovespecLoadFailed": "Failed to load GroveSpec status",
     "grovespecNodesLabel": "nodes",
     "grovespecTreeGate": {
-      "passed": "Task tree approved",
-      "awaitingApproval": "Task tree awaiting approval",
-      "inProgress": "Task tree in verification",
-      "escalated": "Task tree escalated",
-      "pending": "Task tree not verified",
-      "hint": "A checkpoint that verifies and approves the whole task tree before node implementation begins."
+      "passed": "Spec tree approved",
+      "awaitingApproval": "Spec tree awaiting approval",
+      "inProgress": "Spec tree in verification",
+      "escalated": "Spec tree escalated",
+      "pending": "Spec tree not verified",
+      "hint": "A checkpoint that verifies and approves the whole spec tree before node implementation begins."
     },
     "grovespecMilestone": {
       "current": "Milestone {{n}}",
@@ -309,13 +440,13 @@
     "grovespecParseErrorBody": "{{count}} artifact(s) failed to parse, so the status below may be incomplete. Check:",
     "grovespecVersion": {
       "mismatchTitle": "Format version mismatch",
-      "mismatchBody": "This project declares format version '{{declared}}' but this dashboard reads format {{supported}}. Its contents were not parsed — a version boundary, not broken data. Migrate the project or update Hammoc, then reload.",
+      "mismatchBody": "This project declares format version '{{declared}}', but this dashboard reads formats {{supported}}. Its contents were not parsed — a version boundary, not broken data. Migrate the project or update Hammoc, then reload.",
       "ambiguousTitle": "Duplicate version declaration",
       "ambiguousBody": "config.yaml declares top-level version: more than once, so the format boundary is ambiguous. Contents were not parsed — keep exactly one declaration, then reload.",
       "preVersioningBody": "This is a pre-versioning install (config.yaml has no version: line), read as format {{supported}}. Adding 'version: {{supported}}' at the top level of config.yaml makes the format explicit."
     },
     "grovespecTree": {
-      "title": "Task Tree (Grove)",
+      "title": "Spec Tree (Grove)",
       "viewTree": "Tree",
       "viewFocus": "Focus",
       "depthBadge": "Depth {{count}}",
@@ -341,10 +472,10 @@
       "refFrozen": "ref/ (frozen)"
     },
     "grovespecNode": {
-      "contract": "Contract",
-      "ac": "AC",
-      "acCount": "{{done}}/{{total}}",
       "changeLog": "Change Log",
+      "showLess": "Show less",
+      "changeLogMore": "Show {{count}} earlier entries",
+      "changeLogMore_one": "Show {{count}} earlier entry",
       "reviewTitle": "Review cycles",
       "kindVerify": "Spec verification",
       "kindReview": "Code review",
@@ -356,14 +487,12 @@
       "openIssues": "Open issues",
       "nextStep": "Next step: grovespec {{step}}",
       "awaitConfirm": "Passed, but the record still lists open issues — clear them first",
-      "loading": "Loading task document…",
-      "loadError": "Failed to load the task document",
+      "loading": "Loading the node file…",
+      "loadError": "Failed to load the node file",
       "changeLogLoadError": "Could not load the Change Log file",
       "binary": "Binary file — sections cannot be displayed",
       "truncated": "File too large — open the file to view it",
-      "noFile": "No task file for this node",
-      "noFixedSections": "No fixed sections found in this document",
-      "openFile": "Open file",
+      "noFile": "No file for this node",
       "evidence": {
         "title": "Review evidence",
         "approvedByLabel": "Decided by",
@@ -387,7 +516,7 @@
         "unresolved": "Reviewed commit could not be checked: {{reason}}",
         "notComparable": "Change scope and relation to now: cannot compare — {{reason}}",
         "reason": {
-          "invalid-node": "Not a task id",
+          "invalid-node": "Not a node id",
           "not-grovespec": "Not readable as a GroveSpec project",
           "no-record": "No record file",
           "no-reviewed-commit": "No version in the record",
@@ -397,24 +526,25 @@
           "not-repo": "Not a Git repository",
           "shallow": "Shallow clone",
           "git-unavailable": "Git did not respond",
-          "runtime-unavailable": "Verdict runtime unavailable"
+          "runtime-unavailable": "Verdict runtime unavailable",
+          "no-start": "No start commit for this package before the reviewed commit"
         },
         "scopeTitle": "Change scope",
         "scopeHeader": "Base: not recorded · Target: {{sha}}",
-        "scopeNote": "Commits recorded under this task id — several review cycles may be mixed, so this is not the exact diff of this review",
-        "scopeEmpty": "No commits recorded under this task id — check the scope",
+        "scopeNote": "Commits recorded under this node id — several review cycles may be mixed, so this is not the exact diff of this review",
+        "scopeEmpty": "No commits recorded under this node id — check the scope",
         "currentContentNote": "Files open with their current content — not as they were when reviewed",
         "currentTitle": "Relation to now",
         "currentHead": "Current HEAD {{sha}}",
         "currentNone": "Nothing changed since the review",
-        "currentOthers": "There are changes since the review ({{changes}}), but this task's files did not change — the effect of other files is not judged",
-        "currentChanged": "{{count}} file(s) of this task changed since the review — the past review did not see the current content",
-        "currentNoScopeWith": "Task files cannot be determined, so no comparison — changes since the review: yes ({{changes}})",
-        "currentNoScopeWithout": "Task files cannot be determined, so no comparison — no changes since the review",
+        "currentOthers": "There are changes since the review ({{changes}}), but this node's files did not change — the effect of other files is not judged",
+        "currentChanged": "{{count}} file(s) of this node changed since the review — the past review did not see the current content",
+        "currentNoScopeWith": "This node's files cannot be determined, so no comparison — changes since the review: yes ({{changes}})",
+        "currentNoScopeWithout": "This node's files cannot be determined, so no comparison — no changes since the review",
         "changesCommits": "{{count}} commit(s)",
         "changesDirty": "uncommitted changes",
         "changesBoth": "{{count}} commit(s) and uncommitted changes",
-        "taskFileNote": "The task spec file is left out of the comparison — the review and approve steps rewrite its status",
+        "taskFileNote": "The node file is left out of the comparison — the review and approve steps rewrite its status",
         "testTitle": "Test run record",
         "testCommand": "Command",
         "testWhen": "Ran at",
@@ -433,7 +563,16 @@
         "vsTargetRunUnresolved": "Run version could not be resolved to a full commit id — cannot compare with the reviewed version",
         "vsHeadDifferent": "Not a run on the current version",
         "vsHeadRunUnresolved": "Run version could not be resolved to a full commit id — cannot compare with the current version",
-        "openLog": "Open test log"
+        "openLog": "Open test log",
+        "memberFilesNote": "The members' node files and Change Log files are left out of the comparison — the review and approve steps rewrite them",
+        "membersLabel": "Members",
+        "scopeStartHeader": "Base: package start {{start}} · Target: {{sha}}",
+        "scopeEmptyPackage": "No member commits between the package's start and the reviewed commit — check the scope",
+        "scopeNotePackage": "The members' commits (and the hotfixes it aligned) since the package's start — the cycle this review read",
+        "currentNoScopeWithPackage": "This package's files cannot be determined, so no comparison — changes since the review: yes ({{changes}})",
+        "currentNoScopeWithoutPackage": "This package's files cannot be determined, so no comparison — no changes since the review",
+        "currentChangedPackage": "{{count}} file(s) of this package changed since the review — the past review did not see the current content",
+        "currentOthersPackage": "There are changes since the review ({{changes}}), but this package's files did not change — the effect of other files is not judged"
       }
     },
     "weavedocLabel": "WeaveDoc",
@@ -444,19 +583,7 @@
       "materials": "Materials",
       "fullText": "Full-text",
       "fullTextJump": "Show only full-text cards in the mine browser",
-      "verified": "Verified",
       "selected": "selectively mapped"
-    },
-    "weavedocDistribution": {
-      "label": "Truth verification distribution",
-      "empty": "No truths yet",
-      "verified": "Verified",
-      "stale": "Needs re-verification",
-      "legacy-unbound": "Legacy verification",
-      "failed": "Not passed",
-      "unrecorded": "No verification record",
-      "unclassified": "Unclassified",
-      "emptyFragments": "No truth cards — normal for materials that answer from their own lines"
     },
     "weavedocGate": {
       "passed": "0 recorded open conflicts",
@@ -473,13 +600,20 @@
     "weavedocParseNoticeReattestHint": "Re-verifies the legacy-unbound materials by risk priority and binds each verdict to today's bytes (attest).",
     "weavedocVersion": {
       "migrationTitle": "Migration required",
-      "migrationBody": "This mine uses an older schema version, so its contents were not parsed. Migrate it with the pinned bridge runtimes listed below, in order, then reload this page.",
+      "migrationBody": "This mine uses an older schema version, so its contents were not parsed. Bring it to v3 with the pinned bridge runtimes, then to schema 4 with migrate v4 — in the order below — and reload this page.",
       "unsupportedTitle": "Unsupported version",
       "unsupportedBody": "This dashboard cannot read this mine's schema version, so its contents were not parsed.",
       "unknownTitle": "Version unreadable",
       "unknownBody": "The mine's schema version could not be established, so its contents were not parsed.",
       "versions": "project.md {{project}} · config.yaml {{config}}",
-      "absent": "none"
+      "absent": "none",
+      "migrationBodyV3": "This mine is schema v3 and Hammoc's WeaveDoc runtime reads schema 4 only, so nothing was read. If an [Upgrade] offer shows above, it moves the mine with the WeaveDoc bundled in Hammoc. To do it by hand, install a WeaveDoc runtime that reads schema 4 (0.12.0 or later) in the project, run the steps below in order, and reopen this page.",
+      "stepVersion": "Confirms the runtime reads schema 4.",
+      "stepCheck": "Writes nothing — read what carries over, the cleanup debt and any blockers.",
+      "stepApply": "Backs up every file it writes before anything else (--backup-to for a mine outside Git). A stop resumes with the same --apply; --rollback restores.",
+      "stepWorklist": "Then the semantic cleanup: the worklist and weavedoc map (corrections to review, pairs awaiting re-judgment).",
+      "cautionInFlight": "Finish an open verify round or an unfinished consecration with the OLD bundle before migrating.",
+      "cautionSeals": "After migration every consecrated document's seal is stale by design — re-review, then consecrate again."
     },
     "weavedocHumanTurn": {
       "title": "For you to check and rule on",
@@ -500,13 +634,13 @@
       "gapsLowConf_one": "+{{count}} weak signal",
       "staleDocuments": "Stale documents {{count}}",
       "jumpToDetail": "go to the detail below",
+      "jumpToBoard": "Rule on these on the board",
       "jumpToDocuments": "go to the documents card",
-      "jumpToMaterials": "go to these materials",
-      "jumpToParseErrors": "go to the parse-error notice",
-      "displaced": "{{count}} ruling(s) to re-anchor — the span moved; rebind or release it",
-      "displacedUnknown": "Rulings in force — unknown",
-      "corrections": "{{count}} correction scope(s) to check — no single section matched, so that material answers nothing",
-      "correctionsUnknown": "Correction scope — cannot be checked"
+      "currentUnknown": "Current truths — could not be judged ({{reason}})",
+      "truthWork": "Truths awaiting review",
+      "review": "awaiting re-judgment {{count}}",
+      "uncurated": "needing cleanup {{count}}",
+      "jumpToTruths": "show them in the truth browser"
     },
     "weavedocMaterials": {
       "title": "Materials",
@@ -520,27 +654,7 @@
       "retracted": "retracted — anything grounded on this material is void",
       "openFile": "Open material file",
       "empty": "No materials in this mine yet",
-      "legend": "Per original: search readiness · answer basis · truths curated · conversion check. Open a row for original → converted → fragments → linked truths.",
-      "search": {
-        "searchable": "Searchable",
-        "unratified": "Searchable · unratified",
-        "withheld": "Withheld (retracted)",
-        "pending": "Awaiting conversion"
-      },
-      "searchHint": {
-        "searchable": "A converted copy exists, so search finds its fragments. Fragments are computed at search time.",
-        "unratified": "Searchable, but not yet ratified, so map does not read it (status: collected).",
-        "withheld": "Retracted: left out of search results and grounds nothing (kept for audit).",
-        "pending": "An original in the inbox. gather has not converted it yet, so it cannot be searched."
-      },
-      "basis": {
-        "fragments": "Answers from source",
-        "truths": "Truths only"
-      },
-      "basisHint": {
-        "fragments": "This material's own lines may ground an answer (answer_basis: fragments).",
-        "truths": "Answers only through its truth cards; its lines are for finding and checking — existing materials without answer_basis read this way."
-      },
+      "legend": "Per original: lifecycle · truths curated · conversion check. Open a row for original → converted copy → the truths grounded on it.",
       "curation": {
         "full": "Full extraction · {{count}} truths",
         "full_one": "Full extraction · {{count}} truth",
@@ -550,20 +664,20 @@
         "legacy_one": "Exempted · {{count}} truth",
         "carded": "{{count}} truths · no record",
         "carded_one": "{{count}} truth · no record",
-        "not-needed": "No truths — answers from source",
         "owed": "Extraction owed",
         "unratified": "Unratified",
-        "withdrawn": "—"
+        "withdrawn": "—",
+        "cited": "Cited as evidence"
       },
       "curationHint": {
         "full": "A record says every fact of this material was carded.",
         "selected": "Only the facts a document or a correction needed were carded. What was not selected is not a backlog.",
         "legacy": "The user exempted this material from extraction (## legacy).",
-        "carded": "Truth cards cite this material but no extraction record exists (carded before records). Not re-extraction work.",
-        "not-needed": "It answers from its own lines, so no truth cards is normal. Cards are made only when a document or a correction needs them.",
-        "owed": "It answers only through cards and has neither cards nor a record yet — map extracts it.",
+        "carded": "Truth cards cite this material but no extraction record exists. If it was carded before records existed, record a section or a legacy ruling; if only a correction review cited it, it was never extracted — extract it.",
+        "owed": "The runtime lists it as material map still owes: no current card's evidence cites it and no record names it.",
         "unratified": "Not ratified yet, so map does not read it.",
-        "withdrawn": ""
+        "withdrawn": "",
+        "cited": "No truth card of its own and no extraction record, but another card's evidence cites it — the runtime does not count it as owed."
       },
       "conversion": {
         "verified": "Verified",
@@ -572,16 +686,22 @@
         "stale": "Source changed",
         "legacy-unbound": "Legacy record"
       },
-      "attention": {
-        "pending": "Ruling to re-anchor",
-        "unclear": "Correction to check"
+      "lifecycle": {
+        "unratified": "Unratified",
+        "withdrawn": "Retracted",
+        "inbox": "Awaiting conversion"
+      },
+      "lifecycleHint": {
+        "unratified": "Not ratified yet (status: collected), so map does not read it.",
+        "withdrawn": "Retracted: it grounds nothing (kept for audit).",
+        "inbox": "An original in the inbox. gather has not converted it yet."
       }
     },
     "weavedocDocuments": {
       "title": "Documents",
       "countPill": "done {{done}} · drafting {{drafting}}",
       "outputNone": "output unsettled",
-      "cited": "cited truths {{truths}} · scope {{tags}}",
+      "cited": "cited truths {{truths}} · required {{required}} · scope {{tags}}",
       "staleLabel": "needs review (drift)",
       "openPlan": "Open plan file",
       "emptyTitle": "No documents written yet.",
@@ -592,7 +712,9 @@
       "certain": "cited evidence changed",
       "impactUnknown": "impact unknown",
       "propagationUnknown": "Propagation status could not be checked.",
-      "staleReason": "Re-review reason"
+      "staleReason": "Re-review reason",
+      "requiredIneligible": "{{count}} required truths not usable now",
+      "requiredIneligible_one": "{{count}} required truth not usable now"
     },
     "weavedocOpen": {
       "title": "For a person to rule on",
@@ -604,7 +726,6 @@
         "gaps": "Gaps"
       },
       "conflictsUnknown": ".weavedoc-state/conflicts.json could not be read, so open conflicts cannot be established.",
-      "conflictsEmpty": "0 recorded open conflicts",
       "rulingPrompt": "Your ruling:",
       "ruling": {
         "keep": "Keep current",
@@ -626,11 +747,9 @@
       "deltaConfirmItemizedHint": "Walks the unconfirmed blocks one at a time in a session, judgment set first.",
       "deltaConfirmBlanket": "Approve all at once",
       "deltaConfirmBlanketHint": "Shows the whole delta first, then records one approval — a claim covering changes you may not have read.",
-      "questionAnswer": "Answer",
       "questionAnswerHint": "Your answer enters the mine as a user-answer material.",
       "questionAnswerPlaceholder": "Write your answer — it is carried into the session, not written to the mine here.",
       "questionAnswerSend": "Send answer",
-      "questionAnswerCancel": "Cancel",
       "gapFill": "Fill",
       "gapFillHint": "Supply what is missing; it flows in through the normal pipeline.",
       "gapAccept": "Accept",
@@ -644,14 +763,7 @@
       "hqVerifyState": "verify state",
       "hqRound": "round {{round}}",
       "hqPasses": "consecutive clean {{count}}",
-      "hqGroup": {
-        "userOnly": "you only {{count}}",
-        "recommended": "human recommended {{count}}",
-        "machine": "machine can rule {{count}}",
-        "untagged": "no ownership tag {{count}}"
-      },
       "hqUndeclaredState": "Undeclared state word — validate rejects it. Use [ruled] where the user ruled, otherwise [open]",
-      "hqEmpty": "Nothing open here (entries already ruled on live in verify.md)",
       "openVerify": "open verify.md",
       "openVerifyLedger": "open verify-ledger.tsv",
       "deltaSince": "since the last confirmation {{date}}",
@@ -659,15 +771,12 @@
       "deltaCounts": "added {{added}} · edited {{edited}} · removed {{removed}}",
       "deltaEmpty": "No unconfirmed changes",
       "openChangelog": "open changelog.md",
-      "questionsEmpty": "No question is waiting for an answer",
       "questionsUnrecognized": "{{count}} record(s) the machine could not read — malformed lines",
-      "questionsAnswered": "answered {{count}}",
       "openQuestions": "open questions.md",
-      "gapsEmpty": "No open gaps",
       "gapsLowConf": "weak signals (conf: low) {{count}}",
       "gapsMalformed": "{{count}} record(s) the machine could not read — malformed lines",
-      "gapsAccepted": "accepted {{count}}",
       "openGaps": "open gaps.md",
+      "openOnBoard": "Rule on the board",
       "hqNotRun": "No verification yet — verify has not run (rulings recorded only)"
     },
     "weavedocMine": {
@@ -675,14 +784,12 @@
       "summary": "Truths {{truths}} · tags {{tags}} · materials {{materials}}",
       "sourcesTitle": "Source materials",
       "tagsTitle": "Tags",
-      "searchPlaceholder": "Search claims and verbatim bodies…",
+      "searchPlaceholder": "Search claims, tags and meaning fields…",
       "clearFilters": "Clear filters",
       "mobileFilters": "Filters ({{materials}} materials · {{tags}} tags)",
       "lens": {
         "all": "All",
         "fullText": "Full-text",
-        "recheck": "Re-verify first",
-        "unverified": "Unverified",
         "conflict": "Conflict-involved"
       },
       "lensConflictUnknown": ".weavedoc-state/conflicts.json could not be read, so which cards are involved in a conflict cannot be established.",
@@ -691,7 +798,6 @@
       "emptyMineUnreadable": "{{count}} card files exist but none could be read. See the parse-failure notice above.",
       "emptyMineUnreadable_one": "{{count}} card file exists but could not be read. See the parse-failure notice above.",
       "emptyFilter": "No truth matches these filters",
-      "verbatimLabel": "verbatim",
       "openFile": "Open truth file",
       "badge": {
         "asOf": "The point in time this truth is valid as of (as_of).",
@@ -703,12 +809,10 @@
         "adopted": "Machine-proposed and user-accepted — part of the priority re-verify set.",
         "planStage": "The source material is at plan stage — never evidence that it was carried out.",
         "retractedSource": "The source material was retracted — this card's grounding is void.",
-        "verified": "Checked against its source and verified (digest match).",
-        "verifiedLabel": "Verified",
         "fullText": "A full-text artifact whose wording itself is the fact — whether it is right is for a person to see.",
         "fullTextLabel": "Full-text"
       },
-      "emptyMineFragments": "No truth cards. Materials that answer from their own lines are found by the mine search above without cards."
+      "lensJudgmentUnknown": "The runtime could not judge the current truths ({{reason}}), so which cards are usable — and why the rest are not — cannot be established."
     },
     "harnessOnboarding": {
       "title": "This project's harness isn't set up yet",
@@ -740,7 +844,7 @@
       "forgetFailed": "Couldn't stop tracking. Try again in a moment.",
       "opensSession": "The button opens this conversation instead of starting a new one.",
       "opensRun": "The button opens this run instead of starting a new one. To start a new one, end this run first.",
-      "loopActive": "A runner is going. It may overlap with the work below.",
+      "loopActive": "A runner is going. It may overlap with the work above.",
       "overlapTitle": "This may overlap with an active runner",
       "overlapMessage": "The runner that is going may be doing the same work. Start anyway?",
       "overlapStart": "Start anyway",
@@ -755,7 +859,6 @@
       "open": "Task details"
     },
     "weavedocSummary": {
-      "basis": "Answer from source {{fragments}} · Truths only {{truths}}",
       "conversionTitle": "Conversion check:",
       "inbox": "{{count}} awaiting conversion"
     },
@@ -763,8 +866,7 @@
       "steps": {
         "original": "Original",
         "converted": "Converted copy",
-        "fragments": "Search fragments",
-        "truths": "Linked truths"
+        "truths": "Truths grounded on it"
       },
       "noOriginal": "No original file — a material that came in without one (a conversation, an answer).",
       "noOriginalMissing": "No original file (source.*) in this material's folder — it may have been deleted or moved, or the folder could not be read.",
@@ -777,101 +879,196 @@
         "stale": "The material changed after it was verified — it needs checking again.",
         "legacy-unbound": "Only a legacy verification record exists; it is not bound to the current content."
       },
-      "fragmentsNote": "Every search cuts the converted copy like this. No file records a \"fragmented\" state.",
-      "fragmentsTruthOnly": "This material answers only through truth cards, so its fragments are for finding and checking.",
-      "fragmentsLoading": "Computing fragments…",
-      "fragmentsFailed": "Could not compute fragments: {{message}}",
-      "fragmentsCount": "{{count}} fragments now",
-      "fragmentsCount_one": "{{count}} fragment now",
-      "recompute": "Recompute",
-      "effectsUnreadable": "The rulings in truths/verify.md could not be read whole, so for now none of these fragments is used as evidence for an answer.",
-      "pending": "Ruling to re-anchor — {{reason}}",
-      "correctedSection": "{{by}}'s correction replaces section {{section}}.",
-      "correctedUnclear": "{{by}}'s correction ({{section}}) matches no single section, so this material answers nothing until someone checks.",
       "noTruths": "No truth cards are linked to this material.",
-      "noTruthsFragments": "No truth cards — normal, this material answers from its own lines.",
-      "extracted": "Truths extracted from it ({{count}})",
-      "corroborating": "Truths it corroborates ({{count}})",
       "coverageTitle": "Extraction record",
       "coverage": {
         "full": "Full extraction",
         "selected": "Selected — only the facts asked for were carded",
         "legacy": "Exempted",
         "none": "No record"
-      }
-    },
-    "weavedocFragment": {
-      "kind": {
-        "text": "Text",
-        "table": "Table",
-        "table-row": "Table row",
-        "code": "Code",
-        "note": "Note",
-        "machine-note": "Machine note"
       },
-      "line": "L{{from}}",
-      "lineRange": "L{{from}}–{{to}}",
-      "answers": "May answer",
-      "reason": {
-        "retracted": "Retracted material",
-        "truthOnly": "Answers through truths",
-        "note": "Note — not evidence",
-        "corrected": "Corrected ({{by}})",
-        "correctionUnclear": "Correction scope unclear",
-        "displaced": "Displaced by a ruling",
-        "displacedPending": "Ruling to re-anchor",
-        "effectsUnknown": "Ruling effect unknown"
-      },
-      "openAtLine": "Open this line in the converted copy",
-      "tableHeader": "Table header",
-      "displacedSpan": "Put out of force by a ruling",
-      "said": "User: \"{{said}}\"",
-      "currentIn": "current value: {{id}}",
-      "machineProposed": "Machine-proposed value — ratified by the user",
-      "note": "Note in the same section (not evidence)",
-      "cards": "Truths holding this fragment",
-      "conflicts": "Open conflict {{ids}}",
-      "sameText": "The same text also at: {{cites}}",
       "planStage": "plan-stage material",
       "origin": {
         "research": "Machine-fetched — not stated by anyone",
         "conversation": "Conversation — each speaker's words stay with that speaker",
         "user-answer": "User answer — each speaker's words stay with that speaker"
       },
-      "dated": "Dated {{date}}"
+      "dated": "Dated {{date}}",
+      "linked": "{{count}} truths cite it as their primary source",
+      "linked_one": "{{count}} truth cites it as its primary source"
     },
     "weavedocRuntime": {
       "refused": {
         "not-weavedoc": "This is not a WeaveDoc project.",
-        "not-supported": "This mine's version cannot be read.",
+        "not-supported": "This mine is not schema 4 (a v3 mine needs migrate v4) or is not initialized, so it was not read.",
         "outside-project": "A configured location, or a link inside the mine, points outside the project, so it is not read.",
         "config-diverges": "The runtime reads config.yaml's locations differently from this dashboard (a location key outside paths:) and would look at other folders, so it was not asked. Keep the locations under paths: only.",
         "no-runtime": "Hammoc's bundled WeaveDoc runtime was not found.",
         "invalid-request": "The request was empty or malformed.",
         "mine-changed": "The mine changed twice while it was read, so no result was returned. Try again shortly.",
         "failed": "The runtime could not answer.",
-        "conflicts-unreadable": "The conflict ledger (.weavedoc-state/conflicts.json) could not be read, so nothing was searched — open conflicts are unknown, and a result could answer with one side of a disagreement no one has ruled on."
+        "conflicts-unreadable": "The conflict ledger (.weavedoc-state/conflicts.json) could not be read, so nothing was answered — open conflicts are unknown, and an answer could take one side of a disagreement no one has ruled on.",
+        "currency-unreadable": "The re-judgment ledger (.weavedoc-state/currency-review.json) could not be read, so nothing was answered — which facts await re-judgment is unknown.",
+        "inflight-unreadable": "The truth-apply marker could not be read, so nothing was answered — which cards are mid-write is unknown.",
+        "relations-unreadable": "truths/verify.md exists but its ## Adjudications relations could not be read, so nothing was answered — a fact could be answered without the pair it was judged with."
       }
     },
     "weavedocSearch": {
       "title": "Mine search",
-      "subtitle": "Finds truth cards and the materials' own lines together. Each fragment says whether it may ground an answer now.",
+      "subtitle": "Searches the current facts. Facts usable now are answers; cards that matched but may not answer are listed as references only.",
       "placeholder": "Type what to find and press Enter…",
       "submit": "Search",
       "failed": "Search failed: {{message}}",
-      "summary": "{{truths}} truths · {{fragments}} fragments (from {{materials}} materials)",
-      "withheld": "{{count}} fragments of retracted materials withheld",
-      "withheld_one": "{{count}} fragment of retracted materials withheld",
+      "summary": "{{facts}} usable facts · {{matched}} of {{cards}} cards matched",
       "lexicalOnly": "lexical search (the dashboard never runs an embedding command)",
-      "noneFound": "This search found no evidence. That is not proof the mine lacks it — try the exact term or another wording.",
-      "truthsTitle": "Truths — canonical",
-      "fragmentsTitle": "Fragments — the materials' own lines",
-      "conflictsTitle": "Open conflicts the results touch — both sides",
-      "linked": "quoted by a fragment below",
-      "pending": "Some materials have a ruling to re-anchor ({{materials}}) — those sections answer nothing.",
-      "effectsUnknown": "The rulings in truths/verify.md could not be read whole, so for now no source fragment is used as evidence for an answer — a ruling may set one aside that no one can apply.",
-      "verificationUnknown": "Verification unknown",
-      "recordWith": "The other side of a [record] ruling with {{id}}"
+      "noneFound": "This search found no current fact. That is not proof the mine lacks it — try the exact term or another wording.",
+      "conflictsTitle": "Open conflicts the results touch",
+      "factsTitle": "Answers — current facts usable now",
+      "relatedTitle": "Judged together with a fact above",
+      "relatedVia": "[{{verdict}}] goes with it:",
+      "pendingTitle": "Matched but contested or awaiting re-judgment — references, not answers",
+      "blockedTitle": "Matched but not usable (blocked, unreadable, mid-write or needing cleanup) — references, not answers",
+      "unknownScopeTitle": "Matching open conflicts with no target card — which fact they touch is unknown",
+      "conflictLine": "{{candidates}} candidate values · targets {{targets}}",
+      "truncated": "Showing {{shown}} of {{matched}} — the runtime cut this list."
+    },
+    "weavedocCategory": {
+      "eligible": "Usable now",
+      "pending": "Contested",
+      "review": "Awaiting re-judgment",
+      "unknown": "Unreadable",
+      "inflight": "Write in progress",
+      "blocked": "Blocked",
+      "uncurated": "Needs cleanup",
+      "unverified": "Unverified",
+      "unjudged": "Not judged"
+    },
+    "weavedocCategoryHint": {
+      "eligible": "A current fact: it passed the runtime's verification, grounding, currentness and write checks, so it may be used as an answer.",
+      "pending": "An open conflict names it — neither side is used as an answer until someone rules.",
+      "review": "A pre-v4 scoped/record pair or a changed revision awaits re-judgment — verify's work. Not used until then.",
+      "unknown": "One of its checks could not be read (a ledger or a marker is unreadable) — not used, and not counted as anything else.",
+      "inflight": "A truth apply on it is unfinished — not used until the write completes or is aborted.",
+      "blocked": "Verification failed, its grounding is broken or retracted, or the card could not be read.",
+      "uncurated": "Its grounding needs a look — a source revision moved or a correction is unreviewed (cleanup debt).",
+      "unverified": "Recorded but not verified — under strict authority it is not used.",
+      "unjudged": "The runtime's judgment of this card is not available, so it is not treated as usable."
+    },
+    "weavedocCurrent": {
+      "label": "Current truths",
+      "authority": "authority: {{authority}}",
+      "headline": "{{eligible}} of {{total}} usable now",
+      "empty": "No truths yet",
+      "unknown": "The runtime could not judge the current truths — {{reason}}. Nothing is counted as usable until it can.",
+      "noReason": "no answer from the runtime",
+      "unknownScope": "{{count}} open conflicts have no target card — which facts they touch is unknown",
+      "unknownScope_one": "{{count}} open conflict has no target card — which facts it touches is unknown"
+    },
+    "weavedocJudgment": {
+      "title": "Runtime judgment",
+      "cite": "Cites {{cite}}",
+      "evidence": "Evidence entries {{count}} · live {{live}} · legacy {{legacy}}",
+      "conflicts": "Open conflict {{ids}}",
+      "derivedFrom": "Derived from {{ids}}"
+    },
+    "weavedocEvidence": {
+      "toggle": "Evidence (source lines, for audit)",
+      "title": "Evidence — source lines for audit, not answers",
+      "note": "Each quote is the line this fact was taken from, with its state now. It is not a current fact and is never used as an answer.",
+      "loading": "Reading the evidence…",
+      "failed": "Could not read the evidence: {{message}}",
+      "grounding": "Grounding: {{state}}",
+      "unreadable": "The evidence file could not be read whole — entries may be missing.",
+      "empty": "No evidence entries.",
+      "reload": "Read again"
+    },
+    "grovespecRecord": {
+      "planned": "Planned",
+      "inProgress": "In progress",
+      "built": "Built"
+    },
+    "grovespecV2": {
+      "builtLabel": "built",
+      "milestoneHint": "A milestone runs from a plan until every work package is closed and the retrospective closes it. Each closed milestone leaves a retro-N.md record.",
+      "retroOwed": "Retrospective due",
+      "retroOwedHint": "Every work package is closed and work landed since the last retrospective — the milestone's closing look comes before the next plan.",
+      "retroBroken": "Retrospective state unknown",
+      "stageLabel": "Stage: {{stage}}",
+      "stageHint": "The stage of the work package being worked on, or of the last closed one.",
+      "stage": {
+        "main": "main work",
+        "release": "release",
+        "intent": "intent",
+        "prototype": "prototype",
+        "quality": "quality-up"
+      },
+      "packageCounts": "Packages — in progress: {{inProgress}} · planned: {{planned}} · closed: {{closed}}",
+      "driftSummary": "{{count}} nodes changed outside a GroveSpec step — the next plan brings their spec in line",
+      "driftSummary_one": "{{count}} node changed outside a GroveSpec step — the next plan brings its spec in line",
+      "runtimeProblemTitle": "GroveSpec's runtime did not answer",
+      "runtimeProblemBody": "The tree and the documents below are read from the files. The next step, the work packages, the gates and the backlog come from the runtime, so they are unknown until it answers — not empty."
+    },
+    "grovespecNodeV2": {
+      "status": "Status",
+      "package": "Work package",
+      "noPackagePlanned": "Not in a work package yet — the next plan bundles it",
+      "noPackage": "No work package holds it now",
+      "drift": "Its code changed outside a GroveSpec step — the next plan brings the spec in line",
+      "driftShort": "Changed outside GroveSpec",
+      "dependsOn": "Depends on",
+      "dependencyMissing": "not in the tree",
+      "dependencyNotBuilt": "not built yet",
+      "kind": "Kind",
+      "roleSkeleton": "Skeleton (holds child nodes)",
+      "roleFeature": "Feature",
+      "originMapped": "Surveyed from existing code"
+    },
+    "grovespecPackages": {
+      "title": "Work packages",
+      "closedCount": "Closed {{closed}}/{{total}}",
+      "past": "Past packages",
+      "pastClosed": "Closed {{count}}",
+      "pastDropped": "Dropped {{count}}",
+      "problemsTitle": "Package files GroveSpec cannot read",
+      "unknown": "Unknown until GroveSpec answers.",
+      "empty": "No work packages yet — the plan makes them.",
+      "worksDone": "Works {{done}}/{{total}}",
+      "model": "Model",
+      "members": "Members",
+      "noMembers": "No member nodes",
+      "after": "After",
+      "works": "Works",
+      "status": {
+        "planned": "Planned",
+        "open": "Open",
+        "review": "In review",
+        "fix": "Fixing",
+        "closed": "Closed",
+        "dropped": "Dropped"
+      },
+      "work": {
+        "todo": "To do",
+        "inProgress": "In progress",
+        "review": "In review",
+        "done": "Done"
+      }
+    },
+    "grovespecDocsV2": {
+      "ref": "Intent records (frozen)",
+      "refNone": "No intent records",
+      "packageCount": "{{count}} packages",
+      "packageCount_one": "{{count}} package",
+      "issueCount": "Open {{open}} of {{total}}",
+      "issueFiles": "{{count}} issue files",
+      "issueFiles_one": "{{count}} issue file",
+      "issueNone": "No issues filed yet",
+      "openBoard": "Open board",
+      "releases": "Versions",
+      "releaseKind": {
+        "inhouse": "In-house",
+        "test": "Test",
+        "service": "Service"
+      }
     }
   },
   "epic": {
@@ -903,7 +1100,7 @@
     "fileExplore": "Browse files",
     "refreshing": "Updating project status…",
     "bmadLoop": {
-      "title": "BMad auto loop",
+      "title": "BMad v4 auto loop",
       "runButton": "Run auto loop",
       "runDesc": "Runs one next step per fresh session · up to {{max}} iterations",
       "runIdle": "Nothing for the loop to pick up right now",
@@ -952,30 +1149,40 @@
       "errorActionTitle": "Inspect retro state",
       "errorDesc": "Whether this milestone owes its retrospective cannot be determined. Inspect it before the next plan."
     },
+    "grovespecAlign": {
+      "phase": "Hotfix alignment",
+      "actionTitle": "grovespec revise → align hotfixes",
+      "actionDesc": "{{count}} hotfix commit(s) changed the product ahead of its spec. Bring the owning nodes' specs to what the code now does before any node work.",
+      "hotfixesTitle": "Hotfixes awaiting alignment",
+      "hotfixesDesc": "Until the spec catches up, these commits come before node work. One align commit closes them."
+    },
+    "grovespecPackage": {
+      "actionDesc": "{{nodes}} · model {{model}} — one session runs every gate"
+    },
     "grovespecPhase": {
       "init": "Init phase",
       "plan": "Plan phase",
-      "treeGate": "Task tree verification phase",
-      "treeError": "Task tree unreadable",
+      "treeGate": "Spec tree verification phase",
+      "treeError": "Spec tree unreadable",
       "build": "Build phase",
       "completed": "Build complete"
     },
     "grovespecReadyCount": "{{count}} ready",
     "startDevMoved": "This story changed since the screen showed it, so nothing was changed or started. The status is being read again.",
-    "grovespecTreeErrorTitle": "Check the unreadable task tree",
+    "grovespecTreeErrorTitle": "Check the unreadable spec tree",
     "grovespecAttentionTitle": "Blocked · awaiting human decision",
     "grovespecBlockedLine": "⛓ waiting for {{ids}} to be done",
     "grovespecConfirmLine": "review passed but its record still lists open issues — clear them first",
     "grovespecEscalatedLine": "review {{round}}/{{max}}R → escalated",
     "grovespecEscalatedNoRounds": "review → escalated",
-    "grovespecTreeVerifyLabel": "Task tree verification",
+    "grovespecTreeVerifyLabel": "Spec tree verification",
     "grovespecInitTitle": "grovespec init → project scaffold",
     "grovespecInitDesc": "Create brief · conventions · tree to start the project",
     "grovespecPlanTitle": "grovespec plan → lay out the tree",
     "grovespecPlanDesc": "The tree is empty — draw out the intent and lay the whole tree in a plan session",
     "grovespecPlanFollowupDesc": "Every node is done · {{count}} parked item(s) — run the next planning pass",
-    "grovespecTreeGateTitle": "grovespec verify → task tree",
-    "grovespecTreeGateDesc": "Verify and approve the task tree before node work begins",
+    "grovespecTreeGateTitle": "grovespec verify → spec tree",
+    "grovespecTreeGateDesc": "Verify and approve the spec tree before node work begins",
     "grovespecTreeGateFidelityDesc": "Verify and approve that the mapped tree is an accurate survey of the existing code",
     "grovespecLoop": {
       "title": "grovespec next loop",
@@ -988,7 +1195,7 @@
       "planInitialDesc": "The tree is empty — plan it through an interview in a new session",
       "planFollowupDesc": "Every node is done · {{count}} parked item(s) — the next planning pass is due",
       "waitingTitle": "Waiting on a human decision",
-      "waitingTree": "task tree approval pending",
+      "waitingTree": "spec tree approval pending",
       "waitingSpec": "spec verification passed but its record still lists open issues — clear them first",
       "ratifyBadge": "machine-approved {{count}} · awaiting ratify",
       "dialogTitle": "Start the auto loop",
@@ -1050,17 +1257,90 @@
         "desc": "Fold review results into the document"
       },
       "verify": {
-        "title": "Truth card re-verification",
-        "desc": "Re-bind cards to their sources",
-        "reason": "{{count}} unverified cards",
-        "reason_one": "{{count}} unverified card",
+        "title": "Truth verification",
+        "desc": "Verify cards and settle pending re-judgments",
+        "reason": "{{count}} cards with unsettled verification",
+        "reason_one": "{{count}} card with unsettled verification",
         "reasonMaterials": "{{count}} materials need conversion verification",
-        "reasonMaterials_one": "{{count}} material needs conversion verification"
+        "reasonMaterials_one": "{{count}} material needs conversion verification",
+        "reasonReview": "{{count}} cards awaiting re-judgment",
+        "reasonReview_one": "{{count}} card awaiting re-judgment",
+        "reasonUnknown": "The runtime's judgment could not be read — what verify owes cannot be counted"
       },
       "gaps": {
         "title": "Gap audit",
         "desc": "Sweep for missing pieces"
       }
+    },
+    "grovespecV2": {
+      "loopUndecided": "GroveSpec cannot decide the next step (or did not answer) — the next-step card offers a diagnosis.",
+      "loopBlocked": "Every remaining work package is blocked — the next-step card shows GroveSpec's report on why.",
+      "loopPlanFollowup": "Every work package is closed and work is parked — the next planning pass is due.",
+      "phase": {
+        "tree": "Spec tree gate",
+        "package": "Package work",
+        "waiting": "Waiting on you",
+        "blocked": "Blocked",
+        "nothing": "Nothing to do",
+        "unreadable": "Needs attention",
+        "unanswered": "No answer"
+      },
+      "step": {
+        "start": "Start work package {{id}}",
+        "build": "Build work package {{id}}",
+        "review": "Review work package {{id}}",
+        "fix": "Fix work package {{id}}",
+        "approve": "Record the approval of work package {{id}}",
+        "other": "Work package {{id}} · {{step}}"
+      },
+      "stepDesc": {
+        "start": "Confirms its scope and its members' contracts before any code — the same session goes on to build and review it",
+        "build": "Builds each work to its approved contract, tests first, then runs the package review",
+        "review": "Cold reviewers read the package's diff — the code and the spec changes together",
+        "fix": "Closes the review's must-fix items one at a time, then hands the package back to review",
+        "approve": "The review came out clean with nothing to decide — it is recorded as the machine's approval, which you can ratify later"
+      },
+      "model": "model {{model}}",
+      "headline": {
+        "tree": "Verify and approve the spec tree",
+        "treeFidelity": "Check the surveyed tree against the code",
+        "align": "Align the hotfixes with the spec",
+        "retro": "Close the milestone with a retrospective",
+        "planInitial": "Plan the project and lay the spec tree",
+        "planFollowup": "Plan the next milestone",
+        "other": "Run the next step ({{kind}})"
+      },
+      "headlineDesc": {
+        "tree": "A cold check of the tree's decomposition, then your approval — before any work package starts",
+        "align": "{{count}} hotfix commits changed the product ahead of its spec — bring the spec to what the code does now before package work goes on",
+        "align_one": "{{count}} hotfix commit changed the product ahead of its spec — bring the spec to what the code does now before package work goes on",
+        "retro": "Every work package is closed — look across the whole milestone before the next plan",
+        "planInitial": "The tree is empty — draw out the intent and lay the whole tree in a planning session",
+        "planFollowup": "Every work package is closed and work is parked — the plan bundles it into work packages"
+      },
+      "diagnoseTitle": "Find out why the next step is undecided",
+      "planIssuesTitle": "Plan the parked issues",
+      "planIssuesDesc": "Nothing is routed, but {{count}} open issues are parked — only you can open a plan for them",
+      "planIssuesDesc_one": "Nothing is routed, but {{count}} open issue is parked — only you can open a plan for it",
+      "waitingTitle": "Waiting on your decision",
+      "decision": {
+        "tree": "Approval",
+        "start": "Start confirmation",
+        "escalation": "Ruling",
+        "ratify": "Ratify"
+      },
+      "ratifyTitle": "Approved by the machine — open to your own look",
+      "ratifyDesc": "A clean review with nothing to decide was recorded as the machine's approval. Nothing waits on it; ratifying records that you looked at it yourself.",
+      "hotfixesDesc": "Until the spec catches up with these commits, package work waits. One align commit closes them.",
+      "status": {
+        "waiting": "Nothing can go on until you decide — see the decisions above.",
+        "blocked": "Every remaining work package is blocked — GroveSpec's report below says what blocks them.",
+        "nothing": "Nothing is due right now — every work package is closed.",
+        "unreadable": "GroveSpec cannot decide the next step from its records — a diagnostic conversation can find the repair.",
+        "unanswered": "GroveSpec did not answer, so the next step is unknown — a diagnostic conversation can find out why.",
+        "other": "GroveSpec's answer has nothing to start here — see its report below."
+      },
+      "linesTitle": "GroveSpec's own report"
     }
   },
   "phase": {
@@ -1113,9 +1393,9 @@
     "addStoryToEpicDesc": "Add new stories to existing epic"
   },
   "dashboard": {
-    "representativeDecisions": "{{count}} to decide",
+    "representativeNotifications": "{{count}} notifications",
+    "representativeNotifications_one": "{{count}} notification",
     "representativeInProgress": "{{count}} in progress",
-    "representativeUnread": "{{count}} unread",
     "representativeRuns": "{{count}} runners",
     "representativeRuns_one": "{{count}} runner",
     "summaryStatus": "Dashboard summary",
@@ -1125,6 +1405,7 @@
     "terminals": "Terminals",
     "scripts": "Runners",
     "projectStatus": "Project status: {{details}}",
+    "statusLoading": "Checking status…",
     "activeSessionsFormat": "{{active}}/{{total}} active sessions",
     "activeCount": "{{count}} active",
     "terminalsFormat": "{{count}} terminal(s)",
@@ -1132,15 +1413,22 @@
     "unreadSessionCount": "{{count}} unread",
     "runnerRunningCount": "{{count}} runners running",
     "runnerRunningCount_one": "{{count}} runner running",
-    "runnerBadge": "Runners {{count}}"
+    "runnerPausedCount": "{{count}} runners paused",
+    "runnerPausedCount_one": "{{count}} runner paused",
+    "runnerErrorPausedCount": "{{count}} runners stopped by an error",
+    "runnerErrorPausedCount_one": "{{count}} runner stopped by an error"
   },
   "hami": {
     "tagline": "Hammoc assistant",
+    "working": "{{name}} is replying",
+    "workingShort": "Replying",
     "meetDescription": "See how every project is doing at a glance, and hand off work for it to run for you. Approvals and questions waiting for your answer are gathered in one place.",
     "talk": "Talk to {{name}}",
     "pastConversations": "Past conversations",
     "latest": "Latest · {{title}}",
     "cardAriaLabel": "{{name}}, Hammoc assistant",
+    "repliesBadge": "{{count}} unread replies from {{name}}",
+    "repliesBadge_one": "{{count}} unread reply from {{name}}",
     "openFailed": "Couldn't open {{name}}. Please try again.",
     "newConversation": "Start a new conversation",
     "newConversationHint": "The note carries over, so a new conversation keeps the context",
@@ -1206,7 +1494,8 @@
     },
     "fab": {
       "label": "Open {{name}}",
-      "counts": "{{decisions}} to decide · {{unread}} unread",
+      "counts": "{{count}} notifications",
+      "counts_one": "{{count}} notification",
       "talk": "Talk to {{name}}"
     },
     "panel": {
@@ -1234,16 +1523,13 @@
     "page": {
       "back": "Back"
     },
-    "decisions": {
-      "title": "To decide",
-      "empty": "Nothing to decide right now"
+    "notifications": {
+      "title": "Notifications",
+      "empty": "No notifications",
+      "details": "Details"
     },
     "unread": {
-      "title": "Unread",
-      "empty": "No new news",
       "loadFailed": "Couldn't load the news.",
-      "groupUrgent": "Errors and stops",
-      "groupNew": "New",
       "kind": {
         "conversation": "Conversation ended",
         "hamiReply": "{{name}} replied",
@@ -1319,7 +1605,7 @@
         "runEnded": "Run finished",
         "hamiReply": "{{name}} replied"
       },
-      "many": "{{count}} new",
+      "many": "{{count}} new notifications",
       "andMore": "{{project}} and {{count}} more",
       "andMore_one": "{{project}} and {{count}} more",
       "decisions": "{{count}} to decide",
@@ -1395,6 +1681,8 @@
     }
   },
   "headerMenu": {
+    "reloadMcp": "Reload MCP",
+    "restartEngine": "Restart engine",
     "moreMenu": "More menu",
     "newSession": "New session",
     "sessionList": "Session list",
@@ -1415,6 +1703,8 @@
     "editLabel": "Edit",
     "previewLabel": "Preview",
     "saveShortcut": "Ctrl+S",
+    "readOnlyBadge": "Read-only",
+    "readOnlyHint": "This file is outside the project — it can be read here but not saved.",
     "saving": "Saving...",
     "save": "Save",
     "close": "Close editor",
@@ -1422,7 +1712,11 @@
     "loadingEditor": "Loading editor...",
     "fileSaved": "File saved.",
     "fileSaveFailed": "Failed to save file.",
-    "fileTruncated": "This file exceeds the size limit (1MB), so only the first part is shown and it opens read-only — it cannot be edited or saved here.",
+    "largeFileTitle": "Large file",
+    "largeFileMessage": "This file is {{size}}. Open it in the editor? If you keep it closed, it is treated like a binary file and you can download it instead.",
+    "largeFileOpen": "Open",
+    "largeFileKeepClosed": "Keep closed",
+    "largeFileNotOpened": "This large file was not opened. Download it, or open it in the editor.",
     "unsavedTitle": "Unsaved changes",
     "unsavedCloseMessage": "You have unsaved changes. Close anyway?",
     "closeWithoutSaving": "Close without saving",
@@ -1439,7 +1733,37 @@
     "expand": "Expand",
     "readOnly": "read-only",
     "editingAria": "Editing {{path}}",
-    "htmlPreviewTitle": "HTML Preview"
+    "htmlPreviewTitle": "HTML Preview",
+    "htmlAccess": {
+      "button": "Security limits…",
+      "blockedData": "This page tried to read files of its folder that the preview blocks.",
+      "blockedOutside": "This page tried to load files outside its folder or hidden files that the preview blocks.",
+      "level": {
+        "standard": "Isolated preview (standard)",
+        "data": "Preview reads every file of its folder",
+        "outside": "Preview reads files outside its folder and hidden files",
+        "full": "Preview runs as Hammoc itself — isolation off",
+        "secrets": "Preview reads sensitive files too (credentials, keys)"
+      },
+      "dialogTitle": "Loosen this preview's security limits?",
+      "dialogMessage": "Only for this file, until you open another. Choose how far the page may reach — each level includes the one above.",
+      "apply": "Apply (I understand the risk)",
+      "option": {
+        "standard": "Standard isolation",
+        "data": "Read data files in its folder",
+        "outside": "Read files outside its folder and hidden files",
+        "full": "Turn isolation off",
+        "secrets": "Also read sensitive files (credentials, keys, Hammoc data)"
+      },
+      "risk": {
+        "standard": "The page sees only its own folder's styles, scripts, images and fonts.",
+        "data": "The page's scripts can read every file in its folder (json, csv…) — and could send them to the internet.",
+        "outside": "The page can read any local file Hammoc can read, including .env and .git — and could send them to the internet. Sensitive places (SSH/GPG keys, AI and cloud sign-ins, Hammoc's own data) stay blocked; the next level opens them.",
+        "full": "Most dangerous: the page runs with your Hammoc sign-in and can use everything Hammoc can — edit files, run agents, change settings.",
+        "secrets": "Very dangerous: the page can also read SSH keys, AI and cloud sign-ins and Hammoc's own data (its session secret could forge a lasting Hammoc sign-in) — and send them to the internet."
+      },
+      "blockedSecrets": "This page tried to read sensitive files (credentials, keys, Hammoc data) that the preview blocks."
+    }
   },
   "mermaidViewer": {
     "title": "Diagram",
@@ -1449,6 +1773,10 @@
     "resetZoom": "Reset zoom",
     "loading": "Rendering diagram...",
     "renderFailed": "Failed to render diagram."
+  },
+  "mediaViewer": {
+    "close": "Close player",
+    "loadFailed": "This file can't be played in this browser."
   },
   "pdfViewer": {
     "prevPage": "Previous page",
@@ -1577,7 +1905,7 @@
     "closeTabAria": "Close {{name}}"
   },
   "agent": {
-    "listAria": "BMad agent list",
+    "listAria": "BMad v4 agent list",
     "noAgents": "No agents registered",
     "agentListAria": "Agent list",
     "groupPlanning": "Planning",
@@ -2349,5 +2677,53 @@
       "write-failed": "Couldn't save Codex to disk. Check free space and folder permissions, then try again.",
       "unsupported-platform": "Codex can't be installed here — there is no Codex build for this computer's platform."
     }
+  },
+  "securityOverride": {
+    "openAnyway": "Open anyway (I understand the risk)",
+    "networkShare": {
+      "title": "Open a network share path?",
+      "message": "Hammoc does not open network share paths: reaching one can send this computer's Windows sign-in credentials to that server, and the file comes from another machine. Open it only if you trust the server.\n\n{{target}}"
+    },
+    "externalImage": {
+      "title": "Show an external image?",
+      "message": "External images are blocked: loading one tells that site you are viewing this, and Hammoc's server fetches the address for you (it can reach addresses on its own network). Show it only if you trust the address.\n\n{{target}}"
+    }
+  },
+  "safeRestart": {
+    "whatRebuild": "the rebuild",
+    "whatUpdate": "the update to v{{version}}",
+    "preparing": "Installing {{what}} in a staging folder to check it — nothing is held yet.",
+    "waitingIdle": "Restarting for {{what}} once the running work is done.",
+    "waitingNow": "Restarting for {{what}} — the running conversations were asked to stop at a safe point.",
+    "building": "Building — the server restarts when it is done.",
+    "restarting": "Restarting — this page reloads when the server is back.",
+    "restarted": "The server restarted. Held work is resuming.",
+    "failed": "The restart did not happen: {{error}}",
+    "counts": "Waiting for {{conversations}} conversation(s) · {{runners}} run(s) · {{queued}} queued item(s) held",
+    "restartNow": "Restart now",
+    "restartNowConfirm": "Restart now? Conversations still running are cut off and told to continue after the restart.",
+    "cancel": "Cancel",
+    "dismiss": "Close",
+    "stopTurn": "Stop",
+    "state": {
+      "running": "running",
+      "askedToStop": "asked to stop",
+      "awaitingAnswer": "waiting for your answer",
+      "runner": "run step"
+    },
+    "runnerState": {
+      "pausing": "pausing after this step",
+      "paused": "paused"
+    },
+    "deadline": "Work that has not stopped by {{time}} is cut off and the server restarts.",
+    "job": {
+      "backup": "backup",
+      "restore": "restore",
+      "relocation": "project move",
+      "project-archive": "project archive",
+      "codex-image-cleanup": "Codex image cleanup"
+    },
+    "jobsWaiting": "Waiting for: {{list}} — the restart waits until it ends and never cuts it.",
+    "restartNowCutsJobs": "This also cuts {{list}}. A cut backup starts again when the server is back and carries on from what was already uploaded; other work has to be started again."
   }
 }

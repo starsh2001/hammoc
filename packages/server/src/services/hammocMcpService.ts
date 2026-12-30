@@ -117,9 +117,17 @@ function serverScheme(): 'http' | 'https' {
   return cachedScheme;
 }
 
+/**
+ * This server's own loopback origin (`http(s)://127.0.0.1:<port>`) — the MCP endpoint below and
+ * the G2 accessory module's REST/socket client (ISSUE-193) both dial it.
+ */
+export function serverLoopbackOrigin(): string {
+  return `${serverScheme()}://127.0.0.1:${config.server.port}`;
+}
+
 /** Absolute loopback endpoint URL for runtime MCP injection (SDK `mcpServers` / CLI `--mcp-config`). */
 export function hammocMcpEndpointUrl(): string {
-  return `${serverScheme()}://127.0.0.1:${config.server.port}${HAMMOC_MCP_ROUTE}`;
+  return `${serverLoopbackOrigin()}${HAMMOC_MCP_ROUTE}`;
 }
 
 /**

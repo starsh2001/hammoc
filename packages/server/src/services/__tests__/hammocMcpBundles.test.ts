@@ -74,7 +74,7 @@ const BOARD_R5 = ['hammoc_board_attachment_delete', 'hammoc_board_issue_delete',
 
 /** Story 61.4: the project-admin bundle's tools, and its three R5 tools. */
 const PROJECT_ADMIN_ALL = Object.entries(TOOL_BUNDLES).filter(([, v]) => v.bundle === 'project-admin').map(([n]) => n);
-const PROJECT_ADMIN_R5 = ['hammoc_project_delete', 'hammoc_project_methodology_transition', 'hammoc_project_relocation_backup_delete'];
+const PROJECT_ADMIN_R5 = ['hammoc_project_delete', 'hammoc_project_methodology_transition', 'hammoc_project_relocation_backup_delete', 'hammoc_project_archive', 'hammoc_project_archive_delete'];
 
 /** Story 61.5: the session-tidy bundle's tools, its four R5 tools, and the permission-mode tool (conversation-flow). */
 const SESSION_TIDY_ALL = Object.entries(TOOL_BUNDLES).filter(([, v]) => v.bundle === 'session-tidy').map(([n]) => n);
@@ -132,6 +132,9 @@ const SETTINGS_61_9 = [
   'hammoc_engine_status',
   'hammoc_codex_models',
   'hammoc_codex_usage',
+  'hammoc_codex_image_cleanup_preview', // ISSUE-196
+  'hammoc_codex_image_cleanup',
+  'hammoc_codex_image_cleanup_cancel',
   'hammoc_codex_reset_credit_use',
   'hammoc_codex_install',
   'hammoc_server_status',
@@ -208,9 +211,10 @@ const CONFIRMATION_STATUS = 'hammoc_confirmation_status';
  * The standard selection's visible count, counted by hand (an independent expectation — never derive it from
  * TOOL_BUNDLES × the grade table, or a widened boundary would pass): the 36 existing tools + the 6 board R1·R2 +
  * the 8 session-tidy R1·R2 + the 14 Story 61.8 R1·R2 + the 9 Story 61.9 backup tools + the 5 Story 61.13
- * methodology tools + the Story 61.11 dashboard status + RU-05.1 v2 #13's confirmation status.
+ * methodology tools + the Story 61.11 dashboard status + RU-05.1 v2 #13's confirmation status + ISSUE-192's
+ * two session-tidy engine tools (R2).
  */
-const STANDARD_COUNT = 36 + 6 + 8 + 14 + 9 + 5 + 1 + 1;
+const STANDARD_COUNT = 36 + 6 + 8 + 14 + 9 + 5 + 1 + 1 + 2;
 
 const textOf = (r: unknown) => ((r as { content: Array<{ text: string }> }).content[0]?.text ?? '');
 
@@ -248,13 +252,13 @@ describe('Story 61.2 — tool-bundle boundary (injected selection)', () => {
     const off = await connect(url, 'b-noboard', { projectSlug: 'p-noboard' });
     try {
       const names = await all.names();
-      expect(names).toHaveLength(36 + 9 + 14 + 13 + 8 + 3 + 18 + 25 + 28 + 5 + 14 + 2 + 1 + 1 + 1 + 1); // + 61.11 dashboard status + the fake R5 tool + RU-13.4 v2 #29's backup disconnect (R5) + RU-05.1 v2 #13's confirmation status (R1, status-read) (61.12: conversation flow 7 → 8; 61.13: methodology 5; 61.14: harness 28 → 42; 61.15: harness 42 → 44)
+      expect(names).toHaveLength(36 + 9 + 14 + 13 + 8 + 3 + 18 + 25 + 28 + 5 + 14 + 2 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 5 + 3); // + ISSUE-196's three Codex image-cleanup tools (settings) + ISSUE-195's five project-archive tools (project-admin) + BS-54's WeaveDoc upgrade (project-admin) + BS-52's GroveSpec upgrade (project-admin) + ISSUE-192's two engine tools + 61.11 dashboard status + the fake R5 tool + RU-13.4 v2 #29's backup disconnect (R5) + RU-05.1 v2 #13's confirmation status (R1, status-read) (61.12: conversation flow 7 → 8; 61.13: methodology 5; 61.14: harness 28 → 42; 61.15: harness 42 → 44)
       expect(names.filter((n) => n.startsWith('hammoc_board_')).sort()).toEqual([...BOARD_R1_R2, ...BOARD_R5].sort());
       expect((await off.names()).filter((n) => n.startsWith('hammoc_board_'))).toEqual([]);
     } finally { await all.close(); await off.close(); }
   });
 
-  it('Story 61.4: all features shows the fourteen project-admin tools; the bundle on with the switch off hides the R5 three and refuses them', async () => {
+  it('Story 61.4: all features shows the twenty-one project-admin tools (BS-52 adds the GroveSpec upgrade, BS-54 the WeaveDoc upgrade, ISSUE-195 the five archive tools); the bundle on with the switch off hides the R5 five and refuses them', async () => {
     selections.set('p-admin-all', { preset: 'all' });
     const all = await connect(url, 'b-admin-all', { projectSlug: 'p-admin-all' });
     selections.set('p-admin-safe', { preset: 'custom', bundles: ['project-admin'], allowIrreversible: false });
@@ -263,7 +267,7 @@ describe('Story 61.2 — tool-bundle boundary (injected selection)', () => {
       expect((await all.names()).filter((n) => PROJECT_ADMIN_ALL.includes(n)).sort()).toEqual([...PROJECT_ADMIN_ALL].sort());
       expect((await safe.names()).sort()).toEqual(PROJECT_ADMIN_ALL.filter((n) => !PROJECT_ADMIN_R5.includes(n)).sort());
       for (const name of PROJECT_ADMIN_R5) {
-        const r = await safe.client.callTool({ name, arguments: { confirm: 'x', projectSlug: 'p-admin-safe', journalId: 'j', targetMethodology: 'none' } });
+        const r = await safe.client.callTool({ name, arguments: { confirm: 'x', projectSlug: 'p-admin-safe', journalId: 'j', archiveId: 'a', targetMethodology: 'none' } });
         expect(r.isError).toBe(true);
         expect(textOf(r)).toMatch(/disabled/);
       }
@@ -347,7 +351,7 @@ describe('Story 61.2 — tool-bundle boundary (injected selection)', () => {
     } finally { await all.close(); await std.close(); }
   });
 
-  it('Story 61.9: all features shows the twenty-five tools; standard lists the nine backup additions but no settings tool, and refuses one called', async () => {
+  it('Story 61.9: all features shows the twenty-eight tools (ISSUE-196 adds three settings tools); standard lists the nine backup additions but no settings tool, and refuses one called', async () => {
     selections.set('p-619-all', { preset: 'all' });
     const all = await connect(url, 'b-619-all', { projectSlug: 'p-619-all' });
     const std = await connect(url, 'b-619-std', { projectSlug: 'p-619-std' });
@@ -364,8 +368,10 @@ describe('Story 61.2 — tool-bundle boundary (injected selection)', () => {
         expect(r.isError, name).toBe(true);
         expect(textOf(r), name).toMatch(/disabled/);
       }
-      // The settings bundle alone, irreversible off: fifteen — the reset-credit spend (R5) stays off.
-      expect((await onlySettings.names()).sort()).toEqual(SETTINGS_61_9.filter((n) => n !== 'hammoc_codex_reset_credit_use').sort());
+      // The settings bundle alone, irreversible off: seventeen — the two R5 tools (reset-credit spend, image cleanup) stay off.
+      expect((await onlySettings.names()).sort()).toEqual(
+        SETTINGS_61_9.filter((n) => n !== 'hammoc_codex_reset_credit_use' && n !== 'hammoc_codex_image_cleanup').sort(),
+      );
     } finally { await all.close(); await std.close(); await onlySettings.close(); }
   });
 
@@ -451,7 +457,7 @@ describe('Story 61.2 — tool-bundle boundary (injected selection)', () => {
     const c = await connect(url, 'b-nobackup', { projectSlug: 'p-nobackup' });
     try {
       const names = await c.names();
-      expect(names).toHaveLength(29 + 1 + 6 + 8 + 14 + 5 + 1); // + Story 61.11's dashboard status + Story 61.13's five methodology tools + RU-05.1 v2 #13's confirmation status (R1, status-read)
+      expect(names).toHaveLength(29 + 1 + 6 + 8 + 14 + 5 + 1 + 2); // + ISSUE-192's two session-tidy engine tools + Story 61.11's dashboard status + Story 61.13's five methodology tools + RU-05.1 v2 #13's confirmation status (R1, status-read)
       expect(names).toContain(CONFIRMATION_STATUS);
       expect(names.some((n) => n.startsWith('hammoc_backup_'))).toBe(false);
     } finally { await c.close(); }

@@ -53,9 +53,12 @@ import { getManagedResticPath, getManagedRclonePath } from './resticInstallServi
 import {
   backupSettingsService,
   buildRepositoryPath,
+  destinationNeedsConnector,
   type BackupCredentialsFile,
   type BackupRoundKey,
 } from './backupSettingsService.js';
+import { buildGdriveRemoteEnv } from '../utils/backupGdriveRemote.js';
+import { GdriveAuthError, googleDriveAuthService, googleOAuthClient } from './googleDriveAuthService.js';
 import {
   buildNasHostKeyEnv,
   buildNasRemoteEnv,
@@ -429,6 +432,22 @@ export function resticFailureReason(result: ResticProcessResult): BackupVerifyFa
   return classifyResticFailure(result.code, result.stderr);
 }
 
+const GDRIVE_SIGNED_OUT_MARK = 'hammoc: google drive sign-in refused';
+const GDRIVE_UNREACHABLE_MARK = 'hammoc: google drive unreachable';
+
+/**
+ * Story BS-50: the stderr of a restic call that never started because the Google sign-in could
+ * not produce a token. `Fatal:`-prefixed so the summary keeps it; Google's error text carries
+ * no token (the refresh token is never echoed), and the wrapper scrubs on top.
+ */
+export function gdriveFailureLine(err: GdriveAuthError): string {
+  if (err.reason === 'signed-out' || err.reason === 'not-configured') {
+    return `Fatal: ${GDRIVE_SIGNED_OUT_MARK}: ${err.message}`;
+  }
+  if (err.reason === 'network') return `Fatal: ${GDRIVE_UNREACHABLE_MARK}: ${err.message}`;
+  return `Fatal: hammoc: google drive token refresh failed: ${err.message}`;
+}
+
 /**
  * Translate a restic failure into a reason the client can localize (AC6).
  *
@@ -450,6 +469,11 @@ export function classifyResticFailure(
   stderr: string,
 ): BackupVerifyFailureReason {
   const text = stderr.toLowerCase();
+
+  // Story BS-50: the wrapper's own verdict on a Google sign-in, written before any restic ran
+  // (see gdriveFailureLine) — restic itself never says why Google refused.
+  if (text.includes(GDRIVE_SIGNED_OUT_MARK)) return 'gdrive-signed-out';
+  if (text.includes(GDRIVE_UNREACHABLE_MARK)) return 'network';
 
   // Story BS-23: an SFTP server whose host key is not the confirmed one (or none was
   // confirmed; or it no longer offers the confirmed key's algorithm). Before the network
@@ -762,7 +786,11 @@ class ResticService {
   }
 
   /** Build the child environment. Secrets and the repository string travel here, never in argv. */
-  private async buildEnv(target?: ResticTarget): Promise<{ env: NodeJS.ProcessEnv; secrets: string[] }> {
+  private async buildEnv(
+    target?: ResticTarget,
+    /** `remote: false` — the version probe, which touches no repository (no Google refresh). */
+    options: { remote: boolean } = { remote: true },
+  ): Promise<{ env: NodeJS.ProcessEnv; secrets: string[] }> {
     // A key is the whole repository — destination, machine id and credentials together — so
     // the files are not read at all: a save landing meanwhile cannot pair the key's repository
     // with another destination's keys (RU-13.4 v2 verify16). The reconnect probe rides the
@@ -813,8 +841,21 @@ class ResticService {
         const knownHosts = await backupSettingsService.materializeNasKnownHosts(nasKnownHostsLine(destination));
         Object.assign(env, buildNasHostKeyEnv(destination, knownHosts));
       }
-      env.RCLONE_CONFIG = emptyRcloneConfigPath();
       if (credentials.nasPassword && obscured) secrets.push(credentials.nasPassword, obscured);
+    }
+    if (destination?.kind === 'gdrive' && options.remote) {
+      // Story BS-50: the sign-in is judged HERE, before restic exists. Through the connector a
+      // refused token only shows as restic retrying HTTP 500s with no cause on stderr
+      // (measured), so a refusal throws GdriveAuthError and `run` answers it in words. The
+      // access token handed over is fresh, so rclone refreshes only in rounds past an hour.
+      const client = googleOAuthClient();
+      if (!client) throw new GdriveAuthError('not-configured', 'this build carries no Google OAuth client');
+      const token = await googleDriveAuthService.rcloneToken(credentials.gdriveRefreshToken);
+      Object.assign(env, buildGdriveRemoteEnv(destination, client, token));
+      secrets.push(token.accessToken, token.refreshToken);
+    }
+    if (destinationNeedsConnector(destination)) {
+      env.RCLONE_CONFIG = emptyRcloneConfigPath();
 
       // restic starts `rclone` by name. Its own `-o rclone.program=<path>` option is not
       // usable for this: the value is shell-split and a Windows path loses its backslashes
@@ -862,7 +903,18 @@ class ResticService {
       return { code: null, stdout: '', stderr: 'restic binary not found' };
     }
 
-    const { env, secrets } = await this.buildEnv(target);
+    const isVersionProbe =
+      argv.length === VERSION_PROBE_ARGV.length && argv.every((value, index) => value === VERSION_PROBE_ARGV[index]);
+    let built: { env: NodeJS.ProcessEnv; secrets: string[] };
+    try {
+      built = await this.buildEnv(target, { remote: !isVersionProbe });
+    } catch (err) {
+      // Story BS-50: a Google Drive sign-in that could not be turned into a token. No restic
+      // process exists; the line below is what the classifier and the summary read.
+      if (err instanceof GdriveAuthError) return { code: null, stdout: '', stderr: gdriveFailureLine(err) };
+      throw err;
+    }
+    const { env, secrets } = built;
     log.debug(`restic ${argv.join(' ')}`); // argv only — env carries secrets and is never logged
 
     // One controller drives the child, fed by up to two independent sources: the per-call time
@@ -938,6 +990,7 @@ class ResticService {
         minVersion: MIN_RESTIC_VERSION,
         setupCommands: { install },
         connectorInstalled,
+        gdriveAvailable: googleOAuthClient() !== null,
       };
     }
 
@@ -958,6 +1011,7 @@ class ResticService {
       setupCommands: { install },
       ...(settings.manualResticPath ? { manualPath: true } : {}),
       connectorInstalled,
+      gdriveAvailable: googleOAuthClient() !== null,
     };
   }
 
@@ -1223,9 +1277,9 @@ class ResticService {
       await backupSettingsService.clearVerified(target);
       return { ok: false, reason: 'version-unsupported' };
     }
-    // Story BS-23: a NAS round-trip without the connector would only produce restic's
-    // "exec rclone not found" after its retry chain — name the one blocking axis up front.
-    if (target?.kind === 'nas' && !binary.connectorInstalled) {
+    // Story BS-23/BS-50: a connector round-trip without the connector would only produce
+    // restic's "exec rclone not found" after its retry chain — name the one blocking axis up front.
+    if (destinationNeedsConnector(target) && !binary.connectorInstalled) {
       await backupSettingsService.clearVerified(target);
       return { ok: false, reason: 'connector-missing' };
     }
@@ -1285,11 +1339,14 @@ class ResticService {
    * Failure classification is 49.1's `classifyResticFailure` verbatim (measured: wrong
    * password → 12 → `credentials-rejected`, absent machine-id path → 10; spike 49.4 §0.8).
    */
-  async reconnectRepository(request: BackupReconnectRequest): Promise<BackupReconnectResponse> {
+  async reconnectRepository(
+    // Story BS-50: the controller swaps the request's `gdriveLogin` for the sign-in's token.
+    request: Omit<BackupReconnectRequest, 'gdriveLogin'> & { gdriveRefreshToken?: string },
+  ): Promise<BackupReconnectResponse> {
     const binary = await this.getBinaryStatus();
     if (!binary.installed) return { ok: false, rejected: 'binary-missing' };
     if (binary.versionSupported === false) return { ok: false, rejected: 'version-unsupported' };
-    if (request.destination.kind === 'nas' && !binary.connectorInstalled) {
+    if (destinationNeedsConnector(request.destination) && !binary.connectorInstalled) {
       return { ok: false, rejected: 'connector-missing' };
     }
 
@@ -1311,6 +1368,7 @@ class ResticService {
       ...(request.s3AccessKeyId ? { s3AccessKeyId: request.s3AccessKeyId } : {}),
       ...(request.s3SecretAccessKey ? { s3SecretAccessKey: request.s3SecretAccessKey } : {}),
       ...(request.nasPassword ? { nasPassword: request.nasPassword } : {}),
+      ...(request.gdriveRefreshToken ? { gdriveRefreshToken: request.gdriveRefreshToken } : {}),
     };
     const listed = await this.listSnapshots({
       destination: request.destination,

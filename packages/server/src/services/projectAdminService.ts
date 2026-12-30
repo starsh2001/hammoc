@@ -148,6 +148,8 @@ export type DeleteProjectResult =
       /** RU-09.1.1 v2 #27·#30: turns still answering that the delete stopped, terminals it closed. */
       stoppedTurns: number;
       closedTerminals: number;
+      /** RU-13.3 v2 #31: the project's reservations that ended with it. */
+      cancelledSchedules: number;
     }
   | { ok: false; reason: 'runner-active' | 'not-found' }
   | { ok: false; reason: 'self-protected'; protectedPath: string };
@@ -163,7 +165,14 @@ export type DeleteProjectResult =
  * either is logged, never undoes the delete), then its prompt reservations (RU-13.3 v2 #31), then
  * the notice to every screen (RU-09.1.1 v2 #29).
  */
-export async function deleteProjectWithRecords(projectSlug: string, deleteFiles: boolean): Promise<DeleteProjectResult> {
+export async function deleteProjectWithRecords(
+  projectSlug: string,
+  deleteFiles: boolean,
+  options: {
+    /** ISSUE-195 (archive): its Codex threads stay in the engine's store — see sessionService.forgetDeletedProjectSessions. */
+    keepCodexThreads?: boolean;
+  } = {},
+): Promise<DeleteProjectResult> {
   // RU-09.1.1 v2 #72·#78: the project's names — the card's and the other end of each unfinished
   // move it is split by. The live-run refusal, the reservations and the runner records all go
   // by every one of them (a move renames the runner folder; a cut-off undo leaves it under the
@@ -215,7 +224,7 @@ export async function deleteProjectWithRecords(projectSlug: string, deleteFiles:
   // removes outside it goes now — the home-folder records under each id, and Codex rollouts.
   try {
     await forgetSessionHomeRecords(sessions.map((s) => s.sessionId));
-    await sessionService.forgetDeletedProjectSessions(projectSlug, sessions);
+    await sessionService.forgetDeletedProjectSessions(projectSlug, sessions, { keepCodexThreads: options.keepCodexThreads });
   } catch (err) {
     log.warn(`Failed to remove the session records of deleted project ${projectSlug}: ${String(err)}`);
   }
@@ -226,8 +235,9 @@ export async function deleteProjectWithRecords(projectSlug: string, deleteFiles:
   // RU-13.3 v2 #31: its reservations end with it — left active, each cycle failed and told.
   // RU-09.1.1 v2 #72: under each of its names — an unfinished move's two ends are one project's
   // split records, and the reservations under the other end were deferred with it.
+  let cancelledSchedules = 0;
   for (const slug of names) {
-    await promptScheduleService.cancelForDeletedTarget({ projectSlug: slug });
+    cancelledSchedules += await promptScheduleService.cancelForDeletedTarget({ projectSlug: slug });
   }
   // RU-09.1.1 v2 #78: one name left behind is enough to report the records kept / failed.
   let runnerRecords: 'deleted' | 'kept' | 'failed' = 'deleted';
@@ -249,7 +259,7 @@ export async function deleteProjectWithRecords(projectSlug: string, deleteFiles:
   // RU-09.1.1 v2 #29: sent once the delete finished — a status read that starts after this
   // finds no project, so nothing brings the row back.
   broadcastProjectListChange(projectSlug, 'deleted');
-  return { ok: true, removed, runnerRecords, stoppedTurns, closedTerminals };
+  return { ok: true, removed, runnerRecords, stoppedTurns, closedTerminals, cancelledSchedules };
 }
 
 /**

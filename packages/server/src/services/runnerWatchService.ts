@@ -135,6 +135,8 @@ function composeRunnerWatchNote(entry: RunnerWatchEntry, states: RunnerWatchTarg
   const settledCount = states.filter((s) => s.settled).length;
   const complete = settledCount === states.length;
   const lines: string[] = [];
+  // The client folds this report to one line by matching this first line's
+  // exact shape (MessageBubble parseRunnerWatchReport) — change both together.
   lines.push(
     complete
       ? `[Runner watch report — COMPLETE] All ${states.length} watched runner instance(s) have settled.`

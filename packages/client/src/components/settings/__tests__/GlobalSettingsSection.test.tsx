@@ -343,6 +343,29 @@ describe('GlobalSettingsSection', () => {
     });
   });
 
+  describe('large-file threshold', () => {
+    it('shows the default 5 MB as the placeholder; a typed value saves, 0 is allowed, out of range is refused, empty clears', () => {
+      const updateSpy = vi.spyOn(usePreferencesStore.getState(), 'updatePreference');
+      renderSection();
+      const box = screen.getByLabelText('대용량 파일 기준');
+      expect(box).toHaveAttribute('placeholder', '5');
+
+      fireEvent.change(box, { target: { value: '20' } });
+      fireEvent.blur(box);
+      expect(updateSpy).toHaveBeenLastCalledWith('largeFileThresholdMb', 20);
+      fireEvent.change(box, { target: { value: '0' } });
+      fireEvent.blur(box);
+      expect(updateSpy).toHaveBeenLastCalledWith('largeFileThresholdMb', 0);
+      const calls = updateSpy.mock.calls.length;
+      fireEvent.change(box, { target: { value: '5000' } });
+      fireEvent.blur(box);
+      expect(updateSpy).toHaveBeenCalledTimes(calls);
+      fireEvent.change(box, { target: { value: '' } });
+      fireEvent.blur(box);
+      expect(updateSpy).toHaveBeenLastCalledWith('largeFileThresholdMb', undefined);
+    });
+  });
+
   describe('BS-47 — the assistant switch', () => {
     it('is on by default, above the name; turning it off stores false and dims the name (value kept)', () => {
       usePreferencesStore.setState({ preferences: { ...usePreferencesStore.getState().preferences, assistantName: '준' } });
@@ -377,6 +400,28 @@ describe('GlobalSettingsSection', () => {
       expect(name.value).toBe('준');
       fireEvent.click(screen.getByTestId('assistant-enabled-toggle'));
       expect(updateSpy).toHaveBeenCalledWith('assistantEnabled', undefined);
+    });
+  });
+
+  // Story BS-49: opening past security blocks — off by default, turning it on asks first.
+  describe('security override switch (BS-49)', () => {
+    // Owner 2026-12-23: block by default, let the warning open it — the warning is on by default.
+    it('is on by default and turns off at once, storing only the off switch', () => {
+      const updateSpy = vi.spyOn(usePreferencesStore.getState(), 'updatePreference');
+      renderSection();
+      const toggle = screen.getByTestId('security-override-toggle');
+      expect(toggle).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(toggle);
+      expect(updateSpy).toHaveBeenCalledWith('securityOverrideEnabled', false);
+    });
+
+    it('turns back on by clearing the stored switch', () => {
+      usePreferencesStore.setState({ preferences: { ...usePreferencesStore.getState().preferences, securityOverrideEnabled: false } });
+      const updateSpy = vi.spyOn(usePreferencesStore.getState(), 'updatePreference');
+      renderSection();
+      expect(screen.getByTestId('security-override-toggle')).toHaveAttribute('aria-checked', 'false');
+      fireEvent.click(screen.getByTestId('security-override-toggle'));
+      expect(updateSpy).toHaveBeenCalledWith('securityOverrideEnabled', undefined);
     });
   });
 });

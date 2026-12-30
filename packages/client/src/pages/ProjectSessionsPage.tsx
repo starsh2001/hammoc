@@ -478,8 +478,10 @@ export function ProjectSessionsPage() {
   // tall (h-full), and a sticky toolbar can't outlive its parent box — inside that
   // wrapper the toolbar scrolled away after the first screenful. Hami's list is as
   // wide as any session list — the layout's Narrow / Wide width (2026-10-21).
+  // At least one screen tall, a column, so the empty state can sit mid-screen like the
+  // other tabs' empty states.
   return (
-    <div>
+    <div className="flex min-h-full flex-col">
       {isHami && <HamiSessionsIntro onNewConversation={handleNewSession} />}
       {/* Session toolbar */}
       <div className="sticky top-0 z-[5] bg-[var(--bg-page)] border-b border-gray-300 dark:border-surface-line">
@@ -670,7 +672,7 @@ export function ProjectSessionsPage() {
 
       {/* Content — isolated so card kebab menus, lifted above neighbouring cards,
           stay under the sticky toolbar */}
-      <div ref={containerRef} className="flex-1 overflow-auto isolate" aria-live="polite">
+      <div ref={containerRef} className="flex flex-1 flex-col overflow-auto isolate" aria-live="polite">
         {/* Search loading state */}
         {isSearching && (
           <div className="flex items-center justify-center py-12 gap-2 text-gray-500 dark:text-gray-300" role="status">

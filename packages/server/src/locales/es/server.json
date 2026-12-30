@@ -100,7 +100,13 @@
       "alreadyExists": "El proyecto ya existe.",
       "methodologyBundlesFailed": "Error al obtener los paquetes de metodología.",
       "alreadyInstalled": "Ya hay una metodología instalada en este proyecto.",
+      "methodologyVersionConflict": "Este proyecto ya tiene instalada otra versión de GroveSpec, así que no se instaló nada encima: los archivos existentes nunca se sobrescriben y el runtime mezclaría dos versiones. Actualícelo en su lugar con el botón de actualización del panel de GroveSpec o de la configuración del proyecto.",
+      "weavedocVersionConflict": "Este proyecto ya tiene instalada otra versión de WeaveDoc, así que no se instaló nada encima: los archivos existentes nunca se sobrescriben y el runtime mezclaría dos versiones. Actualícelo en su lugar con el botón de actualización del panel de WeaveDoc.",
       "noMethodologyVersion": "No hay ninguna versión de metodología disponible.",
+      "notGrovespec": "Este proyecto no sigue GroveSpec.",
+      "grovespecUpgradeFailed": "No se pudo actualizar GroveSpec.",
+      "notWeavedoc": "Este proyecto no sigue WeaveDoc.",
+      "weavedocUpgradeFailed": "No se pudo actualizar WeaveDoc.",
       "methodologySetupFailed": "Error durante la instalación de la metodología.",
       "methodologyHomeRefused": "La carpeta del proyecto es tu carpeta personal, así que no se instala ninguna metodología: sus comandos y habilidades se aplicarían a todos los proyectos.",
       "methodologyTransitionFailed": "Error durante la transición de metodología.",
@@ -154,6 +160,8 @@
     "error": {
       "saveNameFailed": "Error al guardar el nombre de sesión.",
       "savePinFailed": "Error al guardar el estado de fijado de la sesión.",
+      "mcpReloadFailed": "No se pudieron recargar los servidores MCP: {{reason}}",
+      "engineRestartFailed": "No se pudo reiniciar el motor: {{reason}}",
       "invalidOrigin": "El nombre de la acción del panel no es válido.",
       "saveOriginFailed": "Error al guardar qué acción del panel inició la sesión.",
       "markAllReadFailed": "Error al marcar las sesiones como leídas.",
@@ -205,6 +213,10 @@
     "error": {
       "pathTraversal": "Se detectó traversal de ruta.",
       "fileNotFound": "Archivo no encontrado.",
+      "securityOverrideOff": "Abrir algo bloqueado por seguridad está desactivado. Actívalo primero en Ajustes › General.",
+      "notNetworkPath": "No es una ruta de recurso compartido de red.",
+      "networkPathUnsupported": "Las rutas de recursos compartidos de red solo se pueden abrir cuando el servidor de Hammoc se ejecuta en Windows.",
+      "externalImageFailed": "No se pudo mostrar la imagen externa (no es una imagen, es demasiado grande o no se puede acceder).",
       "directoryNotFound": "Directorio no encontrado.",
       "notADirectory": "No es un directorio.",
       "readError": "Error de lectura de archivo.",
@@ -373,6 +385,7 @@
         "credentials-rejected": "Causa: se rechazó la contraseña del repositorio o las claves de acceso.",
         "bucket-missing": "Causa: el bucket de destino no existe.",
         "network": "Causa: no se pudo contactar con el destino.",
+        "gdrive-signed-out": "Causa: el inicio de sesión de Google ya no es válido (se revocó o caducó). Vuelve a iniciar sesión en Google en Ajustes › Copia de seguridad.",
         "permission-denied": "Causa: se denegó el permiso de escritura en el destino.",
         "repo-locked": "Causa: el repositorio está bloqueado. Hammoc nunca elimina bloqueos — libéralo tú mismo en el destino.",
         "redaction-leak": "Causa: quedó un secreto tras la redacción, por lo que no se inició la copia.",
@@ -594,11 +607,22 @@
       "updateCheckDevOnly": "La verificación de actualizaciones no está disponible en modo desarrollo.",
       "npmCheckFailed": "Error al verificar el registro npm.",
       "useRebuildInDev": "Use reconstruir y reiniciar en modo desarrollo.",
-      "operationInProgress": "Ya hay una operación en progreso."
+      "operationInProgress": "Ya hay una operación en progreso.",
+      "safeRestart": {
+        "PLAN_ACTIVE": "Ya se está preparando un reinicio.",
+        "NO_PLAN": "No se está preparando ningún reinicio.",
+        "NOT_WAITING": "El reinicio no está en espera (ya está en curso o no hay ninguno).",
+        "UNKNOWN_TURN": "Esa conversación no tiene un turno en curso."
+      }
     },
     "info": {
       "buildStarted": "Compilación iniciada. Consulte /api/server/build-status para ver el progreso.",
       "updateStarted": "Actualización iniciada. Consulte /api/server/build-status para ver el progreso."
+    },
+    "safeRestart": {
+      "stopRequest": "[Hammoc] El servidor se va a reiniciar. Detente en el siguiente punto seguro: termina o deshaz cualquier edición a medias para no dejar nada roto, y responde brevemente con lo que has hecho y lo que falta. No empieces trabajo nuevo. Tras el reinicio se te pedirá que continúes.",
+      "continuePrompt": "[Hammoc] El servidor se ha reiniciado. Continúa el trabajo que detuviste por el reinicio, desde donde lo dejaste.",
+      "cancelledPrompt": "[Hammoc] El reinicio se canceló. Continúa el trabajo que detuviste, desde donde lo dejaste."
     }
   },
   "bmadStatus": {
@@ -612,6 +636,7 @@
     "readError": "Error al leer las preferencias.",
     "writeError": "Error al guardar las preferencias.",
     "invalidAssistantEnabled": "El interruptor del asistente debe estar activado o desactivado.",
+    "invalidSecurityOverride": "El interruptor de bloqueos de seguridad debe estar activado o desactivado.",
     "invalidHamiBubbles": "Las burbujas deben indicar activado o desactivado para cada tipo de novedad de Hami.",
     "invalidServerLogLevel": "El nivel de registro del servidor debe ser ERROR, WARN, INFO, DEBUG o VERBOSE.",
     "invalidClaudeTurnLimit": "{{key}} debe ser un número entre {{min}} y {{max}}, o null.",
@@ -762,6 +787,34 @@
         "bundledReadOnly": "Los fragmentos incluidos son de solo lectura. Clónalos al ámbito del proyecto o global para personalizarlos.",
         "tooLarge": "Los fragmentos pueden ocupar como máximo 100KB. Acorta el contenido o divídelo en varios fragmentos."
       }
+    }
+  },
+  "projectArchive": {
+    "error": {
+      "not-found": "No se encontró el proyecto ni el archivo.",
+      "runner-active": "Todavía hay una ejecución de script activa en este proyecto. Detenla o espera a que termine y vuelve a archivar.",
+      "self-protected": "La carpeta de este proyecto contiene Hammoc o sus datos ({{path}}), así que no se puede archivar.",
+      "nested-project": "Hay otro proyecto registrado dentro de esta carpeta ({{path}}). Archiva o quita ese proyecto primero.",
+      "relocation": "Este proyecto se está moviendo o tiene un traslado sin terminar. Termina el traslado primero.",
+      "busy": "Este proyecto o archivo ya se está archivando o restaurando.",
+      "changed": "Un archivo cambió mientras se creaba el archivo comprimido. No se eliminó nada; inténtalo de nuevo.",
+      "target-exists": "Ya hay algo en {{path}}. Muévelo o elimínalo y vuelve a restaurar. No se escribió nada.",
+      "verify-failed": "El archivo comprimido no coincidió con los archivos al leerlo de nuevo. No se eliminó nada.",
+      "corrupt": "El archivo comprimido no se puede leer o no coincide con su contenido. No se restauró nada.",
+      "previewFailed": "Error al revisar el proyecto para archivarlo.",
+      "archiveFailed": "Error al archivar el proyecto.",
+      "listFailed": "Error al cargar la lista de archivos.",
+      "restoreFailed": "Error al restaurar el archivo.",
+      "deleteFailed": "Error al eliminar el archivo."
+    }
+  },
+  "codexImageCleanup": {
+    "error": {
+      "previewFailed": "No se pudieron revisar los registros de Codex.",
+      "startFailed": "No se pudo iniciar la limpieza de imágenes de Codex.",
+      "backup-running": "Hay una copia de seguridad o restauración en curso. Inicia la limpieza cuando termine.",
+      "already-running": "Ya hay una limpieza de imágenes de Codex en curso.",
+      "sqlite-unsupported": "El Node.js de este servidor no puede abrir el índice de historial de Codex (se necesita Node.js 22.5 o posterior)."
     }
   }
 }

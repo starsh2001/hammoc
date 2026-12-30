@@ -15,6 +15,8 @@ import {
   type RecordSessionOriginRequest,
   type SessionOriginEntry,
   type SessionOriginListResponse,
+  type SessionMcpReloadResponse,
+  type SessionEngineRestartResponse,
 } from '@hammoc/shared';
 import { sessionService } from '../services/sessionService.js';
 import { backgroundTaskService } from '../services/backgroundTaskService.js';
@@ -32,7 +34,7 @@ import {
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('sessionController');
-import { getActiveStreamStartTimes, getJoinedSessionIdsByProject, getActiveStreamMetaByProject, sessionHasPendingQuestion, isSessionStreaming, isSessionAwaitingAnswer, stopConversationsAndAwaitTurnEnd, kickSessionViewers, kickAllSessionViewers } from '../handlers/websocket.js';
+import { getActiveStreamStartTimes, getJoinedSessionIdsByProject, getActiveStreamMetaByProject, sessionHasPendingQuestion, isSessionStreaming, isSessionAwaitingAnswer, stopConversationsAndAwaitTurnEnd, kickSessionViewers, kickAllSessionViewers, reloadSessionMcpServers, restartSessionEngine } from '../handlers/websocket.js';
 // Story 53.2: runner-owner snapshot decoration — the session-list refetch IS
 // the reconnect recovery path (same ladder as the WS ownership broadcast).
 import { getSessionRunnerOwner } from '../services/runnerOwnerSurface.js';
@@ -668,6 +670,56 @@ export const sessionController = {
 
     const kicked = kickSessionViewers(sessionId, req.get('X-Hammoc-Socket-Id') || undefined);
     res.json({ kicked });
+  },
+
+  /**
+   * POST /api/projects/:projectSlug/sessions/:sessionId/engine/mcp-reload
+   * ISSUE-192: attach the MCP servers configured since the conversation's engine started, without
+   * restarting it.
+   */
+  async reloadMcp(req: Request, res: Response): Promise<void> {
+    const { projectSlug, sessionId } = req.params;
+    if (!sessionService.isValidPathParam(projectSlug) || !sessionService.isValidPathParam(sessionId)) {
+      res.status(SESSION_ERRORS.INVALID_PATH.httpStatus).json({
+        error: { code: SESSION_ERRORS.INVALID_PATH.code, message: req.t!('session.error.invalidPath') },
+      });
+      return;
+    }
+    try {
+      const result: SessionMcpReloadResponse = await reloadSessionMcpServers(sessionId);
+      res.json(result);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log.warn(`MCP reload failed for ${sessionId}: ${reason}`);
+      res.status(500).json({
+        error: { code: 'SESSION_MCP_RELOAD_ERROR', message: req.t!('session.error.mcpReloadFailed', { reason }) },
+      });
+    }
+  },
+
+  /**
+   * POST /api/projects/:projectSlug/sessions/:sessionId/engine/restart
+   * ISSUE-192: close the conversation's engine (now, or once its turn ends) so the next message
+   * continues on a new one that reads the current plugins, hooks, `CLAUDE.md` and MCP settings.
+   */
+  async restartEngine(req: Request, res: Response): Promise<void> {
+    const { projectSlug, sessionId } = req.params;
+    if (!sessionService.isValidPathParam(projectSlug) || !sessionService.isValidPathParam(sessionId)) {
+      res.status(SESSION_ERRORS.INVALID_PATH.httpStatus).json({
+        error: { code: SESSION_ERRORS.INVALID_PATH.code, message: req.t!('session.error.invalidPath') },
+      });
+      return;
+    }
+    try {
+      const result: SessionEngineRestartResponse = await restartSessionEngine(sessionId);
+      res.json(result);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log.warn(`engine restart failed for ${sessionId}: ${reason}`);
+      res.status(500).json({
+        error: { code: 'SESSION_ENGINE_RESTART_ERROR', message: req.t!('session.error.engineRestartFailed', { reason }) },
+      });
+    }
   },
 
   /**

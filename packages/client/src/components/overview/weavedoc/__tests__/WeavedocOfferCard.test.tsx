@@ -9,7 +9,9 @@ import { WeavedocOfferCard } from '../WeavedocOfferCard';
 import { startSessionWithPrompt } from '../../../../utils/startSessionWithPrompt';
 import {
   makeWeavedocDocument,
+  makeWeavedocJudgment,
   makeWeavedocStatus,
+  makeWeavedocTruth,
   type WeavedocStatusOverrides,
 } from '../../../../test-utils/weavedocFixtures';
 
@@ -51,9 +53,9 @@ describe('WeavedocOfferCard', () => {
   });
 
   it.each([
-    [{}, '빈 마인 · 자료 수집부터'],
-    [{ counts: { materials: 4 }, unminedMaterialIds: ['m001', 'm002', 'm003', 'm004'] }, '자료 유입됨 · 진실 추출 전'],
-    [mineReady, '마인 구축됨 · 문서 작성 가능'],
+    [{}, '빈 원천 · 자료 수집부터'],
+    [{ counts: { materials: 4 }, unminedMaterialIds: ['m001', 'm002', 'm003', 'm004'] }, '자료 유입됨 · 사실 추출 전'],
+    [mineReady, '원천 구축됨 · 문서 작성 가능'],
     [
       { counts: { truths: 10 }, documents: [makeWeavedocDocument('d001', 'planned')] },
       '문서 작업 중',
@@ -70,7 +72,7 @@ describe('WeavedocOfferCard', () => {
     const buttons = screen.getAllByRole('button');
     expect(buttons[0]).toHaveTextContent('문서 plan 시작');
     expect(buttons[0].className).toContain('bg-violet-50');
-    expect(buttons[1]).toHaveTextContent('map 으로 진실 추출');
+    expect(buttons[1]).toHaveTextContent('map 으로 사실 추출');
     expect(buttons[1].className).not.toContain('bg-violet-50');
     expect(screen.getByText('gaps 감사')).toBeInTheDocument();
   });
@@ -80,7 +82,7 @@ describe('WeavedocOfferCard', () => {
 
     expect(screen.getByText('다음 단계')).toBeInTheDocument();
     expect(
-      screen.getByText('진실 카드로 문서를 설계합니다'),
+      screen.getByText('사실 카드로 문서를 설계합니다'),
     ).toBeInTheDocument();
   });
 
@@ -89,7 +91,7 @@ describe('WeavedocOfferCard', () => {
     // line — three unmined materials in the fixture surface as the reason.
     renderCard(mineReady);
 
-    expect(screen.getByText('아직 진실을 뽑지 않은 자료 3건')).toBeInTheDocument();
+    expect(screen.getByText('아직 사실을 뽑지 않은 자료 3건')).toBeInTheDocument();
   });
 
   it('dispatches the BARE skill command and navigates to the new session on click', () => {
@@ -142,9 +144,13 @@ describe('WeavedocOfferCard', () => {
   });
 
   it('dispatches the verify offer with its own bare command', () => {
-    renderCard({ ...mineReady, truthVerification: { unrecorded: 12 } });
+    renderCard({
+      ...mineReady,
+      truths: [makeWeavedocTruth('t1', { judgment: makeWeavedocJudgment({ axes: { V: 'unverified', S: 'ok', C: 'settled', W: 'clean' } }) })],
+    });
 
-    fireEvent.click(screen.getByText('진실 카드 재검증'));
+    expect(screen.getByText('검증이 끝나지 않은 카드 1개')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('사실 검증'));
 
     expect(startSessionWithPrompt).toHaveBeenCalledWith({
       projectSlug: 'test-slug',
@@ -163,14 +169,14 @@ describe('WeavedocOfferCard', () => {
   // WeaveDoc 0.11.0 — reasons the runtime's status gives under map, gather and verify.
   it('titles a map offer up for owed propagation alone as propagation, not extraction', () => {
     renderCard({
-      counts: { truths: 2, materials: 2, fragmentsBasis: 2 },
+      counts: { truths: 2, materials: 2 },
       openItems: { propagationOwed: true },
       propagation: { state: 'ok', owed: true, recordAbsent: true, changes: ['(no record)'], documents: [] },
     });
 
     expect(screen.getByText('map 으로 전파 반영')).toBeInTheDocument();
     expect(screen.getByText('전파 대기 — 문서 0개를 재검토 대상으로 표시')).toBeInTheDocument();
-    expect(screen.queryByText('map 으로 진실 추출')).not.toBeInTheDocument();
+    expect(screen.queryByText('map 으로 사실 추출')).not.toBeInTheDocument();
   });
 
   it('gives gather the inbox count and verify the material conversions apart from the cards', () => {
@@ -182,5 +188,19 @@ describe('WeavedocOfferCard', () => {
 
     expect(screen.getByText('변환 대기 원문 1개 (inbox)')).toBeInTheDocument();
     expect(screen.getByText('변환 검증이 필요한 자료 3개')).toBeInTheDocument();
+  });
+
+  // WeaveDoc 0.12.0 (handoff §3): re-judgments are verify's work even with no V
+  // debt, and an account the runtime could not give is not "nothing to verify".
+  it("gives verify the runtime's re-judgment count, and says so when the judgment could not be read", () => {
+    const { unmount } = renderCard({ counts: { truths: 4, materials: 1 }, categoryCounts: { review: 2 } });
+    expect(screen.getByText('재판정을 기다리는 카드 2개')).toBeInTheDocument();
+    unmount();
+
+    renderCard({
+      counts: { truths: 4, materials: 1 },
+      currentTruths: { state: 'unknown', reason: 'currency-unreadable', warnings: [] },
+    });
+    expect(screen.getByText('런타임 판정을 읽지 못해 verify 할 일을 셀 수 없습니다')).toBeInTheDocument();
   });
 });

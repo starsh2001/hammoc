@@ -37,8 +37,27 @@ import {
 } from '../../../utils/grovespecRecommendations.js';
 
 /** Any node surveyed from existing code — upstream hasMapped (`origin: mapped`). */
-const hasMappedNode = (nodes: GrovespecTreeNode[]): boolean =>
+export const hasMappedNode = (nodes: GrovespecTreeNode[]): boolean =>
   nodes.some((n) => n.origin === 'mapped' || hasMappedNode(n.children));
+
+/**
+ * greenfield/brownfield — methodology terms, lowercase literals (not i18n). The
+ * format-2 summary shows the same pill: `origin: mapped` is the discriminator in
+ * both formats.
+ */
+export function GrovespecFieldPill({ brownfield }: { brownfield: boolean }) {
+  return brownfield ? (
+    <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 flex items-center gap-1">
+      <Landmark className="w-3 h-3" aria-hidden="true" />
+      brownfield
+    </span>
+  ) : (
+    <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+      <Sprout className="w-3 h-3" aria-hidden="true" />
+      greenfield
+    </span>
+  );
+}
 
 /**
  * Tree gate pill — 5-state. "Passed" alone is not "approved": upstream seals a
@@ -69,8 +88,11 @@ function treeGateState(
   return 'pending';
 }
 
-const TREE_GATE_PILL: Record<
-  ReturnType<typeof treeGateState>,
+export type GrovespecTreeGatePillState = ReturnType<typeof treeGateState>;
+
+/** Shared with the format-2 summary, which reads the same five states off the runtime's `treeGate`. */
+export const TREE_GATE_PILL: Record<
+  GrovespecTreeGatePillState,
   { icon: React.ComponentType<{ className?: string }>; classes: string }
 > = {
   passed: {
@@ -132,18 +154,7 @@ export function GrovespecSummaryCard({ data, isRefreshing }: GrovespecSummaryCar
             <span className="text-2xl font-bold text-gray-900 dark:text-white">{pct}%</span>
             <span className="text-sm text-gray-500 dark:text-gray-300 ml-1">{t('nextSteps.grovespecRecheck.taskCompletion')}</span>
           </div>
-          {/* greenfield/brownfield — methodology terms, lowercase literals (not i18n) */}
-          {isBrownfield ? (
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 flex items-center gap-1">
-              <Landmark className="w-3 h-3" aria-hidden="true" />
-              brownfield
-            </span>
-          ) : (
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
-              <Sprout className="w-3 h-3" aria-hidden="true" />
-              greenfield
-            </span>
-          )}
+          <GrovespecFieldPill brownfield={isBrownfield} />
           <span
             title={t('overview.grovespecTreeGate.hint')}
             className={`text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 ${TREE_GATE_PILL[gate].classes}`}

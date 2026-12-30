@@ -167,6 +167,15 @@ describe('registration (AC 1)', () => {
     expect(permission).not.toContain('hamiBubbles');
   });
 
+  // Story BS-49 AC 7: an agent must not loosen security for itself — the security-override
+  // switch is on no settings tool, ordinary or permission-bearing.
+  it('offers no tool that turns the security-override switch on (BS-49)', () => {
+    const tools = capture(makeDeps());
+    for (const [name, t] of tools) {
+      expect(Object.keys(t.config.inputSchema ?? {}), name).not.toContain('securityOverrideEnabled');
+    }
+  });
+
   it('takes no alert destination: no bot token, chat ID or base URL in the notification tools (AC 8)', () => {
     const tools = capture(makeDeps());
     const update = tools.get(HAMMOC_NOTIFICATION_SETTINGS_UPDATE_TOOL)!.config.inputSchema as Record<string, { shape?: Record<string, unknown>; unwrap?: () => { shape: Record<string, unknown> } }>;

@@ -26,8 +26,12 @@ export interface FileGeneration {
 }
 
 export const fileSystemApi = {
-  readFile: (projectSlug: string, path: string) =>
-    api.get<FileReadResponse>(`/projects/${projectSlug}/fs/read?path=${encodeURIComponent(path)}`),
+  // `full` returns a large text file's whole text; without it a large file answers
+  // with metadata only (isLarge) so the caller can ask the user first.
+  readFile: (projectSlug: string, path: string, options: { full?: boolean } = {}) =>
+    api.get<FileReadResponse>(
+      `/projects/${projectSlug}/fs/read?path=${encodeURIComponent(path)}${options.full ? '&full=1' : ''}`,
+    ),
 
   // The socket id lets the server tell every other browser with this file open
   // about the save, while sparing this one its own echo.
@@ -47,6 +51,23 @@ export const fileSystemApi = {
 
   listDirectory: (projectSlug: string, path: string = '.') =>
     api.get<DirectoryListResponse>(`/projects/${projectSlug}/fs/list?path=${encodeURIComponent(path)}`),
+
+  // Story BS-49: open one network share path for a while, after the person's warning dialog
+  // (refused by the server while the security-override switch is off).
+  grantNetworkPath: (projectSlug: string, path: string) =>
+    api.post<{ granted: boolean }>(`/projects/${projectSlug}/fs/network-grant`, { path }),
+
+  // Story BS-49: take back the asset grant of an HTML preview the editor closed or re-rendered.
+  // keepalive: a tab closed or reloaded still delivers it (QA REL-002).
+  revokeHtmlPreview: (projectSlug: string, previewId: string) =>
+    api.post<{ revoked: boolean }>(`/projects/${projectSlug}/fs/html-preview/revoke`, { previewId }, { keepalive: true }),
+
+  // Story BS-48: where a link's path (project-relative, absolute or `~`) points and
+  // what is there. `path` comes back absolute, in the server's own separators.
+  locate: (projectSlug: string, path: string) =>
+    api.get<{ kind: 'file' | 'directory' | 'missing'; path: string }>(
+      `/projects/${projectSlug}/fs/locate?path=${encodeURIComponent(path)}`,
+    ),
 
   createEntry: (projectSlug: string, path: string, type: 'file' | 'directory' = 'file') =>
     api.post<FileCreateResponse>(

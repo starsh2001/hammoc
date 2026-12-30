@@ -309,13 +309,15 @@ describe('MessageArea', () => {
       // Finger lifted while still "at bottom" state → next chunk resumes auto-scroll
       fireEvent.touchEnd(scrollContainer);
       rerender(<MessageArea scrollDependencies={[3]} isStreaming>Content</MessageArea>);
-      expect(scrollContainer.scrollTop).toBe(2000);
+      expect(scrollContainer.scrollTop).toBe(1500);
     });
   });
 
   // Story 57.4 Task 6.1: the auto-scroll behaviors that virtualization must not change,
   // pinned down here (several had no test before).
   describe('auto-scroll behaviors (Story 57.4)', () => {
+    // The bottom is the reachable end, scrollHeight - clientHeight: jsdom does not clamp
+    // scrollTop, so a write of the end must name it (and tell the list it).
     const sized = (el: HTMLElement, scrollHeight: number, clientHeight = 500) => {
       Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight });
       Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight });
@@ -334,7 +336,7 @@ describe('MessageArea', () => {
       sized(el, 2000);
       await nextFrame();
       rerender(<MessageArea scrollDependencies={[2]} isStreaming>Content</MessageArea>);
-      expect(el.scrollTop).toBe(2000);
+      expect(el.scrollTop).toBe(1500);
     });
 
     it('scrolling up unpins (bottom button shown, new content leaves the position alone); the button re-pins', async () => {
@@ -352,7 +354,7 @@ describe('MessageArea', () => {
         if (typeof opts === 'object' && opts?.top !== undefined) this.scrollTop = opts.top;
       }) as unknown as typeof el.scrollTo;
       fireEvent.click(button);
-      expect(el.scrollTop).toBe(2000);
+      expect(el.scrollTop).toBe(1500);
       expect(screen.queryByLabelText('최신 메시지로 스크롤')).not.toBeInTheDocument();
     });
 
@@ -369,7 +371,7 @@ describe('MessageArea', () => {
         el.scrollTop = 1200;
         vv.dispatchEvent(new Event('resize'));
         await debounce();
-        expect(el.scrollTop).toBe(2000);
+        expect(el.scrollTop).toBe(1500);
 
         await nextFrame();
         scrollUp(el);
@@ -390,7 +392,7 @@ describe('MessageArea', () => {
       el.scrollTop = 1500;
       sized(el, 2400);
       act(() => { ref.current!.adjustScrollBy(-120); });
-      expect(el.scrollTop).toBe(2400);
+      expect(el.scrollTop).toBe(1900);
 
       await nextFrame();
       scrollUp(el);
@@ -408,7 +410,7 @@ describe('MessageArea', () => {
       // At the bottom while away (content reflowed meanwhile) → back to the bottom.
       el.scrollTop = 1200;
       act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-      expect(el.scrollTop).toBe(2000);
+      expect(el.scrollTop).toBe(1500);
 
       // Reading further up → the place is kept, and so is the bottom button.
       await nextFrame();
@@ -437,7 +439,7 @@ describe('MessageArea', () => {
       el.scrollTop = 1500;
       sized(el, 2300); // a row's measured height replaced its estimate
       act(() => { contentObserver.cb(); });
-      expect(el.scrollTop).toBe(2300);
+      expect(el.scrollTop).toBe(1800);
 
       await nextFrame();
       scrollUp(el);

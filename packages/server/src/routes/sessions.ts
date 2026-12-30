@@ -27,6 +27,12 @@ router.post('/:projectSlug/sessions/kick-all-viewers', sessionController.kickAll
 // POST /api/projects/:projectSlug/sessions/:sessionId/kick-viewers - Kick viewers from one session
 router.post('/:projectSlug/sessions/:sessionId/kick-viewers', sessionController.kickViewers);
 
+// POST /api/projects/:projectSlug/sessions/:sessionId/engine/mcp-reload - Attach newly configured MCP servers to the running engine (ISSUE-192)
+router.post('/:projectSlug/sessions/:sessionId/engine/mcp-reload', sessionController.reloadMcp);
+
+// POST /api/projects/:projectSlug/sessions/:sessionId/engine/restart - Restart the conversation's engine (ISSUE-192)
+router.post('/:projectSlug/sessions/:sessionId/engine/restart', sessionController.restartEngine);
+
 // POST /api/projects/:projectSlug/sessions/cleanup-phantom - Delete phantom sessions
 router.post('/:projectSlug/sessions/cleanup-phantom', sessionController.cleanupPhantom);
 

@@ -1,26 +1,29 @@
 /**
- * WeavedocTruthRow - one truth card in the mine browser (Epic 45, Story 45.3)
+ * WeavedocTruthRow - one truth card in the mine browser (Epic 45, Story 45.3; WeaveDoc 0.12.0 schema 4)
  *
- * A row shows what the card CLAIMS; expanding it shows the bytes that claim was
- * quoted from. Those bytes are rendered untouched — no trim, no whitespace
- * normalizing, no markdown (Epic 45 hard constraint 4). Search highlighting goes
- * through a lossless split, so the concatenated segments still reproduce the
- * body exactly.
+ * A row shows what the card CLAIMS and how the bundled runtime judges it now:
+ * the category badge, and — when the card may not be used — the blockers in the
+ * runtime's own words. Expanding it shows the rest of that judgment (the four
+ * axes in a compact line, what a verification state does not vouch for, the
+ * primary citation, the evidence counts) and, on request, the evidence itself.
+ *
+ * Schema-4 cards have no body (handoff §1): the quotes a card rests on live in
+ * the evidence files, and the expanded row reads them only when the user opens
+ * the evidence disclosure — an audit view of source lines, never an answer.
  *
  * Row click = expand · file open = its own mini-button with stopPropagation
  * (SM Decision 1, the GrovespecTreeCard idiom). Putting both on one click makes
  * "I meant to peek and it navigated away" a permanent misfire.
  *
- * The expansion state lives in the browser, not here: a body search match
- * auto-expands its rows, and that rule needs to see the query and every row at
- * once. This component is therefore controlled.
+ * The expansion state lives in the browser, not here, so the browser can reset
+ * it with its filters. This component is therefore controlled.
  *
  * Badge SHORT LABELS are literal contract tokens, never translated — they are
  * the same strings `pull` and `index.md` print after a claim, and a user can
  * only search or quote back a spelling that matches. The explanatory prose is
- * translated. `verified` and `전문` are Hammoc's own display badges, so those
- * two labels ARE translated.
- * [Source: WeaveDoc runtime .weavedoc/bin/lib/core.mjs#truthLabels:155-169]
+ * translated. `전문` (full text) is Hammoc's own display badge, so that label IS
+ * translated, as are the category names (the raw word rides in the tooltip).
+ * [Source: WeaveDoc runtime .weavedoc/bin/lib/core.mjs#truthLabels]
  */
 
 import { useTranslation } from 'react-i18next';
@@ -34,6 +37,8 @@ import {
   truthBadges,
   type WeavedocBadge,
 } from '../../../utils/weavedocMine.js';
+import { WeavedocBlockers, WeavedocCategoryBadge, axesLine } from './WeavedocJudgment.js';
+import { WeavedocTruthEvidence } from './WeavedocTruthEvidence.js';
 
 // ---------------------------------------------------------------------------
 // Badge presentation
@@ -47,7 +52,6 @@ const BADGE_TONE: Record<string, string> = {
   adopted: 'bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300',
   planStage: 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300',
   retractedSource: 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300',
-  verified: 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300',
   fullText: 'bg-violet-100 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300',
 };
 
@@ -65,15 +69,15 @@ function badgeLabel(badge: WeavedocBadge): string | null {
     case 'retractedSource':
       return 'RETRACTED SOURCE';
     default:
-      // verified / fullText carry Hammoc display wording instead (see below).
+      // fullText carries Hammoc display wording instead (see below).
       return null;
   }
 }
 
 /**
  * The full contract sentence, spelled as the mine's own writers spell it. Shown
- * in the expanded area so the row and `pull` output read identically. The two
- * display badges have no contract line — they are not part of that vocabulary.
+ * in the expanded area so the row and `pull` output read identically. The
+ * display badge has no contract line — it is not part of that vocabulary.
  */
 function badgeContractLine(badge: WeavedocBadge): string | null {
   switch (badge.key) {
@@ -134,6 +138,8 @@ interface WeavedocTruthRowProps {
   truth: WeavedocTruth;
   /** Joined by the browser — the two source badges come only from this. */
   sourceMaterial?: WeavedocMaterial;
+  /** The status payload's materials — the evidence view names each entry's material. */
+  materials: readonly WeavedocMaterial[];
   projectSlug: string;
   query: string;
   expanded: boolean;
@@ -143,6 +149,7 @@ interface WeavedocTruthRowProps {
 export function WeavedocTruthRow({
   truth,
   sourceMaterial,
+  materials,
   projectSlug,
   query,
   expanded,
@@ -155,6 +162,9 @@ export function WeavedocTruthRow({
     .map(badgeContractLine)
     .filter((line): line is string => line !== null)
     .join('');
+  const { judgment } = truth;
+  const cite = judgment?.cite;
+  const citeLocation = cite?.location ?? undefined;
 
   return (
     <div
@@ -167,8 +177,8 @@ export function WeavedocTruthRow({
       }`}
     >
       {/* The keyboard/ARIA button lives on the head only: on the outer div the
-          expanded verbatim body would be swallowed into the button's name. The
-          outer onClick keeps the mouse target the whole row. */}
+          expanded detail would be swallowed into the button's name. The outer
+          onClick keeps the mouse target the whole row. */}
       <div
         role="button"
         tabIndex={0}
@@ -191,15 +201,16 @@ export function WeavedocTruthRow({
             <Highlighted text={truth.claim} query={query} />
           </div>
           <div className="flex flex-wrap items-center gap-1 mt-1.5">
+            <WeavedocCategoryBadge judgment={judgment} testId={`weavedoc-truth-category-${truth.id}`} />
             {truth.tags.map((tag) => (
               <span
                 key={tag}
                 className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 dark:bg-surface-subtle text-gray-500 dark:text-gray-400"
               >
-                {tag}
+                <Highlighted text={tag} query={query} />
               </span>
             ))}
-            {(truth.source !== undefined || truth.location !== undefined) && (
+            {(truth.source !== undefined || citeLocation !== undefined) && (
               <span className="text-[10px] text-gray-400 dark:text-gray-500 flex items-center gap-1 ml-1">
                 {truth.source !== undefined && (
                   <span
@@ -207,7 +218,7 @@ export function WeavedocTruthRow({
                     style={{ background: sourceColor(truth.source) }}
                   />
                 )}
-                <span>{[truth.source, truth.location].filter((part) => part !== undefined).join(' · ')}</span>
+                <span>{[truth.source, citeLocation].filter((part) => part !== undefined).join(' · ')}</span>
               </span>
             )}
             {badges.map((badge) => {
@@ -223,6 +234,9 @@ export function WeavedocTruthRow({
                 </span>
               );
             })}
+            {judgment !== undefined && !judgment.eligible && (
+              <WeavedocBlockers blockers={judgment.blockers} testId={`weavedoc-truth-blockers-${truth.id}`} />
+            )}
           </div>
         </div>
         <button
@@ -245,25 +259,51 @@ export function WeavedocTruthRow({
       </div>
 
       {expanded && (
-        <div className="px-3 pb-3 pt-0">
-          <div className="rounded-md bg-gray-50 dark:bg-surface-well border border-gray-200 dark:border-surface-line-subtle p-3">
-            <div className="text-[10px] uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-1.5">
-              {t('overview.weavedocMine.verbatimLabel')}
-              {truth.location !== undefined && <span>{` · ${truth.location}`}</span>}
-            </div>
+        <div className="px-3 pb-3 pt-0" data-testid={`weavedoc-truth-detail-${truth.id}`}>
+          <div className="rounded-md bg-gray-50 dark:bg-surface-well border border-gray-200 dark:border-surface-line-subtle p-3 space-y-1">
             {contractLine !== '' && (
-              <div className="text-[11px] font-mono text-gray-500 dark:text-gray-400 mb-1.5">
-                {contractLine}
-              </div>
+              <div className="text-[11px] font-mono text-gray-500 dark:text-gray-400">{contractLine}</div>
             )}
-            {/* whitespace-pre-wrap + the lossless highlight split is what keeps
-                this the mine's bytes rather than a rendering of them. */}
-            <div
-              data-testid={`weavedoc-truth-body-${truth.id}`}
-              className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-gray-700 dark:text-gray-200"
-            >
-              <Highlighted text={truth.body} query={query} />
-            </div>
+            {truth.derivedFrom !== undefined && truth.derivedFrom.length > 0 && (
+              <p className="text-[11px] text-gray-600 dark:text-gray-300">
+                {t('overview.weavedocJudgment.derivedFrom', { ids: truth.derivedFrom.join(', ') })}
+              </p>
+            )}
+            {judgment === undefined ? (
+              <p data-testid={`weavedoc-truth-unjudged-${truth.id}`} className="text-[11px] text-gray-600 dark:text-gray-300">
+                {t('overview.weavedocCategoryHint.unjudged')}
+              </p>
+            ) : (
+              <>
+                <p className="text-[11px] text-gray-600 dark:text-gray-300">
+                  <span className="text-gray-500 dark:text-gray-400">{t('overview.weavedocJudgment.title')}: </span>
+                  <span data-testid={`weavedoc-truth-axes-${truth.id}`} className="font-mono">
+                    {axesLine(judgment.axes)}
+                  </span>
+                </p>
+                {judgment.verification?.limit && (
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 break-words">{judgment.verification.limit}</p>
+                )}
+                {cite && (
+                  <p className="text-[11px] text-gray-600 dark:text-gray-300 break-words">
+                    {t('overview.weavedocJudgment.cite', {
+                      cite: [cite.material, cite.title, cite.location].filter((part) => part !== null && part !== '').join(' · '),
+                    })}
+                  </p>
+                )}
+                {judgment.evidence && (
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                    {t('overview.weavedocJudgment.evidence', judgment.evidence)}
+                  </p>
+                )}
+                {(judgment.conflicts?.length ?? 0) > 0 && (
+                  <p className="text-[11px] text-red-700 dark:text-red-300">
+                    {t('overview.weavedocJudgment.conflicts', { ids: judgment.conflicts!.join(', ') })}
+                  </p>
+                )}
+              </>
+            )}
+            <WeavedocTruthEvidence truthId={truth.id} projectSlug={projectSlug} materials={materials} />
           </div>
         </div>
       )}

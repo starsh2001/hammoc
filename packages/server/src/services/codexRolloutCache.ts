@@ -57,7 +57,7 @@ import { relocationGate } from './projectRelocationGate.js';
 
 const log = createLogger('codexRolloutCache');
 
-const CACHE_VERSION = 15;
+const CACHE_VERSION = 16;
 /** Files at or under this size are built inline on a cold open (fast enough). */
 const TAIL_FIRST_THRESHOLD_BYTES = 8 * 1024 * 1024;
 /** Growing tail windows tried on a cold open of a large file. */
@@ -101,6 +101,7 @@ interface PersistedCache {
   pendingUserMessages: CodexParseState['pendingUserMessages'];
   openHarness?: CodexParseState['openHarness'];
   yieldedShells?: CodexParseState['yieldedShells'];
+  withheldAnswerIds?: CodexParseState['withheldAnswerIds'];
   messages: HistoryMessage[];
 }
 
@@ -543,6 +544,7 @@ export class CodexRolloutCache {
         pendingUserMessages: doc.pendingUserMessages ?? [],
         ...(doc.openHarness ? { openHarness: doc.openHarness } : {}),
         ...(doc.yieldedShells ? { yieldedShells: doc.yieldedShells } : {}),
+        ...(doc.withheldAnswerIds ? { withheldAnswerIds: doc.withheldAnswerIds } : {}),
       };
       return {
         rolloutPath,
@@ -583,6 +585,7 @@ export class CodexRolloutCache {
       pendingUserMessages: entry.state.pendingUserMessages,
       openHarness: entry.state.openHarness,
       yieldedShells: entry.state.yieldedShells,
+      withheldAnswerIds: entry.state.withheldAnswerIds,
       messages: entry.acc.messages,
     };
     // Keep messages, pending prompts and byteOffset from the same locked snapshot.

@@ -7,9 +7,10 @@
  * request takes a turn number and only the latest one lands. The summary
  * broadcast goes to the `dashboard` room, joined while the list is on screen.
  *
- * Reading is explicit only (Epic 63 hard constraint 3): opening an item sends
- * its read request with the time the screen saw (`id + at`), once per item and
- * time; "mark all read" sends the list's `asOf`. Nothing else reads anything.
+ * Reading is explicit only (Epic 63 hard constraint 3): opening an item's details, or
+ * tapping it to go to its conversation or run (markRead), sends its read request with
+ * the time the screen saw (`id + at`), once per item and time; "mark all read" sends
+ * the list's `asOf`. Nothing else reads anything.
  * An item read here stays in place, dimmed, until the screen leaves (SM 결정 4)
  * — unless the server lists the same id again with a newer time, which wins.
  * A refused read keeps nothing and re-reads the list; open state and previews
@@ -43,6 +44,13 @@ export function sortNewsItems(items: RepresentativeNewsItem[]): RepresentativeNe
 
 export const newsKey = (item: Pick<RepresentativeNewsItem, 'id' | 'at'>) => `${item.id}@${item.at}`;
 
+/** Where a news item's tap goes: its conversation, or its run. */
+export function newsTargetPath(item: Pick<RepresentativeNewsItem, 'projectSlug' | 'sessionId' | 'instanceId'>): string | undefined {
+  if (item.sessionId) return `/project/${item.projectSlug}/session/${encodeURIComponent(item.sessionId)}`;
+  if (item.instanceId) return `/project/${item.projectSlug}/runner/${encodeURIComponent(item.instanceId)}`;
+  return undefined;
+}
+
 export type NewsPreviewState =
   | { status: 'loading' }
   | { status: 'loaded'; preview: RepresentativeNewsPreview }
@@ -65,6 +73,8 @@ export interface UseHamiNewsReturn {
   omitted: number;
   loadFailed: boolean;
   toggle: (row: HamiNewsRow) => void;
+  /** Read the item without opening it here — a notification tapped to go to its conversation or run. */
+  markRead: (row: HamiNewsRow) => void;
   markAllRead: () => void;
   markingAll: boolean;
   markAllFailed: boolean;
@@ -212,6 +222,11 @@ export function useHamiNews(): UseHamiNewsReturn {
     }
   }, [loadPreview, sendRead]);
 
+  const markRead = useCallback((row: HamiNewsRow) => {
+    const state = readsRef.current[row.key];
+    if (state !== 'sending' && state !== 'done') sendRead(row.item);
+  }, [sendRead]);
+
   const markAllRead = useCallback(() => {
     if (!list || list.items.length === 0) return;
     const shown = list.items;
@@ -251,5 +266,5 @@ export function useHamiNews(): UseHamiNewsReturn {
     });
   }, [list, kept, reads, expanded, previews]);
 
-  return { rows, omitted: list?.omitted ?? 0, loadFailed, toggle, markAllRead, markingAll, markAllFailed };
+  return { rows, omitted: list?.omitted ?? 0, loadFailed, toggle, markRead, markAllRead, markingAll, markAllFailed };
 }

@@ -26,6 +26,7 @@ import {
   registerProjectTools,
   digestBmadStatus,
   digestGrovespecStatus,
+  digestGrovespecStatusV2,
   digestWeavedocStatus,
   digestParseErrors,
   HAMMOC_PROJECT_LIST_TOOL,
@@ -402,22 +403,20 @@ function grovespecStatus(tree: GrovespecTreeNode[]): GrovespecStatusResponse {
 }
 
 function weavedocStatus(
-  sizes: { truths?: number; materials?: number; documents?: number; claimLen?: number; bodyLen?: number } = {},
+  sizes: { truths?: number; materials?: number; documents?: number; claimLen?: number } = {},
 ): WeavedocStatus {
   const claim = 'c'.repeat(sizes.claimLen ?? 20);
-  const body = 'BODY-VERBATIM-'.padEnd(sizes.bodyLen ?? 40, 'b');
   return {
-    mineVersion: { state: 'supported', projectVersion: 3, configVersion: 3 },
+    mineVersion: { state: 'supported', projectVersion: 4, configVersion: 4 },
     config: { paths: { inbox: 'inbox', materials: 'materials', truths: 'truths', documents: 'documents' } },
     truths: Array.from({ length: sizes.truths ?? 2 }, (_, i) => ({
       id: `T-${i}`,
       claim,
       tags: [],
       provenance: 'stated',
-      body,
       filePath: `truths/T-${i}.md`,
       fullText: false,
-      verification: 'verified' as const,
+      judgment: { category: 'eligible', eligible: true, axes: { V: 'verified', S: 'ok', C: 'settled', W: 'clean' }, blockers: [] },
     })),
     materials: Array.from({ length: sizes.materials ?? 1 }, (_, i) => ({
       id: `M-${i}`,
@@ -428,12 +427,24 @@ function weavedocStatus(
       filePath: `materials/M-${i}.md`,
       intake: 'declared' as const,
       verification: 'verified' as const,
-      answerBasis: 'fragments' as const,
       originals: [],
       ...(i === 0 && { coverage: { mode: 'selected' as const, lines: ['- §1 → T-0'] } }),
     })),
     inbox: ['next.pdf'],
-    effects: { state: 'none', displaced: [], corrections: [], malformedLines: [] },
+    currentTruths: {
+      state: 'ok',
+      summary: {
+        authority: 'standard',
+        total: 2,
+        counts: { eligible: 2, pending: 0, review: 0, unknown: 0, inflight: 0, blocked: 0, uncurated: 0, unverified: 0 },
+        byTag: [],
+        conflicts: 0,
+        unknownScope: 0,
+        materials: { live: 1, unmapped: 1, unmappedIds: ['M-1'], unmappedTruncated: false, cardedWithoutRecord: 0 },
+        fingerprint: 'f',
+      },
+      warnings: [{ code: 'UNMAPPED-MATERIALS', message: '1 live material(s) hold no card' }],
+    },
     propagation: {
       state: 'ok',
       owed: true,
@@ -446,6 +457,7 @@ function weavedocStatus(
       docType: 'report',
       status: 'drafting',
       citedTruths: ['T-0'],
+      requiredTruths: [],
       scopeTags: [],
       outputMode: 'single' as const,
       planPath: `documents/D-${i}/plan.md`,
@@ -466,8 +478,6 @@ function weavedocStatus(
         materials: sizes.materials ?? 1,
         documents: sizes.documents ?? 1,
         fullText: 0,
-        verifiedBound: 0,
-        fragmentsBasis: sizes.materials ?? 1,
       },
       coverage: { full: 0, selected: 1 },
       openItems: {
@@ -480,12 +490,9 @@ function weavedocStatus(
         humanQueueOpen: { userOnly: 0, recommended: 0, machine: 0, untagged: 1 },
         unconfirmedDeltaBlocks: 0,
         staleDocuments: 0,
-        pendingDisplacements: 0,
-        correctionsToCheck: 0,
         propagationOwed: true,
       },
-      unminedMaterialIds: [],
-      answerableMaterialIds: ['M-1'],
+      unminedMaterialIds: ['M-1'],
     },
     parseErrors: [{ source: 'truth', file: 'truths/T-x.md', message: 'bad card', code: 'CARD-1', severity: 'error' }],
   } as unknown as WeavedocStatus;
@@ -681,27 +688,75 @@ describe('asset-map projections (pure)', () => {
     expect(JSON.stringify(digest)).not.toMatch(/SECRET-ISSUE-TEXT|SECRET-ADJUDICATION-TEXT|children/);
   });
 
-  it('WeaveDoc: no body/summary, conflicts null preserved, verify summary counted', () => {
+  it('GroveSpec 1.0 (format 2): the packages, the runtime\'s next answer and what waits on a person', () => {
+    const status = {
+      format: '2',
+      formatVersion: { state: 'supported', declared: '2' },
+      config: { ask: 'decisions', paths: { review: '.grovespec/review/' } },
+      tree: [{ id: 'TASK-1', name: 'root', status: 'built', blockedBy: [], children: [
+        { id: 'TASK-2', name: 'leaf', status: 'in-progress', blockedBy: [], children: [], package: 'WP-1', drift: true },
+      ] }],
+      derived: { recordCounts: { planned: 0, 'in-progress': 1, built: 1 }, progress: { done: 1, total: 2 }, nodeCount: 2, maxDepth: 2, driftIds: ['TASK-2'] },
+      packages: [{ id: 'WP-1', title: 'the totals row', stage: 'main', status: 'open', model: 'opus', nodes: ['TASK-2'], after: [],
+        works: [{ id: 'W1', title: 'a', status: 'Done' }, { id: 'W2', title: 'b', status: 'Todo' }], filePath: 'docs/packages/WP-1.md' }],
+      decisions: [{ kind: 'escalation', id: 'WP-1', text: 'review escalated' }],
+      next: { runnable: false, kind: 'waiting', target: null, step: null, skill: null, lines: ['nothing runnable — waiting on you'] },
+      treeGate: null, step: null, stage: 'main',
+      retro: { owed: false, n: null, anchor: null, broken: null, records: [] },
+      hotfixes: { owed: [], broken: null },
+      backlog: { issues: 1, urgent: 0, total: 1, followups: 0, findings: 0, restructuring: 0, requests: 0 },
+      planDue: false, packageProblems: [], driftProblem: null,
+      reviews: [{ nodeId: 'WP-1', kind: 'review', status: 'escalated', openIssues: [{ what: 'SECRET-ISSUE-TEXT' }], adjudications: [] }],
+      releases: [{ kind: 'inhouse', n: 1, name: '0.1.0', anchor: 'a'.repeat(40), date: '2026-12-01T00:00:00Z', path: '.grovespec/review/release-inhouse-1.md' }],
+      specDocs: { issues: { exists: true, path: 'docs/issues/', fileCount: 1 } },
+    } as unknown as Parameters<typeof digestGrovespecStatusV2>[0];
+    const digest = digestGrovespecStatusV2(status);
+    expect(digest.format).toBe('2');
+    expect(digest.nodes.items[1]).toEqual({ id: 'TASK-2', name: 'leaf', status: 'in-progress', package: 'WP-1', drift: true, depth: 2 });
+    expect(digest.packages.items).toEqual([{ id: 'WP-1', title: 'the totals row', status: 'open', model: 'opus', nodes: ['TASK-2'], worksDone: 1, worksTotal: 2, filePath: 'docs/packages/WP-1.md' }]);
+    expect(digest.next).toEqual({ runnable: false, kind: 'waiting', lines: { total: 1, items: ['nothing runnable — waiting on you'] } });
+    expect(digest.decisions.items).toEqual([{ kind: 'escalation', id: 'WP-1', text: 'review escalated' }]);
+    expect(digest.reviews).toEqual({ count: 1, byKind: { review: 1 }, openIssueCount: 1 });
+    expect(digest.releases.items).toEqual([{ kind: 'inhouse', n: 1, name: '0.1.0', date: '2026-12-01T00:00:00Z', path: '.grovespec/review/release-inhouse-1.md' }]);
+    expect(JSON.stringify(digest)).not.toMatch(/SECRET-ISSUE-TEXT|children/);
+  });
+
+  it('WeaveDoc: no summary, conflicts null preserved, verify summary counted', () => {
     const digest = digestWeavedocStatus(weavedocStatus());
+    // A truth's category is the runtime's judgment, carried verbatim.
     expect(digest.truths.items[0]).toEqual({
       id: 'T-0',
       claim: 'c'.repeat(20),
       filePath: 'truths/T-0.md',
-      verification: 'verified',
+      category: 'eligible',
+      eligible: true,
     });
-    // WeaveDoc 0.11.0: what the material answers with, its conversion check and its record's mode.
+    // The material's conversion check and its record's mode.
     expect(digest.materials.items[0]).toEqual({
       id: 'M-0',
       title: 'Material 0',
       status: 'verified',
       filePath: 'materials/M-0.md',
-      answerBasis: 'fragments',
       verification: 'verified',
       coverage: 'selected',
     });
+    expect(digest.currentTruths).toEqual({
+      state: 'ok',
+      authority: 'standard',
+      total: 2,
+      counts: { eligible: 2, pending: 0, review: 0, unknown: 0, inflight: 0, blocked: 0, uncurated: 0, unverified: 0 },
+      conflicts: 0,
+      unknownScope: 0,
+      unmappedMaterials: 1,
+      warnings: { total: 1, items: [{ code: 'UNMAPPED-MATERIALS', message: '1 live material(s) hold no card' }] },
+    });
+    // A list the runtime refused is unknown with its reason — never zero counts.
+    const refused = weavedocStatus();
+    refused.currentTruths = { state: 'unknown', reason: 'currency-unreadable', message: 'm', warnings: [] };
+    expect(digestWeavedocStatus(refused).currentTruths).toEqual({ state: 'unknown', reason: 'currency-unreadable', message: 'm' });
     expect(digest.documents.items[0]).toEqual({ docId: 'D-0', docType: 'report', status: 'drafting', planPath: 'documents/D-0/plan.md' });
     expect(digest.coverage).toEqual({ full: 0, selected: 1 });
-    expect(digest.answerableMaterialIds).toEqual({ total: 1, items: ['M-1'] });
+    expect(digest.unminedMaterialIds).toEqual({ total: 1, items: ['M-1'] });
     expect(digest.inbox).toEqual({ total: 1, items: ['next.pdf'] });
     expect(digest.propagation).toEqual({ state: 'ok', owed: true, recordAbsent: true, documents: { total: 1, items: ['D-0'] } });
     // Outside `ok` the server's owed/recordAbsent are placeholders, not answers — only the state is carried.
@@ -720,7 +775,7 @@ describe('asset-map projections (pure)', () => {
       verifiedAt: '2026-10-01',
       humanQueueCount: 1,
     });
-    expect(JSON.stringify(digest)).not.toMatch(/BODY-VERBATIM|SUMMARY-VERBATIM/);
+    expect(JSON.stringify(digest)).not.toMatch(/SUMMARY-VERBATIM/);
   });
 
   it('parseErrors: type-specific extras kept, sample capped, messages clipped', () => {
@@ -747,7 +802,7 @@ describe('asset-map projections (pure)', () => {
   });
 
   it('large fixtures: every list capped with total/truncated, no bodies, payload under 96,000 chars', async () => {
-    const big = { truths: 1000, materials: 1000, documents: 1000, claimLen: 2000, bodyLen: 20000 };
+    const big = { truths: 1000, materials: 1000, documents: 1000, claimLen: 2000 };
     const weave = digestWeavedocStatus(weavedocStatus(big));
     for (const list of [weave.truths, weave.materials, weave.documents]) {
       expect(list.items).toHaveLength(listMax);
@@ -755,7 +810,7 @@ describe('asset-map projections (pure)', () => {
       expect(list.truncated).toBe(true);
     }
     expect(weave.truths.items[0].claim).toHaveLength(textMax);
-    expect(JSON.stringify(weave)).not.toMatch(/BODY-VERBATIM|SUMMARY-VERBATIM/);
+    expect(JSON.stringify(weave)).not.toMatch(/SUMMARY-VERBATIM/);
     // The documents owed a re-review are a list like any other.
     const owedAll = weavedocStatus(big);
     owedAll.propagation = {

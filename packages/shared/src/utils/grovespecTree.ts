@@ -41,7 +41,20 @@ export interface GrovespecTreeMeta {
   unresolvedBlockedBy: Map<string, string[]>;
 }
 
-export function buildGrovespecTreeMeta(roots: GrovespecTreeNode[]): GrovespecTreeMeta {
+export interface GrovespecTreeMetaOptions {
+  /**
+   * The status a finished node carries — what resolves a blocker. Format 1's
+   * lifecycle ends at `done` (the default); format 2's record status ends at
+   * `built`, and its `done`-free vocabulary would otherwise leave every
+   * blocker unresolved.
+   */
+  doneStatus?: string;
+}
+
+export function buildGrovespecTreeMeta(
+  roots: GrovespecTreeNode[],
+  { doneStatus = 'done' }: GrovespecTreeMetaOptions = {},
+): GrovespecTreeMeta {
   const byId = new Map<string, GrovespecNodeMeta>();
   const ordered: GrovespecTreeNode[] = [];
 
@@ -64,7 +77,7 @@ export function buildGrovespecTreeMeta(roots: GrovespecTreeNode[]): GrovespecTre
   }
 
   // Resolved after the full walk — a blocker can sit later in document order.
-  const isDone = (id: string): boolean => byId.get(id)?.node.status === 'done';
+  const isDone = (id: string): boolean => byId.get(id)?.node.status === doneStatus;
   const unresolvedBlockedBy = new Map<string, string[]>();
   for (const meta of byId.values()) {
     const unresolved = meta.node.blockedBy.filter((id) => !isDone(id));

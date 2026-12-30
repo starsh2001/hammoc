@@ -6,13 +6,15 @@
  * the question mode, which apply to every codex turn rather than seeding new
  * sessions. Values follow the chain absence semantics: the first option means
  * "unset" and deletes the preference field. When Codex is not connected the
- * whole cluster is replaced by the connect guide (saved values kept).
+ * whole cluster is replaced by the connect guide (saved values kept). The image
+ * cleanup card (ISSUE-196) closes the page either way.
  */
 
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { usePreferencesStore } from '../../stores/preferencesStore';
+import { CodexImageCleanupCard } from './CodexImageCleanupCard';
 import { useCodexStatus } from '../../hooks/useCodexStatus';
 import {
   EngineConnectNotice,
@@ -369,6 +371,8 @@ export function CodexGlobalSettingsSection() {
           </div>
         </>
       )}
+      {/* ISSUE-196: works without a signed-in Codex — it only touches the records on disk */}
+      <CodexImageCleanupCard />
     </div>
   );
 }

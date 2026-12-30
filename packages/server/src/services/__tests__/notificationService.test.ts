@@ -628,6 +628,7 @@ describe('NotificationService', () => {
         expect(body.notification.backup.lossDetectionFailed.body, lang).toContain('{{since}}');
         expect(body.notification.backup.lossDetectionFailed.action, lang).toBeTruthy();
         expect(body.notification.backup.reason['repository-missing'], lang).toBeTruthy();
+        expect(body.notification.backup.reason['gdrive-signed-out'], lang).toBeTruthy();
       }
     });
   });

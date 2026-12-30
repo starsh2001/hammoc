@@ -89,10 +89,13 @@ function OfferButton({
   // truth extracted yet") instead of the generic "you can now …"; the primary
   // and the always-available gaps audit keep their plain description. Map can
   // carry two reasons at once (unmined materials · owed propagation), and verify
-  // counts cards and material conversions apart.
+  // counts cards, re-judgments and material conversions apart — or says the
+  // runtime's judgment could not be read, so its work cannot be counted.
   const reasons: string[] = [];
   if (offer.key === 'verify') {
+    if (offer.judgmentUnknown) reasons.push(t('nextSteps.weavedocOffer.verify.reasonUnknown'));
     if ((offer.reasonCount ?? 0) > 0) reasons.push(t('nextSteps.weavedocOffer.verify.reason', { count: offer.reasonCount }));
+    if ((offer.reasonReview ?? 0) > 0) reasons.push(t('nextSteps.weavedocOffer.verify.reasonReview', { count: offer.reasonReview }));
     if ((offer.reasonMaterials ?? 0) > 0) {
       reasons.push(t('nextSteps.weavedocOffer.verify.reasonMaterials', { count: offer.reasonMaterials }));
     }

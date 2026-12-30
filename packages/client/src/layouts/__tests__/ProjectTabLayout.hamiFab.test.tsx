@@ -108,7 +108,7 @@ describe('ProjectTabLayout — the floating Hami button (BS-47)', () => {
     renderAt('/project/proj/board');
     fireEvent.click(screen.getByTestId('hami-fab'));
     expect(usePanelStore.getState()).toMatchObject({ hamiWindowOpen: true, activePanel: null });
-    expect(useHamiTabStore.getState().branch).toBe('unread');
+    expect(useHamiTabStore.getState().branch).toBe('notifications');
     fireEvent.click(screen.getByTestId('hami-fab'));
     expect(usePanelStore.getState().hamiWindowOpen).toBe(false);
   });

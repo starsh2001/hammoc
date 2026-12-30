@@ -119,7 +119,12 @@ export default defineConfig(({ mode }) => {
     ],
     appType: 'spa',
     resolve: {
-      alias: { '@pdfjs-cmaps': pdfjsCmapsDir },
+      alias: {
+        '@pdfjs-cmaps': pdfjsCmapsDir,
+        // A staged build (server stagedBuild.ts, Story BS-53) bundles the shared package it
+        // just built beside the running one, not the one the running server uses.
+        ...(process.env.HAMMOC_SHARED_ENTRY ? { '@hammoc/shared': process.env.HAMMOC_SHARED_ENTRY } : {}),
+      },
     },
     build: {
       // The manifest maps every chunk to its static `imports`, so scripts/measure-bundle.mjs can

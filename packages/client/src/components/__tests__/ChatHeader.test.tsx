@@ -745,4 +745,18 @@ describe('ChatHeader', () => {
       expect(onEnterBranchViewer.mock.calls[0]).toEqual([]);
     });
   });
+
+  describe('engine menu (ISSUE-192)', () => {
+    it('gives the wide header a ⋮ holding the engine items only when the page passes them', () => {
+      const onReloadMcp = vi.fn();
+      const { unmount } = renderComponent({ onReloadMcp, onRestartEngine: vi.fn() });
+      const menu = screen.getByTestId('header-desktop-engine-menu');
+      fireEvent.click(within(menu).getByRole('button', { name: '더보기 메뉴' }));
+      fireEvent.click(within(menu).getByTestId('header-menu-reload-mcp'));
+      expect(onReloadMcp).toHaveBeenCalledTimes(1);
+      unmount();
+      renderComponent({ onNewSession: vi.fn() });
+      expect(screen.queryByTestId('header-desktop-engine-menu')).not.toBeInTheDocument();
+    });
+  });
 });

@@ -16,7 +16,7 @@
  */
 
 import type { BmadStatusResponse } from '../types/bmadStatus.js';
-import type { GrovespecStatusResponse } from '../types/grovespecStatus.js';
+import { isGrovespecV2, type GrovespecAnyStatusResponse, type GrovespecStatusResponseV2 } from '../types/grovespecStatusV2.js';
 import type { MethodologyStatusEnvelope } from '../types/methodologyStatus.js';
 import type { Methodology } from '../types/project.js';
 import type { WeavedocStatus } from '../types/weavedocStatus.js';
@@ -28,6 +28,7 @@ import {
   type BmadRecommendation,
 } from './bmadNextSteps.js';
 import { computeGrovespecNextSteps, type GrovespecRecommendation } from './grovespecNextSteps.js';
+import { computeGrovespecNextStepsV2 } from './grovespecV2.js';
 import {
   WEAVEDOC_CANDIDATE_RULINGS,
   WEAVEDOC_CONFLICT_RULINGS,
@@ -141,15 +142,38 @@ export function methodologyItemHash(text: string): string {
   return hash.toString(16).padStart(8, '0');
 }
 
+/**
+ * The WeaveDoc open items' action ids (Story BS-57: the board's WeaveDoc cards carry the same ids,
+ * so a board row and `hammoc_methodology_action_run` name an item alike). A conflict has its own
+ * id; a queue entry, question or gap is named by its text (a queue entry also by its file), so the
+ * id holds while the text does.
+ */
+export function weavedocConflictActionId(conflict: { id: string }): string {
+  return `weavedoc-conflict:${conflict.id}`;
+}
+export function weavedocHumanQueueActionId(entry: { file?: string; text: string }): string {
+  return `weavedoc-human-queue:${methodologyItemHash(`${entry.file ?? ''}\n${entry.text}`)}`;
+}
+export function weavedocQuestionActionId(question: { text: string }): string {
+  return `weavedoc-question:${methodologyItemHash(question.text)}`;
+}
+export function weavedocGapActionId(gap: { text: string }): string {
+  return `weavedoc-gap:${methodologyItemHash(gap.text)}`;
+}
+
 /** A BMad next step's action id — the task's argument (a story number) names the target: `%develop-story 5.8` → `:5.8`. */
 export function bmadRecommendationActionId(rec: Pick<BmadRecommendation, 'id' | 'taskCommand'>): string {
   const arg = rec.taskCommand.split(/\s+/)[1];
   return arg ? `bmad:${rec.id}:${arg}` : `bmad:${rec.id}`;
 }
 
-/** A GroveSpec next step's action id — a node step names its node. */
+/** A GroveSpec next step's action id — a node step names its node, a work package its WP-N. */
 export function grovespecRecommendationActionId(rec: GrovespecRecommendation): string {
-  return rec.kind === 'node' ? `grovespec:${rec.step}:${rec.nodeId}` : `grovespec:${rec.kind}`;
+  return rec.kind === 'node'
+    ? `grovespec:${rec.step}:${rec.nodeId}`
+    : rec.kind === 'package'
+      ? `grovespec:package:${rec.packageId}`
+      : `grovespec:${rec.kind}`;
 }
 
 /** A WeaveDoc offer's action id. */
@@ -239,9 +263,10 @@ function collectBmad(status: BmadStatusResponse): Collected {
 // GroveSpec — GrovespecNextStepCard (blocked behind a closed format gate)
 // ---------------------------------------------------------------------------
 
-function collectGrovespec(status: GrovespecStatusResponse): Collected {
+function collectGrovespec(status: GrovespecAnyStatusResponse): Collected {
   const gate = status.formatVersion?.state;
   if (gate === 'mismatch' || gate === 'ambiguous') return { phase: null, entries: [], unavailable: 'format-gate-closed' };
+  if (isGrovespecV2(status)) return collectGrovespecV2(status);
   const { phase, recommendations } = computeGrovespecNextSteps(status);
   const entries: Entry[] = [];
   recommendations.forEach((rec, index) => {
@@ -249,7 +274,9 @@ function collectGrovespec(status: GrovespecStatusResponse): Collected {
     const action: MethodologyDashboardAction =
       rec.kind === 'node'
         ? { id: grovespecRecommendationActionId(rec), kind: 'grovespec-step', primary: index === 0, messages, target: `${rec.nodeId} ${rec.breadcrumb}` }
-        : {
+        : rec.kind === 'package'
+          ? { id: grovespecRecommendationActionId(rec), kind: 'grovespec-step', primary: index === 0, messages, target: `${rec.packageId} ${rec.nodeIds.join(' · ')} (model: ${rec.model})` }
+          : {
             id: grovespecRecommendationActionId(rec),
             kind: 'grovespec-step',
             primary: index === 0,
@@ -259,6 +286,29 @@ function collectGrovespec(status: GrovespecStatusResponse): Collected {
     push(entries, { action, plan: fixed(messages) });
   });
   return { phase, entries };
+}
+
+/**
+ * Format 2 (GroveSpec 1.0): the runtime's own answer, as the next-step card
+ * offers it — its pick, or the diagnosis when it cannot decide, or a plan the
+ * person may open over parked issues. The phase is the answer's kind.
+ */
+function collectGrovespecV2(status: GrovespecStatusResponseV2): Collected {
+  const { next, offers } = computeGrovespecNextStepsV2(status);
+  const entries: Entry[] = [];
+  offers.forEach((offer, index) => {
+    const messages = [offer.prompt];
+    const pkg = offer.role === 'next' && next?.kind === 'package' ? status.packages.find((p) => p.id === next.target) : undefined;
+    const action: MethodologyDashboardAction = {
+      id: offer.actionId,
+      kind: 'grovespec-step',
+      primary: index === 0,
+      messages,
+      ...(pkg !== undefined && { target: `${[pkg.id, pkg.title].filter(Boolean).join(' ')} — ${pkg.nodes.join(' · ')} (model: ${pkg.model})` }),
+    };
+    push(entries, { action, plan: fixed(messages) });
+  });
+  return { phase: next === null ? 'runtime-error' : next.kind, entries };
 }
 
 // ---------------------------------------------------------------------------
@@ -325,7 +375,7 @@ function collectWeavedoc(status: WeavedocStatus): Collected {
       ];
       push(entries, {
         action: {
-          id: `weavedoc-conflict:${conflict.id}`,
+          id: weavedocConflictActionId(conflict),
           kind: 'weavedoc-conflict',
           primary: false,
           args,
@@ -362,7 +412,7 @@ function collectWeavedoc(status: WeavedocStatus): Collected {
       const messages = [humanQueueRulingPrompt(entry.text, weavedocHumanQueueFile(entry, status.config.paths.truths))];
       push(entries, {
         action: {
-          id: `weavedoc-human-queue:${methodologyItemHash(`${entry.file ?? ''}\n${entry.text}`)}`,
+          id: weavedocHumanQueueActionId(entry),
           kind: 'weavedoc-human-queue',
           primary: false,
           messages,
@@ -389,7 +439,7 @@ function collectWeavedoc(status: WeavedocStatus): Collected {
   for (const question of partitionQuestions(status.questions).waiting) {
     push(entries, {
       action: {
-        id: `weavedoc-question:${methodologyItemHash(question.text)}`,
+        id: weavedocQuestionActionId(question),
         kind: 'weavedoc-question',
         primary: false,
         args: [{ name: 'text', required: true, note: "The person's answer, in their words." }],
@@ -406,7 +456,7 @@ function collectWeavedoc(status: WeavedocStatus): Collected {
   for (const gap of [...gaps.open, ...gaps.openLowConf]) {
     push(entries, {
       action: {
-        id: `weavedoc-gap:${methodologyItemHash(gap.text)}`,
+        id: weavedocGapActionId(gap),
         kind: 'weavedoc-gap',
         primary: false,
         args: [{ name: 'disposition', required: true, values: [...GAP_DISPOSITIONS] }],
@@ -429,7 +479,7 @@ function collect(envelope: MethodologyStatusEnvelope): Collected {
     case 'bmad':
       return collectBmad(envelope.status as BmadStatusResponse);
     case 'grovespec':
-      return collectGrovespec(envelope.status as GrovespecStatusResponse);
+      return collectGrovespec(envelope.status as GrovespecAnyStatusResponse);
     case 'weavedoc':
       return collectWeavedoc(envelope.status as WeavedocStatus);
     default:

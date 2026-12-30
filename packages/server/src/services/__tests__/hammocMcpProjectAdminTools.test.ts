@@ -11,6 +11,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { z } from 'zod';
 import type { ProjectInfo, ProjectSettingsApiResponse } from '@hammoc/shared';
 import {
+  HAMMOC_GROVESPEC_UPGRADE_TOOL,
+  HAMMOC_WEAVEDOC_UPGRADE_TOOL,
   HAMMOC_PROJECT_BROWSE_FOLDERS_TOOL,
   HAMMOC_PROJECT_COMMANDS_LIST_TOOL,
   HAMMOC_PROJECT_DELETE_TOOL,
@@ -20,6 +22,11 @@ import {
   HAMMOC_PROJECT_PERMISSION_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL,
   HAMMOC_PROJECT_RELOCATION_LIST_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_LIST_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL,
   HAMMOC_PROJECT_SETTINGS_READ_TOOL,
   HAMMOC_PROJECT_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_TRANSITION_PREVIEW_TOOL,
@@ -31,6 +38,7 @@ import {
   type ProjectAdminToolDeps,
 } from '../hammocMcpProjectAdminTools.js';
 import type { GradeGateDeps } from '../hammocMcpGradeGate.js';
+import { ProjectArchiveError } from '../projectArchiveService.js';
 import { RUNNER_LAUNCH_TOOL_NAMES, classifyHammocMcpTool, gradeOf } from '../../utils/mcpToolPolicy.js';
 import type { McpCallCeiling } from '../../utils/mcpGradePolicy.js';
 
@@ -137,6 +145,25 @@ function makeDeps(over: Partial<ProjectAdminToolDeps> = {}): ProjectAdminToolDep
       installedVersion: target === 'none' ? null : '0.24.0',
     })),
     installMethodology: vi.fn(async (_slug, m) => ({ project: { ...INFOS['other-proj'], methodology: m }, methodology: m, installedVersion: '4.44.3' })),
+    upgradeGrovespec: vi.fn(async () => ({
+      upgraded: true as const,
+      from: '0.30.1',
+      to: '1.0.0',
+      commits: [
+        { sha: 'a1', subject: 'chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.0 (runtime and skills)' },
+        { sha: 'a2', subject: 'migrate: onto packages, format 2 (GroveSpec 1.0)' },
+      ],
+    })),
+    upgradeWeavedoc: vi.fn(async () => ({
+      upgraded: true as const,
+      from: '0.12.7',
+      to: '1.0.0',
+      migrated: true,
+      commits: [
+        { sha: 'b1', subject: 'chore(weavedoc): upgrade WeaveDoc 0.12.7 -> 1.0.0 (runtime and skills)' },
+        { sha: 'b2', subject: 'chore(weavedoc): migrate v4 — the mine moves to schema 4, structure only (WeaveDoc 1.0.0)' },
+      ],
+    })),
     broadcastSettings: vi.fn(async () => undefined),
     deleteProject: vi.fn(async () => ({
       ok: true as const,
@@ -150,6 +177,17 @@ function makeDeps(over: Partial<ProjectAdminToolDeps> = {}): ProjectAdminToolDep
     ]),
     forgetRelocationBackup: vi.fn(async (journalId) => ({ journalId, freedBytes: 2048 })),
     methodologyArchiveRoot: vi.fn((slug) => `/home/u/.hammoc/methodology-archive/${slug}`),
+    previewArchive: vi.fn(async (slug: string) => ({
+      projectSlug: slug, projectPath: '/w/' + slug, name: slug, projectBytes: 2_000_000, projectFiles: 12, excluded: [{ path: 'node_modules', bytes: 9_000_000 }],
+      excludedBytes: 9_000_000, claudeSessions: 2, codexSessions: 1, recordBytes: 500_000, runnerRecordBytes: 100, activeSchedules: 1, answeringConversations: 0,
+    })),
+    archiveProject: vi.fn(async (slug: string) => ({
+      archive: { archiveId: '20261228-120000-' + slug, name: slug, projectSlug: slug, projectPath: '/w/' + slug, archivedAt: '2026-12-28T03:00:00.000Z', archiveBytes: 300_000, originalBytes: 2_500_000, claudeSessions: 2, codexSessions: 1 },
+      stoppedTurns: 0, closedTerminals: 1, cancelledSchedules: 1,
+    })),
+    listArchives: vi.fn(async () => ({ archives: [], archiveDir: '/home/u/.hammoc/project-archives' })),
+    restoreArchive: vi.fn(async () => ({ projectSlug: 'Other', projectPath: '/w/Other', restoredFiles: 12 })),
+    deleteArchive: vi.fn(async (archiveId: string) => ({ archiveId, freedBytes: 300_000 })),
     englishText: vi.fn((key) => `EN:${key}`),
     ...over,
   };
@@ -184,21 +222,29 @@ const ALL = [
   HAMMOC_PROJECT_TRANSITION_PREVIEW_TOOL,
   HAMMOC_PROJECT_RELOCATION_LIST_TOOL,
   HAMMOC_PROJECT_METHODOLOGY_INSTALL_TOOL,
+  HAMMOC_GROVESPEC_UPGRADE_TOOL,
+  HAMMOC_WEAVEDOC_UPGRADE_TOOL,
   HAMMOC_PROJECT_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_PERMISSION_SETTINGS_UPDATE_TOOL,
   HAMMOC_PROJECT_TRANSITION_TOOL,
   HAMMOC_PROJECT_DELETE_TOOL,
   HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_LIST_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL,
+  HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL,
 ];
 
 // ── registration ─────────────────────────────────────────────────────────────────────────
 
 describe('registration', () => {
-  it('registers the fourteen tools through the grade gate (roster checks pass)', () => {
+  it('registers the twenty-one tools through the grade gate (roster checks pass)', () => {
     const tools = capture(makeDeps());
     expect([...tools.keys()].sort()).toEqual([...ALL].sort());
     for (const name of ALL.slice(0, 8)) expect(tools.get(name)!.config.annotations).toMatchObject({ readOnlyHint: true });
-    for (const name of [HAMMOC_PROJECT_TRANSITION_TOOL, HAMMOC_PROJECT_DELETE_TOOL, HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL]) {
+    for (const name of [HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL, HAMMOC_PROJECT_ARCHIVE_LIST_TOOL]) expect(tools.get(name)!.config.annotations).toMatchObject({ readOnlyHint: true });
+    for (const name of [HAMMOC_PROJECT_TRANSITION_TOOL, HAMMOC_PROJECT_DELETE_TOOL, HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL, HAMMOC_PROJECT_ARCHIVE_TOOL, HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL]) {
       expect(tools.get(name)!.config.annotations).toMatchObject({ destructiveHint: true });
     }
     for (const name of ALL) expect(RUNNER_LAUNCH_TOOL_NAMES.has(`mcp__hammoc__${name}`)).toBe(false);
@@ -428,6 +474,109 @@ describe('R2 — methodology install', () => {
     const r = await run(capture(deps, makeGateDeps({ ceilingOf: () => planCeiling })), HAMMOC_PROJECT_METHODOLOGY_INSTALL_TOOL, { methodology: 'bmad' });
     expect(r.content[0].text).toMatch(/read-only/);
     expect(deps.installMethodology).not.toHaveBeenCalled();
+  });
+});
+
+describe('R2 — GroveSpec upgrade (BS-52)', () => {
+  it('upgrades another project and lists the commits it made; nothing is pushed', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps), HAMMOC_GROVESPEC_UPGRADE_TOOL, { projectSlug: 'other-proj', version: '1.0.0' });
+    expect(r.isError).toBeUndefined();
+    expect(deps.upgradeGrovespec).toHaveBeenCalledWith('other-proj', '1.0.0');
+    expect(r.content[0].text).toMatch(/0\.30\.1 -> 1\.0\.0 .*2 commit\(s\), nothing pushed/);
+    expect(r.structuredContent).toMatchObject({ projectSlug: 'other-proj', from: '0.30.1', to: '1.0.0' });
+    expect((r.structuredContent!.commits as unknown[]).length).toBe(2);
+  });
+
+  it("a refusal is an error naming the reason, the undo and GroveSpec's own lines", async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    vi.mocked(deps.upgradeGrovespec).mockResolvedValueOnce({
+      upgraded: false, reason: 'migration', step: 'packages', rollback: 'done', start: 'abc1234', from: '0.30.1', to: '1.0.0',
+      lines: ['grovespec migrate: TASK-2 is implemented — a node mid-cycle has no place in a package'],
+    });
+    const refused = await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, {});
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/\(grovespec migrate packages\).*settle what it names/);
+    expect(refused.content[0].text).toMatch(/back at abc1234 and the project on GroveSpec 0\.30\.1/);
+    expect(refused.content[0].text).toMatch(/TASK-2 is implemented/);
+    vi.mocked(deps.upgradeGrovespec).mockResolvedValueOnce({ upgraded: false, reason: 'git', rollback: 'failed', start: 'abc1234', lines: ['HEAD moved to def5678'] });
+    expect((await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, {})).content[0].text).toMatch(/^The GroveSpec upgrade of project "Proj" stopped: a git step failed\. Undoing what it had done FAILED — the upgrade started at abc1234/);
+    vi.mocked(deps.upgradeGrovespec).mockResolvedValueOnce({ upgraded: false, reason: 'busy', lines: ['1 turn(s) running'] });
+    expect((await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, {})).content[0].text).toMatch(/something is live[^]*1 turn\(s\) running/);
+    vi.mocked(deps.upgradeGrovespec).mockResolvedValueOnce({
+      upgraded: false, reason: 'dirty-records', step: 'specs', rollback: 'done', start: 'abc1234', from: '0.30.1', to: '1.0.0',
+      lines: ['uncommitted changes to the node files, the tree … — commit or set them aside first, so the move is a commit of its own; nothing was moved:', '   M docs/tree.md'],
+    });
+    expect((await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, {})).content[0].text).toMatch(
+      /\(grovespec migrate specs\): GroveSpec's own migration refused over uncommitted changes[^]*commit them or set them aside[^]*back at abc1234[^]*M docs\/tree\.md/,
+    );
+  });
+
+  it('not GroveSpec, an unbundled version and other failures say nothing changed', async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    vi.mocked(deps.upgradeGrovespec).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NOT_GROVESPEC' }));
+    expect((await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, {})).content[0].text).toMatch(/does not follow GroveSpec/);
+    vi.mocked(deps.upgradeGrovespec).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NO_METHODOLOGY_VERSION' }));
+    expect((await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, { version: '9.9' })).content[0].text).toMatch(/GroveSpec 9\.9 is not bundled/);
+    vi.mocked(deps.upgradeGrovespec).mockRejectedValueOnce(new Error('disk full'));
+    expect((await run(tools, HAMMOC_GROVESPEC_UPGRADE_TOOL, {})).content[0].text).toMatch(/GroveSpec upgrade failed: disk full/);
+  });
+
+  it('a read-only ceiling refuses it before the handler', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps, makeGateDeps({ ceilingOf: () => planCeiling })), HAMMOC_GROVESPEC_UPGRADE_TOOL, {});
+    expect(r.content[0].text).toMatch(/read-only/);
+    expect(deps.upgradeGrovespec).not.toHaveBeenCalled();
+  });
+});
+
+describe('R2 — WeaveDoc upgrade (BS-54)', () => {
+  it('upgrades another project, says the mine moved, and lists the commits; nothing is pushed', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps), HAMMOC_WEAVEDOC_UPGRADE_TOOL, { projectSlug: 'other-proj', version: '1.0.0' });
+    expect(r.isError).toBeUndefined();
+    expect(deps.upgradeWeavedoc).toHaveBeenCalledWith('other-proj', '1.0.0');
+    expect(r.content[0].text).toMatch(/0\.12\.7 -> 1\.0\.0 .*schema 4 .*weavedoc map\) — 2 commit\(s\), nothing pushed/);
+    expect(r.structuredContent).toMatchObject({ projectSlug: 'other-proj', from: '0.12.7', to: '1.0.0', migrated: true });
+    expect((r.structuredContent!.commits as unknown[]).length).toBe(2);
+  });
+
+  it("a refusal is an error naming the reason, the undo and WeaveDoc's own lines", async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    vi.mocked(deps.upgradeWeavedoc).mockResolvedValueOnce({
+      upgraded: false, reason: 'migration', rollback: 'done', start: 'abc1234', from: '0.12.7', to: '1.0.0',
+      lines: ['blocker: truths/verify.md is in-progress'],
+    });
+    const refused = await run(tools, HAMMOC_WEAVEDOC_UPGRADE_TOOL, {});
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/migrate v4 refused — settle what it names/);
+    expect(refused.content[0].text).toMatch(/back at abc1234 and the project on WeaveDoc 0\.12\.7/);
+    expect(refused.content[0].text).toMatch(/verify\.md is in-progress/);
+    vi.mocked(deps.upgradeWeavedoc).mockResolvedValueOnce({ upgraded: false, reason: 'git', rollback: 'failed', start: 'abc1234', lines: ['HEAD moved to def5678'] });
+    expect((await run(tools, HAMMOC_WEAVEDOC_UPGRADE_TOOL, {})).content[0].text).toMatch(/^The WeaveDoc upgrade of project "Proj" stopped: a git step failed\. Undoing what it had done FAILED — the upgrade started at abc1234/);
+    vi.mocked(deps.upgradeWeavedoc).mockResolvedValueOnce({ upgraded: false, reason: 'dirty-mine', lines: ['truths/t001.md'] });
+    expect((await run(tools, HAMMOC_WEAVEDOC_UPGRADE_TOOL, {})).content[0].text).toMatch(/mine files migrate v4 rewrites[^]*truths\/t001\.md/);
+  });
+
+  it('not WeaveDoc, an unbundled version and other failures say nothing changed', async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    vi.mocked(deps.upgradeWeavedoc).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NOT_WEAVEDOC' }));
+    expect((await run(tools, HAMMOC_WEAVEDOC_UPGRADE_TOOL, {})).content[0].text).toMatch(/does not follow WeaveDoc/);
+    vi.mocked(deps.upgradeWeavedoc).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NO_METHODOLOGY_VERSION' }));
+    expect((await run(tools, HAMMOC_WEAVEDOC_UPGRADE_TOOL, { version: '9.9' })).content[0].text).toMatch(/WeaveDoc 9\.9 is not bundled/);
+    vi.mocked(deps.upgradeWeavedoc).mockRejectedValueOnce(new Error('disk full'));
+    expect((await run(tools, HAMMOC_WEAVEDOC_UPGRADE_TOOL, {})).content[0].text).toMatch(/WeaveDoc upgrade failed: disk full/);
+  });
+
+  it('a read-only ceiling refuses it before the handler', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps, makeGateDeps({ ceilingOf: () => planCeiling })), HAMMOC_WEAVEDOC_UPGRADE_TOOL, {});
+    expect(r.content[0].text).toMatch(/read-only/);
+    expect(deps.upgradeWeavedoc).not.toHaveBeenCalled();
   });
 });
 
@@ -792,5 +941,65 @@ describe('R5 — relocation backup delete (a global target)', () => {
     expect(deps.forgetRelocationBackup).not.toHaveBeenCalled();
     const ok = await run(capture(deps, makeGateDeps({ ceilingOf: () => codexFull })), HAMMOC_PROJECT_RELOCATION_BACKUP_DELETE_TOOL, { journalId: 'j1', confirm: 'j1' });
     expect(ok.isError).toBeUndefined();
+  });
+});
+
+describe('ISSUE-195 — project archive tools', () => {
+  it('the preview reads only and says what goes in, what is left out and what ends', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps), HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL, { projectSlug: 'other-proj' });
+    expect(r.isError).toBeUndefined();
+    expect(deps.previewArchive).toHaveBeenCalledWith('other-proj');
+    expect(r.content[0].text).toMatch(/12 file\(s\).*2 Claude and 1 Codex.*1 folder\(s\), 8\.6 MB.*1 reservation\(s\) end/);
+    expect(deps.archiveProject).not.toHaveBeenCalled();
+  });
+
+  it('a preview that is blocked names why, in the REST words', async () => {
+    const deps = makeDeps({
+      previewArchive: vi.fn(async () => ({ ...(await makeDeps().previewArchive('other-proj')), blocked: { code: 'runner-active' as const } })),
+    });
+    const r = await run(capture(deps), HAMMOC_PROJECT_ARCHIVE_PREVIEW_TOOL, { projectSlug: 'other-proj' });
+    expect(r.content[0].text).toMatch(/cannot be archived now: EN:projectArchive\.error\.runner-active/);
+  });
+
+  it('archive: confirm must restate the slug; then archives and reports the archive', async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    expect((await run(tools, HAMMOC_PROJECT_ARCHIVE_TOOL, { projectSlug: 'other-proj', confirm: 'other' })).content[0].text).toMatch(/confirm/);
+    expect(deps.archiveProject).not.toHaveBeenCalled();
+    const r = await run(tools, HAMMOC_PROJECT_ARCHIVE_TOOL, { projectSlug: 'other-proj', confirm: 'other-proj' });
+    expect(r.isError).toBeUndefined();
+    expect(deps.archiveProject).toHaveBeenCalledWith('other-proj');
+    expect(r.content[0].text).toMatch(/Archived project "other-proj" as 20261228-120000-other-proj.*closed 1 open terminal\(s\), ended 1 reservation\(s\)/);
+  });
+
+  it("archive refuses the caller's own project and work in progress there, like the delete", async () => {
+    const deps = makeDeps();
+    const own = await run(capture(deps), HAMMOC_PROJECT_ARCHIVE_TOOL, { projectSlug: 'other-proj', confirm: 'other-proj' }, { sessionId: 's', projectSlug: 'zzz', projectPath: OTHER_DIR });
+    expect(own.content[0].text).toMatch(/own project folder/);
+    const busy = capture(deps, makeGateDeps({ runningTurnSessions: (slug) => (slug === 'other-proj' ? ['sess-9'] : []) }));
+    expect((await run(busy, HAMMOC_PROJECT_ARCHIVE_TOOL, { projectSlug: 'other-proj', confirm: 'other-proj' })).content[0].text).toMatch(/in progress/);
+    expect(deps.archiveProject).not.toHaveBeenCalled();
+  });
+
+  it("a service refusal comes back in the REST words, and nothing is claimed done", async () => {
+    const deps = makeDeps({ archiveProject: vi.fn(async () => { throw new ProjectArchiveError('changed', 'x'); }) });
+    const r = await run(capture(deps), HAMMOC_PROJECT_ARCHIVE_TOOL, { projectSlug: 'other-proj', confirm: 'other-proj' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe('The project was not archived: EN:projectArchive.error.changed');
+  });
+
+  it('list, restore and delete — restore and delete are global targets (Codex needs full access); delete restates the id', async () => {
+    const deps = makeDeps();
+    const tools = capture(deps);
+    expect((await run(tools, HAMMOC_PROJECT_ARCHIVE_LIST_TOOL, {})).content[0].text).toMatch(/^No archived projects\./);
+    const restored = await run(tools, HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL, { archiveId: 'a1' });
+    expect(restored.content[0].text).toMatch(/Restored project "Other" to \/w\/Other \(12 file\(s\)\)/);
+    expect((await run(tools, HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL, { archiveId: 'a1', confirm: 'a2' })).isError).toBe(true);
+    expect(deps.deleteArchive).not.toHaveBeenCalled();
+    expect((await run(tools, HAMMOC_PROJECT_ARCHIVE_DELETE_TOOL, { archiveId: 'a1', confirm: 'a1' })).content[0].text).toMatch(/Deleted archive a1/);
+    const codex = capture(deps, makeGateDeps({ ceilingOf: () => codexWorkspace }));
+    expect((await run(codex, HAMMOC_PROJECT_ARCHIVE_RESTORE_TOOL, { archiveId: 'a1' })).content[0].text).toMatch(/danger-full-access/);
+    expect(deps.restoreArchive).toHaveBeenCalledTimes(1);
   });
 });

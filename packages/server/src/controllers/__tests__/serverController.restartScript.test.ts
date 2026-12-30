@@ -23,12 +23,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.doUnmock('fs');
   vi.doUnmock('child_process');
+  vi.doUnmock('../../services/updateStaging.js');
   vi.resetModules();
 });
 
 /** A non-dev, non-launcher controller whose script write and spawn are captured. */
 async function loadCapturing() {
   vi.resetModules();
+  // The update installs into a staging folder first (Story BS-53) — stood in for here.
+  vi.doMock('../../services/updateStaging.js', () => ({ stageUpdate: vi.fn(async () => {}), createNpmRunner: vi.fn() }));
   const written: string[] = [];
   const spawnOpts: Array<{ cwd?: string }> = [];
   vi.doMock('fs', async (importOriginal) => {
@@ -52,7 +55,7 @@ async function loadCapturing() {
 function reqRes() {
   const status = vi.fn().mockReturnThis();
   const json = vi.fn().mockReturnThis();
-  const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {}, body: {}, t: (k: string) => k } as unknown as Request;
+  const req = { socket: { remoteAddress: '127.0.0.1' }, headers: {}, body: { version: '9.9.9' }, t: (k: string) => k } as unknown as Request;
   return { req, res: { status, json } as unknown as Response, status };
 }
 
@@ -72,7 +75,7 @@ describe('update script working directory (#1)', () => {
     await c.serverController.update(req, res);
 
     expect(status).not.toHaveBeenCalled();
-    expect(c.written).toHaveLength(1);
+    await vi.waitFor(() => expect(c.written).toHaveLength(1));
     const script = c.written[0];
     const cdLine = script.split(/\r?\n/).find((l) => l.startsWith('cd '));
     const cdTarget = cdLine!.replace(/^cd (\/d )?"/, '').replace(/"$/, '');
@@ -89,6 +92,7 @@ describe('update script working directory (#1)', () => {
       const c = await loadCapturing();
       const { req, res } = reqRes();
       await c.serverController.update(req, res);
+      await vi.waitFor(() => expect(c.written).toHaveLength(1));
       const cdLine = c.written[0].split(/\r?\n/).find((l) => l.startsWith('cd '));
       expect(cdLine).toContain(process.platform === 'win32' ? outside : outside.replace(/\\/g, '/'));
     } finally {

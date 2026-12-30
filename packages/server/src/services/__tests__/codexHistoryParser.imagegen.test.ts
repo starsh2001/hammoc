@@ -225,4 +225,27 @@ describe('parseCodexRollout — image-generation event ([observed] rollout shape
     });
     expect(messages).toEqual([]);
   });
+
+  it('ISSUE-196: a picture whose inline copy the image cleanup removed is read from its saved PNG', async () => {
+    const dir = path.join(tmp, 'cleaned-run');
+    mkdirSync(dir, { recursive: true });
+    const saved = path.join(dir, 'exec-cleaned.png');
+    writeFileSync(saved, Buffer.from(RED_1PX, 'base64'));
+    const projectDir = path.join(tmp, 'cleaned-project');
+    seedThumbnail(projectDir);
+    const rollout = path.join(dir, 'rollout-cleaned.jsonl');
+    const event = (id: string, savedPath: string) =>
+      JSON.stringify({
+        timestamp: '2026-12-28T00:00:00.000Z',
+        type: 'event_msg',
+        payload: { type: 'item_completed', item: { type: 'Extension', kind: 'image_gen.generation', id, result: '', revisedPrompt: PROMPT, savedPath } },
+      });
+    writeFileSync(rollout, [event('exec-cleaned', saved), event('exec-gone', path.join(dir, 'missing.png'))].join('\n') + '\n');
+    const messages = await parseCodexRollout(rollout, THREAD_ID, { projectSlug: SLUG, projectDir });
+    // The PNG on disk is the picture; a cleaned event whose PNG is gone has nothing to show.
+    expect(messages.map((m) => m.id)).toEqual(['exec-cleaned']);
+    const filename = buildImageFilename(RED_1PX, 'image/png')!;
+    expect(messages[0].toolResult?.images?.[0]?.url).toContain(filename);
+    expect(existsSync(path.join(getImageDir(projectDir, THREAD_ID), filename))).toBe(true);
+  });
 });

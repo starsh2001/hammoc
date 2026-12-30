@@ -348,6 +348,19 @@ ${LINK_BLOCK}${extra}`;
       expect((await issueService.getIssue(PROJECT_ROOT, 'ISSUE-2'))!.linkedGrovespecNodes).toBeUndefined();
     });
 
+    it('never reads a GroveSpec 1.0 issue\'s own Nodes section as a link', async () => {
+      // `grovespec issue add` writes the nodes a problem touches as `## Nodes` (FORMATS.md
+      // "Issues") — usually built ones, so read as links they would call unworked issues done.
+      await fs.writeFile(
+        path.join(ISSUES_DIR, 'ISSUE-3.md'),
+        linkedIssue().replace(LINK_BLOCK, '## Source\n\nreview — WP-2\n\n## Nodes\n\nTASK-3 · TASK-5\n'),
+      );
+      expect((await issueService.getIssue(PROJECT_ROOT, 'ISSUE-3'))!.linkedGrovespecNodes).toBeUndefined();
+      // The board's own link section stays the link.
+      await fs.writeFile(path.join(ISSUES_DIR, 'ISSUE-4.md'), `${linkedIssue()}\n## Nodes\n\nTASK-99\n`);
+      expect((await issueService.getIssue(PROJECT_ROOT, 'ISSUE-4'))!.linkedGrovespecNodes).toEqual(['TASK-12', 'TASK-3']);
+    });
+
     it('does not mistake an inline mention in the description for the section', async () => {
       await fs.writeFile(
         path.join(ISSUES_DIR, 'ISSUE-1.md'),

@@ -80,6 +80,11 @@
     "viewSubStories": "Ver sub-historias",
     "createNextStory": "Crear siguiente historia"
   },
+  "package": {
+    "works": "Trabajos del paquete",
+    "noWorks": "Sin trabajos",
+    "openFile": "Abrir el archivo del paquete"
+  },
   "story": {},
   "workflow": {
     "validateStoryOnly": "Validar historia",
@@ -120,6 +125,7 @@
     "migrationFailed": "No se pudieron migrar las incidencias."
   },
   "storyScanError": "No se pudieron leer las historias ({{code}}); solo se muestran las incidencias. Consulta la causa en la vista general del proyecto.",
+  "packageScanError": "No se pudieron leer los paquetes de trabajo; solo se muestran las incidencias. Consulta la causa en la vista general del proyecto.",
   "migration": {
     "legacyIssues": "{{count}} incidencias usan el formato antiguo. ¿Migrarlas al nuevo formato ISSUE-N?",
     "legacyIssues_one": "{{count}} incidencia usa el formato antiguo. ¿Migrarla al nuevo formato ISSUE-N?",
@@ -135,6 +141,39 @@
     "list": "Vista de lista",
     "lessColumns": "Mostrar menos columnas",
     "moreColumns": "Mostrar más columnas"
+  },
+  "grouping": {
+    "label": "Agrupar columnas por",
+    "status": "Columnas por estado",
+    "category": "Columnas por categoría"
+  },
+  "category": {
+    "epic": "Épicas",
+    "story": "Historias",
+    "package": "Paquetes de trabajo",
+    "work": "Trabajos",
+    "conflict": "Conflictos",
+    "question": "Preguntas",
+    "gap": "Brechas",
+    "humanQueue": "Cola de decisión humana",
+    "bug": "Errores",
+    "improvement": "Mejoras",
+    "issue": "Incidencias sin clasificar",
+    "other": "Otros"
+  },
+  "closedFold": "Cerrados {{count}}",
+  "weavedoc": {
+    "openDialog": "Resolver",
+    "openLedger": "Abrir archivo de registro",
+    "scanError": "No se pudieron leer los elementos de WeaveDoc; solo se muestran las demás tarjetas. ({{message}})",
+    "conflictsUnknown": "No se pudo leer .weavedoc-state/conflicts.json, así que no se pueden establecer los conflictos abiertos: que no haya tarjetas de conflicto no significa que no haya conflictos.",
+    "weakSignal": "señal débil",
+    "ownership": {
+      "userOnly": "Solo tú",
+      "recommended": "Se recomienda una persona",
+      "machine": "Puede resolverlo la máquina",
+      "untagged": "Sin etiqueta de propiedad"
+    }
   },
   "sort": {
     "label": "Modo de ordenación",

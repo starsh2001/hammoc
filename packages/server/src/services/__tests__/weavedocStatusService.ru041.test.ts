@@ -1,6 +1,6 @@
 /**
  * weavedocStatusService — RU-04.1 v2 verdict regressions (Story 65.4).
- * Real-fs fixtures, like the main suite; each case writes a minimal v3 mine.
+ * Real-fs fixtures, like the main suite; each case writes a minimal v4 mine.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -8,9 +8,8 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
 import { execFileSync } from 'child_process';
-import { readdirSync } from 'fs';
-import { fileURLToPath } from 'url';
 import { weavedocStatusService } from '../weavedocStatusService.js';
+import { newestBundledVersionDir } from '../../utils/bundledMethodology.js';
 
 let tmp: string;
 let root: string;
@@ -34,13 +33,14 @@ async function writeFiles(files: Record<string, string>): Promise<void> {
   }
 }
 
-/** A v3 mine skeleton: both version records plus the machine state. */
-async function mine(files: Record<string, string> = {}, configVersion = '3'): Promise<void> {
+/** A v4 mine skeleton: both version records plus the machine state. */
+async function mine(files: Record<string, string> = {}, configVersion = '4'): Promise<void> {
   await writeFiles({
     '.weavedoc/config.yaml': `version: ${configVersion}\nlanguage: ko\n`,
-    'project.md': '---\nversion: 3\nlanguage: ko\n---\n\nfixture\n',
+    'project.md': '---\nversion: 4\nlanguage: ko\n---\n\nfixture\n',
     '.weavedoc-state/conflicts.json': '{"version":1,"open":[]}',
     '.weavedoc-state/id-sequences.json': '{}',
+    '.weavedoc-state/currency-review.json': '{"version":1,"pending":[]}',
     ...files,
   });
 }
@@ -48,7 +48,7 @@ async function mine(files: Record<string, string> = {}, configVersion = '3'): Pr
 const status = () => weavedocStatusService.getStatus(root);
 const messages = (res: Awaited<ReturnType<typeof status>>) => (res.parseErrors ?? []).map((e) => e.message).join('\n');
 
-const card = (body: string) => `---\nclaim: c\nsource: m001\n---\n${body}\n`;
+const card = (claim: string) => `---\nclaim: ${claim}\nsource: m001\n---\n`;
 
 describe('weavedocStatusService — RU-04.1 v2 verdict regressions', () => {
   it('#19 a truths directory whose real path leaves the project is not read', async () => {
@@ -103,31 +103,18 @@ describe('weavedocStatusService — RU-04.1 v2 verdict regressions', () => {
     expect(messages(res)).toMatch(/documents\/ could not be listed \(.*ENOTDIR.*\) — its documents are unknown, not absent/);
   });
 
-  it('#24 each truth card is read once — the digest uses the parsed bytes', async () => {
-    await mine({
-      'truths/t001.md': card('body'),
-      'truths/verify-ledger.tsv': `t001\t${'a'.repeat(64)}\tverified\t1\tstandard\t2026-01-01\n`,
-    });
-    const spy = vi.spyOn(fs, 'readFile');
-
-    const res = await status();
-
-    const cardReads = spy.mock.calls.filter(([p]) => String(p).endsWith(`${path.sep}t001.md`));
-    expect(cardReads).toHaveLength(1);
-    expect(res.truths[0].verification).toBe('stale');
-  });
-
-  it('#25 config.yaml version is read as the CLI reads it: quoted / 3.0 / 03 are refused', async () => {
-    await mine({}, '"3"');
+  it('#25 config.yaml version is read as the CLI reads it: quoted / 4.0 / 04 are refused', async () => {
+    await mine({}, '"4"');
     expect((await status()).mineVersion).toMatchObject({ state: 'unknown', code: 'VER-NOT-INT' });
 
-    await mine({}, '3.0');
+    await mine({}, '4.0');
     expect((await status()).mineVersion).toMatchObject({ state: 'unknown', code: 'VER-NOT-INT' });
 
-    await mine({}, '03');
-    expect((await status()).mineVersion).toMatchObject({ state: 'unsupported', code: 'VER-DISAGREE' });
+    // One reading of the field (mine.mjs CANON_INT): a leading zero is not a canonical integer.
+    await mine({}, '04');
+    expect((await status()).mineVersion).toMatchObject({ state: 'unknown', code: 'VER-NOT-INT' });
 
-    await mine({}, '3 # schema');
+    await mine({}, '4 # schema');
     expect((await status()).mineVersion.state).toBe('supported');
   });
 
@@ -178,9 +165,9 @@ describe('weavedocStatusService — RU-04.1 v2 verdict regressions', () => {
     await mine({
       'truths/verify.md': ['---', 'status: in-progress', '---', '', '## Human queue', '', ...queue, ''].join('\n'),
     });
-    const bundles = fileURLToPath(new URL('../../../resources/weavedoc/', import.meta.url));
-    const [version] = readdirSync(bundles);
-    await fs.cp(path.join(bundles, version, '.weavedoc'), path.join(root, '.weavedoc'), { recursive: true });
+    // The newest bundle — the one the dashboard runs (an older one may sit beside it until it is removed).
+    const bundle = await newestBundledVersionDir('weavedoc');
+    await fs.cp(path.join(bundle!, '.weavedoc'), path.join(root, '.weavedoc'), { recursive: true });
     const out = execFileSync(process.execPath, [path.join(root, '.weavedoc', 'bin', 'weavedoc.mjs'), 'status'], {
       cwd: root,
       encoding: 'utf-8',

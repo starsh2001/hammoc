@@ -10,8 +10,8 @@ import { api } from './client.js';
 import type {
   GrovespecReviewEvidence,
   MethodologyStatusEnvelope,
-  WeavedocMaterialFragmentsAnswer,
   WeavedocSearchAnswer,
+  WeavedocTruthEvidenceAnswer,
 } from '@hammoc/shared';
 
 export const methodologyStatusApi = {
@@ -25,13 +25,13 @@ export const methodologyStatusApi = {
       `/projects/${projectSlug}/grovespec/review-evidence/${encodeURIComponent(nodeId)}`,
     ),
 
-  /** One WeaveDoc search over cards and the materials' own lines (WeaveDoc 0.11.0) — on demand only */
+  /** One WeaveDoc search over the current facts (search protocol 2, WeaveDoc 0.12.0) — on demand only */
   searchWeavedoc: (projectSlug: string, query: string) =>
     api.get<WeavedocSearchAnswer>(`/projects/${projectSlug}/weavedoc/search?q=${encodeURIComponent(query)}`),
 
-  /** One WeaveDoc material's fragments with their current effect — computed when asked, never stored */
-  getWeavedocMaterialFragments: (projectSlug: string, materialId: string) =>
-    api.get<WeavedocMaterialFragmentsAnswer>(
-      `/projects/${projectSlug}/weavedoc/materials/${encodeURIComponent(materialId)}/fragments`,
+  /** One WeaveDoc truth's grounding (`truth evidence`) — an audit read, on demand only */
+  getWeavedocTruthEvidence: (projectSlug: string, truthId: string) =>
+    api.get<WeavedocTruthEvidenceAnswer>(
+      `/projects/${projectSlug}/weavedoc/truths/${encodeURIComponent(truthId)}/evidence`,
     ),
 };

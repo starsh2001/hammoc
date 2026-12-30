@@ -1,6 +1,9 @@
 /**
  * EpicStoriesDialog - Read-only dialog showing epic's child stories
  * [Source: Story 21.3 - Task 4]
+ *
+ * Also a GroveSpec 1.0 work package's works (Story BS-55): `epic` is the package card,
+ * `stories` its works, and `onOpenFile` opens the package file.
  */
 
 import { useCallback } from 'react';
@@ -15,9 +18,11 @@ interface EpicStoriesDialogProps {
   epic: BoardItem | null;
   stories: BoardItem[];
   onClose: () => void;
+  /** A work package's dialog: open the package file. */
+  onOpenFile?: () => void;
 }
 
-export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesDialogProps) {
+export function EpicStoriesDialog({ open, epic, stories, onClose, onOpenFile }: EpicStoriesDialogProps) {
   const { t } = useTranslation('board');
   const handleClose = useCallback(() => {
     onClose();
@@ -27,6 +32,7 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
   useOverlayEscape(open, handleClose);
 
   if (!open || !epic) return null;
+  const isPackage = epic.type === 'package';
 
   // Calculate progress
   let doneCount: number;
@@ -45,7 +51,7 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={t('epic.subStories')}
+      aria-label={t(isPackage ? 'package.works' : 'epic.subStories')}
     >
       {/* Overlay */}
       <div
@@ -60,12 +66,22 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-300 dark:border-surface-line">
           <h2 className="text-base font-semibold text-gray-900 dark:text-white truncate pr-2">
             <span className="text-gray-500 dark:text-gray-300 font-mono mr-1.5">
-              {typeof epic.epicNumber === 'string'
-                ? epic.epicNumber
-                : `Epic ${epic.epicNumber ?? epic.id.replace(/^epic-/, '')}`}
+              {isPackage
+                ? epic.id
+                : typeof epic.epicNumber === 'string'
+                  ? epic.epicNumber
+                  : `Epic ${epic.epicNumber ?? epic.id.replace(/^epic-/, '')}`}
             </span>
             {!/^Epic\s+\d+$/.test(epic.title) && <span>{epic.title}</span>}
           </h2>
+          {onOpenFile && (
+            <button
+              onClick={onOpenFile}
+              className="ml-auto mr-1 px-2 py-1 text-xs text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-surface-subtle rounded transition-colors flex-shrink-0 whitespace-nowrap"
+            >
+              {t('package.openFile')}
+            </button>
+          )}
           <button
             onClick={handleClose}
             className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors flex-shrink-0"
@@ -95,7 +111,7 @@ export function EpicStoriesDialog({ open, epic, stories, onClose }: EpicStoriesD
         <div className="p-4 max-h-80 overflow-y-auto">
           {stories.length === 0 ? (
             <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-4">
-              {t('epic.noSubStories')}
+              {t(isPackage ? 'package.noWorks' : 'epic.noSubStories')}
             </p>
           ) : (
             <ul className="space-y-2">

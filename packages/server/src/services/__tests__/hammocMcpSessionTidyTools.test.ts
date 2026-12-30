@@ -17,8 +17,10 @@ import {
   HAMMOC_CHAIN_REORDER_TOOL,
   HAMMOC_SESSION_CLEANUP_PHANTOM_TOOL,
   HAMMOC_SESSION_DELETE_TOOL,
+  HAMMOC_SESSION_ENGINE_RESTART_TOOL,
   HAMMOC_SESSION_EXPORT_TOOL,
   HAMMOC_SESSION_MARK_ALL_READ_TOOL,
+  HAMMOC_SESSION_MCP_RELOAD_TOOL,
   HAMMOC_SESSION_PERMISSION_MODE_TOOL,
   HAMMOC_SESSION_PIN_TOOL,
   HAMMOC_SESSION_RENAME_TOOL,
@@ -115,6 +117,8 @@ function makeDeps(over: Partial<SessionTidyToolDeps> = {}): SessionTidyToolDeps 
     getRunnerWatchModes: vi.fn(() => []),
     applyPermissionMode: vi.fn(async (_id, mode) => ({ ok: true as const, appliedMode: mode, diverged: false, engineApplied: false })),
     broadcastPermissionMode: vi.fn(),
+    reloadMcp: vi.fn(async () => ({ outcome: 'reloaded' as const, added: ['cloudflare'], removed: [], errors: {}, reconnected: [], servers: [{ name: 'cloudflare', status: 'connected', tools: 8 }] })),
+    restartEngine: vi.fn(async () => ({ outcome: 'scheduled' as const })),
     ...over,
   };
 }
@@ -149,12 +153,14 @@ const ALL = [
   HAMMOC_CHAIN_REORDER_TOOL,
   ...R5,
   HAMMOC_SESSION_PERMISSION_MODE_TOOL,
+  HAMMOC_SESSION_MCP_RELOAD_TOOL,
+  HAMMOC_SESSION_ENGINE_RESTART_TOOL,
 ];
 
 // ── registration ─────────────────────────────────────────────────────────────────────────
 
 describe('registration', () => {
-  it('registers the thirteen tools through the grade gate (roster checks pass)', () => {
+  it('registers the fifteen tools through the grade gate (roster checks pass)', () => {
     const tools = capture(makeDeps());
     expect([...tools.keys()].sort()).toEqual([...ALL].sort());
     for (const name of R1) expect(tools.get(name)!.config.annotations).toMatchObject({ readOnlyHint: true });
@@ -648,5 +654,40 @@ describe('session permission mode', () => {
     expect((await run(ws, HAMMOC_SESSION_PERMISSION_MODE_TOOL, { sessionId: A, mode: 'default' })).isError).toBeUndefined();
     expect((await run(ws, HAMMOC_SESSION_PERMISSION_MODE_TOOL, { sessionId: A, mode: 'bypassPermissions' })).isError).toBe(true);
     expect((await run(capture(deps, makeGateDeps({ ceilingOf: () => codexFull })), HAMMOC_SESSION_PERMISSION_MODE_TOOL, { sessionId: A, mode: 'bypassPermissions' })).isError).toBeUndefined();
+  });
+});
+
+// ── ISSUE-192: a conversation's engine ───────────────────────────────────────────────────
+
+describe('hammoc_session_mcp_reload / hammoc_session_engine_restart (ISSUE-192)', () => {
+  it('reload acts on the calling conversation by default and names what it attached', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps), HAMMOC_SESSION_MCP_RELOAD_TOOL, {});
+    expect(r.isError).toBeUndefined();
+    expect(deps.reloadMcp).toHaveBeenCalledWith(SELF);
+    expect(r.content[0].text).toContain('attached cloudflare');
+    expect(r.structuredContent).toMatchObject({ sessionId: SELF, outcome: 'reloaded', added: ['cloudflare'] });
+  });
+
+  it('reload of a conversation whose engine starts every turn says the next message reads the settings', async () => {
+    const deps = makeDeps({ reloadMcp: vi.fn(async () => ({ outcome: 'per-turn' as const })) });
+    const r = await run(capture(deps), HAMMOC_SESSION_MCP_RELOAD_TOOL, { sessionId: A });
+    expect(deps.reloadMcp).toHaveBeenCalledWith(A);
+    expect(r.content[0].text).toMatch(/fresh engine every turn/);
+  });
+
+  it('restart of the calling conversation is scheduled after its turn, never cutting it', async () => {
+    const deps = makeDeps();
+    const r = await run(capture(deps), HAMMOC_SESSION_ENGINE_RESTART_TOOL, {});
+    expect(deps.restartEngine).toHaveBeenCalledWith(SELF);
+    expect(r.content[0].text).toMatch(/closes once its current turn ends/);
+  });
+
+  it('refuses a conversation outside the project, and a call with no conversation to act on', async () => {
+    const deps = makeDeps();
+    expect((await run(capture(deps), HAMMOC_SESSION_ENGINE_RESTART_TOOL, { sessionId: FOREIGN })).isError).toBe(true);
+    expect((await run(capture(deps), HAMMOC_SESSION_MCP_RELOAD_TOOL, {}, null)).isError).toBe(true);
+    expect(deps.restartEngine).not.toHaveBeenCalled();
+    expect(deps.reloadMcp).not.toHaveBeenCalled();
   });
 });

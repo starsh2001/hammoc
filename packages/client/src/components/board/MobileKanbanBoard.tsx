@@ -8,10 +8,13 @@ import { useTranslation } from 'react-i18next';
 import type { BoardItem, BoardConfig } from '@hammoc/shared';
 import { BoardCard } from './BoardCard';
 import type { CardActionCallbacks } from './BoardCard';
+import { ClosedFold } from './ClosedFold';
 
 interface MobileKanbanBoardProps extends CardActionCallbacks {
   itemsByColumn: Record<string, BoardItem[]>;
   boardConfig: BoardConfig;
+  /** Category view: each column's closed items, folded under it (Story BS-56). */
+  closedByColumn?: Record<string, BoardItem[]>;
 }
 
 const SWIPE_THRESHOLD = 50;
@@ -19,23 +22,8 @@ const SWIPE_THRESHOLD = 50;
 export function MobileKanbanBoard({
   itemsByColumn,
   boardConfig,
-  onQuickFix,
-  onPromote,
-  onEdit,
-  onClose,
-  onReopen,
-  onDelete,
-  onWorkflowAction,
-  onValidateAndFixAction,
-  onValidateOnlyAction,
-  onViewEpicStories,
-  onCreateNextStory,
-  onRequestQAReview,
-  onIssueStatusChange,
-  onCommitAndComplete,
-  onGrovespecIssue,
-  getGrovespecLinks,
-  onCardClick,
+  closedByColumn,
+  ...callbacks
 }: MobileKanbanBoardProps) {
   const { t } = useTranslation('board');
   const [activeColumnIndex, setActiveColumnIndex] = useState(0);
@@ -181,29 +169,10 @@ export function MobileKanbanBoard({
                 {/* Cards */}
                 <div className="p-3 space-y-2">
                   {items.map((item) => (
-                    <BoardCard
-                      key={item.id}
-                      item={item}
-                      onQuickFix={onQuickFix}
-                      onPromote={onPromote}
-                      onEdit={onEdit}
-                      onClose={onClose}
-                      onReopen={onReopen}
-                      onDelete={onDelete}
-                      onWorkflowAction={onWorkflowAction}
-                      onValidateAndFixAction={onValidateAndFixAction}
-                      onValidateOnlyAction={onValidateOnlyAction}
-                      onViewEpicStories={onViewEpicStories}
-                      onCreateNextStory={onCreateNextStory}
-                      onRequestQAReview={onRequestQAReview}
-                      onIssueStatusChange={onIssueStatusChange}
-                      onCommitAndComplete={onCommitAndComplete}
-                      onGrovespecIssue={onGrovespecIssue}
-                      getGrovespecLinks={getGrovespecLinks}
-                      onCardClick={onCardClick}
-                    />
+                    <BoardCard key={item.id} item={item} {...callbacks} />
                   ))}
-                  {items.length === 0 && (
+                  <ClosedFold columnId={col.id} items={closedByColumn?.[col.id]} callbacks={callbacks} />
+                  {items.length === 0 && (closedByColumn?.[col.id]?.length ?? 0) === 0 && (
                     <p className="text-center text-sm text-gray-500 dark:text-gray-400 py-8">
                       {t('empty.items')}
                     </p>

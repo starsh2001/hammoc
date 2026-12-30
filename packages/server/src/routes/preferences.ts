@@ -207,7 +207,7 @@ function isLogLevelName(value: unknown): boolean {
  */
 const PREFERENCE_KEYS: Readonly<Record<keyof UserPreferences, true>> = {
   theme: true, themeSyncEnabled: true, themePresetLight: true, themePresetDark: true, layoutMode: true, diffLayout: true,
-  displayName: true, assistantName: true, assistantEnabled: true, hamiBubbles: true, hammocToolsDefault: true,
+  displayName: true, assistantName: true, assistantEnabled: true, securityOverrideEnabled: true, hamiBubbles: true, hammocToolsDefault: true,
   onboardingComplete: true, permissionMode: true, lastPermissionMode: true, engineMode: true, defaultProvider: true,
   codexDefaultModel: true, codexDefaultEffort: true, codexDefaultServiceTier: true, codexDefaultApprovalPolicy: true,
   codexDefaultSandboxPolicy: true, codexMaxAgentThreads: true, codexAsyncQuestions: true, lastCodexApprovalPolicy: true,
@@ -225,7 +225,7 @@ const PREFERENCE_KEYS: Readonly<Record<keyof UserPreferences, true>> = {
   planModeBypassBehavior: true, enableChatCheckpointing: true, harnessLintRules: true, observabilityTokenizer: true,
   debugCliTrace: true, debugPtyDump: true, debugToolTrace: true, debugServerLogLevel: true, debugClientLogLevel: true,
   debugTestEndpoints: true, limitAutoResumeEnabled: true, transientAutoRetryEnabled: true, transientAutoRetryLimit: true,
-  runnerUserSpawn: true, diskSpaceWarnGb: true, diskSpaceCriticalGb: true,
+  runnerUserSpawn: true, diskSpaceWarnGb: true, diskSpaceCriticalGb: true, largeFileThresholdMb: true,
 };
 
 /** The 400 message naming what `key` accepts. */
@@ -267,6 +267,11 @@ router.patch('/', async (req: Request, res: Response) => {
   // BS-47: the assistant switch is a boolean, or null to clear back to "on".
   if ('assistantEnabled' in patch && patch.assistantEnabled !== null && typeof patch.assistantEnabled !== 'boolean') {
     res.status(400).json({ error: { code: 'INVALID_ASSISTANT_ENABLED', message: req.t!('preferences.invalidAssistantEnabled') } });
+    return;
+  }
+  // BS-49: the security-override switch is a boolean, or null to clear back to "off".
+  if ('securityOverrideEnabled' in patch && patch.securityOverrideEnabled !== null && typeof patch.securityOverrideEnabled !== 'boolean') {
+    res.status(400).json({ error: { code: 'INVALID_SECURITY_OVERRIDE', message: req.t!('preferences.invalidSecurityOverride') } });
     return;
   }
   // Story 63.5: Hami's bubble switches — known kinds to booleans, or null to clear back to "all on".

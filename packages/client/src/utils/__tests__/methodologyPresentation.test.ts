@@ -11,7 +11,7 @@ describe('getMethodologyBadge', () => {
   it('returns the BMad badge with the current blue color class', () => {
     const badge = getMethodologyBadge('bmad');
     expect(badge).not.toBeNull();
-    expect(badge?.label).toBe('BMad');
+    expect(badge?.label).toBe('BMad v4');
     // Preserves the pre-generalization badge color (regression pin).
     expect(badge?.colorClass).toContain('bg-blue-100');
   });

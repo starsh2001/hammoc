@@ -222,6 +222,12 @@ export type EngineNotice =
    * RU-01.1.2 v2 verify13 신규-B). Absent = not judged, shown without "1M".
    */
   | { kind: 'model_switch'; model: string; oneM?: boolean }
+  /**
+   * Codex 0.177+: the engine marked an answer to be hidden (replaced by a wellbeing
+   * helpline) or blocked (`reason`: `protection` / `cyber`) — `agentMessage.moderation.display`.
+   * Stands where the answer would; the answer text itself is not shown.
+   */
+  | { kind: 'answer_withheld'; mode: 'hide' | 'block'; reason?: string }
   | {
       /** Codex approval auto-review verdict (BS-44) — one per reviewed action */
       kind: 'auto_review';

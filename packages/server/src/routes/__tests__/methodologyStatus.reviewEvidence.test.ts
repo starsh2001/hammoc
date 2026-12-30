@@ -32,6 +32,8 @@ vi.mock('../../services/projectService.js', () => ({
 
 vi.mock('../../services/methodologyRegistry.js', () => ({
   resolveMethodology: vi.fn(async () => stub.methodology),
+  // pathUtils reads the markers at load (reached through the GroveSpec upgrade offer, BS-52).
+  getMethodologyMarkers: () => [],
 }));
 
 import methodologyStatusRoutes from '../methodologyStatus.js';

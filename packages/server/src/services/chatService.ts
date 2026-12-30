@@ -1,4 +1,4 @@
-import { query, type Query, type Options, type SDKMessage, type SDKUserMessage, type CanUseTool, type RewindFilesResult, type SlashCommand as EngineSlashCommand } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Query, type Options, type SDKMessage, type SDKUserMessage, type CanUseTool, type RewindFilesResult, type SlashCommand as EngineSlashCommand, type McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ChatServiceConfig,
   ChatOptions,
@@ -7,6 +7,7 @@ import type {
   StreamCallbacks,
   ImageAttachment,
   EngineCapabilities,
+  SessionMcpReloadResponse,
 } from '@hammoc/shared';
 import { correctContextWindow, resolveEffectiveModel, effectiveModelIs1M, hasNative1MSuffix, stripNative1MSuffix } from '@hammoc/shared';
 import {
@@ -68,6 +69,9 @@ const ENGINE_SCHEDULER_TOOLS = ['ScheduleWakeup', 'CronCreate', 'CronDelete', 'C
 /** How often {@link ChatService.isLive} re-verifies the engine's identity (pid reuse) in the background. */
 const ENGINE_IDENTITY_RECHECK_MS = 10_000;
 
+/** ISSUE-192: how long an MCP reload waits for one server's reconnect before reporting it as it stands. */
+const MCP_RECONNECT_TIMEOUT_MS = 20_000;
+
 /**
  * How long an engine's `status: compacting` declaration keeps counting as life
  * (RU-01.1.1 v2 #11). Compaction is one summarization request the engine streams
@@ -111,6 +115,16 @@ export class ChatService implements ChatEngine {
    * after `close()`; `interrupt()`/`setPermissionMode()` reach it between turns.
    */
   private currentQuery: Query | null = null;
+  /**
+   * ISSUE-192: the MCP servers Hammoc gave the live query at its creation (its own server). A
+   * `setMcpServers` payload replaces the host's whole dynamic set — one that omits a server removes
+   * it (measured) — so every reload re-sends these.
+   */
+  private hostMcpServers: Record<string, McpServerConfig> = {};
+  /** ISSUE-192: the servers the last reload attached — the host's, re-sent or dropped by the next one. */
+  private reloadAttachedMcp = new Set<string>();
+  /** ISSUE-192: reloads of one engine run one after another (each reads what the previous attached). */
+  private mcpReloadChain: Promise<unknown> = Promise.resolve();
   /** Single iterator over the persistent query — each turn consumes one slice of it. */
   private sessionIterator: AsyncIterator<SDKMessage> | null = null;
   /**
@@ -723,6 +737,8 @@ export class ChatService implements ChatEngine {
       maxThinkingTokens: options.maxThinkingTokens,
       ...(requestedDisallowed.length > 0 ? { disallowedTools: [...requestedDisallowed] } : {}),
     };
+    this.hostMcpServers = { ...(queryOptions.mcpServers ?? {}) };
+    this.reloadAttachedMcp = new Set();
     this.currentQuery = query({
       prompt: this.promptQueue,
       options: queryOptions,
@@ -1152,6 +1168,74 @@ export class ChatService implements ChatEngine {
       }
       learnModel1MUnavailable(this.engineSessionId, model);
     }
+  }
+
+  /**
+   * ISSUE-192 — attach the MCP servers configured since this engine started, and reconnect the
+   * ones that failed or needed a login, on the LIVE query (no restart; measured: a server attached
+   * mid-turn is visible to the model's next call in that same turn, and an HTTP server's OAuth
+   * login stored by the engine is reused).
+   *
+   * Ownership: a server the engine loaded by itself at its start (settings files, plugins, claude.ai
+   * connectors) is left out of the payload — naming it would hand it to the host, and a later
+   * payload omitting it would then remove it. Hammoc's own server and the ones an earlier reload
+   * attached are always re-sent, because an omitted host server is removed.
+   */
+  async reloadMcpServers(configured: Record<string, McpServerConfig>): Promise<Extract<SessionMcpReloadResponse, { outcome: 'reloaded' }> | null> {
+    const run = this.mcpReloadChain.then(() => this.reloadMcpServersNow(configured));
+    this.mcpReloadChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async reloadMcpServersNow(configured: Record<string, McpServerConfig>): Promise<Extract<SessionMcpReloadResponse, { outcome: 'reloaded' }> | null> {
+    const q = this.currentQuery;
+    if (!q) return null;
+    const host = this.hostMcpServers;
+    const before = await q.mcpServerStatus();
+    const engineOwn = new Set(before.map((s) => s.name).filter((name) => !(name in host) && !this.reloadAttachedMcp.has(name)));
+    const attach: Record<string, McpServerConfig> = {};
+    for (const [name, config] of Object.entries(configured)) {
+      if (name in host || engineOwn.has(name)) continue;
+      attach[name] = config;
+    }
+    const result = await q.setMcpServers({ ...attach, ...host });
+    this.reloadAttachedMcp = new Set(Object.keys(attach));
+    const retry = before.filter((s) => engineOwn.has(s.name) && (s.status === 'failed' || s.status === 'needs-auth'));
+    await Promise.all(retry.map(async (s) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          q.reconnectMcpServer(s.name),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), MCP_RECONNECT_TIMEOUT_MS); }),
+        ]);
+      } catch (err) {
+        log.info(`MCP reconnect of "${s.name}" did not connect: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }));
+    const after = await q.mcpServerStatus();
+    const statusOf = (name: string) => after.find((s) => s.name === name)?.status;
+    log.info(`MCP reload for ${this.engineSessionId ?? '(unborn)'}: added=[${result.added.join(', ')}] removed=[${result.removed.join(', ')}] errors=${Object.keys(result.errors).length} retried=${retry.length}`);
+    // Hammoc's own servers are re-sent on every reload. The engine counts them as added the first
+    // time (it loaded them from the start options, not from an earlier setMcpServers), though
+    // nothing changed for them — the person asked what THIS reload attached, so they are left out.
+    const notHost = (name: string) => !(name in host);
+    return {
+      outcome: 'reloaded',
+      added: result.added.filter(notHost),
+      removed: result.removed.filter(notHost),
+      errors: result.errors,
+      reconnected: retry.filter((s) => statusOf(s.name) === 'connected').map((s) => s.name),
+      servers: after
+        .filter((s) => !(s.name in host))
+        .map((s) => ({
+          name: s.name,
+          status: s.status,
+          ...(s.tools ? { tools: s.tools.length } : {}),
+          ...(s.error ? { error: s.error } : {}),
+        })),
+    };
   }
 
   /**

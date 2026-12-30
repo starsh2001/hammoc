@@ -145,11 +145,12 @@ class ApiClient {
     return this.request<T>(path, { method: 'GET', signal: options?.signal });
   }
 
-  async post<T>(path: string, data?: unknown, options?: { signal?: AbortSignal }): Promise<T> {
+  async post<T>(path: string, data?: unknown, options?: { signal?: AbortSignal; keepalive?: boolean }): Promise<T> {
     return this.request<T>(path, {
       method: 'POST',
       body: data ? JSON.stringify(data) : undefined,
       signal: options?.signal,
+      keepalive: options?.keepalive,
     });
   }
 

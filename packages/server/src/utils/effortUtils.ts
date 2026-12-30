@@ -25,8 +25,8 @@ export function clampEffortForModel(effort: ThinkingEffort | undefined, model: s
     model.includes('opus-5') || model.includes('opus-4-6') || model.includes('opus-4-7') || model.includes('opus-4-8') || model.includes('sonnet-4-6') ||
     model.includes('sonnet-5') || model.includes('haiku-5') || model.includes('fable');
   // The bare aliases resolve to the Claude 5.x generation in the pinned engine binary
-  // (opus -> claude-opus-5-5, sonnet -> claude-sonnet-5-5, and since the 0.3.310 engine
-  // haiku -> claude-haiku-5-5), which supports xhigh.
+  // (0.3.357 engine: opus -> claude-opus-5-6, sonnet -> claude-sonnet-5-6, and since the
+  // 0.3.310 engine haiku -> claude-haiku-5-5), which supports xhigh.
   const supportsXHigh =
     model === 'opus' || model === 'sonnet' || model === 'haiku' ||
     model.includes('opus-5') || model.includes('opus-4-7') || model.includes('opus-4-8') || model.includes('sonnet-5') || model.includes('haiku-5') || model.includes('fable');

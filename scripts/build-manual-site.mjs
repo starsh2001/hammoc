@@ -61,6 +61,29 @@ ${reference ? '<div class="notice">이 페이지는 저장소의 영문 원문�
 </body></html>`;
 }
 
+// Keep the English copy identical to the repository policy, even without JS on the site.
+async function syncPrivacyPage() {
+  const file = path.join(dir, 'home/privacy.html');
+  const html = await fs.readFile(file, 'utf8');
+  const source = await fs.readFile(path.join(root, 'PRIVACY.md'), 'utf8');
+  const region = /<!-- English policy from PRIVACY\.md -->[\s\S]*?<!-- End of English policy -->/;
+  if (!region.test(html)) throw new Error('Missing English policy markers in home/privacy.html');
+  const components = {
+    h1: ({ children }) => React.createElement('h1', { id: 'en-title', className: 'title' }, children),
+  };
+  const body = renderToStaticMarkup(React.createElement(Markdown, { components, remarkPlugins: [remarkGfm] }, source));
+  const updated = html.replace(region, () => [
+    '<!-- English policy from PRIVACY.md -->', body, '<!-- End of English policy -->'
+  ].join('\n      '));
+  if (html !== updated) await fs.writeFile(file, updated);
+}
+
+await syncPrivacyPage();
+if (process.argv.includes('--privacy-only')) process.exit(0);
+// The original /en.html URL always opens English, even after a Korean selection.
+await fs.copyFile(path.join(dir, 'home/index.html'), path.join(dir, 'home/en.html'));
+if (process.argv.includes('--home-only')) process.exit(0);
+
 const guidePage = page(render(await fs.readFile(path.join(dir, 'guide.md'), 'utf8')), false);
 const referencePage = page(render(await fs.readFile(path.join(root, 'docs/MANUAL.md'), 'utf8')), true);
 // Keep the product logo pointing to the landing page; guide cross-links target guide.html.

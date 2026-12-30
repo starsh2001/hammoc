@@ -14,35 +14,44 @@ export interface UseDashboardReturn {
   totals: { totalSessions: number; activeSessions: number; runnersRunning: number; terminals: number };
   isLoading: boolean;
   getProjectStatus: (projectSlug: string) => DashboardProjectStatus | undefined;
+  /** The row is being read and the one held (if any) may be stale — show loading, not it. */
+  isProjectStatusLoading: (projectSlug: string) => boolean;
 }
 
 export function useDashboard(): UseDashboardReturn {
-  const { projectStatuses, isLoading } = useDashboardStore(
+  const { projectStatuses, confirmedSlugs, isLoading } = useDashboardStore(
     useShallow((s) => ({
       projectStatuses: s.projectStatuses,
+      confirmedSlugs: s.confirmedSlugs,
       isLoading: s.isLoading,
     }))
   );
 
   useEffect(() => {
     const socket = getSocket();
-    const { subscribe, unsubscribe, fetchStatus, updateProjectStatus } =
+    const { subscribe, unsubscribe, fetchStatus, updateProjectStatus, markUnconfirmed } =
       useDashboardStore.getState();
 
     const onStatusChange = (event: DashboardStatusChangeEvent) => {
       updateProjectStatus(event);
     };
 
+    // Live changes are applied only while this hook listens, so rows held from an
+    // earlier visit — or from before a disconnect — are unconfirmed until re-read.
+    markUnconfirmed();
+
     // The store joins (and re-joins on reconnect) the room; a reconnect also refetches.
     subscribe();
     if (socket.connected) fetchStatus();
     socket.on('connect', fetchStatus);
+    socket.on('disconnect', markUnconfirmed);
     socket.on('dashboard:status-change', onStatusChange);
 
     return () => {
       unsubscribe();
       socket.off('dashboard:status-change', onStatusChange);
       socket.off('connect', fetchStatus);
+      socket.off('disconnect', markUnconfirmed);
     };
   }, []);
 
@@ -66,10 +75,16 @@ export function useDashboard(): UseDashboardReturn {
     [projectStatuses]
   );
 
+  const isProjectStatusLoading = useCallback(
+    (projectSlug: string) => isLoading && !confirmedSlugs.has(projectSlug),
+    [isLoading, confirmedSlugs]
+  );
+
   return {
     projectStatuses,
     totals,
     isLoading,
     getProjectStatus,
+    isProjectStatusLoading,
   };
 }

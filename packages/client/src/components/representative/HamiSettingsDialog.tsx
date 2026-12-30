@@ -39,13 +39,15 @@ import {
   type UpdateProjectSettingsRequest,
   type HammocToolSelection,
   type ProtectedProjectSettingsKey,
+  modelBillsToCreditsNow,
 } from '@hammoc/shared';
 import { usePreferencesStore } from '../../stores/preferencesStore';
 import { HAMI_BUBBLE_KINDS, resolveHamiBubbles } from '../../utils/hamiBubbles';
 import { projectsApi } from '../../services/api/projects';
 import { useCodexStatus } from '../../hooks/useCodexStatus';
 import { useCodexModelList, resolveCodexEffortSource } from '../settings/GlobalSettingsSection';
-import { MODEL_GROUPS } from '../ModelSelector';
+import { MODEL_GROUPS, getVisibleModelGroups, useActiveSubscriptionTier } from '../ModelSelector';
+import { useChatStore } from '../../stores/chatStore';
 import { HamiAvatar } from './HamiAvatar';
 import { HammocToolsCard, HAMMOC_TOOLS_PROTECTED_KEYS } from '../settings/harness/HammocToolsCard';
 import { ExternalChangeNotice, GuardedRecordUnreadableNotice, settingsExternalChangeLines } from '../settings/ExternalChangeNotice';
@@ -143,6 +145,10 @@ export function HamiSettingsDialog({ isOpen, onClose, projectSlug, onSaved }: Ha
   const { models: codexModels } = useCodexModelList();
 
   const storedCodexModel = usePreferencesStore((s) => s.preferences.codexDefaultModel);
+  // Same credit-model rules as the global default picker (hidden unless allowed, "· Credit").
+  const allowCreditOnly = usePreferencesStore((s) => s.preferences.allowCreditOnlyModels ?? false);
+  const subscriptionTier = useActiveSubscriptionTier();
+  const scopedWeekly = useChatStore((s) => s.subscriptionRateLimit?.scopedWeekly);
   const [nameDraft, setNameDraft] = useState('');
   const [bubblesDraft, setBubblesDraft] = useState(() => resolveHamiBubbles({}));
   // The name and bubbles as the dialog opened: saving writes only what was changed here, so a
@@ -478,11 +484,12 @@ export function HamiSettingsDialog({ isOpen, onClose, projectSlug, onSaved }: Ha
                       onChange={(e) => update({ claudeModel: e.target.value })}
                       className={selectClass}
                     >
-                      {MODEL_GROUPS.map((group) => (
+                      {getVisibleModelGroups(allowCreditOnly, draft.claudeModel, subscriptionTier).map((group) => (
                         <optgroup key={group.label} label={group.labelKey ? t(`chat:${group.labelKey}`) : group.label}>
                           {group.models.map((model) => (
                             <option key={model.value || 'default'} value={model.value}>
                               {model.value === '' ? t('hami.settings.engineDefault') : model.label}
+                              {modelBillsToCreditsNow(model.value, subscriptionTier, scopedWeekly) ? ' · Credit' : ''}
                             </option>
                           ))}
                         </optgroup>

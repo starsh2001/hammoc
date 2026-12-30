@@ -60,6 +60,10 @@ scripts/.probe-*
 
 # Build outputs
 dist/
+# Staged build (Story BS-53 — server stagedBuild.ts)
+dist.next/
+dist.prev/
+tsconfig.staged-build.json
 build/
 .next/
 out/

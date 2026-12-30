@@ -239,13 +239,9 @@ describe('locale wording', () => {
     }
   });
 
-  // #42: a truncated file opens read-only — nothing of it is saved.
-  const SAVED_PROMISE: Record<string, RegExp> = {
-    en: /will be saved/i, ko: /저장됩니다/, ja: /保存されます/, 'zh-CN': /会被保存/, es: /se guardar[aá]/i, pt: /ser[aá] salvo/i,
-  };
-  it.each(ALL)('%s: truncated-file notice says read-only, not "will be saved"', (lng) => {
-    expect(text(lng, 'common', 'editor.fileTruncated')).not.toMatch(SAVED_PROMISE[lng]);
-    expect(text(lng, 'common', 'editor.fileTruncated')).toMatch(READ_ONLY);
+  // A large file is never cut: the editor asks with its size whether to open it in full.
+  it.each(ALL)('%s: large-file prompt names the file size', (lng) => {
+    expect(text(lng, 'common', 'editor.largeFileMessage')).toContain('{{size}}');
   });
 
   // #43: "(default)" marks the preselected choice in this app; the output style's preselected
@@ -403,7 +399,8 @@ describe('script runner has one name', () => {
         // verify13 #27: the home stat card, project card chip, banner, session group card and
         // runner chip called the runner "Scripts" / "Script <name>" in five languages.
         'common:dashboard.scripts',
-        'common:dashboard.runnerBadge',
+        'common:dashboard.runnerPausedCount',
+        'common:dashboard.runnerErrorPausedCount',
         'common:dashboard.runnerRunningCount',
         'chat:runnerLock.scriptName',
         'chat:sessionGroup.ariaLabel',

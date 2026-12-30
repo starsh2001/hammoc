@@ -1,7 +1,8 @@
 /**
- * HamiNewsChips — Hami's news chips, "to decide N" and "unread N" (Story 63.3,
- * shared with the project list's Hami card in Story 63.6 — Epic 63 hard constraint 8),
- * and "automation N" — every project's runs at a glance (owner request 2026-10-21):
+ * HamiNewsChips — Hami's news chips: "notifications N" — the cards waiting for a choice
+ * and the unread news as one (2026-12-23; Story 63.3's "to decide" and "unread" chips),
+ * shared with the project list's Hami card (Story 63.6 — Epic 63 hard constraint 8) —
+ * and "runs N" — every project's runs at a glance (owner request 2026-10-21):
  * the runs executing plus the stops a person resumes, red while an error stopped one,
  * amber while one is paused.
  * The numbers come from the representative summary only (one number, one source —
@@ -17,7 +18,7 @@
 import { useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ClipboardCheck, Inbox, ListOrdered, type LucideIcon } from 'lucide-react';
+import { Bell, ListOrdered, type LucideIcon } from 'lucide-react';
 import type { RepresentativeSummary } from '@hammoc/shared';
 import { useRepresentativeSummary } from '../../hooks/useRepresentativeSummary';
 import { useDashboardStore } from '../../stores/dashboardStore';
@@ -27,7 +28,7 @@ interface HamiNewsChipsProps {
   projectSlug: string;
 }
 
-const NEWS_PAGES = ['decisions', 'unread', 'runs'] as const;
+const NEWS_PAGES = ['notifications', 'runs'] as const;
 type NewsPage = (typeof NEWS_PAGES)[number];
 
 /** History state of a news page reached from another news page. */
@@ -104,10 +105,12 @@ export function HamiNewsChips({ projectSlug }: HamiNewsChipsProps) {
   };
 
   const runs = hamiRunsCount(summary);
+  const decisions = summary?.decisions ?? 0;
+  const notifications = decisions + (summary?.unread ?? 0);
   return (
     <>
-      {chip('decisions', summary?.decisions ?? 0, t('dashboard.representativeDecisions', { count: summary?.decisions ?? 0 }), ClipboardCheck, 'decisions')}
-      {chip('unread', summary?.unread ?? 0, t('dashboard.representativeUnread', { count: summary?.unread ?? 0 }), Inbox, 'unread')}
+      {/* A card waiting for a choice tints the chip — the rest is news to read. */}
+      {chip('notifications', notifications, t('dashboard.representativeNotifications', { count: notifications }), Bell, decisions > 0 ? 'decisions' : 'unread')}
       {chip('runs', runs, t('dashboard.representativeRuns', { count: runs }), ListOrdered, runsTone(summary))}
     </>
   );

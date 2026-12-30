@@ -25,7 +25,8 @@ import {
   useCodexModelList,
 } from './GlobalSettingsSection';
 import { CODEX_MAX_AGENT_THREADS_OPTIONS } from './CodexGlobalSettingsSection';
-import { MODEL_GROUPS, modelGroupLabel, modelOptionDescription, modelOptionLabel } from '../ModelSelector';
+import { MODEL_GROUPS, getVisibleModelGroups, modelGroupLabel, modelOptionDescription, modelOptionLabel, useActiveSubscriptionTier } from '../ModelSelector';
+import { useChatStore } from '../../stores/chatStore';
 import { PERMISSION_MODE_OPTIONS } from './permissionModeOptions';
 import type {
   CodexApprovalPolicy,
@@ -37,7 +38,7 @@ import type {
   ProtectedProjectSettingsKey,
   UpdateProjectSettingsRequest,
 } from '@hammoc/shared';
-import { CLI_ENGINE_MODE_BLOCKED, CODEX_APPROVAL_POLICIES, CODEX_SANDBOX_POLICIES, DEFAULT_CODEX_APPROVAL_POLICY, DEFAULT_CODEX_SANDBOX_POLICY, DEFAULT_PERMISSION_MODE, resolveCodexPolicyDefault } from '@hammoc/shared';
+import { CLI_ENGINE_MODE_BLOCKED, CODEX_APPROVAL_POLICIES, CODEX_SANDBOX_POLICIES, DEFAULT_CODEX_APPROVAL_POLICY, DEFAULT_CODEX_SANDBOX_POLICY, DEFAULT_PERMISSION_MODE, modelBillsToCreditsNow, resolveCodexPolicyDefault } from '@hammoc/shared';
 
 const PERMISSION_OPTIONS = PERMISSION_MODE_OPTIONS.filter((o) => o.value !== 'bypassPermissions');
 
@@ -124,6 +125,10 @@ export function ProjectSettingsSection({ projectSlug }: ProjectSettingsSectionPr
   projectSlugRef.current = projectSlug;
   const fetchProjects = useProjectStore((s) => s.fetchProjects);
   const globalPrefs = usePreferencesStore((s) => s.preferences);
+  // Same credit-model rules as the global default picker: credit-billed models are hidden unless
+  // the person allowed them (the saved override stays listed), and a visible one says "· Credit".
+  const subscriptionTier = useActiveSubscriptionTier();
+  const scopedWeekly = useChatStore((s) => s.subscriptionRateLimit?.scopedWeekly);
   // Story 44.3: Codex connect gate for the codex override cluster only — the
   // existing Claude modelOverride select is deliberately NOT gated (SM Decision
   // 4: no retroactive gating of pre-existing surfaces). Local hook consumption.
@@ -471,13 +476,14 @@ export function ProjectSettingsSection({ projectSlug }: ProjectSettingsSectionPr
               <option value={GLOBAL_SENTINEL}>
                 {t('project.useGlobalDefault', { value: getModelDisplayLabel(globalModel, t) })}
               </option>
-              {MODEL_GROUPS.map((group) => (
+              {getVisibleModelGroups(globalPrefs.allowCreditOnlyModels ?? false, modelSelectValue, subscriptionTier).map((group) => (
                 <optgroup key={group.label} label={modelGroupLabel(group, t)}>
                   {group.models.map((model) => {
                     const description = modelOptionDescription(model, t);
                     return (
                       <option key={model.value} value={model.value}>
                         {modelOptionLabel(model, t)}{description ? ` \u2014 ${description}` : ''}
+                        {modelBillsToCreditsNow(model.value, subscriptionTier, scopedWeekly) ? ' · Credit' : ''}
                       </option>
                     );
                   })}

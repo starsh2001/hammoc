@@ -1,17 +1,25 @@
 /**
  * computeWeavedocOffers Tests
- * [Source: Story 45.2 - Task 1.4]
+ * [Source: Story 45.2 - Task 1.4; WeaveDoc 0.12.0 schema 4 (handoff §3)]
  */
 
 import { describe, it, expect } from 'vitest';
-import type { WeavedocStatus, WeavedocVerification } from '@hammoc/shared';
+import type { WeavedocStatus, WeavedocTruth } from '@hammoc/shared';
 import { computeWeavedocOffers } from '../weavedocOffers';
 import {
   makeWeavedocDocument as doc,
+  makeWeavedocJudgment,
   makeWeavedocStatus as makeStatus,
+  makeWeavedocTruth,
 } from '../../test-utils/weavedocFixtures';
 
 const keys = (status: WeavedocStatus) => computeWeavedocOffers(status).offers.map((o) => o.key);
+
+/** `n` cards whose verification (V) the runtime reports with the given word. */
+const judgedV = (n: number, V: string, from = 0): WeavedocTruth[] =>
+  Array.from({ length: n }, (_, i) =>
+    makeWeavedocTruth(`t${from + i}`, { judgment: makeWeavedocJudgment({ axes: { V, S: 'ok', C: 'settled', W: 'clean' } }) }),
+  );
 
 describe('computeWeavedocOffers', () => {
   describe('phase detection', () => {
@@ -188,7 +196,7 @@ describe('computeWeavedocOffers', () => {
         makeStatus({
           counts: { truths: 10, materials: 5 },
           unminedMaterialIds: ['m001'],
-          truthVerification: { unrecorded: 4 },
+          truths: judgedV(4, 'unverified'),
           documents: [doc('d001', 'drafting')],
           openItems: { conflicts: 1 },
         }),
@@ -222,32 +230,54 @@ describe('computeWeavedocOffers', () => {
       expect(map?.reasonCount).toBe(2);
     });
 
-    it.each<[WeavedocVerification, number]>([
-      ['unrecorded', 3],
-      ['stale', 2],
-      ['failed', 1],
-    ])('offers verify when %s cards exist', (bucket, count) => {
-      expect(
-        keys(makeStatus({ counts: { truths: 10 }, truthVerification: { [bucket]: count } })),
-      ).toContain('verify');
-    });
+    it.each([['unverified'], ['failed'], ['unknown'], ['a-word-the-runtime-adds-later']])(
+      'offers verify when a card reports V %s',
+      (V) => {
+        expect(keys(makeStatus({ counts: { truths: 10 }, truths: judgedV(1, V) }))).toContain('verify');
+      },
+    );
 
-    it('omits verify when every card is verified or legacy-unbound', () => {
+    it('omits verify when every card is verified or carried over from v3', () => {
       expect(
-        keys(
-          makeStatus({
-            counts: { truths: 10 },
-            truthVerification: { verified: 8, 'legacy-unbound': 2 },
-          }),
-        ),
+        keys(makeStatus({ counts: { truths: 10 }, truths: [...judgedV(8, 'verified'), ...judgedV(2, 'carried', 8)] })),
       ).not.toContain('verify');
     });
 
-    it('carries the unverified count as the verify offer reason', () => {
+    it('carries the unsettled-verification count as the verify offer reason', () => {
       const verify = computeWeavedocOffers(
-        makeStatus({ counts: { truths: 10 }, truthVerification: { unrecorded: 3, stale: 2 } }),
+        makeStatus({ counts: { truths: 10 }, truths: [...judgedV(3, 'unverified'), ...judgedV(2, 'failed', 3)] }),
       ).offers.find((o) => o.key === 'verify');
       expect(verify?.reasonCount).toBe(5);
+    });
+
+    // Handoff §3: a currency re-judgment is verify's work even with zero V debt.
+    it("offers verify for the runtime's re-judgment queue even when no card owes verification", () => {
+      const verify = computeWeavedocOffers(
+        makeStatus({ counts: { truths: 10 }, truths: judgedV(3, 'verified'), categoryCounts: { review: 2 } }),
+      ).offers.find((o) => o.key === 'verify');
+      expect(verify).toEqual({ key: 'verify', skillCommand: 'weavedoc verify', reasonCount: 0, reasonReview: 2 });
+    });
+
+    it('does not read an unjudged mine as nothing to verify', () => {
+      const verify = computeWeavedocOffers(
+        makeStatus({
+          counts: { truths: 10 },
+          truths: [makeWeavedocTruth('t1', { judgment: undefined })],
+          currentTruths: { state: 'unknown', reason: 'currency-unreadable', warnings: [] },
+        }),
+      ).offers.find((o) => o.key === 'verify');
+      expect(verify).toEqual({ key: 'verify', skillCommand: 'weavedoc verify', reasonCount: 0, judgmentUnknown: true });
+
+      // An absent account (an older server) is the same unknown.
+      const older = makeStatus({ counts: { truths: 10 } });
+      delete older.currentTruths;
+      expect(keys(older)).toContain('verify');
+    });
+
+    it('claims no unknown on a mine with no truths to judge', () => {
+      expect(
+        keys(makeStatus({ counts: { materials: 2 }, currentTruths: { state: 'unknown', reason: 'failed', warnings: [] } })),
+      ).not.toContain('verify');
     });
 
     it('offers gaps once the mine holds truths', () => {
@@ -265,7 +295,7 @@ describe('computeWeavedocOffers', () => {
         makeStatus({
           counts: { truths: 10, materials: 5 },
           unminedMaterialIds: ['m001'],
-          truthVerification: { unrecorded: 4 },
+          truths: judgedV(4, 'unverified'),
           documents: [doc('d001', 'drafting')],
         }),
       );
@@ -280,7 +310,7 @@ describe('computeWeavedocOffers', () => {
         makeStatus({
           counts: { truths: 99, materials: 99 },
           unminedMaterialIds: ['m001', 'm002'],
-          truthVerification: { unrecorded: 9, stale: 9, failed: 9 },
+          truths: judgedV(27, 'unverified'),
           documents: [doc('d001', 'planned'), doc('d002', 'drafting')],
         }),
       );
@@ -298,7 +328,7 @@ describe('computeWeavedocOffers', () => {
       makeStatus({
         counts: { truths: 5, materials: 2 },
         unminedMaterialIds: ['m001'],
-        truthVerification: { stale: 1 },
+        truths: judgedV(1, 'failed'),
       }),
       makeStatus({ counts: { truths: 5 }, documents: [doc('d001', 'planned')] }),
       makeStatus({ counts: { truths: 5 }, documents: [doc('d002', 'drafting')] }),
@@ -327,20 +357,19 @@ describe('computeWeavedocOffers', () => {
   });
 });
 
-// WeaveDoc 0.11.0 — materials that answer from their own lines, the inbox,
-// owed propagation and the conversion a fragments answer leans on.
-describe('computeWeavedocOffers (WeaveDoc 0.11.0)', () => {
-  it('reads a mine whose materials all answer from their own lines as ready, not extracting', () => {
-    const result = computeWeavedocOffers(makeStatus({ counts: { materials: 3, fragmentsBasis: 3 } }));
+// WeaveDoc 0.11.0+ — the inbox, owed propagation and material conversions.
+describe('computeWeavedocOffers (WeaveDoc 0.11.0+)', () => {
+  it("reads a mine with materials but no truths as ready when the runtime's debt list is empty", () => {
+    const result = computeWeavedocOffers(makeStatus({ counts: { materials: 3 } }));
 
     expect(result.phase).toBe('mine-ready');
     expect(result.offers[0]).toMatchObject({ key: 'plan', primary: true });
     expect(result.offers.map((o) => o.key)).not.toContain('map');
   });
 
-  it('keeps the extracting phase while a truths-basis material still owes extraction', () => {
+  it('keeps the extracting phase while a material still owes extraction', () => {
     const result = computeWeavedocOffers(
-      makeStatus({ counts: { materials: 3, fragmentsBasis: 2 }, unminedMaterialIds: ['m003'] }),
+      makeStatus({ counts: { materials: 3 }, unminedMaterialIds: ['m003'] }),
     );
 
     expect(result.phase).toBe('extracting');
@@ -358,7 +387,7 @@ describe('computeWeavedocOffers (WeaveDoc 0.11.0)', () => {
   it('brings map back for owed propagation, with the documents it would mark', () => {
     const offers = computeWeavedocOffers(
       makeStatus({
-        counts: { truths: 2, materials: 2, fragmentsBasis: 2, documents: 1 },
+        counts: { truths: 2, materials: 2, documents: 1 },
         documents: [doc('d1', 'done')],
         openItems: { propagationOwed: true },
         propagation: {
@@ -390,7 +419,7 @@ describe('computeWeavedocOffers (WeaveDoc 0.11.0)', () => {
     const offers = computeWeavedocOffers(
       makeStatus({
         counts: { truths: 2, materials: 3 },
-        truthVerification: { verified: 2 },
+        truths: judgedV(2, 'verified'),
         materialVerification: { unrecorded: 2, failed: 1, verified: 1 },
       }),
     ).offers;

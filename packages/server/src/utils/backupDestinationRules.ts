@@ -37,6 +37,14 @@ export const destinationSchema = z.discriminatedUnion('kind', [
     // sftp only — the server identity the owner confirmed (re-checked by confirmedDestination).
     hostKey: z.object({ algorithm: z.string().min(1), key: z.string().min(1) }).optional(),
   }),
+  // Story BS-50. The folder is one Hammoc created (listed or created through the Drive calls);
+  // its id goes into an env value, so only Drive's id alphabet is accepted.
+  z.object({
+    kind: z.literal('gdrive'),
+    folderId: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/),
+    folderName: z.string().trim().min(1).max(200),
+    account: z.string().max(320).optional(),
+  }),
 ]);
 
 /**

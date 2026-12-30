@@ -1,5 +1,5 @@
 /**
- * WeaveDoc mine-browser derivations (Epic 45, Story 45.3)
+ * WeaveDoc mine-browser derivations (Epic 45, Story 45.3; WeaveDoc 0.12.0 schema 4)
  *
  * Sibling of grovespecTree / grovespecPresentation: the pure display-side
  * derivations the truth browser needs — filtering, search highlighting, badge
@@ -12,36 +12,51 @@
  * these functions is "how many rows are in the current slice", which is a
  * property of the slice, not a census number.
  *
+ * Whether a card may be used as a fact is the bundled runtime's judgment alone
+ * (handoff §1): the lenses read `truth.judgment.category` verbatim and never
+ * re-derive it from the ledgers or the frontmatter. A card with no judgment is
+ * in no category lens — absent is unknown, never eligible.
+ *
  * The badge strings are a CONTRACT, not wording: `pull` and `index.md` print
  * exactly these tokens after a claim, and a reader who took a different entry
  * path must receive the same facts. The three `derived` variants are three
  * different sentences for that reason — an ABSENT `assumptions` is not the
  * empty list, and collapsing them would turn "nobody declared this" into the
  * positive declaration "there are none".
- * [Source: WeaveDoc runtime .weavedoc/bin/lib/core.mjs#truthLabels:155-169]
+ * [Source: WeaveDoc runtime .weavedoc/bin/lib/core.mjs#truthLabels]
  */
 
-import type { WeavedocMaterial, WeavedocTruth, WeavedocVerification } from '@hammoc/shared';
+import {
+  WEAVEDOC_TRUTH_CATEGORIES,
+  type WeavedocMaterial,
+  type WeavedocTruth,
+  type WeavedocTruthCategory,
+} from '@hammoc/shared';
 
 // ---------------------------------------------------------------------------
 // Lenses
 // ---------------------------------------------------------------------------
 
 /**
- * v3 truth cards carry no status field, so the mockup's "status filter" is
- * replaced by lenses: perspectives DERIVED from the ledgers and the frontmatter
- * (Epic 45 AC3), never a value written on a card.
+ * Schema-4 truth cards carry no status field, so the browser slices by lenses:
+ * the full-text flag, the runtime's category per card, and the conflict-involved
+ * set the server derives. Every category is its own lens — "usable now"
+ * (`eligible`) and each reason a card is not.
  */
-export type WeavedocLens = 'all' | 'fullText' | 'recheck' | 'unverified' | 'conflict';
+export type WeavedocLens = 'all' | 'fullText' | WeavedocTruthCategory | 'conflict';
 
 /** Chip order — the single source for it, so the UI cannot re-spell the set. */
 export const WEAVEDOC_LENSES: readonly WeavedocLens[] = [
   'all',
   'fullText',
-  'recheck',
-  'unverified',
+  ...WEAVEDOC_TRUTH_CATEGORIES,
   'conflict',
 ] as const;
+
+/** The lenses that read the runtime's judgment — not computable while it is unknown. */
+export function isCategoryLens(lens: WeavedocLens): lens is WeavedocTruthCategory {
+  return (WEAVEDOC_TRUTH_CATEGORIES as readonly string[]).includes(lens);
+}
 
 /**
  * The jump signal from the page to the browser (Story 45.2 SM Decision 2 →
@@ -55,27 +70,13 @@ export interface WeavedocMineFocus {
   nonce: number;
 }
 
-/**
- * The three verification values that mean "nobody has bound this card to its
- * source recently enough". `legacy-unbound` is deliberately NOT one of them —
- * it is an exempted legacy state that the census reports separately (Epic 45
- * hard constraint 7), and Story 45.2's verify offer uses this same three-value
- * set. If the two sets diverged, the offer card would announce unverified
- * cards that this lens then refuses to show.
- */
-const UNVERIFIED: ReadonlySet<WeavedocVerification> = new Set<WeavedocVerification>([
-  'stale',
-  'failed',
-  'unrecorded',
-]);
-
 export interface WeavedocMineFilters {
-  /** Single-select: a truth has exactly one source (SM Decision 5). */
+  /** Single-select: a truth has exactly one primary source (SM Decision 5). */
   source: string | null;
   /** Multi-select, OR within the axis: tags are N:N, so AND empties the list. */
   tags: ReadonlySet<string>;
   lens: WeavedocLens;
-  /** Matched against id · claim · body, case-insensitively. */
+  /** Matched against the card's id and meaning fields, case-insensitively. */
   query: string;
 }
 
@@ -84,6 +85,8 @@ export interface WeavedocMineFilters {
  * caller owns the fail-closed decision: when `machineState.conflictsState` is
  * `'unknown'` the conflict lens is NOT computable, and an empty set here would
  * quietly render that as "no card is involved in a conflict" (SM Decision 3).
+ * The category lenses have the same rule one level up: the caller does not
+ * draw them while the runtime's judgment is unknown.
  */
 export function truthMatchesLens(
   truth: WeavedocTruth,
@@ -95,13 +98,10 @@ export function truthMatchesLens(
       return true;
     case 'fullText':
       return truth.fullText;
-    case 'recheck':
-      // Type contract: "adopted + derived = the priority re-verify set".
-      return truth.provenance === 'adopted' || truth.provenance === 'derived';
-    case 'unverified':
-      return UNVERIFIED.has(truth.verification);
     case 'conflict':
       return conflictIds.has(truth.id);
+    default:
+      return truth.judgment?.category === lens;
   }
 }
 
@@ -110,20 +110,26 @@ function needleOf(query: string): string {
   return query.trim().toLowerCase();
 }
 
-function truthMatchesQuery(truth: WeavedocTruth, needle: string): boolean {
-  if (needle === '') return true;
-  return (
-    truth.id.toLowerCase().includes(needle) ||
-    truth.claim.toLowerCase().includes(needle) ||
-    truth.body.toLowerCase().includes(needle)
-  );
+/**
+ * The fields a card MEANS by — the ones the runtime's own search ranks on
+ * (claim, tags, `as_of`, assumptions, a non-`stated` provenance), plus the id.
+ * Schema-4 cards have no body: quotes live in the evidence files, which are an
+ * audit read, never search text here.
+ */
+function meaningTexts(truth: WeavedocTruth): string[] {
+  return [
+    truth.id,
+    truth.claim,
+    ...truth.tags,
+    truth.asOf ?? '',
+    ...(truth.assumptions ?? []),
+    truth.provenance === 'stated' ? '' : truth.provenance,
+  ];
 }
 
-/** Does the query hit the verbatim body — i.e. must this row auto-expand (AC2)? */
-export function truthMatchesBody(truth: WeavedocTruth, query: string): boolean {
-  const needle = needleOf(query);
-  if (needle === '') return false;
-  return truth.body.toLowerCase().includes(needle);
+function truthMatchesQuery(truth: WeavedocTruth, needle: string): boolean {
+  if (needle === '') return true;
+  return meaningTexts(truth).some((text) => text.toLowerCase().includes(needle));
 }
 
 /** Source AND tags AND lens AND query; OR only inside the tag axis. */
@@ -152,8 +158,8 @@ export interface WeavedocHighlightSegment {
 
 /**
  * Splits text into alternating plain / matched segments. The concatenation of
- * every segment is the ORIGINAL string, byte for byte — the verbatim body is
- * rendered through this, and Epic 45 hard constraint 4 forbids rewriting it
+ * every segment is the ORIGINAL string, byte for byte — a claim is rendered
+ * through this, and Epic 45 hard constraint 4 forbids rewriting the mine's text
  * (no trimming, no normalizing, no markdown). An empty query yields exactly one
  * segment so callers never need a "highlight or not" branch.
  */
@@ -184,7 +190,6 @@ export type WeavedocBadgeKey =
   | 'adopted'
   | 'planStage'
   | 'retractedSource'
-  | 'verified'
   | 'fullText';
 
 /**
@@ -203,7 +208,8 @@ export interface WeavedocBadge {
 
 /**
  * Badge descriptors in CONTRACT ORDER (as_of → provenance → source stage →
- * source status), with the two display-side badges appended.
+ * source status), with the full-text display badge appended. The runtime's
+ * judgment is not a badge here — the row shows it on its own terms.
  *
  * `sourceMaterial` is the joined material — the caller does that join once for
  * the whole list. Without it the two source-derived badges are simply omitted:
@@ -233,7 +239,6 @@ export function truthBadges(truth: WeavedocTruth, sourceMaterial?: WeavedocMater
   if (sourceMaterial?.stage === 'plan') badges.push({ key: 'planStage' });
   if (sourceMaterial?.status === 'retracted') badges.push({ key: 'retractedSource' });
 
-  if (truth.verification === 'verified') badges.push({ key: 'verified' });
   if (truth.fullText) badges.push({ key: 'fullText' });
 
   return badges;

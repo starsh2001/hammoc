@@ -102,7 +102,9 @@ export interface BoardToolDeps
     | 'getEffectiveProvider'
   > {
   /** issueService.getBoard — the list the board screen shows (`storyScanError`: stories/epics unread). */
-  getBoard(projectPath: string): Promise<Pick<BoardResponse, 'items' | 'storyScanError'>>;
+  getBoard(
+    projectPath: string,
+  ): Promise<Pick<BoardResponse, 'items' | 'storyScanError' | 'packageScanError' | 'weavedocScanError' | 'weavedocConflictsUnknown'>>;
   /** boardService.readBoardLayout — columns and badge → column mapping. */
   readBoardLayout(projectPath: string): Promise<BoardLayout>;
   countLegacyIssues(projectPath: string): Promise<number>;
@@ -186,6 +188,13 @@ export function projectRelocatingError(projectSlug: string, what = 'nothing was 
   return mcpToolError(`Project "${projectSlug}" is being moved — ${what}. Try again once the move is done.`);
 }
 
+/**
+ * Where a WeaveDoc card is ruled on (Story BS-57) — spelled here, not imported: the methodology
+ * tools import this module. A ruling takes arguments (ruling, candidate, answer, fill or accept),
+ * which a card action has no room for.
+ */
+const METHODOLOGY_ACTION_RUN_TOOL = 'hammoc_methodology_action_run';
+
 function actionRows(actions: readonly BoardCardAction[]): Array<Record<string, unknown>> {
   return actions.map((a) => ({ id: a.id, enabled: a.enabled, ...(a.reason ? { reason: a.reason } : {}) }));
 }
@@ -201,7 +210,7 @@ function itemRow(item: BoardItem, layout: BoardLayout | undefined, methodology: 
   const badge = resolveBoardBadgeId(item);
   const title = cut(item.title, BOARD_TOOL_LIMITS.titleChars);
   const column = layout ? columnLabel(layout, badge) : undefined;
-  const file = item.type === 'issue' ? boardIssueFile(item) : item.filePath;
+  const file = item.type === 'issue' ? boardIssueFile(item) : item.type === 'weavedoc' ? item.weavedoc?.file : item.filePath;
   return {
     id: item.id,
     type: item.type,
@@ -214,6 +223,8 @@ function itemRow(item: BoardItem, layout: BoardLayout | undefined, methodology: 
     ...(item.issueType ? { issueType: item.issueType } : {}),
     ...(item.epicNumber !== undefined ? { epicNumber: item.epicNumber } : {}),
     ...(item.storyProgress ? { storyProgress: item.storyProgress } : {}),
+    // A WeaveDoc card's id is its methodology action id — say so, and what kind of ruling it is.
+    ...(item.weavedoc ? { weavedocKind: item.weavedoc.kind, methodologyActionId: item.id } : {}),
     ...(item.linkedStory ? { linkedStory: item.linkedStory } : {}),
     ...(item.linkedEpic ? { linkedEpic: item.linkedEpic } : {}),
     ...(item.linkedGrovespecNodes?.length ? { linkedGrovespecNodes: item.linkedGrovespecNodes } : {}),
@@ -260,14 +271,17 @@ export function registerBoardTools(server: McpServer, deps: BoardToolDeps = defa
       grade: 'R1',
       title: 'List the Hammoc project board',
       description:
-        "List a project's board items — issues, and in BMad projects stories and epics — most recently changed first, " +
+        "List a project's board items — issues, in BMad projects stories and epics, in GroveSpec 1.0 projects the work " +
+        'packages and the works of live ones (read-only: they offer no card action), in WeaveDoc projects the items a ' +
+        'person rules on (open conflicts, waiting questions, open gaps, open human-queue entries — type "weavedoc"; ' +
+        `no card action: rule on one with ${METHODOLOGY_ACTION_RUN_TOOL} and the row's \`methodologyActionId\`) — most recently changed first, ` +
         'as the board screen places them: each row has its badge, its column, and the card actions it offers right now ' +
         `(run one with ${HAMMOC_BOARD_CARD_ACTION_TOOL}). Filter by \`type\` or \`badge\`. Also returns the number of ` +
         `legacy issue files waiting for ${HAMMOC_BOARD_ISSUES_MIGRATE_TOOL} and, on a BMad board, the next free numbers ` +
         `for a standalone story (BS) and an epic. Read one issue in full with ${HAMMOC_BOARD_ISSUE_READ_TOOL}.`,
       inputSchema: {
         projectSlug: projectSlugArg,
-        type: z.enum(['issue', 'story', 'epic']).optional().describe('Only items of this kind.'),
+        type: z.enum(['issue', 'story', 'epic', 'package', 'work', 'weavedoc']).optional().describe('Only items of this kind.'),
         badge: z.enum(BADGE_FILTER_VALUES).optional().describe('Only items showing this badge (e.g. "open", "in-progress", "qa-failed").'),
         limit: z
           .number()
@@ -285,11 +299,14 @@ export function registerBoardTools(server: McpServer, deps: BoardToolDeps = defa
       if (!scope.ok) return scope.error;
       let items: BoardItem[];
       let storyScanError: BoardResponse['storyScanError'];
+      let packageScanError: BoardResponse['packageScanError'];
+      let weavedocScanError: BoardResponse['weavedocScanError'];
+      let weavedocConflictsUnknown: BoardResponse['weavedocConflictsUnknown'];
       let layout: BoardLayout;
       let methodology: Methodology;
       let legacyIssueCount: number;
       try {
-        [{ items, storyScanError }, layout, methodology, legacyIssueCount] = await Promise.all([
+        [{ items, storyScanError, packageScanError, weavedocScanError, weavedocConflictsUnknown }, layout, methodology, legacyIssueCount] = await Promise.all([
           deps.getBoard(scope.projectPath),
           deps.readBoardLayout(scope.projectPath),
           deps.resolveMethodology(scope.projectPath),
@@ -319,7 +336,14 @@ export function registerBoardTools(server: McpServer, deps: BoardToolDeps = defa
         `${rows.length} of ${matching.length} item(s) on project "${scope.projectSlug}"'s board` +
           `${truncated ? ' (cut — narrow with `type` / `badge`)' : ''}.` +
           // The board stands on its issues when the story scan fails — say so, or zero stories reads as none.
-          (storyScanError ? ` Its ${storyScanUnread(storyScanError)}.` : ''),
+          (storyScanError ? ` Its ${storyScanUnread(storyScanError)}.` : '') +
+          // Likewise a GroveSpec 1.0 project's packages when its runtime does not answer (Story BS-55).
+          (packageScanError ? ` Its work packages could not be read: ${packageScanError.message}.` : '') +
+          // And a WeaveDoc mine's items (Story BS-57) — with conflicts.json unread, zero conflict rows is not "no conflicts".
+          (weavedocScanError ? ` Its WeaveDoc items could not be read: ${weavedocScanError.message}.` : '') +
+          (weavedocConflictsUnknown
+            ? ' Its WeaveDoc conflicts could not be read (.weavedoc-state/conflicts.json) — the open-conflict count is unknown, not zero.'
+            : ''),
         {
           projectSlug: scope.projectSlug,
           methodology,
@@ -328,6 +352,9 @@ export function registerBoardTools(server: McpServer, deps: BoardToolDeps = defa
           truncated,
           legacyIssueCount,
           ...(storyScanError ? { storyScanError } : {}),
+          ...(packageScanError ? { packageScanError } : {}),
+          ...(weavedocScanError ? { weavedocScanError } : {}),
+          ...(weavedocConflictsUnknown ? { weavedocConflictsUnknown } : {}),
           ...(nextNumbers ? { nextNumbers } : {}),
           ...(cross ? { notice: CROSS_PROJECT_NOTICE } : {}),
         },

@@ -58,12 +58,13 @@ import { createReadStream, promises as fsp } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import readline from 'readline';
-import { parseTextAttachmentNote, type HistoryMessage, type ImageRef } from '@hammoc/shared';
+import { parseTextAttachmentNote, type EngineNotice, type HistoryMessage, type ImageRef } from '@hammoc/shared';
 import { textAttachmentChips } from '../utils/textAttachmentChips.js';
 import { stripHumanLanguageNote } from '../utils/humanLanguageNote.js';
 import {
   codexImageRefFromBase64,
   codexImageRefFromDataUrl,
+  codexImageRefFromFile,
   codexUnreadImageRef,
   type CodexImageContext,
 } from '../utils/codexImageRef.js';
@@ -74,6 +75,23 @@ import { createLogger } from '../utils/logger.js';
 const log = createLogger('codexHistoryParser');
 
 export type { CodexImageContext };
+
+/**
+ * An answer the engine marked to be hidden or blocked — `agentMessage.moderation.display`
+ * (Codex 0.177+: live `item/completed` and the rollout's `item_completed` AgentMessage carry
+ * the same shape; `mode` `hide` = replace with a wellbeing helpline, `block` = withhold for
+ * `reason.kind` `protection` / `cyber`). Null for `show` or no moderation — the answer stands.
+ */
+export function answerWithheldNotice(moderation: unknown): Extract<EngineNotice, { kind: 'answer_withheld' }> | null {
+  if (!moderation || typeof moderation !== 'object') return null;
+  const display = (moderation as { display?: unknown }).display;
+  if (!display || typeof display !== 'object') return null;
+  const { mode, reason } = display as { mode?: unknown; reason?: unknown };
+  if (mode === 'hide') return { kind: 'answer_withheld', mode: 'hide' };
+  if (mode !== 'block') return null;
+  const kind = reason && typeof reason === 'object' ? (reason as { kind?: unknown }).kind : undefined;
+  return { kind: 'answer_withheld', mode: 'block', ...(typeof kind === 'string' && kind && { reason: kind }) };
+}
 
 interface RolloutLine {
   timestamp: string;
@@ -675,12 +693,15 @@ interface RolloutGeneratedImage {
 
 /** The completed image-generation item of an `item_completed` event, or null
  *  for every other event (including a generation that produced no bytes —
- *  there is nothing to show, and its failure text rides the harness card). */
+ *  there is nothing to show, and its failure text rides the harness card).
+ *  An empty `result` with a `savedPath` is a picture whose inline copy the
+ *  Codex image cleanup removed (ISSUE-196) — the PNG on disk is the picture. */
 function generatedImageItemOf(payload: Record<string, unknown>): RolloutGeneratedImage | null {
   if (payload.type !== 'item_completed') return null;
   const item = payload.item as (RolloutGeneratedImage & { type?: unknown; kind?: unknown }) | undefined;
   if (!item || item.type !== IMAGE_GEN_ITEM_TYPE || item.kind !== IMAGE_GEN_ITEM_KIND) return null;
-  return typeof item.result === 'string' && item.result.length > 0 ? item : null;
+  if (typeof item.result === 'string' && item.result.length > 0) return item;
+  return item.result === '' && typeof item.savedPath === 'string' && item.savedPath ? item : null;
 }
 
 /**
@@ -700,13 +721,10 @@ function pushGeneratedImageCard(
 ): void {
   const item = generatedImageItemOf(payload);
   if (!item) return;
-  const ref = codexImageRefFromBase64(
-    item.result as string,
-    'image/png',
-    'generated-image.png',
-    imageContext,
-    sessionId
-  );
+  const ref =
+    typeof item.result === 'string' && item.result.length > 0
+      ? codexImageRefFromBase64(item.result, 'image/png', 'generated-image.png', imageContext, sessionId)
+      : codexImageRefFromFile(item.savedPath as string, 'generated-image.png', imageContext, sessionId);
   if (!ref || acc.generatedImageUrls.has(ref.url)) return;
   acc.generatedImageUrls.add(ref.url);
   const lines: string[] = [];
@@ -756,6 +774,10 @@ export interface CodexParseState {
    *  said Stop cut the command off — the command's native item lands later and
    *  replaces their card. */
   yieldedShells?: Array<{ callId: string; command: string }>;
+  /** Answers the engine withheld (moderation hide / block): their notice card is
+   *  placed at the `item_completed` event, which precedes the answer's own
+   *  `response_item` ([observed] 0.177.4, same `msg_…` id); that answer is dropped. */
+  withheldAnswerIds?: string[];
 }
 
 export function createCodexParseState(): CodexParseState {
@@ -799,12 +821,16 @@ export function isCodexTurnAbortedMarker(text: string): boolean {
 }
 
 /** Legacy fallback: match injected wrappers (and the stop row), never arbitrary
- *  HTML/XML prompts. A prompt event confirming the same text still keeps it. */
+ *  HTML/XML prompts. A prompt event confirming the same text still keeps it.
+ *  The AGENTS.md block names its folder ("for <path>") only for a project file; the
+ *  global `CODEX_HOME/AGENTS.md` alone — and the "no longer apply" block a resume
+ *  injects once that file is gone — come as a bare `# AGENTS.md instructions`
+ *  ([observed] 0.164.0 and 0.177.4). */
 function isInjectedUserContext(text: string): boolean {
   const trimmed = text.trim();
   return isCodexTurnAbortedMarker(trimmed)
     || /^<(environment_context|permissions instructions|skills_instructions|user_instructions|recommended_plugins)>[\s\S]*<\/\1>$/.test(trimmed)
-    || /^# AGENTS\.md instructions for [^\n]+\r?\n[\s\S]*<INSTRUCTIONS>/.test(trimmed);
+    || /^# AGENTS\.md instructions(?: for [^\n]+)?\r?\n[\s\S]*<INSTRUCTIONS>/.test(trimmed);
 }
 
 /** Pass 1 over a chunk: harvest real prompts from either persisted event dialect.
@@ -1144,6 +1170,23 @@ function transformRolloutLines(
       if (line.payload.type === 'turn_aborted' && line.payload.reason === 'interrupted') {
         messages.push(transcriptAbortCard(`${sessionId}-ri-${lineIndex}`, line.timestamp ?? new Date(0).toISOString()));
       }
+      const completed = line.payload.type === 'item_completed'
+        ? line.payload.item as { type?: unknown; id?: unknown; moderation?: unknown } | undefined
+        : undefined;
+      const withheld = completed?.type === 'AgentMessage' && typeof completed.id === 'string'
+        ? answerWithheldNotice(completed.moderation)
+        : null;
+      if (withheld) {
+        messages.push({
+          id: `${sessionId}-ri-${lineIndex}`,
+          type: 'system',
+          subtype: 'engine-notice',
+          content: '',
+          timestamp: line.timestamp ?? new Date(0).toISOString(),
+          notice: withheld,
+        });
+        (state.withheldAnswerIds ??= []).push(completed!.id as string);
+      }
       restoreNativeItem(
         line.payload,
         state,
@@ -1197,6 +1240,11 @@ function transformRolloutLines(
       case 'message': {
         const role = p.role;
         if (role === 'assistant') {
+          const withheldAt = typeof p.id === 'string' ? state.withheldAnswerIds?.indexOf(p.id) ?? -1 : -1;
+          if (withheldAt >= 0) {
+            state.withheldAnswerIds!.splice(withheldAt, 1);
+            break; // its notice card already stands in its place
+          }
           const text = textOf(p);
           if (!text) break;
           messages.push({

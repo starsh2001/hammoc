@@ -472,3 +472,30 @@ describe('computeGrovespecLoopState — retro (upstream next runs it in both mod
     expect(computeGrovespecLoopState(allDone({ records: [], owed: false, broken: 'git log failed' })).branch).toBe('none');
   });
 });
+
+describe('computeGrovespecLoopState — align and work packages (ISSUE-188)', () => {
+  const building = (extra: Partial<GrovespecStatusResponse>): GrovespecStatusResponse => ({
+    ...makeResponse({
+      tree: [node('TASK-1', 'root', 'done', { children: [node('TASK-2', 'auth', 'approved')] })],
+      derived: { nodeCount: 2, progress: { done: 1, total: 2 }, actionableIds: ['TASK-2'] },
+    }),
+    ...extra,
+  });
+
+  it('an owed hotfix is the loop\'s own work, even on an all-done tree', () => {
+    const owed = { owed: [{ commit: 'a1b2c3d', subject: 'hotfix: x' }], broken: null };
+    expect(computeGrovespecLoopState(building({ hotfixes: owed })).branch).toBe('loop');
+    const allDone = makeResponse({
+      tree: [node('TASK-1', 'root', 'done')],
+      derived: { nodeCount: 1, progress: { done: 1, total: 1 } },
+    });
+    expect(computeGrovespecLoopState({ ...allDone, hotfixes: owed }).branch).toBe('loop');
+  });
+
+  it('an unreadable hotfix history or a package ledger problem keeps both runners off', () => {
+    expect(computeGrovespecLoopState(building({ hotfixes: { owed: [], broken: 'git log failed' } })).branch).toBe('recheck-error');
+    expect(computeGrovespecLoopState(building({
+      packages: { path: '.grovespec/packages.yaml', problems: ['bad'], list: [] },
+    })).branch).toBe('recheck-error');
+  });
+});

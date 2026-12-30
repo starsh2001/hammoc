@@ -39,18 +39,22 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type {
-  BmadStatusResponse,
-  CreateProjectRequest,
-  CreateProjectResponse,
-  DirEntry,
-  GrovespecStatusResponse,
-  GrovespecTreeNode,
-  Methodology,
-  MethodologyStatusEnvelope,
-  ProjectInfo,
-  WeavedocPropagation,
-  WeavedocStatus,
+import {
+  isGrovespecV2,
+  type BmadStatusResponse,
+  type CreateProjectRequest,
+  type CreateProjectResponse,
+  type DirEntry,
+  type GrovespecAnyStatusResponse,
+  type GrovespecStatusResponse,
+  type GrovespecStatusResponseV2,
+  type GrovespecTreeNode,
+  type Methodology,
+  type MethodologyStatusEnvelope,
+  type ProjectInfo,
+  type WeavedocCurrentTruths,
+  type WeavedocPropagation,
+  type WeavedocStatus,
 } from '@hammoc/shared';
 import { contextFromExtra } from '../utils/mcpSessionRegistry.js';
 import { mcpToolError, toolResult } from '../utils/mcpToolPolicy.js';
@@ -305,6 +309,77 @@ export function digestGrovespecStatus(status: GrovespecStatusResponse) {
   };
 }
 
+/**
+ * GroveSpec 1.0 (format 2) digest — the same index as format 1 (gate, locations, the
+ * node index) plus what format 2 schedules from: the work packages, the runtime's own
+ * next answer, what waits on a person, and the version records.
+ */
+export function digestGrovespecStatusV2(status: GrovespecStatusResponseV2) {
+  const reviewsByKind: Record<string, number> = {};
+  let openIssueCount = 0;
+  for (const cycle of status.reviews) {
+    reviewsByKind[cycle.kind] = (reviewsByKind[cycle.kind] ?? 0) + 1;
+    openIssueCount += cycle.openIssues.length;
+  }
+  const d = status.derived;
+  return {
+    format: status.format,
+    formatVersion: status.formatVersion ?? null,
+    config: compact({ language: status.config.language, ask: status.config.ask, paths: status.config.paths }),
+    specDocs: status.specDocs,
+    nodes: boundList(flattenGrovespecTree(status.tree), ({ node, depth }) =>
+      compact({
+        id: node.id,
+        name: clipText(node.name),
+        status: clipOptional(node.status),
+        role: node.role,
+        package: node.package ?? undefined,
+        drift: node.drift === true ? true : undefined,
+        filePath: node.filePath,
+        depth,
+      }),
+    ),
+    packages: boundList(status.packages, (p) =>
+      compact({
+        id: p.id,
+        title: clipText(p.title),
+        status: p.status,
+        model: p.model,
+        nodes: p.nodes,
+        after: p.after.length > 0 ? p.after : undefined,
+        worksDone: p.works.filter((w) => w.status === 'Done').length,
+        worksTotal: p.works.length,
+        filePath: p.filePath,
+      }),
+    ),
+    next: status.next === null
+      ? null
+      : compact({
+          runnable: status.next.runnable,
+          kind: status.next.kind,
+          target: status.next.target ?? undefined,
+          step: status.next.step ?? undefined,
+          skill: status.next.skill ?? undefined,
+          model: status.next.model,
+          lines: boundList(status.next.lines, clipText),
+        }),
+    decisions: boundList(status.decisions, (x) => ({ kind: x.kind, id: x.id, text: clipText(x.text) })),
+    reviews: { count: status.reviews.length, byKind: reviewsByKind, openIssueCount },
+    derived: {
+      recordCounts: d.recordCounts,
+      progress: d.progress,
+      nodeCount: d.nodeCount,
+      maxDepth: d.maxDepth,
+      driftIds: boundList(d.driftIds, (id) => id),
+    },
+    backlog: status.backlog,
+    retro: compact({ owed: status.retro.owed, n: status.retro.n ?? undefined, broken: clipOptional(status.retro.broken ?? undefined) }),
+    hotfixes: { owed: boundList(status.hotfixes.owed, (h) => ({ commit: h.commit, subject: clipText(h.subject) })), broken: status.hotfixes.broken },
+    releases: boundList(status.releases, (r) => compact({ kind: r.kind, n: r.n, name: clipText(r.name), date: r.date, path: r.path })),
+    runtimeProblem: clipOptional(status.runtimeProblem),
+  };
+}
+
 function digestWeavedocPropagation(p: WeavedocPropagation) {
   const computed = p.state === 'ok';
   return compact({
@@ -312,6 +387,22 @@ function digestWeavedocPropagation(p: WeavedocPropagation) {
     owed: computed ? p.owed : undefined,
     recordAbsent: computed ? p.recordAbsent : undefined,
     documents: computed && p.documents.length > 0 ? boundList(p.documents, (d) => clipText(d.docId)) : undefined,
+  });
+}
+
+function digestWeavedocCurrentTruths(c: WeavedocCurrentTruths) {
+  const s = c.summary;
+  return compact({
+    state: c.state,
+    reason: c.reason,
+    message: clipOptional(c.message),
+    authority: s?.authority,
+    total: s?.total,
+    counts: s?.counts,
+    conflicts: s?.conflicts,
+    unknownScope: s?.unknownScope,
+    unmappedMaterials: s === undefined || s.materials === null ? undefined : s.materials.unmapped,
+    warnings: c.warnings.length > 0 ? boundList(c.warnings, (w) => ({ code: w.code, message: clipText(w.message) })) : undefined,
   });
 }
 
@@ -326,31 +417,32 @@ export function digestWeavedocStatus(status: WeavedocStatus) {
     }),
     config: { paths: status.config.paths },
     counts: status.derived.counts,
-    // Truth `body` (verbatim card text) and material `summary` are deliberately absent.
-    truths: boundList(status.truths, (t) => ({
-      id: t.id,
-      claim: clipText(t.claim),
-      filePath: t.filePath,
-      verification: t.verification,
-    })),
-    // WeaveDoc 0.11.0: what each material answers with, its conversion check and
-    // its coverage record's mode — the dashboard's materials table, per row.
+    // The runtime's judgment of the cards (`list --json`): `state: 'unknown'` with
+    // its reason means the counts are unknown — never read an absent summary as zero.
+    currentTruths: status.currentTruths && digestWeavedocCurrentTruths(status.currentTruths),
+    // Material `summary` is deliberately absent. A truth's category is the runtime's
+    // word; absent when the list could not be read.
+    truths: boundList(status.truths, (t) =>
+      compact({
+        id: t.id,
+        claim: clipText(t.claim),
+        filePath: t.filePath,
+        category: t.judgment?.category,
+        eligible: t.judgment?.eligible,
+      }),
+    ),
+    // Each material's conversion check and its coverage record's mode — the dashboard's materials table, per row.
     materials: boundList(status.materials, (m) =>
       compact({
         id: m.id,
         title: clipOptional(m.title),
         status: clipOptional(m.status),
         filePath: m.filePath,
-        answerBasis: m.answerBasis,
         verification: m.status === 'retracted' ? undefined : m.verification,
         coverage: m.coverage?.mode,
       }),
     ),
     coverage: status.derived.coverage,
-    // Fragments-basis materials with no cards: normal, not owed work.
-    // The 0.11.0 fields are optional on the wire (an older server omits them); this
-    // server always fills them, so the fallbacks only satisfy the shared type.
-    answerableMaterialIds: boundList(status.derived.answerableMaterialIds ?? [], (id) => id),
     unminedMaterialIds: boundList(status.derived.unminedMaterialIds, (id) => id),
     inbox: boundList(status.inbox ?? [], (name) => clipText(name)),
     documents: boundList(status.documents, (doc) =>
@@ -418,8 +510,9 @@ function digestEnvelope(envelope: MethodologyStatusEnvelope): {
       return { digest: digestBmadStatus(status), parseErrors: digestParseErrors(status.gateParseErrors) };
     }
     case 'grovespec': {
-      const status = envelope.status as GrovespecStatusResponse;
-      return { digest: digestGrovespecStatus(status), parseErrors: digestParseErrors(status.parseErrors) };
+      const status = envelope.status as GrovespecAnyStatusResponse;
+      const digest = isGrovespecV2(status) ? digestGrovespecStatusV2(status) : digestGrovespecStatus(status);
+      return { digest, parseErrors: digestParseErrors(status.parseErrors) };
     }
     case 'weavedoc': {
       const status = envelope.status as WeavedocStatus;

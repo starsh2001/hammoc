@@ -48,7 +48,7 @@ describe('backupRestoreGuidance', () => {
     expect(guidance.planReportAvailable).toBe(false);
   });
 
-  it('every one of the nine exclusions is covered by exactly one item kind', () => {
+  it('every one of the exclusions is covered by exactly one item kind', () => {
     const guidance = buildRestoreGuidance({
       credentialFileExists: {},
       redactedFieldsPreserved: true,

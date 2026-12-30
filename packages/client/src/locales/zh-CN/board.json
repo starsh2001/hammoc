@@ -80,6 +80,11 @@
     "viewSubStories": "查看子 Story",
     "createNextStory": "创建下一个 Story"
   },
+  "package": {
+    "works": "工作包的工作项",
+    "noWorks": "没有工作项",
+    "openFile": "打开工作包文件"
+  },
   "story": {},
   "workflow": {
     "validateStoryOnly": "验证 Story",
@@ -120,6 +125,7 @@
     "migrationFailed": "迁移问题失败。"
   },
   "storyScanError": "无法读取故事（{{code}}），仅显示问题。请在项目概览中查看原因。",
+  "packageScanError": "无法读取工作包，仅显示问题。请在项目概览中查看原因。",
   "migration": {
     "legacyIssues": "有 {{count}} 个问题使用旧格式。要迁移到新的 ISSUE-N 格式吗？",
     "migrate": "迁移",
@@ -134,6 +140,39 @@
     "list": "列表视图",
     "lessColumns": "减少显示列数",
     "moreColumns": "增加显示列数"
+  },
+  "grouping": {
+    "label": "列的划分方式",
+    "status": "按状态分列",
+    "category": "按类别分列"
+  },
+  "category": {
+    "epic": "史诗",
+    "story": "故事",
+    "package": "工作包",
+    "work": "工作项",
+    "conflict": "冲突",
+    "question": "问题",
+    "gap": "缺口",
+    "humanQueue": "裁定等待队列",
+    "bug": "缺陷",
+    "improvement": "改进",
+    "issue": "未分类问题",
+    "other": "其他"
+  },
+  "closedFold": "已关闭 {{count}}",
+  "weavedoc": {
+    "openDialog": "处理",
+    "openLedger": "打开台账文件",
+    "scanError": "无法读取 WeaveDoc 项目，仅显示其他卡片。({{message}})",
+    "conflictsUnknown": "无法读取 .weavedoc-state/conflicts.json，因此无法确认未解决的冲突——没有冲突卡片并不代表没有冲突。",
+    "weakSignal": "弱信号",
+    "ownership": {
+      "userOnly": "仅你可裁定",
+      "recommended": "建议人工裁定",
+      "machine": "机器可裁定",
+      "untagged": "无所有权标签"
+    }
   },
   "sort": {
     "label": "排序方式",

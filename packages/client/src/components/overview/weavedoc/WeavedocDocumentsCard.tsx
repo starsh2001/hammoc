@@ -20,12 +20,17 @@
  * Row order is the server's order. A stale row is NOT lifted to the top: a
  * client-side re-sort is a second source of truth about a list the server
  * already ordered.
+ *
+ * Schema 4: a plan names the facts it must carry (`required_truths`) beside the
+ * ones it cites. A required fact the runtime judges not usable blocks the plan
+ * (PLAN-REQUIRED-INELIGIBLE), so the row says how many are not usable now — read
+ * off the runtime's judgment, and said only when that judgment is known.
  */
 
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
-import { WEAVEDOC_DOC_STATUSES, type WeavedocDocument, type WeavedocStatus } from '@hammoc/shared';
+import { WEAVEDOC_DOC_STATUSES, weavedocCanonId, type WeavedocDocument, type WeavedocStatus } from '@hammoc/shared';
 
 import { useFileStore } from '../../../stores/fileStore.js';
 
@@ -73,6 +78,14 @@ export function WeavedocDocumentsCard({
   const openFile = useFileStore((s) => s.requestFileNavigation);
   const cardRef = useRef<HTMLDivElement>(null);
   const { documents, propagation } = data;
+  const judgmentKnown = data.currentTruths?.state === 'ok';
+  const canon = (id: string) => weavedocCanonId(id) ?? id;
+  const truthsById = new Map(data.truths.map((truth) => [canon(truth.id), truth]));
+  /** Required facts the runtime judges not usable now (absent from the list = not usable). */
+  const notUsable = (doc: WeavedocDocument): string[] =>
+    (doc.requiredTruths ?? []).filter((id) => truthsById.get(canon(id))?.judgment?.eligible !== true);
+  /** null while the runtime's judgment is unknown — nothing is claimed then. */
+  const requiredNotUsable = (doc: WeavedocDocument): number | null => (judgmentKnown ? notUsable(doc).length : null);
 
   const done = documents.filter((doc) => doc.status === 'done').length;
   const drafting = documents.filter((doc) => doc.status === 'drafting').length;
@@ -179,7 +192,7 @@ export function WeavedocDocumentsCard({
                     {doc.docId}
                   </span>
                   {doc.docType !== undefined && (
-                    <span className="text-[11px] text-gray-500 dark:text-gray-400 flex-shrink-0">
+                    <span className="min-w-0 text-[11px] text-gray-500 dark:text-gray-400 [overflow-wrap:anywhere]">
                       {doc.docType}
                     </span>
                   )}
@@ -203,9 +216,19 @@ export function WeavedocDocumentsCard({
                   <span className="text-[11px] text-gray-500 dark:text-gray-400 flex-shrink-0">
                     {t('overview.weavedocDocuments.cited', {
                       truths: doc.citedTruths.length,
+                      required: (doc.requiredTruths ?? []).length,
                       tags: doc.scopeTags.length,
                     })}
                   </span>
+                  {(requiredNotUsable(doc) ?? 0) > 0 && (
+                    <span
+                      data-testid={`weavedoc-document-required-ineligible-${doc.docId}`}
+                      title={notUsable(doc).join(', ')}
+                      className="text-[11px] text-amber-700 dark:text-amber-300 flex-shrink-0"
+                    >
+                      {t('overview.weavedocDocuments.requiredIneligible', { count: notUsable(doc).length })}
+                    </span>
+                  )}
                   <button
                     onClick={() => openFile(projectSlug, doc.planPath)}
                     aria-label={t('overview.weavedocDocuments.openPlan')}

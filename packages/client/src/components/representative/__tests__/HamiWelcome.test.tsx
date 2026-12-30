@@ -44,19 +44,20 @@ describe('HamiWelcome', () => {
     render(<HamiWelcome />);
     const now = screen.getByTestId('hami-welcome-now');
     expect(now).toHaveTextContent('지금 Hammoc에서는');
-    expect(now).toHaveTextContent('선택 대기 2');
+    expect(now).toHaveTextContent('알림 2');
+    expect(now).toHaveTextContent('진행 중 3');
     expect(now).toHaveTextContent('smartsleep 야간 빌드');
     expect(emitMock).toHaveBeenCalledWith('dashboard:subscribe');
   });
 
-  it("Story 63.3 — its decisions and unread chips match the news bar's, from the same summary", () => {
+  it("Story 63.3 — its notifications chip matches the news bar's, from the same summary (decisions + unread)", () => {
     summaryState.value = { decisions: 4, inProgress: 1, unread: 7 };
     render(<MemoryRouter><HamiNewsBar projectSlug="res" /><HamiWelcome /></MemoryRouter>);
     const now = screen.getByTestId('hami-welcome-now');
-    expect(now).toHaveTextContent('선택 대기 4');
-    expect(now).toHaveTextContent('안 읽음 7');
-    expect(screen.getByTestId('hami-news-decisions')).toHaveTextContent('선택 대기 4');
-    expect(screen.getByTestId('hami-news-unread')).toHaveTextContent('안 읽음 7');
+    expect(now).toHaveTextContent('알림 11');
+    expect(now).not.toHaveTextContent('선택 대기');
+    expect(now).not.toHaveTextContent('안 읽음');
+    expect(screen.getByTestId('hami-news-notifications')).toHaveTextContent('알림 11');
   });
 
   it('an example fills the input in place of its text — nothing is sent', () => {

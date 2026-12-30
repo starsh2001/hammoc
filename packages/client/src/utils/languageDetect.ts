@@ -37,6 +37,26 @@ export function isPdfPath(filePath: string): boolean {
   return filePath.toLowerCase().endsWith('.pdf');
 }
 
+// Formats browsers commonly play (Story BS-48); others (mkv, avi) stay with the editor's
+// binary notice and its download.
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.aac', '.wav', '.ogg', '.oga', '.opus', '.flac']);
+
+function extensionOf(filePath: string): string {
+  const lastDotIndex = filePath.lastIndexOf('.');
+  return lastDotIndex === -1 ? '' : filePath.slice(lastDotIndex).toLowerCase();
+}
+
+/** Check if a file path is a video the media player opens. */
+export function isVideoPath(filePath: string): boolean {
+  return VIDEO_EXTENSIONS.has(extensionOf(filePath));
+}
+
+/** Check if a file path is audio the media player opens. */
+export function isAudioPath(filePath: string): boolean {
+  return AUDIO_EXTENSIONS.has(extensionOf(filePath));
+}
+
 const EXTENSION_TO_LANGUAGE_STRING: Record<string, string> = {
   '.ts': 'typescript',
   '.tsx': 'typescript',

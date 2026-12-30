@@ -8,7 +8,7 @@
     "deleteError": "프로젝트 삭제 중 오류가 발생했습니다.",
     "deleteFilesLeft": "프로젝트는 목록에서 제거했지만 폴더를 다 지우지 못했습니다: {{path}}. 남은 것은 Hammoc 밖에서 지우세요.",
     "deleteFilesUnresolved": "프로젝트는 목록에서 제거했지만 폴더를 찾지 못해 파일은 지우지 않았습니다.",
-    "bmadSetupError": "BMad 설정 중 오류가 발생했습니다.",
+    "bmadSetupError": "BMad v4 설정 중 오류가 발생했습니다.",
     "methodologySetupError": "방법론 설치 중 오류가 발생했습니다.",
     "pathValidationError": "경로 검증 중 오류가 발생했습니다.",
     "createError": "프로젝트 생성 중 오류가 발생했습니다.",
@@ -57,7 +57,7 @@
     "syncFailed": "동기화 실패. 새로고침을 시도하세요."
   },
   "bmadStatus": {
-    "loadError": "BMad 프로젝트 현황을 불러오는 중 오류가 발생했습니다."
+    "loadError": "BMad v4 프로젝트 현황을 불러오는 중 오류가 발생했습니다."
   },
   "methodologyStatus": {
     "loadError": "프로젝트 방법론 현황을 불러오는 중 오류가 발생했습니다."

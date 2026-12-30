@@ -38,6 +38,7 @@ const CAPACITY_REASON_KEY: Record<BackupCapacityRefreshFailure, string> = {
   network: 'backup.verify.network',
   'permission-denied': 'backup.verify.permissionDenied',
   'repo-locked': 'backup.verify.repoLocked',
+  'gdrive-signed-out': 'backup.verify.gdriveSignedOut',
   unknown: 'backup.unknownFailure',
   'not-ready': 'backup.capacity.notReady',
 };
@@ -48,6 +49,7 @@ const STEP_KEY: Record<BackupMaintenanceStepId, string> = {
   'env-password': 'backup.capacity.maintenance.step.envPassword',
   'env-s3-keys': 'backup.capacity.maintenance.step.envS3Keys',
   'env-nas': 'backup.capacity.maintenance.step.envNas',
+  'env-gdrive': 'backup.capacity.maintenance.step.envGdrive',
   forget: 'backup.capacity.maintenance.step.forget',
   prune: 'backup.capacity.maintenance.step.prune',
   unlock: 'backup.capacity.maintenance.step.unlock',

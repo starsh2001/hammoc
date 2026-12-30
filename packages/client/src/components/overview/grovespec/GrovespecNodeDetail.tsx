@@ -1,14 +1,17 @@
 /**
- * GrovespecNodeDetail - focused-node contract / history detail (Epic 42,
- * Story 42.4)
+ * GrovespecNodeDetail - focused-node detail (Epic 42, Story 42.4)
  *
  * Joins the tree card's focus view one layer below the children list (SM
  * Decision 2 — the focused node IS the selection; no separate selection
  * state). Two data sources with separate degrade paths (SM Decision 6):
  *
- *  - Body sections (Contract · AC · Change Log) come from the node's task
- *    file, fetched on demand through the existing /fs/read boundary and
- *    parsed client-side (SM Decision 1 — the status response carries
+ *  - The node's file opens in the editor from the file icon on the focus
+ *    header row, as on every tree row — the card does not show its Contract
+ *    or AC (owner decisions 2026-12-28, the BMad story-card idiom: the body is
+ *    read in the editor, not on the dashboard). The one body section it
+ *    shows, the Change Log, comes from the
+ *    node's task file, fetched on demand through the existing /fs/read boundary
+ *    and parsed client-side (SM Decision 1 — the status response carries
  *    frontmatter only). NO cache and NO polling of its own: task files change
  *    under session work, so every focus change re-reads (SM Decision 5), and
  *    so does every change the status poll brings for this node or its review
@@ -16,9 +19,8 @@
  *    beside a newer status badge. A re-read keeps the shown body until it
  *    lands; a cancelled flag drops stale responses from rapid drill-ins. The
  *    node's Change Log file beside the task file (GroveSpec v0.28.0) is read
- *    in the same pass and joined the runtime's way. Contract
- *    renders verbatim as a pre-wrap TEXT node — no markdown renderer (SM
- *    Decision 4).
+ *    in the same pass and joined the runtime's way, and its entries render
+ *    as one Markdown list (owner decision 2026-12-28).
  *
  *  - Review cycles and the next-step hint come from the status response
  *    (props), so they render even when the task file is absent. Cycles are
@@ -34,16 +36,21 @@
  *    passes the meta-computed unresolved set — so drilling into a node spells
  *    out exactly which tasks block it, where the row's mobile ⛓ badge is only
  *    a count. Reuses the next-step card's blocked-line phrasing (single source).
+ *
+ *  - Format 2 (GroveSpec 1.0) keeps the same task-file sections but no
+ *    per-node gates: review records belong to work packages, and the
+ *    runtime alone routes the next step. A format-2 node
+ *    therefore shows no review cycles and no next-step hint; the tree card
+ *    passes its record facts (status, package, drift, dependencies) instead.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckSquare, Dot, Square } from 'lucide-react';
-import type { GrovespecDerived, GrovespecReviewCycle, GrovespecTreeNode } from '@hammoc/shared';
+import type { GrovespecDerived, GrovespecFormat, GrovespecReviewCycle, GrovespecTreeNode } from '@hammoc/shared';
 
+import { MarkdownRenderer } from '../../MarkdownRenderer.js';
 import { ApiError } from '../../../services/api/client.js';
 import { fileSystemApi } from '../../../services/api/fileSystem.js';
-import { useFileStore } from '../../../stores/fileStore.js';
 import {
   grovespecChangeLogPath,
   parseGrovespecChangeLogFile,
@@ -73,6 +80,10 @@ interface GrovespecNodeDetailProps {
    * whether the node's gate record is sealed (it checks the seal evidence).
    */
   pendingApprovals: GrovespecDerived['pendingApprovals'];
+  /** The project's format — '2' drops the per-node gates (see the header). Default '1'. */
+  format?: GrovespecFormat;
+  /** Shown above the body — the format-2 record facts the tree card composes. */
+  facts?: ReactNode;
 }
 
 /**
@@ -86,12 +97,12 @@ type FetchState =
   | { phase: 'idle' } // no task file for this node
   | { phase: 'loading' }
   | { phase: 'error' }
-  | { phase: 'loaded'; content: string | null; isTruncated: boolean; changeLogFile: ChangeLogFile };
+  | { phase: 'loaded'; content: string | null; isLarge: boolean; changeLogFile: ChangeLogFile };
 
 async function readChangeLogFile(projectSlug: string, taskFilePath: string): Promise<ChangeLogFile> {
   try {
     const res = await fileSystemApi.readFile(projectSlug, grovespecChangeLogPath(taskFilePath));
-    if (res.content === null || res.isTruncated) return 'error';
+    if (res.content === null) return 'error';
     return parseGrovespecChangeLogFile(res.content);
   } catch (err) {
     return err instanceof ApiError && err.code === 'FILE_NOT_FOUND' ? null : 'error';
@@ -132,6 +143,113 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * One review cycle: its kind, round, status pill and the open issues it lists.
+ * Shared with the work-packages card, which shows a package's result cycle the
+ * same way (format 2 reviews packages, not nodes).
+ */
+export function GrovespecReviewCycleSummary({ cycle }: { cycle: GrovespecReviewCycle }) {
+  const { t } = useTranslation('common');
+  const pill = cycleStatusPill(cycle.status);
+  return (
+    <div className="text-xs">
+      <div className="flex items-center gap-2">
+        <span className="text-gray-700 dark:text-gray-200">
+          {t(
+            cycle.kind === 'verify'
+              ? 'overview.grovespecNode.kindVerify'
+              : 'overview.grovespecNode.kindReview',
+          )}
+        </span>
+        {cycle.round !== undefined && (
+          <span className="font-mono text-gray-400 dark:text-gray-500">
+            {cycle.maxRounds !== undefined
+              ? t('overview.grovespecNode.roundOf', { round: cycle.round, max: cycle.maxRounds })
+              : t('overview.grovespecNode.roundOnly', { round: cycle.round })}
+          </span>
+        )}
+        {cycle.status !== undefined && (
+          <span className={`px-2 py-0.5 rounded-full ${pill.className}`}>
+            {pill.labelKey !== null ? t(pill.labelKey) : cycle.status}
+          </span>
+        )}
+      </div>
+      {cycle.openIssues.length > 0 && (
+        <div className="mt-1 ml-2 space-y-0.5">
+          <span className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400">
+            {t('overview.grovespecNode.openIssues')}
+          </span>
+          {cycle.openIssues.map((issue, j) => (
+            <div key={j} className="flex flex-wrap items-start gap-x-1.5">
+              {(issue.category ?? issue.severity) !== undefined && (
+                <span className="font-mono text-amber-600 dark:text-amber-400 flex-shrink-0">
+                  {issue.category ?? issue.severity}
+                </span>
+              )}
+              {issue.where !== undefined && (
+                <span className="font-mono text-gray-500 dark:text-gray-400 min-w-0">
+                  {issue.where}
+                </span>
+              )}
+              {issue.what !== undefined && (
+                <span className="min-w-0 text-gray-700 dark:text-gray-200">{issue.what}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * How much of the Change Log shows before its "more" (Story BS-55): the last three entries (the
+ * newest — entries are appended). The fold is keyed by node, so a focus move starts folded.
+ */
+const CHANGE_LOG_SHOWN = 3;
+
+function MoreButton({ expanded, onClick, children }: { expanded: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      onClick={onClick}
+      className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** One Markdown list line per entry: the date in bold, then the entry as written (its Markdown too). */
+function changeLogMarkdown(entries: GrovespecChangeLogEntry[]): string {
+  return entries.map((entry) => `- ${entry.date !== undefined ? `**${entry.date}** — ` : ''}${entry.text}`).join('\n');
+}
+
+function ChangeLogEntries({ entries, projectSlug }: { entries: GrovespecChangeLogEntry[]; projectSlug: string }) {
+  const { t } = useTranslation('common');
+  const [expanded, setExpanded] = useState(false);
+  const hidden = entries.length - CHANGE_LOG_SHOWN;
+  // The earlier entries fold away above the newest ones.
+  const shown = expanded || hidden <= 0 ? entries : entries.slice(hidden);
+  return (
+    <div className="space-y-1">
+      {hidden > 0 && (
+        <MoreButton expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? t('overview.grovespecNode.showLess') : t('overview.grovespecNode.changeLogMore', { count: hidden })}
+        </MoreButton>
+      )}
+      {/* Document order preserved — never re-sorted (verbatim discipline). A link in an entry
+          opens in this project, not in whichever project the chat last showed. */}
+      {shown.length > 0 && (
+        <div data-testid="grovespec-change-log">
+          <MarkdownRenderer content={changeLogMarkdown(shown)} projectSlug={projectSlug} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function GrovespecNodeDetail({
   node,
   reviews,
@@ -140,14 +258,17 @@ export function GrovespecNodeDetail({
   growNeeded = false,
   stepUnknown = false,
   pendingApprovals,
+  format = '1',
+  facts,
 }: GrovespecNodeDetailProps) {
   const { t } = useTranslation('common');
-  const openFile = useFileStore((s) => s.requestFileNavigation);
   const [fetchState, setFetchState] = useState<FetchState>({ phase: 'idle' });
   const { filePath } = node;
-  const cycles = reviews.filter(
-    (r) => r.nodeId === node.id && (r.kind === 'verify' || r.kind === 'review'),
-  );
+  // Format 2 keeps node records only as history — they are never this node's gates.
+  const perNodeGates = format === '1';
+  const cycles = perNodeGates
+    ? reviews.filter((r) => r.nodeId === node.id && (r.kind === 'verify' || r.kind === 'review'))
+    : [];
   // What the status poll knows of this node's file and its review records —
   // it changes exactly when work on the node moved it, and that work wrote the file.
   const nodeVersion = JSON.stringify([{ ...node, children: undefined }, cycles]);
@@ -171,11 +292,11 @@ export function GrovespecNodeDetail({
         // The history's file is read in the same pass, so the shown body and
         // its Change Log land together.
         const changeLogFile =
-          res.content !== null && !res.isTruncated && parseGrovespecTaskDoc(res.content).changeLog !== null
+          res.content !== null && parseGrovespecTaskDoc(res.content).changeLog !== null
             ? await readChangeLogFile(projectSlug, filePath)
             : null;
         if (!cancelled) {
-          setFetchState({ phase: 'loaded', content: res.content, isTruncated: res.isTruncated, changeLogFile });
+          setFetchState({ phase: 'loaded', content: res.content, isLarge: res.isLarge, changeLogFile });
         }
       })
       .catch(() => {
@@ -186,7 +307,7 @@ export function GrovespecNodeDetail({
     };
   }, [projectSlug, filePath, nodeVersion]);
 
-  const presentation = getGrovespecStatusPresentation(node.status);
+  const presentation = getGrovespecStatusPresentation(node.status, format);
   // An escalated cycle makes no next-step claim in ANY status (the next-step
   // card leaves such a node out); a reopened draft goes to grow while the
   // runtime says so, and makes no claim while that is unknown.
@@ -228,106 +349,30 @@ export function GrovespecNodeDetail({
     if (fetchState.phase === 'error') {
       return <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.loadError')}</p>;
     }
+    if (fetchState.isLarge) {
+      // A task file past the large-file size is off-contract — the card does not load
+      // it; the editor (which asks before opening a large file) shows it.
+      return <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.truncated')}</p>;
+    }
     if (fetchState.content === null) {
       return <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.binary')}</p>;
     }
-    if (fetchState.isTruncated) {
-      // A >1MB task file is off-contract — refusing to parse half a document
-      // beats rendering a misleading partial contract.
-      return <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.truncated')}</p>;
-    }
 
+    // No Change Log section (a legacy translated header, or none written): nothing to show —
+    // the focus header's file icon still opens the file.
     const doc = parseGrovespecTaskDoc(fetchState.content);
-    if (!doc.hasFixedSections) {
-      return (
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          {t('overview.grovespecNode.noFixedSections')}
-          {' · '}
-          <button
-            onClick={() => filePath !== undefined && openFile(projectSlug, filePath)}
-            className="hover:underline cursor-pointer"
-          >
-            {t('overview.grovespecNode.openFile')}
-          </button>
-        </p>
-      );
-    }
-
-    const acDone = doc.acItems?.filter((item) => item.checked === true).length ?? 0;
-    // Plain AC items (the bundled template's form) carry no tick — count them, nothing to tick off.
-    const acTicked = doc.acItems?.some((item) => item.checked !== null) ?? false;
+    if (doc.changeLog === null) return null;
     return (
-      <div className="space-y-3">
-        {doc.contract !== null && (
-          <div>
-            <SectionLabel>{t('overview.grovespecNode.contract')}</SectionLabel>
-            <p className="text-xs text-gray-700 dark:text-gray-200 whitespace-pre-wrap">{doc.contract}</p>
-          </div>
-        )}
-        {doc.acItems !== null && (
-          <div>
-            <SectionLabel>
-              {t('overview.grovespecNode.ac')}{' '}
-              <span className="normal-case tracking-normal">
-                {acTicked
-                  ? t('overview.grovespecNode.acCount', { done: acDone, total: doc.acItems.length })
-                  : doc.acItems.length}
-              </span>
-            </SectionLabel>
-            <div className="space-y-1">
-              {doc.acItems.map((item, i) => (
-                <div key={i} className="flex items-start gap-1.5 text-xs" data-testid="grovespec-ac-item">
-                  {item.checked === true ? (
-                    <CheckSquare className="w-3.5 h-3.5 mt-px flex-shrink-0 text-green-600 dark:text-green-400" />
-                  ) : item.checked === false ? (
-                    <Square className="w-3.5 h-3.5 mt-px flex-shrink-0 text-gray-400 dark:text-gray-500" />
-                  ) : (
-                    <Dot className="w-3.5 h-3.5 mt-px flex-shrink-0 text-gray-400 dark:text-gray-500" />
-                  )}
-                  <div className="min-w-0">
-                    <span
-                      className={
-                        item.checked === true
-                          ? 'text-gray-500 dark:text-gray-400'
-                          : 'text-gray-700 dark:text-gray-200'
-                      }
-                    >
-                      {item.text}
-                    </span>
-                    {item.details && (
-                      <ul className="mt-0.5 ml-3 list-disc space-y-0.5 text-gray-500 dark:text-gray-400">
-                        {item.details.map((detail, j) => (
-                          <li key={j}>{detail}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-        {doc.changeLog !== null && (
-          <div>
-            <SectionLabel>{t('overview.grovespecNode.changeLog')}</SectionLabel>
-            {fetchState.changeLogFile === 'error' ? (
-              <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.changeLogLoadError')}</p>
-            ) : (
-              <div className="space-y-1">
-                {/* Document order preserved — never re-sorted (verbatim discipline). */}
-                {resolveGrovespecChangeLog(doc, fetchState.changeLogFile).map((entry, i) => (
-                  <div key={i} className="flex items-start gap-2 text-xs">
-                    {entry.date !== undefined && (
-                      <span className="font-mono text-gray-400 dark:text-gray-500 flex-shrink-0">
-                        {entry.date}
-                      </span>
-                    )}
-                    <span className="min-w-0 text-gray-700 dark:text-gray-200">{entry.text}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+      <div>
+        <SectionLabel>{t('overview.grovespecNode.changeLog')}</SectionLabel>
+        {fetchState.changeLogFile === 'error' ? (
+          <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.changeLogLoadError')}</p>
+        ) : (
+          <ChangeLogEntries
+            key={node.id}
+            entries={resolveGrovespecChangeLog(doc, fetchState.changeLogFile)}
+            projectSlug={projectSlug}
+          />
         )}
       </div>
     );
@@ -335,6 +380,7 @@ export function GrovespecNodeDetail({
 
   return (
     <div className="space-y-3">
+      {facts}
       {/* Unresolved blockers — the exact ids the row's mobile ⛓ count hides. */}
       {unresolvedBlockedBy.length > 0 && (
         <p className="text-xs font-mono text-amber-600 dark:text-amber-400">
@@ -347,58 +393,9 @@ export function GrovespecNodeDetail({
         <div>
           <SectionLabel>{t('overview.grovespecNode.reviewTitle')}</SectionLabel>
           <div className="space-y-2">
-            {cycles.map((cycle, i) => {
-              const pill = cycleStatusPill(cycle.status);
-              return (
-                <div key={`${cycle.kind}-${i}`} className="text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="text-gray-700 dark:text-gray-200">
-                      {t(
-                        cycle.kind === 'verify'
-                          ? 'overview.grovespecNode.kindVerify'
-                          : 'overview.grovespecNode.kindReview',
-                      )}
-                    </span>
-                    {cycle.round !== undefined && (
-                      <span className="font-mono text-gray-400 dark:text-gray-500">
-                        {cycle.maxRounds !== undefined
-                          ? t('overview.grovespecNode.roundOf', { round: cycle.round, max: cycle.maxRounds })
-                          : t('overview.grovespecNode.roundOnly', { round: cycle.round })}
-                      </span>
-                    )}
-                    {cycle.status !== undefined && (
-                      <span className={`px-2 py-0.5 rounded-full ${pill.className}`}>
-                        {pill.labelKey !== null ? t(pill.labelKey) : cycle.status}
-                      </span>
-                    )}
-                  </div>
-                  {cycle.openIssues.length > 0 && (
-                    <div className="mt-1 ml-2 space-y-0.5">
-                      <span className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                        {t('overview.grovespecNode.openIssues')}
-                      </span>
-                      {cycle.openIssues.map((issue, j) => (
-                        <div key={j} className="flex flex-wrap items-start gap-x-1.5">
-                          {(issue.category ?? issue.severity) !== undefined && (
-                            <span className="font-mono text-amber-600 dark:text-amber-400 flex-shrink-0">
-                              {issue.category ?? issue.severity}
-                            </span>
-                          )}
-                          {issue.where !== undefined && (
-                            <span className="font-mono text-gray-500 dark:text-gray-400 min-w-0">
-                              {issue.where}
-                            </span>
-                          )}
-                          {issue.what !== undefined && (
-                            <span className="min-w-0 text-gray-700 dark:text-gray-200">{issue.what}</span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {cycles.map((cycle, i) => (
+              <GrovespecReviewCycleSummary key={`${cycle.kind}-${i}`} cycle={cycle} />
+            ))}
             {/* Story BS-43 — keyed by node so a focus move collapses it and drops late answers. */}
             {reviewCycle !== undefined && (
               <GrovespecReviewEvidence
@@ -412,8 +409,9 @@ export function GrovespecNodeDetail({
         </div>
       )}
 
-      {/* Display-only next-step hint (SM Decision 11) — launch stays on the next-step card. */}
-      {reviewedHint === 'stuck' ? (
+      {/* Display-only next-step hint (SM Decision 11) — launch stays on the next-step card.
+          Format 2 has no per-node step: the runtime routes packages. */}
+      {!perNodeGates ? null : reviewedHint === 'stuck' ? (
         <p className="text-xs text-gray-500 dark:text-gray-400">{t('overview.grovespecNode.awaitConfirm')}</p>
       ) : reviewedHint === null && staticStep !== null ? (
         <p className="text-xs text-gray-500 dark:text-gray-400">

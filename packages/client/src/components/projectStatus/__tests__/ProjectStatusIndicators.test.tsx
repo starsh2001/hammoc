@@ -150,4 +150,11 @@ describe('ProjectStatusIndicators — active count is translated (RU-09.2.1 v2 #
       unmount();
     }
   });
+
+  it('shows only a loading line while the status is being re-read, never the held counts', () => {
+    render(<ProjectStatusIndicators status={makeStatus({ activeSessionCount: 2, totalSessionCount: 5, unreadSessionCount: 3 })} loading />);
+    expect(screen.getByTestId('project-status-loading')).toBeInTheDocument();
+    expect(screen.queryByText('활성 2개')).toBeNull();
+    expect(screen.queryByTestId('project-unread-count')).toBeNull();
+  });
 });

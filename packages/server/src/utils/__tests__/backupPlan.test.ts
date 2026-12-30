@@ -6,7 +6,7 @@
  * it was built to take its roots as arguments.
  *
  * Four assertions carry AC2 and must not be softened:
- *   1. none of the nine credential files reaches the target list,
+ *   1. none of the ten credential files reaches the target list,
  *   2. the redacted copy stands in for `preferences.json` and the original is never listed,
  *   3. an unclassified top-level entry is left out AND reported,
  *   4. an owner `include` cannot overturn the code constants.
@@ -82,7 +82,7 @@ describe('backupPlan', () => {
     await fs.rm(home, { recursive: true, force: true });
   });
 
-  describe('AC2(a) — the nine credential files never reach restic', () => {
+  describe('AC2(a) — the ten credential files never reach restic', () => {
     it('leaves out every name in CREDENTIAL_EXCLUSIONS', async () => {
       for (const relative of CREDENTIAL_EXCLUSIONS) {
         await write(path.join(home, ...relative.split('/')), '{"secret":"yes"}');
@@ -92,7 +92,7 @@ describe('backupPlan', () => {
 
       // Asserted against the CONSTANT, not a hand-written list — a fixture that drifted away
       // from the constant would pass while the real exclusion had a hole.
-      expect(CREDENTIAL_EXCLUSIONS).toHaveLength(9);
+      expect(CREDENTIAL_EXCLUSIONS).toHaveLength(10);
       for (const relative of CREDENTIAL_EXCLUSIONS) {
         const absolute = path.join(home, ...relative.split('/'));
         expect(listed(targetPaths, absolute)).toBe(false);
@@ -213,6 +213,18 @@ describe('backupPlan', () => {
 
       expect(listed(targetPaths, 'server.lock')).toBe(false);
       expect(report.unclassified.map((e) => e.name)).not.toContain('server.lock');
+    });
+
+    // ISSUE-197: restored, the mark of a running round would start a backup nobody asked for.
+    it('keeps the backup in-progress mark out, unreported, even when included (ISSUE-197)', async () => {
+      await write(path.join(roots.globalConfigDir, 'backup-in-progress.json'), '{"trigger":"manual"}');
+
+      const { targetPaths, report } = await plan({
+        decisions: { global: { 'backup-in-progress.json': 'include' }, project: {} },
+      });
+
+      expect(listed(targetPaths, 'backup-in-progress.json')).toBe(false);
+      expect(report.unclassified.map((e) => e.name)).not.toContain('backup-in-progress.json');
     });
 
     it('keeps the machine-local run records out even when the owner chose to include them', async () => {
@@ -524,6 +536,8 @@ describe('backupPlan', () => {
         'session-handoffs', // SR-D v2 #5: where the engine fallback sent a conversation's failed messages
         'stopped-turns', // RU-08 v2 #43: the turns a person stopped — their card and unrecorded text
         'guarded', // Story 62.2: the accepted values of each project's protected files
+        'g2.json', // ISSUE-193: the G2 accessory's settings (its secrets file is excluded)
+        'project-archives', // ISSUE-195: archived projects — the only copy of their folder and records
       ]);
       expect([...PROJECT_BACKUP_ENTRIES]).toEqual([
         'settings.json',

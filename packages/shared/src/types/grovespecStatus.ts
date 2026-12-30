@@ -12,12 +12,24 @@
  * still-complete response.
  */
 
+import type { GrovespecUpgradeOffer } from './grovespecUpgrade.js';
+
 /**
- * The GroveSpec format version this parser reads — the raw spelling of
- * `.grovespec/config.yaml` top-level `version:` (upstream FORMAT constant).
- * The reader contract is FORMATS.md "The format version" (GroveSpec 0.26.0).
+ * Format 1 — what GroveSpec 0.x wrote, and what this file's types read: the raw
+ * spelling of `.grovespec/config.yaml` top-level `version:` (upstream FORMAT
+ * constant). The reader contract is FORMATS.md "The format version"
+ * (GroveSpec 0.26.0). A pre-versioning install (no `version:` line) reads as
+ * format 1.
  */
 export const GROVESPEC_FORMAT_VERSION = '1';
+
+/**
+ * Every format this dashboard reads, oldest first — format 2 is GroveSpec 1.0
+ * (`grovespecStatusV2.ts`). Each project is read by the bundled runtime of its
+ * own format: Hammoc keeps the newest bundle of every format a release shipped.
+ */
+export const GROVESPEC_FORMAT_VERSIONS = ['1', '2'] as const;
+export type GrovespecFormat = (typeof GROVESPEC_FORMAT_VERSIONS)[number];
 
 /**
  * Format-version gate outcome (FORMATS.md "The format version") — content
@@ -114,6 +126,16 @@ export interface GrovespecTreeNode {
   tddSkipReason?: string;
   /** Project-relative tasks/TASK-N.md path (undefined when the task file is absent). */
   filePath?: string;
+  /**
+   * Format 2 only (the runtime's `nodes[].drift`): the node's code moved outside
+   * the skills, and the next plan aligns it.
+   */
+  drift?: boolean;
+  /**
+   * Format 2 only (the runtime's `nodes[].package`): the open package holding
+   * the node, else the first planned one, else null.
+   */
+  package?: string | null;
   children: GrovespecTreeNode[];
 }
 
@@ -191,12 +213,17 @@ export interface GrovespecReviewCycle {
  * (record → seal value → repository → shallow → canonical id → ancestry).
  */
 export type GrovespecEvidenceReason =
-  /** The node id is not a `TASK-N` id. */
+  /**
+   * The id is not one the project's format reviews: a `TASK-N` node in format 1,
+   * a `WP-N` work package in format 2 (node records are history there).
+   */
   | 'invalid-node'
-  /** The project does not read as a format-1 GroveSpec project. */
+  /** The project's format gate is closed (a format no reader here reads, or `version:` twice). */
   | 'not-grovespec'
   /** No `<id>.review.yaml` record. */
   | 'no-record'
+  /** Format 2: no `start WP-N:` commit before the reviewed commit — the cycle has no start. */
+  | 'no-start'
   /** The record carries no `reviewed_commit`. */
   | 'no-reviewed-commit'
   /** `reviewed_commit` resolves but is not the canonical full id (a moving name). */
@@ -229,9 +256,17 @@ export interface GrovespecEvidenceFile {
  * Read-only: nothing here writes a file or runs a test.
  */
 export interface GrovespecReviewEvidence {
+  /** The reviewed target — a `TASK-N` node (format 1) or a `WP-N` package (format 2). */
   nodeId: string;
   /** null = the reviewed target resolved; otherwise why it did not. */
   reason: GrovespecEvidenceReason | null;
+  /**
+   * Format 2 only: the package's members (its file's `nodes:`) — whose `TASK-N:`
+   * commits after the `start WP-N:` commit are the cycle the review read.
+   */
+  members?: string[];
+  /** Format 2 only: the `start WP-N:` commit the cycle counts from (when found). */
+  start?: { commit: string; subject: string };
   /** Verbatim cycle status (`in-progress` · `passed` · `escalated` · …). */
   cycleStatus?: string;
   reviewedCommit?: string;
@@ -243,9 +278,13 @@ export interface GrovespecReviewEvidence {
   /** Resolved target commit (only when `reason` is null). */
   target?: { commit: string; subject: string; authoredAt: string };
   /**
-   * Commits reachable from the target whose subject starts with `TASK-N: `, and
-   * the union of files they touched (review-dir files excluded). Several review
-   * cycles may be mixed — this is NOT the exact diff of the reviewed cycle.
+   * Format 1: commits reachable from the target whose subject starts with
+   * `TASK-N: `, and the union of files they touched (review-dir files
+   * excluded) — several review cycles may be mixed, so this is NOT the exact
+   * diff of the reviewed cycle. Format 2: the members' `TASK-N: ` commits
+   * between the `start WP-N:` commit and the target (plus the hotfixes an
+   * `align` commit there tied to a member) — the cycle the review read, with
+   * the review, issue and package files held out as `grovespec diff` holds them.
    */
   scope?: { commits: Array<{ commit: string; subject: string }>; files: GrovespecEvidenceFile[] };
   /**
@@ -382,7 +421,10 @@ export interface GrovespecSpecDocs {
 
 /** One surfaced partial-parse failure (the provider never throws). */
 export interface GrovespecParseError {
-  source: 'config' | 'tree' | 'task' | 'review' | 'consistency' | 'candidates' | 'waits';
+  /** `runtime` · `issues` · `releases` are format 2's (the runtime run, the issue and version records). */
+  source:
+    | 'config' | 'tree' | 'task' | 'review' | 'consistency' | 'candidates' | 'waits' | 'hotfixes' | 'packages'
+    | 'runtime' | 'issues' | 'releases';
   /** Project-relative file path (or logical target). */
   file: string;
   message: string;
@@ -433,7 +475,46 @@ export interface GrovespecMilestoneState {
   broken: string | null;
 }
 
+/**
+ * Hotfix commits still owing their alignment (GroveSpec 0.29.0) — `status
+ * --json` `hotfixes`, a question of git history only. `next` routes `align`
+ * ahead of node work while `owed` is non-empty.
+ */
+export interface GrovespecHotfixState {
+  /** Oldest first: the full sha and the commit subject (`hotfix: …`). */
+  owed: Array<{ commit: string; subject: string }>;
+  /** Whether a hotfix is owed cannot be read (git failed) — `next` stops on it. */
+  broken: string | null;
+}
+
+/** One work package (GroveSpec 0.30.0) — `.grovespec/packages.yaml` as the runtime reads it. */
+export interface GrovespecWorkPackage {
+  /** `WP-N`. */
+  id: string;
+  /** The implementer model the plan gave it (config `packages:`). */
+  model: string;
+  /** Member node ids, ledger order. */
+  nodes: string[];
+  /** Not dropped, not closed, and a member is not done yet. */
+  open: boolean;
+}
+
+/** The work-package ledger (GroveSpec 0.30.0). */
+export interface GrovespecPackageState {
+  /** `.grovespec/packages.yaml`. */
+  path: string;
+  /** Ledger problems the runtime names — `next` stops on any of them. */
+  problems: string[];
+  list: GrovespecWorkPackage[];
+}
+
 export interface GrovespecStatusResponse {
+  /**
+   * The response family discriminator: format 1 says `'1'` (older payloads say
+   * nothing — read as format 1); format 2 is `GrovespecStatusResponseV2`. A
+   * closed format gate answers with this shape too, carrying no format.
+   */
+  format?: '1';
   /**
    * Format-version gate verdict — on 'mismatch'/'ambiguous' everything below
    * `config` is the empty skeleton (contents were not parsed). Optional in the
@@ -457,6 +538,12 @@ export interface GrovespecStatusResponse {
   recheck?: GrovespecRecheckState;
   /** Same emission contract as `recheck`. */
   milestone?: GrovespecMilestoneState;
+  /** Same emission contract as `recheck`; no history read yet = nothing owed. */
+  hotfixes?: GrovespecHotfixState;
+  /** Emitted only when the project keeps a package ledger. */
+  packages?: GrovespecPackageState;
   /** Omitted entirely when every artifact parsed clean (BMad gateParseErrors idiom). */
   parseErrors?: GrovespecParseError[];
+  /** A newer bundled GroveSpec this project can move onto (Story BS-52); absent when there is none. */
+  upgrade?: GrovespecUpgradeOffer;
 }

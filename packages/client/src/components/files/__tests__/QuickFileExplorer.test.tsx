@@ -93,7 +93,7 @@ describe('QuickFileExplorer', () => {
 
     fireEvent.click(screen.getByTestId('mock-file'));
 
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'src/test.ts');
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'src/test.ts', undefined);
     expect(mockAddRecentFile).toHaveBeenCalledWith('test-session', 'src/test.ts');
   });
 
@@ -137,7 +137,7 @@ describe('QuickFileExplorer', () => {
     expect(screen.getByText('App.tsx')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /App\.tsx/i }));
 
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'src/App.tsx');
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'src/App.tsx', undefined);
     expect(mockAddRecentFile).toHaveBeenCalledWith('test-session', 'src/App.tsx');
   });
 
@@ -182,7 +182,7 @@ describe('QuickFileExplorer', () => {
 
     fireEvent.click(screen.getByText('file1.ts'));
 
-    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'recent/file1.ts');
+    expect(mockRequestFileNavigation).toHaveBeenCalledWith('test-project', 'recent/file1.ts', undefined);
     expect(mockAddRecentFile).toHaveBeenCalledWith('test-session', 'recent/file1.ts');
   });
 
