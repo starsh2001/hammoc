@@ -237,6 +237,25 @@ function markHidden(commands: SlashCommand[]): SlashCommand[] {
   );
 }
 
+/**
+ * A frontmatter block with each top-level plain value that holds `: ` wrapped in
+ * double quotes, or null when there is no such value. Strict YAML reads that
+ * `: ` as a nested key and refuses the whole block (`description: Two modes: …`);
+ * Claude Code then reads every such line's whole rest as the value — a ` #` in it
+ * included, other keys such as `user-invocable` kept (measured on SDK 0.3.357) —
+ * and the palette lists what the engine loads.
+ */
+function quoteColonValues(block: string): string | null {
+  let changed = false;
+  const lines = block.split('\n').map((line) => {
+    const m = /^([A-Za-z_][\w-]*):[ \t]+(.*?)(\r?)$/.exec(line);
+    if (!m || !m[2].includes(': ') || /^["'|>[{&*!]/.test(m[2])) return line;
+    changed = true;
+    return `${m[1]}: ${JSON.stringify(m[2])}${m[3]}`;
+  });
+  return changed ? lines.join('\n') : null;
+}
+
 class CommandService {
   /**
    * Resolve projectSlug to the project's original path.
@@ -722,20 +741,30 @@ class CommandService {
    * Parse YAML frontmatter from SKILL.md / command file content.
    * The block is found by the same BOM- and CRLF-aware splitter the harness
    * lists read these files with, so a file saved with a UTF-8 BOM still yields
-   * its fields here (RU-03.3 v2 #32). An empty block, broken YAML, or YAML that
-   * is not a mapping counts as no frontmatter.
+   * its fields here (RU-03.3 v2 #32). A block strict YAML refuses is read again
+   * the way Claude Code reads it (see `quoteColonValues`). An empty block, YAML
+   * broken either way, or YAML that is not a mapping counts as no frontmatter.
    */
   parseSkillFrontmatter(content: string): Record<string, unknown> | null {
     const { frontmatterRaw } = splitFrontmatterAndBody(content);
     if (frontmatterRaw === null) return null;
 
-    try {
-      const parsed = yaml.load(frontmatterRaw);
+    const load = (block: string): Record<string, unknown> | null => {
+      const parsed = yaml.load(block);
       return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)
         : null;
+    };
+    try {
+      return load(frontmatterRaw);
     } catch {
-      return null;
+      const repaired = quoteColonValues(frontmatterRaw);
+      if (repaired === null) return null;
+      try {
+        return load(repaired);
+      } catch {
+        return null;
+      }
     }
   }
 

@@ -34,11 +34,53 @@ describe('ProjectStatusIndicators', () => {
     expect(container.querySelector('.animate-ping.bg-green-400')).not.toBeNull();
   });
 
-  it('pulses the cyan lamp while a question waits, like the session card', () => {
-    render(<ProjectStatusIndicators status={makeStatus({ activeSessionCount: 1, totalSessionCount: 3, pendingQuestionCount: 1 })} />);
-    const container = screen.getByText('선택 대기 1개').parentElement!;
+  // Story 66.6: "awaiting selection" is every waiting card (questions, approvals, confirmation
+  // cards) — pendingInteractionCount — in the same lamp as a session waiting on a question.
+  it('pulses the cyan lamp while cards wait, counting every card (pendingInteractionCount)', () => {
+    render(<ProjectStatusIndicators status={makeStatus({ activeSessionCount: 1, totalSessionCount: 3, pendingQuestionCount: 1, pendingInteractionCount: 3 })} />);
+    const container = screen.getByText('선택 대기 3개').parentElement!;
     expect(container.querySelector('.bg-cyan-500.rounded-full')).not.toBeNull();
     expect(container.querySelector('.animate-pulse.bg-cyan-400')).not.toBeNull();
+    expect(screen.queryByText('선택 대기 1개')).toBeNull();
+  });
+
+  it('shows no awaiting-selection item from pendingQuestionCount alone — the card reads the card count only', () => {
+    const { container } = render(<ProjectStatusIndicators status={makeStatus({ totalSessionCount: 3, pendingQuestionCount: 2 })} />);
+    expect(screen.queryByText(/선택 대기/)).toBeNull();
+    expect(container.querySelector('.bg-cyan-500')).toBeNull();
+    // And with nothing else to show, no row at all.
+    const { container: quiet } = render(<ProjectStatusIndicators status={makeStatus({ pendingQuestionCount: 2 })} />);
+    expect(quiet.firstChild).toBeNull();
+  });
+
+  it('renders when waiting cards are the only signal', () => {
+    render(<ProjectStatusIndicators status={makeStatus({ pendingInteractionCount: 1 })} />);
+    expect(screen.getByText('선택 대기 1개')).toBeInTheDocument();
+  });
+
+  // Story 66.6: unread conversations that ended in an error or timed out — a red dot and a
+  // short label right after the unread item, the full wording in the tooltip.
+  it('shows the red error item right after the unread item, with the full wording as its tooltip', () => {
+    const { container } = render(<ProjectStatusIndicators status={makeStatus({ totalSessionCount: 4, unreadSessionCount: 3, unreadErrorCount: 2, pendingInteractionCount: 1 })} />);
+    const item = screen.getByTestId('project-unread-error-count');
+    expect(item).toHaveTextContent('오류 2개');
+    expect(item).toHaveAttribute('title', '오류로 끝난 안 읽은 대화 2개');
+    expect(item.className).toContain('text-red-600');
+    const dot = item.querySelector('.bg-red-500.rounded-full');
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveAttribute('aria-hidden', 'true');
+    const items = Array.from((container.firstChild as HTMLElement).children);
+    expect(items.indexOf(item)).toBe(items.indexOf(screen.getByTestId('project-unread-count')) + 1);
+  });
+
+  it('hides the error item when unreadErrorCount is absent', () => {
+    render(<ProjectStatusIndicators status={makeStatus({ totalSessionCount: 3, unreadSessionCount: 2 })} />);
+    expect(screen.queryByTestId('project-unread-error-count')).toBeNull();
+  });
+
+  it('renders when the error count is the only signal', () => {
+    render(<ProjectStatusIndicators status={makeStatus({ unreadErrorCount: 1 })} />);
+    expect(screen.getByTestId('project-unread-error-count')).toHaveTextContent('오류 1개');
   });
 
   it('shows 0 active without green dot when no active sessions', () => {
@@ -83,11 +125,16 @@ describe('ProjectStatusIndicators', () => {
         status={makeStatus({
           activeSessionCount: 2,
           totalSessionCount: 5,
+          unreadSessionCount: 3,
+          unreadErrorCount: 1,
+          pendingQuestionCount: 1,
+          pendingInteractionCount: 2,
           terminalCount: 1,
         })}
       />
     );
-    const container = screen.getByLabelText('프로젝트 상태: 2/5 활성 세션, 1개 터미널');
+    // In the visible order; the error piece is the full wording, the waiting piece is the card count.
+    const container = screen.getByLabelText('프로젝트 상태: 2/5 활성 세션, 안읽음 3개, 오류로 끝난 안 읽은 대화 1개, 선택 대기 2개, 1개 터미널');
     expect(container).toBeInTheDocument();
   });
 
@@ -110,7 +157,8 @@ describe('ProjectStatusIndicators', () => {
           activeSessionCount: 3,
           totalSessionCount: 5,
           unreadSessionCount: 3,
-          pendingQuestionCount: 1,
+          unreadErrorCount: 2,
+          pendingInteractionCount: 1,
           runnerRunningCount: 2,
           terminalCount: 1,
         })}
@@ -118,7 +166,7 @@ describe('ProjectStatusIndicators', () => {
     );
     const row = container.firstChild as HTMLElement;
     expect(row).toHaveClass('flex-wrap');
-    expect(row.children).toHaveLength(5);
+    expect(row.children).toHaveLength(6);
     for (const item of Array.from(row.children)) {
       expect(item).toHaveClass('shrink-0', 'whitespace-nowrap');
     }
@@ -132,9 +180,12 @@ describe('ProjectStatusIndicators — active count is translated (RU-09.2.1 v2 #
 
   it('shows no English word in the Korean row', () => {
     const { container } = render(
-      <ProjectStatusIndicators status={makeStatus({ activeSessionCount: 2, totalSessionCount: 5 })} />
+      <ProjectStatusIndicators status={makeStatus({ activeSessionCount: 2, totalSessionCount: 5, unreadSessionCount: 2, unreadErrorCount: 1, pendingInteractionCount: 2 })} />
     );
     expect(container.textContent).not.toMatch(/active/i);
+    // Story 66.6: the error and waiting items too — no English letter anywhere in the row or its tooltips.
+    expect(container.textContent).not.toMatch(/[a-z]/i);
+    expect(screen.getByTestId('project-unread-error-count').getAttribute('title')).not.toMatch(/[a-z]/i);
   });
 
   it.each([...SUPPORTED_LANGUAGES])('renders the %s count text, singular and plural', async (lng) => {
@@ -151,10 +202,55 @@ describe('ProjectStatusIndicators — active count is translated (RU-09.2.1 v2 #
     }
   });
 
+  // Story 66.6: the error item and its tooltip in every language, singular and plural.
+  it.each([...SUPPORTED_LANGUAGES])('renders the %s error item and tooltip, singular and plural', async (lng) => {
+    await i18n.changeLanguage(lng);
+    for (const count of [1, 2]) {
+      const { unmount } = render(<ProjectStatusIndicators status={makeStatus({ unreadSessionCount: 2, unreadErrorCount: count })} />);
+      const text = i18n.t('common:dashboard.unreadErrorCount', { count });
+      const label = i18n.t('common:dashboard.unreadErrorCountLabel', { count });
+      for (const s of [text, label]) {
+        expect(s).toContain(String(count));
+        expect(s).not.toMatch(/^dashboard\./);
+      }
+      const item = screen.getByTestId('project-unread-error-count');
+      expect(item).toHaveTextContent(text);
+      expect(item).toHaveAttribute('title', label);
+      unmount();
+    }
+    // Languages with a singular form carry it for both keys.
+    if (['en', 'es', 'pt'].includes(lng)) {
+      for (const key of ['unreadErrorCount_one', 'unreadErrorCountLabel_one']) {
+        expect(i18n.exists(`dashboard.${key}`, { lng, ns: 'common', fallbackLng: false }), key).toBe(true);
+      }
+    }
+  });
+
   it('shows only a loading line while the status is being re-read, never the held counts', () => {
-    render(<ProjectStatusIndicators status={makeStatus({ activeSessionCount: 2, totalSessionCount: 5, unreadSessionCount: 3 })} loading />);
+    render(<ProjectStatusIndicators status={makeStatus({ activeSessionCount: 2, totalSessionCount: 5, unreadSessionCount: 3, unreadErrorCount: 1, pendingInteractionCount: 1 })} check="checking" />);
     expect(screen.getByTestId('project-status-loading')).toBeInTheDocument();
     expect(screen.queryByText('활성 2개')).toBeNull();
     expect(screen.queryByTestId('project-unread-count')).toBeNull();
+    expect(screen.queryByTestId('project-unread-error-count')).toBeNull();
+    expect(screen.queryByText(/선택 대기/)).toBeNull();
+  });
+
+  // Story 66.4 (AC 3): a check that failed says so in the same line — never the held counts as current.
+  it('a failed check: "status check failed" in the same line, no spinner, never the held counts', () => {
+    const { container } = render(<ProjectStatusIndicators status={makeStatus({ activeSessionCount: 2, totalSessionCount: 5, unreadSessionCount: 3, unreadErrorCount: 1 })} check="failed" />);
+    const line = screen.getByTestId('project-status-failed');
+    expect(i18n.t('common:dashboard.statusFailed')).not.toBe('dashboard.statusFailed');
+    expect(line).toHaveTextContent(i18n.t('common:dashboard.statusFailed'));
+    expect(line.className).toContain('whitespace-nowrap');
+    expect(container.querySelector('.animate-spin')).toBeNull();
+    expect(screen.queryByTestId('project-status-loading')).toBeNull();
+    expect(screen.queryByText('활성 2개')).toBeNull();
+    expect(screen.queryByTestId('project-unread-count')).toBeNull();
+    expect(screen.queryByTestId('project-unread-error-count')).toBeNull();
+  });
+
+  it('a project the last read did not list (unknown) shows what it holds — nothing', () => {
+    const { container } = render(<ProjectStatusIndicators status={undefined} check="unknown" />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

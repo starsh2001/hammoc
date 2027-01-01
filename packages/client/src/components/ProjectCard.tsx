@@ -14,6 +14,7 @@ import { visibleBounds } from '../utils/visibleBounds';
 import { ConfirmModal } from './ConfirmModal';
 import { MethodologyTransitionDialog } from './MethodologyTransitionDialog';
 import { ProjectStatusIndicators } from './projectStatus/ProjectStatusIndicators';
+import type { ProjectStatusCheck } from '../hooks/useDashboard';
 
 // mt-1 / mb-1 between the ⋮ button and its menu, and the space kept free at
 // the edge of the visible area the menu has to fit in.
@@ -49,13 +50,18 @@ interface ProjectCardProps {
   onArchive?: (projectSlug: string) => void;
   methodologyBundles?: MethodologyBundle[];
   dashboardStatus?: DashboardProjectStatus;
-  /** The status row is being re-read and the held one may be stale — the card shows loading instead. */
-  dashboardStatusLoading?: boolean;
+  /** Story 66.4 (AC 3): whether the status row is confirmed — not confirmed, the card says so instead of it. */
+  statusCheck?: ProjectStatusCheck;
+  /**
+   * Story 66.4 (AC 1): the list is being re-read — the card is dimmed, all but its status line
+   * (which says its own state; opacity multiplies, so the line stays outside the dimmed parts).
+   */
+  dim?: boolean;
   /** RU-09.1.1 v2 #80: the delete closes an unfinished move of this project — the dialog says so. */
   closesUnfinishedRelocation?: boolean;
 }
 
-export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, onTransitionMethodology, onHide, onUnhide, isHidden, onPin, onUnpin, onRelocate, onArchive, methodologyBundles = [], dashboardStatus, dashboardStatusLoading = false, closesUnfinishedRelocation = false }: ProjectCardProps) {
+export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, onTransitionMethodology, onHide, onUnhide, isHidden, onPin, onUnpin, onRelocate, onArchive, methodologyBundles = [], dashboardStatus, statusCheck = 'confirmed', dim = false, closesUnfinishedRelocation = false }: ProjectCardProps) {
   const { t } = useTranslation('common');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -72,8 +78,10 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
   // list (dashboardService copies ProjectInfo.sessionCount) but is pushed on
   // every session change, while the list is only refetched on mount/reconnect.
   // Read the live value so the card never lags the summary total; fall back to
-  // the list value until the first status arrives.
-  const sessionCount = (dashboardStatusLoading ? undefined : dashboardStatus?.totalSessionCount) ?? project.sessionCount;
+  // the list value until the first status arrives — and whenever the held status is not confirmed
+  // (being checked, or the check failed): an old live value would read as current (Story 66.4).
+  const sessionCount = (statusCheck === 'confirmed' ? dashboardStatus?.totalSessionCount : undefined) ?? project.sessionCount;
+  const dimmed = `transition-opacity ${dim ? 'opacity-60' : ''}`;
 
   const handleClick = () => {
     if (!menuOpen) {
@@ -373,6 +381,7 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
         )}
 
         <div className={isHidden ? 'opacity-50' : undefined}>
+          <div className={dimmed} data-testid="project-card-dimmable">
           {/* Full path + methodology badge */}
           <div className="flex items-center gap-1.5 pr-6 mb-1">
             {project.pinned && (
@@ -420,12 +429,13 @@ export function ProjectCard({ project, onClick, onDelete, onInstallMethodology, 
           <h3 className="font-medium text-gray-900 dark:text-white truncate pr-6">
             {project.originalPath.split(/[/\\]/).filter(Boolean).pop() || project.originalPath}
           </h3>
+          </div>
 
-          {/* Dashboard Status Indicators */}
-          <ProjectStatusIndicators status={dashboardStatus} loading={dashboardStatusLoading} />
+          {/* Dashboard Status Indicators — never dimmed with the list (Story 66.4) */}
+          <ProjectStatusIndicators status={dashboardStatus} check={statusCheck} />
 
           {/* Meta Information */}
-          <div className="flex items-center justify-between text-sm text-gray-500 dark:text-gray-300 mt-2">
+          <div className={`flex items-center justify-between text-sm text-gray-500 dark:text-gray-300 mt-2 ${dimmed}`} data-testid="project-card-meta">
             {/* Session Count */}
             <div className="flex items-center gap-1.5">
               <MessageSquare className="w-4 h-4" aria-hidden="true" />

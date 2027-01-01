@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import type { ProjectInfo } from '@hammoc/shared';
 import { ChatInput } from '../ChatInput';
 import { useChatStore } from '../../stores/chatStore';

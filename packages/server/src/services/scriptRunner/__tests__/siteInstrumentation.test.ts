@@ -34,7 +34,6 @@ function makeTracker() {
   return { tracker, snapshots, snap, frames };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-implied-eval
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>;
 
 async function run(source: string, instrumented = true) {

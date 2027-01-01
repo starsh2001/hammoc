@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   parseJSONLFile,
   parseTaskNotification,
@@ -119,6 +119,18 @@ invalid json line
       const messages = await parseJSONLFile('/path/to/whitespace.jsonl');
 
       expect(messages).toEqual([]);
+    });
+
+    it('reports each read as it happens (Story 66.4 — a join waiting on the parse reports progress)', async () => {
+      const content = '{"uuid":"a","type":"user"}\n{"uuid":"b","type":"assistant","parentUuid":"a"}\n';
+      mockTranscript(content, 7);
+      const reads: number[] = [];
+
+      const messages = await parseJSONLFile('/path/to/session.jsonl', (bytes) => reads.push(bytes));
+
+      expect(messages.map((m) => m.uuid)).toEqual(['a', 'b']);
+      expect(reads.length).toBe(Math.ceil(Buffer.byteLength(content) / 7));
+      expect(reads.reduce((sum, n) => sum + n, 0)).toBe(Buffer.byteLength(content));
     });
 
     it('parses tool_use messages correctly', async () => {

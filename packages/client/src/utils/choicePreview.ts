@@ -26,7 +26,7 @@ const INDENTED_NON_LIST = /^[ \t]+(?![-*+] |\d+[.)] )\S/m;
 // the wide ones, and symbols it lacks (▢, ✓, arrows…) fall back to a font of another width — so
 // a verbatim preview pins those characters to their cells; plain ASCII stays as text.
 const WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/;
-const PINNED_NARROW = /[ -ჿᅠ-⹿〿ꓐ-꯿힤-퟿ﬀ-︯﹐-﻿｡-￟￧-�]/;
+const PINNED_NARROW = /[\u00A0-\u10FF\u1160-\u2E7F\u303F\uA4D0-\uABFF\uD7A4-\uD7FF\uFB00-\uFE2F\uFE50-\uFEFF\uFF61-\uFFDF\uFFE7-\uFFFD]/;
 
 export type GridRun = { cells: 0 | 1 | 2; text: string };
 

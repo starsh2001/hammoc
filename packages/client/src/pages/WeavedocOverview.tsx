@@ -42,6 +42,7 @@ import {
   type WeavedocMineVersion,
   type WeavedocParseError,
   type WeavedocStatus,
+  type RunnerInstanceRow,
 } from '@hammoc/shared';
 
 import { useProjectStore } from '../stores/projectStore.js';
@@ -442,6 +443,7 @@ function WeavedocSection({
   error,
   retry,
   projectSlug,
+  runs,
 }: {
   data: WeavedocStatus | null;
   isLoading: boolean;
@@ -449,6 +451,8 @@ function WeavedocSection({
   error: string | null;
   retry: () => void;
   projectSlug: string;
+  /** The project's runs — the overview page's one read (MethodologyOverview, Story 66.1). */
+  runs: RunnerInstanceRow[] | null;
 }) {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
@@ -456,7 +460,7 @@ function WeavedocSection({
   // (offers, open-item actions, the reattest notice) dispatches with its answer.
   const engineState = useMethodologyEngineChoice(projectSlug);
   // What the offer buttons already have going.
-  const launches = useDashboardLaunches(projectSlug);
+  const launches = useDashboardLaunches(projectSlug, runs);
   // Version axis and parse axis are independent: the banner below renders on
   // its own terms, while the cards hang on the gate.
   const gateOpen = data?.mineVersion.state === 'supported';
@@ -616,7 +620,7 @@ function WeavedocSection({
 // Page
 // ---------------------------------------------------------------------------
 
-export function WeavedocOverview() {
+export function WeavedocOverview({ runs }: { runs: RunnerInstanceRow[] | null }) {
   const { projectSlug } = useParams<{ projectSlug: string }>();
   const { projects } = useProjectStore();
   const project = projects.find((p) => p.projectSlug === projectSlug);
@@ -646,6 +650,7 @@ export function WeavedocOverview() {
             error={error}
             retry={retry}
             projectSlug={projectSlug}
+            runs={runs}
           />
           {/* Visual separator between WeaveDoc and general sections */}
           <div className="mx-6 border-t border-gray-300 dark:border-surface-line" />

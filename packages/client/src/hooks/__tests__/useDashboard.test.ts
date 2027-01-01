@@ -52,7 +52,9 @@ describe('useDashboard', () => {
   beforeEach(() => {
     useDashboardStore.setState({
       projectStatuses: new Map(),
+      confirmedSlugs: new Set(),
       isLoading: false,
+      readState: 'due',
     });
     vi.clearAllMocks();
     mockSocket.connected = true;
@@ -240,28 +242,94 @@ describe('BS-47: the dashboard room is shared', () => {
     vi.mocked(dashboardApi.getStatus).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
 
     const { result } = renderHook(() => useDashboard());
-    expect(result.current.isProjectStatusLoading('project-a')).toBe(true);
-    expect(result.current.isProjectStatusLoading('project-b')).toBe(true);
-    expect(result.current.isProjectStatusLoading('project-new')).toBe(true);
+    expect(result.current.projectStatusCheck('project-a')).toBe('checking');
+    expect(result.current.projectStatusCheck('project-b')).toBe('checking');
+    expect(result.current.projectStatusCheck('project-new')).toBe('checking');
 
     // A live change during the read confirms its own row only.
     const onStatusChange = mockSocket.on.mock.calls.find((c) => c[0] === 'dashboard:status-change')![1];
     act(() => onStatusChange({ projectSlug: 'project-b', status: { ...mockStatus2, activeSessionCount: 1 } }));
-    expect(result.current.isProjectStatusLoading('project-a')).toBe(true);
-    expect(result.current.isProjectStatusLoading('project-b')).toBe(false);
+    expect(result.current.projectStatusCheck('project-a')).toBe('checking');
+    expect(result.current.projectStatusCheck('project-b')).toBe('confirmed');
 
     await act(async () => resolve({ projects: [{ ...mockStatus1, activeSessionCount: 0 }, mockStatus2] }));
-    expect(result.current.isProjectStatusLoading('project-a')).toBe(false);
+    expect(result.current.projectStatusCheck('project-a')).toBe('confirmed');
+    // A project the answer did not list: nothing to confirm, nothing being checked.
+    expect(result.current.projectStatusCheck('project-new')).toBe('unknown');
     expect(result.current.getProjectStatus('project-a')?.activeSessionCount).toBe(0);
   });
 
   it('treats rows as unconfirmed again after a disconnect', async () => {
-    const { result } = renderHook(() => useDashboard());
+    renderHook(() => useDashboard());
     await act(async () => {});
     act(() => useDashboardStore.setState({ confirmedSlugs: new Set(['project-a']) }));
 
     const onDisconnect = mockSocket.on.mock.calls.find((c) => c[0] === 'disconnect')![1];
     act(() => onDisconnect('transport close'));
     expect(useDashboardStore.getState().confirmedSlugs.size).toBe(0);
+  });
+
+  // Story 66.4 (AC 3, SM decision 3): a card not confirmed says whether its check is under way
+  // or failed — never its held numbers as current.
+  describe('a card not confirmed (Story 66.4)', () => {
+    const held = () => useDashboardStore.setState({
+      projectStatuses: new Map([['project-a', mockStatus1]]),
+      confirmedSlugs: new Set(['project-a']),
+    });
+
+    it('a read that fails: "failed", and it stays so (no read comes by itself)', async () => {
+      held();
+      vi.mocked(dashboardApi.getStatus).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      const { result } = renderHook(() => useDashboard());
+      await act(async () => {});
+      expect(result.current.projectStatusCheck('project-a')).toBe('failed');
+      expect(result.current.getProjectStatus('project-a')).toEqual(mockStatus1); // held, not shown as current
+    });
+
+    it("an answer that is the service worker's stored copy confirms nothing: failed", async () => {
+      held();
+      vi.mocked(dashboardApi.getStatus).mockImplementationOnce(async (read) => {
+        read?.onSource?.({ origin: 'copy', asOf: Date.now() - 60_000 });
+        return { projects: [mockStatus1] };
+      });
+      const { result } = renderHook(() => useDashboard());
+      await act(async () => {});
+      expect(result.current.projectStatusCheck('project-a')).toBe('failed');
+    });
+
+    it('a live change still confirms its own card after a failed read', async () => {
+      held();
+      vi.mocked(dashboardApi.getStatus).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      const { result } = renderHook(() => useDashboard());
+      await act(async () => {});
+      const onStatusChange = mockSocket.on.mock.calls.find((c) => c[0] === 'dashboard:status-change')![1];
+      act(() => onStatusChange({ projectSlug: 'project-a', status: { ...mockStatus1, activeSessionCount: 1 } }));
+      expect(result.current.projectStatusCheck('project-a')).toBe('confirmed');
+    });
+
+    it('disconnected: "checking" — the reconnect reads again; a failure while disconnected is still that', async () => {
+      const { result } = renderHook(() => useDashboard());
+      await act(async () => {});
+      act(() => useDashboardStore.setState({ confirmedSlugs: new Set(['project-a']) }));
+      expect(result.current.projectStatusCheck('project-a')).toBe('confirmed');
+
+      const onDisconnect = mockSocket.on.mock.calls.find((c) => c[0] === 'disconnect')![1];
+      mockSocket.connected = false;
+      act(() => onDisconnect('transport close'));
+      expect(result.current.projectStatusCheck('project-a')).toBe('checking');
+
+      vi.mocked(dashboardApi.getStatus).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await act(async () => { await useDashboardStore.getState().fetchStatus(); });
+      expect(result.current.projectStatusCheck('project-a')).toBe('checking');
+    });
+
+    it('opened while disconnected: "checking" until the connection reads', async () => {
+      mockSocket.connected = false;
+      held();
+      const { result } = renderHook(() => useDashboard());
+      await act(async () => {});
+      expect(dashboardApi.getStatus).not.toHaveBeenCalled();
+      expect(result.current.projectStatusCheck('project-a')).toBe('checking');
+    });
   });
 });

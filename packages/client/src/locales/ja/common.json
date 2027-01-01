@@ -86,6 +86,13 @@
   "loadingStatus": "読み込み中...",
   "cliStatusChecking": "CLIステータスを確認中...",
   "backgroundRefreshAria": "バックグラウンド更新中",
+  "listState": {
+    "secondsAgo": "{{count}}秒前の時点",
+    "minutesAgo": "{{count}}分前の時点",
+    "asOf": "{{time}}時点",
+    "refreshFailed": "更新失敗 · 最終確認 {{time}}",
+    "offlineCopy": "オフラインのコピー · {{time}}時点"
+  },
   "project": {
     "title": "プロジェクト一覧",
     "ariaLabel": "プロジェクト：{{name}}、{{count}}件のセッション",
@@ -1367,11 +1374,14 @@
     "scripts": "ランナー",
     "projectStatus": "プロジェクトステータス：{{details}}",
     "statusLoading": "状態を確認中…",
+    "statusFailed": "状態を確認できませんでした",
     "activeSessionsFormat": "{{active}}/{{total}}件のアクティブセッション",
     "activeCount": "アクティブ{{count}}件",
     "terminalsFormat": "ターミナル{{count}}台",
     "pendingQuestionCount": "選択待ち{{count}}件",
     "unreadSessionCount": "未読{{count}}件",
+    "unreadErrorCount": "エラー{{count}}件",
+    "unreadErrorCountLabel": "エラーで終わった未読の会話{{count}}件",
     "runnerRunningCount": "ランナー実行中{{count}}件",
     "runnerPausedCount": "ランナー一時停止中{{count}}件",
     "runnerErrorPausedCount": "エラーで停止したランナー{{count}}件"
@@ -2515,6 +2525,7 @@
       "CLAUDE_JSON_MERGED": "Claude Code に新しい場所の設定がすでにあるため、古い設定をそこに統合します。",
       "CLAUDE_JSON_UNPARSABLE": "~/.claude.json を読み取れなかったため、変更せずに残します。",
       "SQLITE_UNAVAILABLE": "Codex のスレッドインデックスは更新されません（Node.js 22.13 以降が必要）。移動したスレッドが Codex に表示されない場合があります。",
+      "ZSTD_UNAVAILABLE": "圧縮された Codex のスレッド記録は更新されません（Node.js 22.15 以降が必要）。これらのスレッドは古いパスを指したままになります。",
       "CODEX_DB_UNREADABLE": "Codex のスレッドインデックスを開けなかったため、変更せずに残します。",
       "CODEX_TRUST_CONFLICT": "Codex はすでに新しい場所を信頼しているため、古い信頼エントリはそのまま残します。",
       "GIT_UNAVAILABLE": "git が見つかりません。リンクされた worktree は手動で修復する必要があります（git worktree repair）。",

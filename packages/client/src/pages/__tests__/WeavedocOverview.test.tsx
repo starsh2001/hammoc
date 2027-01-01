@@ -130,7 +130,7 @@ describe('WeavedocOverview', () => {
   it('shows the WeaveDoc skeleton during loading alongside the base overview', () => {
     setupMocks({ project: makeProject('weavedoc'), isLoading: true });
 
-    const { container } = render(<WeavedocOverview />);
+    const { container } = render(<WeavedocOverview runs={null} />);
 
     expect(container.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0);
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('WeavedocOverview', () => {
   it('shows the inline error card with retry on fetch failure', () => {
     setupMocks({ project: makeProject('weavedoc'), error: '스캔 실패' });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.getByText('WeaveDoc 현황 로드 실패')).toBeInTheDocument();
@@ -153,7 +153,7 @@ describe('WeavedocOverview', () => {
   it('shows the stale notice instead of the error card when cached data is visible', () => {
     setupMocks({ project: makeProject('weavedoc'), data: populated, error: '스캔 실패' });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expect(screen.getByTestId('methodology-stale-notice')).toBeInTheDocument();
     expect(screen.queryByTestId('methodology-load-error')).not.toBeInTheDocument();
@@ -163,7 +163,7 @@ describe('WeavedocOverview', () => {
   it('renders the summary, human-turn, offer cards and the mine browser on success', () => {
     setupMocks({ project: makeProject('weavedoc'), data: populated });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expect(screen.getByText('WeaveDoc')).toBeInTheDocument();
     expect(screen.getByTestId('weavedoc-stat-truths')).toHaveTextContent('263');
@@ -187,7 +187,7 @@ describe('WeavedocOverview', () => {
     // yet; Story 45.4 sent them to the open-item sections, Story BS-57 to the board.
     setupMocks({ project: makeProject('weavedoc'), data: populated });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
     fireEvent.click(screen.getByTestId('weavedoc-human-notice').querySelector('summary')!);
     fireEvent.click(within(screen.getByTestId('weavedoc-human-hq')).getByRole('button'));
 
@@ -198,7 +198,7 @@ describe('WeavedocOverview', () => {
     setupMocks({ project: makeProject('weavedoc'), data: populated });
 
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
     scrollSpy.mockClear();
 
     fireEvent.click(screen.getByTestId('weavedoc-human-notice').querySelector('summary')!);
@@ -226,7 +226,7 @@ describe('WeavedocOverview', () => {
     });
 
     const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
     scrollSpy.mockClear();
 
     fireEvent.click(screen.getByTestId('weavedoc-human-notice').querySelector('summary')!);
@@ -259,7 +259,7 @@ describe('WeavedocOverview', () => {
       }),
     });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expect(screen.getByTestId('weavedoc-stat-truths')).toBeInTheDocument();
     expect(screen.getByTestId('weavedoc-current-unknown')).toBeInTheDocument();
@@ -285,7 +285,7 @@ describe('WeavedocOverview', () => {
     // cell that carries the same number as a statistic.
     setupMocks({ project: makeProject('weavedoc'), data: populated });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expect(screen.queryByTestId('weavedoc-human-fulltext')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('weavedoc-stat-fullText'));
@@ -299,7 +299,7 @@ describe('WeavedocOverview', () => {
   it('renders no WeaveDoc cards for non-WeaveDoc projects and skips the fetch', () => {
     setupMocks({ project: makeProject('none') });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expectCardsAbsent();
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
@@ -313,7 +313,7 @@ describe('WeavedocOverview', () => {
       envelopeMethodology: 'bmad',
     });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expectCardsAbsent();
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
@@ -335,7 +335,7 @@ describe('WeavedocOverview', () => {
       }),
     });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('WeaveDoc 아티팩트 파싱 오류');
@@ -364,7 +364,7 @@ describe('WeavedocOverview', () => {
       }),
     });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     const notice = screen.getByTestId('weavedoc-parse-notice');
@@ -405,7 +405,7 @@ describe('WeavedocOverview', () => {
       }),
     });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
     fireEvent.click(screen.getByTestId('weavedoc-parse-notice-toggle'));
 
     expect(screen.queryByTestId('weavedoc-parse-notice-action-1')).not.toBeInTheDocument();
@@ -435,7 +435,7 @@ describe('WeavedocOverview', () => {
       }),
     });
 
-    render(<WeavedocOverview />);
+    render(<WeavedocOverview runs={null} />);
 
     const alert = screen.getByRole('alert');
     // "1개" and not "2개": a notice must never inflate the failure count.
@@ -463,7 +463,7 @@ describe('WeavedocOverview', () => {
         data: makeGateBlockedWeavedocStatus('VER-V3-MIGRATE', { projectVersion: 3, configVersion: 3 }),
       });
 
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
 
       const banner = screen.getByTestId('weavedoc-version-banner-migration');
       expect(banner).toHaveTextContent('이주 필요');
@@ -497,7 +497,7 @@ describe('WeavedocOverview', () => {
           upgrade: { from: '0.12.7', to: '1.0.0', migrates: true },
         },
       });
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
       const offer = screen.getByTestId('weavedoc-upgrade-offer');
       expect(offer).toHaveTextContent('WeaveDoc 1.0.0');
       const banner = screen.getByTestId('weavedoc-version-banner-migration');
@@ -508,11 +508,11 @@ describe('WeavedocOverview', () => {
 
     it('offers a newer runtime on an open gate, and nothing without an offer', () => {
       setupMocks({ project: makeProject('weavedoc'), data: { ...populated, upgrade: { from: '0.12.7', to: '1.0.0', migrates: false } } });
-      const { unmount } = render(<WeavedocOverview />);
+      const { unmount } = render(<WeavedocOverview runs={null} />);
       expect(screen.getByTestId('weavedoc-upgrade-offer')).toHaveTextContent('0.12.7');
       unmount();
       setupMocks({ project: makeProject('weavedoc'), data: populated });
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
       expect(screen.queryByTestId('weavedoc-upgrade-offer')).not.toBeInTheDocument();
     });
 
@@ -531,14 +531,14 @@ describe('WeavedocOverview', () => {
           upgrade: { from: '0.12.7', to: '1.0.0', migrates: true },
         },
       });
-      const { rerender } = render(<WeavedocOverview />);
+      const { rerender } = render(<WeavedocOverview runs={null} />);
       fireEvent.click(screen.getByTestId('weavedoc-upgrade-button'));
       fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '올리기' }));
       expect(await screen.findByTestId('weavedoc-upgrade-done')).toBeInTheDocument();
       expect(mockRetry).toHaveBeenCalled();
       // The next status read finds a schema-4 mine and no offer.
       setupMocks({ project: makeProject('weavedoc'), data: populated });
-      rerender(<WeavedocOverview />);
+      rerender(<WeavedocOverview runs={null} />);
       expect(screen.queryByTestId(/^weavedoc-version-banner-/)).not.toBeInTheDocument();
       expect(screen.getByTestId('weavedoc-upgrade-done')).toBeInTheDocument();
       upgrade.mockRestore();
@@ -555,7 +555,7 @@ describe('WeavedocOverview', () => {
         }),
       });
 
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
 
       const alerts = screen.getAllByRole('alert');
       expect(alerts).toHaveLength(2);
@@ -583,7 +583,7 @@ describe('WeavedocOverview', () => {
         }),
       });
 
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
 
       const banner = screen.getByTestId('weavedoc-version-banner-migration');
       expect(banner).toHaveTextContent(
@@ -607,7 +607,7 @@ describe('WeavedocOverview', () => {
         }),
       });
 
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
 
       const alerts = screen.getAllByRole('alert');
       expect(alerts).toHaveLength(2);
@@ -633,7 +633,7 @@ describe('WeavedocOverview', () => {
         }),
       });
 
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
 
       const alerts = screen.getAllByRole('alert');
       expect(alerts).toHaveLength(2);
@@ -656,7 +656,7 @@ describe('WeavedocOverview', () => {
         }),
       });
 
-      render(<WeavedocOverview />);
+      render(<WeavedocOverview runs={null} />);
 
       // A fresh install is not a broken mine: nothing alarms.
       expect(screen.queryAllByRole('alert')).toHaveLength(0);
@@ -678,13 +678,13 @@ describe('WeavedocOverview', () => {
       projects: [makeProject('weavedoc'), other],
     } as ReturnType<typeof useProjectStore>);
     routeSlug.current = 'test-slug';
-    const { rerender } = render(<WeavedocOverview />);
+    const { rerender } = render(<WeavedocOverview runs={null} />);
 
     fireEvent.change(screen.getByTestId('weavedoc-search-input'), { target: { value: '잔금' } });
     expect(screen.getByTestId('weavedoc-search-input')).toHaveValue('잔금');
 
     routeSlug.current = 'other-slug';
-    rerender(<WeavedocOverview />);
+    rerender(<WeavedocOverview runs={null} />);
     expect(screen.getByTestId('weavedoc-search-input')).toHaveValue('');
     routeSlug.current = 'test-slug';
   });

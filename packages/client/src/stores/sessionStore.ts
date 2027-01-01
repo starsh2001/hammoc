@@ -4,9 +4,9 @@
  */
 
 import { create } from 'zustand';
-import type { SessionListItem, SessionContentScan } from '@hammoc/shared';
+import type { SessionListItem, SessionContentScan, SessionListResponse } from '@hammoc/shared';
 import { sessionsApi } from '../services/api/sessions';
-import { ApiError } from '../services/api/client';
+import { ApiError, type ReadSource, type SourcedRead } from '../services/api/client';
 import { getSocket } from '../services/socket';
 import i18n from '../i18n';
 
@@ -119,6 +119,13 @@ interface SessionState {
   /** @internal timestamp of last successful fetch */
   _lastFetchedAt: number;
   /**
+   * Story 66.4 (AC 1, 5): where the project's list shown came from and the moment it describes —
+   * a server answer, or a stored copy (drawn while nothing else could be). Null until a read of
+   * this project drew one. With `isLoading` / `isRefreshing` (reading) and `error` (the last read
+   * failed) it is the list's state the toolbar draws.
+   */
+  listSource: ReadSource | null;
+  /**
    * @internal the limit the last list read asked for (undefined = the whole list). A
    * reconnect re-reads the same window — the overview reads everything, the paged
    * screens their first page plus what "load more" appended (RU-03.1 v2 verify15 신규-A).
@@ -202,6 +209,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   _fetchVersion: 0,
   viewedRunnerOwner: null,
   _lastFetchedAt: 0,
+  listSource: null,
   _listLimit: undefined,
 
   // Actions
@@ -224,6 +232,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     if (state.currentProjectSlug !== projectSlug) {
       set({
         sessions: [],
+        listSource: null,
         currentProjectSlug: projectSlug,
         isSearching: false,
         searchQuery: '',
@@ -253,11 +262,24 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       _listLimit: options?.limit,
     });
     const fetchStartedAt = Date.now();
+    const current = () => get()._fetchVersion === fetchVersion && get()._searchVersion === searchVersion && get().currentProjectSlug === projectSlug;
+    // Story 66.4 (AC 1, 5): nothing drawn for this project yet — after a wait the stored copy is
+    // drawn while this read goes on. Never over a list a real answer drew (a copy is not newer
+    // than it), and not for a search (its result list is drawn as before).
+    const heard: { source?: ReadSource } = {};
+    const drawCopy = (copy: SessionListResponse, source: ReadSource) => {
+      if (!current() || get().listSource?.origin === 'server') return;
+      set({ sessions: withRecentChanges(copy.sessions, fetchStartedAt), hasMore: copy.hasMore, total: copy.total, contentScan: copy.contentScan ?? null, listSource: source, isLoading: false, isRefreshing: true });
+    };
     try {
       const { includeEmpty, searchQuery, searchContent, contentScanLimit } = get();
-      const apiOptions: { includeEmpty?: boolean; limit?: number; query?: string; searchContent?: boolean; contentScanLimit?: number } = {
+      const apiOptions: { includeEmpty?: boolean; limit?: number; query?: string; searchContent?: boolean; contentScanLimit?: number; read: SourcedRead<SessionListResponse> } = {
         includeEmpty,
         limit: options?.limit,
+        read: {
+          onSource: (source) => { heard.source = source; },
+          ...(!hasCachedData && get().listSource === null && !searchQuery ? { onCopy: drawCopy } : {}),
+        },
       };
       if (searchQuery) {
         apiOptions.query = searchQuery;
@@ -271,48 +293,24 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       }
       const response = await sessionsApi.list(projectSlug, apiOptions);
       // Discard stale response if a newer fetch or search was issued or project changed
-      if (get()._fetchVersion !== fetchVersion || get()._searchVersion !== searchVersion || get().currentProjectSlug !== projectSlug) {
+      if (!current()) {
         if (get()._fetchVersion === fetchVersion) set({ isLoading: false, isRefreshing: false });
         return;
       }
-      // Prevent API response from overwriting fresher socket-based streaming state.
-      // If a socket event arrived after this fetch started, the socket value is authoritative.
-      // Reconcile first, then prune — so entries valid for this fetch aren't deleted prematurely.
-      const sessions = recentStreamChanges.size > 0 || recentOwnerChanges.size > 0 || recentUnreadChanges.size > 0
-        ? response.sessions.map(s => {
-          let next = s;
-          const change = recentStreamChanges.get(s.sessionId);
-          if (change && change.at >= fetchStartedAt && (!!s.isStreaming) !== change.active) {
-            next = { ...next, isStreaming: change.active || undefined };
-          }
-          // Story 53.3: a newer socket ownership-change beats this fetch's row.
-          const ownerChange = recentOwnerChanges.get(s.sessionId);
-          if (ownerChange && ownerChange.at >= fetchStartedAt) {
-            next = withRunnerOwner(next, ownerChange.owner);
-          }
-          // SR-D v2 #19: a newer socket unread change beats this fetch's row.
-          const unreadChange = recentUnreadChanges.get(s.sessionId);
-          if (unreadChange && unreadChange.at >= fetchStartedAt && (!!s.unread) !== unreadChange.unread) {
-            next = { ...next, unread: unreadChange.unread || undefined };
-          }
-          return next;
-        })
-        : response.sessions;
-      // Prune all stale entries from the socket-change ledgers after reconciliation
-      const now = Date.now();
-      for (const [id, entry] of recentStreamChanges) {
-        if (now - entry.at > 10_000) recentStreamChanges.delete(id);
+      const source: ReadSource = heard.source ?? { origin: 'server', asOf: Date.now() };
+      if (source.origin === 'copy') {
+        // The service worker answered with its copy — the server was out of reach: the read
+        // failed. The copy is drawn only where no real answer drew the list.
+        const failed = { error: i18n.t('notification:session.networkError'), errorType: 'network' as const, isLoading: false, isRefreshing: false };
+        if (get().listSource?.origin === 'server') set(failed);
+        else set({ ...failed, sessions: withRecentChanges(response.sessions, fetchStartedAt), hasMore: response.hasMore, total: response.total, contentScan: response.contentScan ?? null, listSource: source });
+        return;
       }
-      for (const [id, entry] of recentOwnerChanges) {
-        if (now - entry.at > 10_000) recentOwnerChanges.delete(id);
-      }
-      for (const [id, entry] of recentUnreadChanges) {
-        if (now - entry.at > 10_000) recentUnreadChanges.delete(id);
-      }
-      set({ sessions, hasMore: response.hasMore, total: response.total, contentScan: response.contentScan ?? null, isLoading: false, isRefreshing: false, _lastFetchedAt: Date.now() });
+      const sessions = withRecentChanges(response.sessions, fetchStartedAt);
+      set({ sessions, hasMore: response.hasMore, total: response.total, contentScan: response.contentScan ?? null, listSource: source, isLoading: false, isRefreshing: false, _lastFetchedAt: source.asOf });
     } catch (err) {
       // Discard stale error if a newer fetch or search was issued or project changed
-      if (get()._fetchVersion !== fetchVersion || get()._searchVersion !== searchVersion || get().currentProjectSlug !== projectSlug) {
+      if (!current()) {
         if (get()._fetchVersion === fetchVersion) set({ isLoading: false, isRefreshing: false });
         return;
       }
@@ -378,6 +376,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   clearSessions: () =>
     set((prev) => ({
       sessions: [],
+      listSource: null,
       currentProjectSlug: null,
       hasMore: false,
       error: null,
@@ -716,6 +715,46 @@ const recentOwnerChanges = new Map<string, { owner: { instanceId: string; displa
 // SR-D v2 #19: same ledger for the unread mark — a fetch in flight when another screen
 // opened (or a turn end marked) a session must not put its stale dot back.
 const recentUnreadChanges = new Map<string, { unread: boolean; at: number }>();
+
+/**
+ * A list answer with the socket changes that arrived while it was read re-applied — a socket
+ * event after the read started is authoritative over the answer's row. Reconcile first, then
+ * prune, so entries valid for this read are not deleted prematurely.
+ */
+function withRecentChanges(listed: SessionListItem[], fetchStartedAt: number): SessionListItem[] {
+  const sessions = recentStreamChanges.size > 0 || recentOwnerChanges.size > 0 || recentUnreadChanges.size > 0
+    ? listed.map(s => {
+      let next = s;
+      const change = recentStreamChanges.get(s.sessionId);
+      if (change && change.at >= fetchStartedAt && (!!s.isStreaming) !== change.active) {
+        next = { ...next, isStreaming: change.active || undefined };
+      }
+      // Story 53.3: a newer socket ownership-change beats this fetch's row.
+      const ownerChange = recentOwnerChanges.get(s.sessionId);
+      if (ownerChange && ownerChange.at >= fetchStartedAt) {
+        next = withRunnerOwner(next, ownerChange.owner);
+      }
+      // SR-D v2 #19: a newer socket unread change beats this fetch's row.
+      const unreadChange = recentUnreadChanges.get(s.sessionId);
+      if (unreadChange && unreadChange.at >= fetchStartedAt && (!!s.unread) !== unreadChange.unread) {
+        next = { ...next, unread: unreadChange.unread || undefined };
+      }
+      return next;
+    })
+    : listed;
+  // Prune all stale entries from the socket-change ledgers after reconciliation
+  const now = Date.now();
+  for (const [id, entry] of recentStreamChanges) {
+    if (now - entry.at > 10_000) recentStreamChanges.delete(id);
+  }
+  for (const [id, entry] of recentOwnerChanges) {
+    if (now - entry.at > 10_000) recentOwnerChanges.delete(id);
+  }
+  for (const [id, entry] of recentUnreadChanges) {
+    if (now - entry.at > 10_000) recentUnreadChanges.delete(id);
+  }
+  return sessions;
+}
 
 // Debounce-refresh the session list per project so concurrent multi-project
 // streams each get their own refresh and rapid start/end bursts coalesce.

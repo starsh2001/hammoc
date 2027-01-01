@@ -7,9 +7,12 @@
  * (install / uninstall / marketplace-add). External CLI installs refresh the
  * "installed" badges automatically via the shared user-scope harness watcher
  * (AC2.b) — same socket event PluginPanel already listens to, no new channel.
+ *
+ * ISSUE-180: the card grid is virtualized by row (MarketplaceCardGrid) — only the
+ * cards near the viewport are in the DOM, however large the catalog.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import type { HarnessMarketplaceCatalogEntry } from '@hammoc/shared';
@@ -18,7 +21,7 @@ import {
   selectFilteredEntries,
 } from '../../stores/marketplaceStore';
 import { getSocket } from '../../services/socket';
-import { MarketplaceCard } from './harness/marketplace/MarketplaceCard';
+import { MarketplaceCardGrid } from './harness/marketplace/MarketplaceCardGrid';
 import { MarketplaceFilters } from './harness/marketplace/MarketplaceFilters';
 import { InstallGuideModal, type GuideMode } from './harness/marketplace/InstallGuideModal';
 
@@ -65,10 +68,15 @@ export function MarketplacePanel({ projectSlug }: Props) {
 
   const isForbidden = error?.code === 'HARNESS_FORBIDDEN';
 
-  const openInstall = (entry: HarnessMarketplaceCatalogEntry) =>
-    setModal({ mode: 'install', entryKey: entry.key });
-  const openUninstall = (entry: HarnessMarketplaceCatalogEntry) =>
-    setModal({ mode: 'uninstall', entryKey: entry.key });
+  // Stable, so a modal opening or closing does not re-render the (memoized) grid.
+  const openInstall = useCallback(
+    (entry: HarnessMarketplaceCatalogEntry) => setModal({ mode: 'install', entryKey: entry.key }),
+    [],
+  );
+  const openUninstall = useCallback(
+    (entry: HarnessMarketplaceCatalogEntry) => setModal({ mode: 'uninstall', entryKey: entry.key }),
+    [],
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -166,16 +174,7 @@ export function MarketplacePanel({ projectSlug }: Props) {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        {filtered.map((entry) => (
-          <MarketplaceCard
-            key={entry.key}
-            entry={entry}
-            onInstall={openInstall}
-            onUninstall={openUninstall}
-          />
-        ))}
-      </div>
+      <MarketplaceCardGrid entries={filtered} onInstall={openInstall} onUninstall={openUninstall} />
 
       {modal && (
         <InstallGuideModal

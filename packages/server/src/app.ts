@@ -57,6 +57,7 @@ import { freeTextJsonParser, globalJsonParser, payloadTooLargeHandler } from './
 import { hammocMcpService, HAMMOC_MCP_ROUTE } from './services/hammocMcpService.js';
 import { config } from './config/index.js';
 import { createLogger } from './utils/logger.js';
+import { slowRequestTimer } from './utils/requestTiming.js';
 
 // Initialize server i18n (Epic 22)
 import './i18n.js';
@@ -79,6 +80,10 @@ export async function createApp(): Promise<Express> {
   // come from extractRequestIP (utils/networkUtils.ts), which never trusts
   // forwarding headers unless TRUST_PROXY is set.
   app.set('trust proxy', config.server.trustProxy ? 1 : 'loopback');
+
+  // Story 66.3: a `slow-request:` line for any request slower than 300 ms to its response head —
+  // first, so body parsing, session and auth count too.
+  app.use(slowRequestTimer());
 
   // One-time log hint when a proxy is in front but proxy trust does not fit it.
   app.use((req, _res, next) => {

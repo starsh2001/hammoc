@@ -622,7 +622,7 @@ describe('Korean: no fixed final-consonant particle after a variable value', () 
    * strings fill these slots with scope badge words — `{{active}}` in `common` is a
    * methodology name.
    */
-  const CJK = String.raw`[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}　-〿！-／：-？]`;
+  const CJK = String.raw`[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF1F]`;
   const SCOPE_SLOT = String.raw`\{\{(?:scope|targetScope|sourceScope|active|shadowed)\}\}`;
   const SPACED_SCOPE_SLOT_CJK = new RegExp(`${CJK} ${SCOPE_SLOT}|${SCOPE_SLOT} ${CJK}`, 'u');
 

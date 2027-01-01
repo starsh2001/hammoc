@@ -64,8 +64,10 @@ describe('useStreaming', () => {
       messages: [],
       currentProjectSlug: 'test-project',
       currentSessionId: 'session-1',
+      loadState: null,
       isLoading: false,
       error: null,
+      historyProgress: 0,
     });
   });
 
@@ -2165,14 +2167,14 @@ describe('useStreaming', () => {
   });
 
   describe('handleStreamStatus — history load failure', () => {
+    /** A conversation just opened and asked for (Story 66.4: unknown → loading). */
+    const openLoading = () => {
+      useMessageStore.getState().openSession('test-project', 'session-1', false);
+      useMessageStore.getState().markHistoryLoading('session-1');
+    };
+
     it('surfaces the server load-error state instead of clearing to the empty view', () => {
-      useMessageStore.setState({
-        messages: [],
-        currentProjectSlug: 'test-project',
-        currentSessionId: 'session-1',
-        isLoading: true,
-        error: null,
-      });
+      openLoading();
 
       renderHook(() => useStreaming());
 
@@ -2181,24 +2183,139 @@ describe('useStreaming', () => {
       const state = useMessageStore.getState();
       expect(state.isLoading).toBe(false);
       expect(state.error).toBe('server');
+      expect(state.loadState).toBe('failed');
     });
 
-    it('clears a prior load error when a later join succeeds', () => {
-      useMessageStore.setState({
-        messages: [],
-        currentProjectSlug: 'test-project',
-        currentSessionId: 'session-1',
-        isLoading: true,
-        error: 'network',
-      });
+    // Story 66.4 (SM decision 5): the old rule — a status clears a prior load error —
+    // let a running turn's join (status before its history) end loading on an empty list.
+    it('a status alone does not recover a timed-out load; the conversation\'s history does', () => {
+      openLoading();
+      useMessageStore.getState().setLoadError('session-1', 'timeout');
 
       renderHook(() => useStreaming());
 
       mockSocket.trigger('stream:status', { active: false, sessionId: 'session-1' });
+      expect(useMessageStore.getState().error).toBe('timeout');
 
+      mockSocket.trigger('stream:history', { sessionId: 'session-1', messages: [{ id: 'm1', type: 'user', content: 'hi', timestamp: '2026-12-31T00:00:00Z' }] });
       const state = useMessageStore.getState();
+      expect(state.loadState).toBe('loaded');
       expect(state.isLoading).toBe(false);
       expect(state.error).toBeNull();
+    });
+  });
+
+  // Story 66.4 — the five states (SM decision 5) as the join's answers move them.
+  describe('history load state (Story 66.4)', () => {
+    const SID = 'session-1';
+    const msg = (id: string, type: 'user' | 'assistant' = 'user') => ({ id, type, content: id, timestamp: '2026-12-31T00:00:00Z' });
+
+    beforeEach(() => {
+      useMessageStore.getState().openSession('test-project', SID, false);
+      useMessageStore.getState().markHistoryLoading(SID);
+    });
+
+    it('a status — active or not, with or without historyPending — keeps loading', () => {
+      renderHook(() => useStreaming());
+
+      mockSocket.trigger('stream:status', { active: false, sessionId: SID });
+      expect(useMessageStore.getState().loadState).toBe('loading');
+      mockSocket.trigger('stream:status', { active: true, sessionId: SID, historyPending: true });
+      expect(useMessageStore.getState().loadState).toBe('loading');
+      expect(useMessageStore.getState().isLoading).toBe(true);
+    });
+
+    it('an empty history is the server\'s word: the empty state', () => {
+      renderHook(() => useStreaming());
+
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [], edition: 1 });
+
+      const state = useMessageStore.getState();
+      expect(state.loadState).toBe('empty');
+      expect(state.isLoading).toBe(false);
+      expect(state.error).toBeNull();
+    });
+
+    it('historyPending moves an unknown conversation to loading, never a shown one', () => {
+      useMessageStore.getState().openSession('test-project', SID, false);
+      renderHook(() => useStreaming());
+
+      mockSocket.trigger('stream:status', { active: true, sessionId: SID, historyPending: true });
+      expect(useMessageStore.getState().loadState).toBe('loading');
+
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [msg('h1')] });
+      mockSocket.trigger('stream:status', { active: true, sessionId: SID, historyPending: true });
+      expect(useMessageStore.getState().loadState).toBe('loaded');
+      expect(useMessageStore.getState().messages.map((m) => m.id)).toEqual(['h1']);
+    });
+
+    it('a late failure never takes down a conversation the screen shows', () => {
+      renderHook(() => useStreaming());
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [msg('h1')] });
+
+      mockSocket.trigger('stream:status', { active: false, sessionId: SID, historyLoadFailed: true });
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [], historyLoadFailed: true });
+
+      const state = useMessageStore.getState();
+      expect(state.loadState).toBe('loaded');
+      expect(state.error).toBeNull();
+      expect(state.messages.map((m) => m.id)).toEqual(['h1']);
+    });
+
+    it('a failed read the running turn\'s join waited for is the error state, and sets no canonical', () => {
+      renderHook(() => useStreaming());
+
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [], historyLoadFailed: true });
+
+      const state = useMessageStore.getState();
+      expect(state.loadState).toBe('failed');
+      expect(state.error).toBe('server');
+      expect(getCanonicalBaseline()).toBeNull();
+    });
+
+    it('a history that comes after the running turn\'s replay goes in front of the turn\'s entries', () => {
+      renderHook(() => useStreaming());
+      // The replay put the running turn's prompt in the list before the history came.
+      useMessageStore.getState().addMessages([msg('turn-prompt')]);
+
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [msg('h1'), msg('h2', 'assistant')], edition: 3 });
+
+      const state = useMessageStore.getState();
+      expect(state.messages.map((m) => m.id)).toEqual(['h1', 'h2', 'turn-prompt']);
+      expect(state.loadState).toBe('loaded');
+      // The canonical (the diff base) is the server's history alone.
+      expect(getCanonicalBaseline()?.messages.map((m) => m.id)).toEqual(['h1', 'h2']);
+    });
+
+    it('an empty history after the replay keeps the running turn\'s entries (a new conversation\'s first turn)', () => {
+      renderHook(() => useStreaming());
+      useMessageStore.getState().addMessages([msg('turn-prompt')]);
+
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [], edition: 1 });
+
+      const state = useMessageStore.getState();
+      expect(state.loadState).toBe('empty');
+      expect(state.messages.map((m) => m.id)).toEqual(['turn-prompt']);
+    });
+
+    it('a re-join\'s history replaces a settled list (as before)', () => {
+      renderHook(() => useStreaming());
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [msg('h1')] });
+      useMessageStore.getState().addMessages([msg('local')]);
+
+      mockSocket.trigger('stream:history', { sessionId: SID, messages: [msg('h1'), msg('h2', 'assistant')] });
+
+      expect(useMessageStore.getState().messages.map((m) => m.id)).toEqual(['h1', 'h2']);
+    });
+
+    it('read-progress notices count for the open conversation only', () => {
+      renderHook(() => useStreaming());
+
+      mockSocket.trigger('session:history-progress', { sessionId: SID, bytesRead: 1024 });
+      mockSocket.trigger('session:history-progress', { sessionId: 'other-session', bytesRead: 2048 });
+      mockSocket.trigger('session:history-progress', { sessionId: SID, bytesRead: 4096 });
+
+      expect(useMessageStore.getState().historyProgress).toBe(2);
     });
   });
 
@@ -2357,8 +2474,9 @@ describe('useStreaming', () => {
       // Simulate reconnection
       mockSocket.trigger('connect');
 
-      // Verify session:join was emitted (with projectSlug as second arg)
-      expect(mockSocket.emit).toHaveBeenCalledWith('session:join', 'session-1', 'test-project');
+      // Story 66.1: the chat screen re-joins the conversation, once per connection — the
+      // streaming hook only arms its give-up watch (it used to send a second session:join).
+      expect(mockSocket.emit).not.toHaveBeenCalledWith('session:join', 'session-1', 'test-project');
 
       // Before timeout: still streaming
       expect(useChatStore.getState().isStreaming).toBe(true);
@@ -2422,9 +2540,10 @@ describe('useStreaming', () => {
 
       renderHook(() => useStreaming());
 
-      // Wake → socket reconnects → session:join emitted and the 10s give-up timeout is armed.
+      // Wake → socket reconnects → the 10s give-up timeout is armed. The re-join itself is the
+      // chat screen's, once per connection (Story 66.1) — not sent from here.
       mockSocket.trigger('connect');
-      expect(mockSocket.emit).toHaveBeenCalledWith('session:join', 'session-1', 'test-project');
+      expect(mockSocket.emit).not.toHaveBeenCalledWith('session:join', 'session-1', 'test-project');
 
       // The server's stream:history / stream:status never arrives in time (slow response,
       // reconnect flap, or empty history). The give-up timeout fires its synthesized active:false.

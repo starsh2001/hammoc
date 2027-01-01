@@ -22,6 +22,7 @@ import {
   serializePlanReport,
   resolveStagingDir,
   buildSqliteExcludePatterns,
+  buildHistoryCacheExcludePatterns,
   CREDENTIAL_EXCLUSIONS,
   GLOBAL_BACKUP_ENTRIES,
   PROJECT_BACKUP_ENTRIES,
@@ -461,12 +462,13 @@ describe('backupPlan', () => {
     it('emits no bare pattern', async () => {
       const { excludePatterns } = await plan();
 
-      expect(excludePatterns).toHaveLength(SQLITE_EXCLUDE_EXTENSIONS.length);
+      // Story 66.2: plus the one history-cache pattern, anchored to the Claude records root.
+      expect(excludePatterns).toHaveLength(SQLITE_EXCLUDE_EXTENSIONS.length + 1);
       for (const pattern of excludePatterns) {
         // A bare `*.db` also matches an owner's .db attachment under <project>/.hammoc/uploads
         // and silently drops it — a data-loss feature inside a data-loss-prevention feature.
         expect(pattern.startsWith('*')).toBe(false);
-        expect(pattern.startsWith(roots.codexSessionsDir)).toBe(true);
+        expect(pattern.startsWith(roots.codexSessionsDir) || pattern.startsWith(roots.claudeProjectsDir)).toBe(true);
       }
     });
 
@@ -475,6 +477,65 @@ describe('backupPlan', () => {
       for (const ext of ['sqlite', 'sqlite-wal', 'sqlite-shm', 'sqlite-journal', 'db', 'db-wal', 'db-shm', 'db-journal']) {
         expect(patterns.some((p) => p.endsWith(`.${ext}`))).toBe(true);
       }
+    });
+  });
+
+  describe('Story 66.2 — the history caches stay out, anchored to the Claude records root', () => {
+    /**
+     * restic's exclude rule as documented: a pattern is compared component by component (`*`
+     * stays inside one component, `**` spans any number), and a folder that matches takes
+     * everything under it along.
+     */
+    const excludedBy = (patterns: string[], file: string): boolean => {
+      const parts = (p: string) => p.split(/[\\/]+/).filter(Boolean).map((s) => (isWindows ? s.toLowerCase() : s));
+      const glob = (pattern: string, name: string) =>
+        new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^\\\\/]*')}$`).test(name);
+      const match = (pattern: string[], target: string[]): boolean => {
+        if (pattern.length === 0) return true; // matched a folder `target` lies under
+        if (pattern[0] === '**') return Array.from({ length: target.length + 1 }, (_, i) => i).some((i) => match(pattern.slice(1), target.slice(i)));
+        return target.length > 0 && glob(pattern[0], target[0]) && match(pattern.slice(1), target.slice(1));
+      };
+      return patterns.some((p) => match(parts(p), parts(file)));
+    };
+
+    it('leaves out both caches of every project folder and nothing else of it', async () => {
+      const slugDir = path.join(roots.claudeProjectsDir, 'p1');
+      const { targetPaths, excludePatterns } = await plan();
+
+      expect(listed(targetPaths, roots.claudeProjectsDir)).toBe(true);
+      for (const cache of ['s1.json', 's2.claude-records', 's2.claude-meta', 's2.claude-meta.tmp']) {
+        expect(excludedBy(excludePatterns, path.join(slugDir, 'history-cache', cache))).toBe(true);
+      }
+      expect(excludedBy(excludePatterns, path.join(roots.claudeProjectsDir, 'other-slug', 'history-cache', 's.json'))).toBe(true);
+      // The same slug's transcripts, images and session index are backed up as before.
+      for (const kept of ['s2.jsonl', path.join('images', 's2', 'a.png'), 'sessions-index.json']) {
+        expect(excludedBy(excludePatterns, path.join(slugDir, kept))).toBe(false);
+      }
+    });
+
+    it('never reaches a folder of the same name under another root', async () => {
+      const { excludePatterns } = await plan();
+
+      for (const elsewhere of [
+        path.join(projectA, '.hammoc', 'history-cache', 'x.json'),
+        path.join(roots.codexSessionsDir, '2026', 'history-cache', 'x.json'),
+        path.join(home, 'history-cache', 'x.json'),
+        // Deeper inside a project folder: not the cache folder either.
+        path.join(roots.claudeProjectsDir, 'p1', 'sub', 'history-cache', 'x.json'),
+      ]) {
+        expect(excludedBy(excludePatterns, elsewhere)).toBe(false);
+      }
+      expect(buildHistoryCacheExcludePatterns(`${roots.claudeProjectsDir}${path.sep}`)).toEqual([
+        path.join(roots.claudeProjectsDir, '*', 'history-cache'),
+      ]);
+    });
+
+    it('keeps the sqlite patterns as they were', async () => {
+      const { excludePatterns } = await plan();
+
+      expect(excludePatterns.slice(0, SQLITE_EXCLUDE_EXTENSIONS.length)).toEqual(buildSqliteExcludePatterns(roots.codexSessionsDir));
+      expect(excludedBy(excludePatterns, path.join(roots.codexSessionsDir, '2026', 'state.sqlite'))).toBe(true);
+      expect(excludedBy(excludePatterns, path.join(projectA, '.hammoc', 'uploads', 'owner.db'))).toBe(false);
     });
   });
 

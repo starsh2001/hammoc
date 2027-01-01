@@ -18,7 +18,7 @@ import { HamiNotificationsList, type HamiHandOffSeed } from '../components/repre
 import { HamiRunsList } from '../components/representative/HamiRunsList';
 import type { HamiNewsPageState } from '../components/representative/HamiNewsChips';
 import { useChatStore } from '../stores/chatStore';
-import { generateUUID } from '../utils/uuid';
+import { createNewSessionId } from '../utils/createdSessions';
 
 function HamiPageFrame({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
   const { t } = useTranslation('common');
@@ -59,7 +59,7 @@ export function HamiNotificationsPage() {
   // filled through the input-fill channel, and the person sends it.
   const handOff = (seed: HamiHandOffSeed) => {
     useChatStore.getState().fillInput(seed.text, seed.mentions);
-    navigate(`/project/${projectSlug}/session/${generateUUID()}`);
+    navigate(`/project/${projectSlug}/session/${createNewSessionId()}`);
   };
 
   return (

@@ -47,7 +47,6 @@ let y: string; // a project elsewhere, moved to `p`
 let q: string; // where the project at `p` moves on to
 let slug: string;
 
-const exists = (f: string) => fs.access(f).then(() => true, () => false);
 const read = (f: string) => fs.readFile(f, 'utf-8').catch(() => null);
 const hooksFile = () => path.join(localBackupDir(slug), 'hooks.disabled.json');
 const mcpFile = () => path.join(localBackupDir(slug), 'mcp.disabled.json');
@@ -58,7 +57,13 @@ async function write(file: string, value: unknown): Promise<void> {
   await fs.writeFile(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'utf-8');
 }
 
-async function engineConfig(): Promise<Record<string, any>> {
+/** The fields of the engine config these tests read and write. */
+interface EngineConfig {
+  projects?: Record<string, { mcpServers?: Record<string, unknown> }>;
+  [key: string]: unknown;
+}
+
+async function engineConfig(): Promise<EngineConfig> {
   return JSON.parse((await read(getEngineConfigPath())) ?? '{}');
 }
 
@@ -263,6 +268,6 @@ describe('verify16 new-A — a turned-off local items folder whose owner record 
     await harnessHookService.updateHook(off, { enabled: true, expectedMtime: off.mtime });
     expect(await read(path.join(p, '.claude', 'settings.local.json'))).toContain('echo OLD-HOOK');
     await harnessMcpService.updateServer(await resolveMcpSource({ scope: 'local', name: 'old-mcp', projectSlug: slug }), 'old-mcp', { enabled: true });
-    expect((await engineConfig()).projects[engineProjectKey(p)].mcpServers['old-mcp']).toEqual({ command: 'old-mcp' });
+    expect((await engineConfig()).projects![engineProjectKey(p)].mcpServers!['old-mcp']).toEqual({ command: 'old-mcp' });
   }, 60_000);
 });

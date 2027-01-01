@@ -28,6 +28,7 @@ vi.mock('../claudeTranscriptCache.js', async (importOriginal) => {
 
 import { ClaudeTranscriptCache, claudeTranscriptCache, type TranscriptReadStats } from '../claudeTranscriptCache.js';
 import { parseJSONLFile } from '../historyParser.js';
+import type { ImageContentBlock, ToolResultContentBlock } from '@hammoc/shared';
 import { SessionBufferManager } from '../sessionBufferManager.js';
 
 const SID = 'session-1';
@@ -107,7 +108,7 @@ describe('ClaudeTranscriptCache', () => {
       await write(lines(user('u1', null), asst('a1', 'u1')));
       await expectEquivalent();
       const stats = await expectEquivalent();
-      expect(stats).toEqual({ outcome: 'hit', bytesRead: 32 });
+      expect(stats).toEqual({ outcome: 'hit', bytesRead: 32, copyBytesRead: 0 });
     });
   });
 
@@ -317,6 +318,8 @@ describe('ClaudeTranscriptCache', () => {
       const stats: TranscriptReadStats = { outcome: 'hit', bytesRead: 0 };
       expect(await claudeTranscriptCache.getRecords(file, stats)).toEqual(await parseJSONLFile(file));
       expect(stats.outcome).toBe('bypass');
+      // Story 66.4: counted from the parse's own reads (a join waiting on it reports them).
+      expect(stats.bytesRead).toBe((await fs.stat(file)).size);
       claudeTranscriptCache.bypass = false;
     });
 
@@ -386,9 +389,9 @@ describe('ClaudeTranscriptCache', () => {
       await write(lines(attachment('u1'), asst('a1', 'u1'), toolResultWithImage('u2', 'a1'), blob));
       const records = await parseJSONLFile(file);
       expect(records).toHaveLength(4); // nothing removed as a record
-      const [att, , tr, bl] = records as Array<Record<string, any>>;
-      expect(att.message.content[1].source.data).toBe(IMG); // a user's attachment is kept
-      const inner = tr.message.content[0].content;
+      const [att, , tr, bl] = records;
+      expect((att.message!.content[1] as ImageContentBlock).source.data).toBe(IMG); // a user's attachment is kept
+      const inner = (tr.message!.content[0] as ToolResultContentBlock).content as unknown[];
       expect(inner[0]).toEqual({ type: 'text', text: 'read ok' });
       expect(inner[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png' } });
       expect(tr.toolUseResult).toEqual({ type: 'image', file: { type: 'image/png', originalSize: 9 } });

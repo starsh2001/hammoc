@@ -469,6 +469,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
     fileName: string;
   }) => {
     const relativePath = `${commandPathOf(input.directoryPath, input.fileName)}.md`;
+    // eslint-disable-next-line no-useless-catch -- rethrown on purpose: the create modal catches it and shows the error inline
     try {
       await createCommand({
         scope: input.scope,
@@ -540,6 +541,7 @@ export function CommandPanel({ projectSlug, onOpenLintPreferences }: Props) {
               <span className="font-mono truncate">{node.name}</span>
               <span className="shrink-0 text-gray-500 dark:text-gray-400">{cardCount}</span>
             </button>
+            {/* eslint-disable-next-line no-constant-condition -- plugin dirs are copyable too; the scope check marks where a plugin-only exception would go */}
             {tree.scope !== 'plugin' || true /* plugin dirs also overrideable */ ? (
               <button
                 type="button"

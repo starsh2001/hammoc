@@ -8,7 +8,8 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { Plus, CheckSquare, CheckCheck, Trash2, X, Eye, EyeOff, RefreshCw, Loader2, Search, Pin, ChevronDown, Unplug, MoreVertical } from 'lucide-react';
 import { useSessionStore, sessionDeleteBlock, type SessionDeleteOutcome } from '../stores/sessionStore';
-import { BackgroundRefreshIndicator } from '../components/BackgroundRefreshIndicator';
+import { BackgroundRefreshIndicator, LIST_STATE_DELAY_MS } from '../components/BackgroundRefreshIndicator';
+import { useDelayedFlag } from '../hooks/useDelayedFlag';
 import { getSocket, joinProjectRoom, leaveProjectRoom } from '../services/socket';
 import { SessionListItem } from '../components/SessionListItem';
 import { SessionGroupCard } from '../components/SessionGroupCard';
@@ -24,7 +25,7 @@ import { useClickOutside } from '../hooks/useClickOutside';
 import { useOverlayEscape } from '../hooks/useOverlayEscape';
 import { toast } from 'sonner';
 import { sessionsApi } from '../services/api/sessions';
-import { generateUUID } from '../utils/uuid';
+import { createNewSessionId } from '../utils/createdSessions';
 import { useProjectStore } from '../stores/projectStore';
 import { HamiSessionsIntro } from '../components/representative/HamiSessionsIntro';
 
@@ -74,8 +75,12 @@ export function ProjectSessionsPage() {
     clearSearch,
     setSearchContent,
     currentProjectSlug,
+    listSource,
   } = useSessionStore();
   const skeletonCount = useSkeletonCount(5);
+  // Story 66.4 (AC 1): a re-read of the list a real answer drew dims the rows after a moment.
+  // A search's result list is drawn as before.
+  const rowsDimmed = useDelayedFlag(isRefreshing && listSource?.origin === 'server' && !searchQuery, LIST_STATE_DELAY_MS);
   // BS-45: the representative's residence — the Hami conversation list.
   const isHami = useProjectStore((s) =>
     s.projects.some((p) => p.projectSlug === projectSlug && p.isRepresentativeResidence),
@@ -321,7 +326,7 @@ export function ProjectSessionsPage() {
   const canSearchMore = searchContent && !!contentScan && contentScan.scanned < contentScan.scannable;
 
   const handleNewSession = useCallback(() => {
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
   }, [navigate, projectSlug]);
 
@@ -519,7 +524,11 @@ export function ProjectSessionsPage() {
             </>
           ) : (
             <>
-            <BackgroundRefreshIndicator isRefreshing={isRefreshing} className="ml-1" />
+            <BackgroundRefreshIndicator
+              isRefreshing={isRefreshing}
+              className="ml-1"
+              listState={searchQuery ? undefined : { source: listSource, failed: error !== null }}
+            />
             {/* The "New session" label is the one thing in the row that can give way:
                 the cluster and the button may shrink below their content (min-w-0) and
                 the label truncates, so a long translation or the refresh spinner can
@@ -733,7 +742,7 @@ export function ProjectSessionsPage() {
         )}
 
         {!isSearching && !isLoading && sessions.length > 0 && (
-          <div className="p-4 space-y-3">
+          <div className={`p-4 space-y-3 transition-opacity ${rowsDimmed ? 'opacity-60' : ''}`} data-testid="session-list-rows">
             {(() => {
               const renderSessionItem = (session: (typeof sessions)[number], nested = false) => (
                 <SessionListItem

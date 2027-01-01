@@ -174,7 +174,13 @@ describe('harnessBundleService — RU-10.2.1 v2 verify9 secrets policy on YAML',
     for (const text of [out.agent, out.command, out.skill, out.skillConf, out.bmad]) {
       expect(text).not.toContain(SECRET);
     }
-    const agent = readFrontmatter(out.agent) as Record<string, any>;
+    const agent = readFrontmatter(out.agent) as {
+      description: string;
+      tools: string[];
+      quoted: string[];
+      mcpServers: { gh: { env: { TOKEN: string } } };
+      extra: string[];
+    };
     expect(Object.keys(agent)).toEqual(['name', 'description', 'tools', 'quoted', 'mcpServers', 'extra', 'model']);
     expect(agent.description).toMatch(/^Calls API with \$\{[A-Z0-9_]+\}$/);
     expect(agent.tools[0]).toBe('Read');
@@ -182,10 +188,10 @@ describe('harnessBundleService — RU-10.2.1 v2 verify9 secrets policy on YAML',
     expect(agent.quoted[1]).toMatch(REF);
     expect(agent.mcpServers.gh.env.TOKEN).toMatch(REF);
     expect(agent.extra).toEqual(['plain item', expect.stringMatching(REF)]);
-    expect((readFrontmatter(out.command) as any)['allowed-tools'][1]).toMatch(REF);
-    expect((readFrontmatter(out.skill) as any).metadata.token).toMatch(REF);
-    expect((readYaml(out.skillConf) as any).servers.api.key).toMatch(REF);
-    const bmad = readYaml(out.bmad) as any;
+    expect((readFrontmatter(out.command) as { 'allowed-tools': string[] })['allowed-tools'][1]).toMatch(REF);
+    expect((readFrontmatter(out.skill) as { metadata: { token: string } }).metadata.token).toMatch(REF);
+    expect((readYaml(out.skillConf) as { servers: { api: { key: string } } }).servers.api.key).toMatch(REF);
+    const bmad = readYaml(out.bmad) as { extras: { apiKey: string }; plain: string };
     expect(bmad.extras.apiKey).toMatch(REF);
     expect(bmad.plain).toMatch(REF);
 

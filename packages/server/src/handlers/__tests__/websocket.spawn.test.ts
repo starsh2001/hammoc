@@ -40,6 +40,7 @@ import { notificationService } from '../../services/notificationService.js';
 import { projectService } from '../../services/projectService.js';
 import { engineFallbackService } from '../../services/engineFallbackService.js';
 import { isSnippetRef, resolveSnippet } from '../../utils/snippetResolver.js';
+import { sessionBufferManager } from '../../services/sessionBufferManager.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -75,6 +76,7 @@ vi.mock('fs', () => ({
 
 vi.mock('../../services/sessionBufferManager.js', () => ({
   sessionBufferManager: {
+    release: vi.fn(), reclaim: vi.fn().mockResolvedValue(undefined), verifyTakenOver: vi.fn().mockResolvedValue(true), // Story 66.2: buffer retention
     // SR-A v2 #7: a turn end drops the buffer of a session nobody is viewing.
     destroy: vi.fn(),
     setCanonicalReplacedListener: vi.fn(),
@@ -85,6 +87,9 @@ vi.mock('../../services/sessionBufferManager.js', () => ({
     get: vi.fn().mockReturnValue(undefined),
     reloadFromJSONL: vi.fn().mockResolvedValue([]),
     loadOnce: vi.fn(), // RU-01.2.1 v2 #59 (undefined = no first load)
+    fillOnce: vi.fn(), // Story 66.4 (undefined = nothing to read for)
+    reading: vi.fn(() => false), // Story 66.4
+    confirmNoHistory: vi.fn(), // Story 66.4
     // Story 57.2 edition bookkeeping — no buffer here, so no edition is stamped.
     stampSend: vi.fn().mockReturnValue(undefined),
     lastSent: vi.fn().mockReturnValue(undefined),
@@ -339,6 +344,8 @@ describe('Story 40.5: spawnSessionTurn', () => {
       expect(sessionId).toMatch(UUID_RE);
       // The stream is registered under the RETURNED id from the start (no rekey needed).
       expect(isSessionStreaming(sessionId)).toBe(true);
+      // Story 66.4 (AC 8 ④): a new conversation — a join during its first turn is told "no history" at once.
+      expect(sessionBufferManager.confirmNoHistory).toHaveBeenCalledWith(sessionId);
 
       // Detached turn completes → engine got the id as a creation option (not resume/fork).
       await waitFor(() => !isSessionStreaming(sessionId));
@@ -815,6 +822,7 @@ describe('Story 40.5: spawnSessionTurn', () => {
       await waitFor(() => isSessionStreaming(PARENT_ID));
       const parentToken = mcpSessionRegistry.issueForSession(PARENT_ID, { projectSlug: 'test-slug' });
       const sizeBefore = mcpSessionRegistry.size;
+      vi.mocked(sessionBufferManager.confirmNoHistory).mockClear();
 
       const res = await spawnSessionTurn({
         prompt: 'fork prompt',
@@ -828,6 +836,8 @@ describe('Story 40.5: spawnSessionTurn', () => {
       const forkId = (res as { ok: true; sessionId: string }).sessionId;
       expect(forkId).toBe(FORK_ID);
       expect(forkId).not.toBe(PARENT_ID);
+      // Story 66.4 (AC 8 ④): a fork is never "no history" — its copied turns are read on a join.
+      expect(sessionBufferManager.confirmNoHistory).not.toHaveBeenCalled();
       // The parent's running stream was never clobbered by the fork's stream keying.
       expect(isSessionStreaming(PARENT_ID)).toBe(true);
 

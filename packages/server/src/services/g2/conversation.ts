@@ -14,7 +14,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { GlassesSettings, HamiView } from './protocol.js';
-import { HammocClient, errorMessage, type RunOverrides, type SessionEventName } from './hammocClient.js';
+import { HammocClient, errorMessage, type ReplayedSessionEvent, type RunOverrides, type SessionEventData, type SessionEventName } from './hammocClient.js';
 import { formatReply, truncate } from './format.js';
 
 /** How long to keep waiting for message:complete after the turn-ended signal. Events may arrive out of order. */
@@ -227,7 +227,7 @@ export class ConversationThread extends EventEmitter<{ view: [view: HamiView] }>
     });
   }
 
-  private onSessionEvent(event: SessionEventName, data: any): void {
+  private onSessionEvent(event: SessionEventName, data: SessionEventData): void {
     if (event === 'session:created' && this.awaitingCreated && typeof data?.sessionId === 'string') {
       this.session = { ...this.awaitingCreated, sessionId: data.sessionId, provider: data.provider ?? 'claude' };
       this.awaitingCreated = null;
@@ -246,7 +246,7 @@ export class ConversationThread extends EventEmitter<{ view: [view: HamiView] }>
       case 'stream:buffer-replay': {
         // Joining a conversation replays the last turn's events. Whether a turn is actually running now
         // is known only from turnOpen (stream:status active arrives as true even for finished turns).
-        const events = (data?.events ?? []) as Array<{ event: string; data: any }>;
+        const events = data?.events ?? [];
         for (const e of events) this.onSessionEvent(e.event as SessionEventName, e.data);
         if (data?.turnOpen === true) {
           this.markWorking({});
@@ -351,9 +351,9 @@ export class ConversationThread extends EventEmitter<{ view: [view: HamiView] }>
    * When this turn started: the replayed user:message, otherwise the last user message in history,
    * otherwise the earliest tool call time.
    */
-  private turnStartFrom(events: Array<{ event: string; data: any }>): number | undefined {
+  private turnStartFrom(events: ReplayedSessionEvent[]): number | undefined {
     const userEvent = [...events].reverse().find((e) => e.event === 'user:message' && e.data?.timestamp);
-    const fromUser = userEvent ? Date.parse(userEvent.data.timestamp) : NaN;
+    const fromUser = userEvent?.data.timestamp ? Date.parse(userEvent.data.timestamp) : NaN;
     if (!Number.isNaN(fromUser)) return fromUser;
     const lastUser = [...this.history].reverse().find((m) => m.type === 'user');
     const fromHistory = lastUser ? Date.parse(lastUser.timestamp) : NaN;

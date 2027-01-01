@@ -319,6 +319,48 @@ describe('codexRolloutCache — tail-first cold open of a large file', () => {
   });
 });
 
+describe('codexRolloutCache — read progress (Story 66.4)', () => {
+  it('counts the bytes each call reads: the whole file cold, only the appended bytes after', async () => {
+    writeFileSync(rolloutPath, turn(1) + turn(2), 'utf-8');
+    const cache = new CodexRolloutCache();
+
+    const cold = { bytesRead: 0 };
+    await cache.getMessages({ ...request(), progress: cold });
+    expect(cold.bytesRead).toBe(Buffer.byteLength(turn(1) + turn(2)));
+
+    appendFileSync(rolloutPath, turn(3), 'utf-8');
+    const warm = { bytesRead: 0 };
+    const after = await cache.getMessages({ ...request(), progress: warm });
+    expect(warm.bytesRead).toBe(Buffer.byteLength(turn(3)));
+    expect(after.messages[after.messages.length - 1].content).toBe('answer 3');
+
+    const idle = { bytesRead: 0 };
+    await cache.getMessages({ ...request(), progress: idle });
+    expect(idle.bytesRead).toBe(0);
+    await cache.invalidate(SID, projectDir);
+  });
+
+  it('counts the tail windows a large cold open reads, not the background full build after it', async () => {
+    let content = '';
+    for (let n = 1; n <= 20; n++) content += turn(n, (n - 1) * 3);
+    writeFileSync(rolloutPath, content, 'utf-8');
+    const cache = new CodexRolloutCache({ tailThresholdBytes: 512, tailWindowsBytes: [700, 100_000], tailTargetMessages: 2 });
+
+    const tail = { bytesRead: 0 };
+    const first = await cache.getMessages({ ...request(), progress: tail });
+    expect(first.complete).toBe(false);
+    const counted = tail.bytesRead;
+    expect(counted).toBeGreaterThan(0);
+    expect(counted).toBeLessThan(Buffer.byteLength(content));
+
+    const full = await cache.getMessages(request({ waitComplete: true }));
+    expect(full.complete).toBe(true);
+    // The background sweep read the whole file, but not on the tail call's count.
+    expect(tail.bytesRead).toBe(counted);
+    await cache.invalidate(SID, projectDir);
+  });
+});
+
 describe('readRolloutTailLines', () => {
   it('drops the partial first line and reports window coverage', async () => {
     writeFileSync(rolloutPath, 'aaaa\nbbbb\ncccc\n', 'utf-8');

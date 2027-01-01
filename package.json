@@ -1,6 +1,6 @@
 {
   "name": "hammoc",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Browser workspace for building and maintaining software with Claude, Codex, or both",
   "type": "module",
   "license": "AGPL-3.0-only",

@@ -7,7 +7,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useStreaming } from '../useStreaming';
 import { useChatStore } from '../../stores/chatStore';
-import { usePreferencesStore } from '../../stores/preferencesStore';
 
 // Socket event handlers storage
 type SocketHandler = (...args: unknown[]) => void;

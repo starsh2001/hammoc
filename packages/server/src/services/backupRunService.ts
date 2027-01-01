@@ -33,7 +33,6 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type {
-  BackupDestination,
   BackupPlanReport,
   BackupRestoreDetail,
   BackupRestoreGuidance,
@@ -1148,7 +1147,9 @@ class BackupRunService {
       // (SR-C v2 #6) — a join would hand it out instead of reading the restored ones.
       sessionBufferManager.dropIdle();
       const projectsDir = projectService.getClaudeProjectsDir();
-      claudeTranscriptCache.invalidateDirectory(projectsDir);
+      // Story 66.2: every project's on-disk Claude copies go too (a restored copy describes the
+      // old records) — waited for, so the first open after the restore never reads one.
+      await claudeTranscriptCache.invalidateDirectory(projectsDir);
       const slugs = await fs.readdir(projectsDir, { withFileTypes: true }).catch(() => []);
       for (const entry of slugs) {
         if (!entry.isDirectory()) continue;

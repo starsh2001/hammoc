@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 
 import { readSessionTailState } from '../sessionTailState.js';
+import { claudeTranscriptCache } from '../../services/claudeTranscriptCache.js';
 
 /** The old bounded read's first window — fixtures larger than it pin the whole-transcript read. */
 const TAIL_SCAN_BYTES = 1024 * 1024;
@@ -38,6 +39,17 @@ describe('readSessionTailState (Story BS-20)', () => {
   const toolResult = (id: string, text = 'ok') => ({ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] });
   const notification = (toolUseId: string, status = 'completed') =>
     user([{ type: 'text', text: `<task-notification><task-id>t-1</task-id><status>${status}</status><summary>done</summary><tool-use-id>${toolUseId}</tool-use-id></task-notification>` }]);
+
+  it('Story 66.2: reads as a probe — named, so it never pushes a conversation\'s view out of the cache', async () => {
+    const reads = vi.spyOn(claudeTranscriptCache, 'getRecords');
+    try {
+      expect((await judge([assistant([{ type: 'text', text: 'done' }], 'end_turn')]))?.settled).toBe(true);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(reads.mock.calls[0][2]).toEqual({ purpose: 'probe', reader: 'tail' });
+    } finally {
+      reads.mockRestore();
+    }
+  });
 
   it('calls a finished turn settled (end_turn, nothing outstanding)', async () => {
     const state = await judge([

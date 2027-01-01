@@ -127,6 +127,7 @@ const PATHLESS_MIDDLEWARE = [
   'originGuard',
   'requestOriginMiddleware', // reads X-Hammoc-Socket-Id into request scope; registers no route (SR-C v2 #3)
   'payloadTooLargeHandler', // error handler: a body over a parser's limit answers JSON 413 (RU-09.1.2 v2 verify2)
+  'slowRequestTimer(', // times each request to its response head and logs the slow ones; registers no route (Story 66.3)
 ];
 /** Prefix-only middleware (guards and URL rewrites) — `app.use('<prefix>', middleware)` that registers no route. */
 const PREFIX_GUARDS = new Set([

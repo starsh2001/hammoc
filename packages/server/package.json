@@ -8,9 +8,9 @@
     "build": "tsc && node -e \"require('fs').cpSync('src/locales','dist/locales',{recursive:true});require('fs').cpSync('src/snippets','dist/snippets',{recursive:true})\"",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --exclude '**/**.integration.test.ts'",
-    "test:watch": "vitest --exclude '**/**.integration.test.ts'",
-    "test:coverage": "vitest run --coverage --exclude '**/**.integration.test.ts'",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "test:integration": "vitest run src/services/__tests__/chatService.integration.test.ts",
     "test:all": "vitest run"
   },

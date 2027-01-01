@@ -5,7 +5,11 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { buildStreamCallbacks, type CallbackBuilderDeps } from '../streamCallbacks';
+import type { BackgroundTaskTracker } from '../../utils/backgroundTaskTracker';
+import type { ChatResponse, StreamCallbacks } from '@hammoc/shared';
 import { createMcpCallRecorder, observabilityService } from '../../services/observabilityService';
+
+type ResultErrorData = Parameters<NonNullable<StreamCallbacks['onResultError']>>[0];
 
 describe('buildStreamCallbacks', () => {
   let mockEmit: ReturnType<typeof vi.fn>;
@@ -34,11 +38,11 @@ describe('buildStreamCallbacks', () => {
     let stopped = true;
     const { callbacks } = buildStreamCallbacks({ ...baseDeps, turnStopped: () => stopped });
 
-    callbacks.onResultError!({ subtype: 'error_during_execution' } as any);
+    callbacks.onResultError!({ subtype: 'error_during_execution' } as ResultErrorData);
     expect(mockEmit).not.toHaveBeenCalledWith('result:error', expect.anything());
 
     stopped = false;
-    callbacks.onResultError!({ subtype: 'error_api_rate_limit' } as any);
+    callbacks.onResultError!({ subtype: 'error_api_rate_limit' } as ResultErrorData);
     expect(mockEmit).toHaveBeenCalledWith('result:error', expect.objectContaining({ subtype: 'error_api_rate_limit' }));
   });
 
@@ -269,11 +273,11 @@ describe('buildStreamCallbacks', () => {
       const { callbacks } = buildStreamCallbacks({ ...baseDeps, mcpRecorder });
       callbacks.onSessionInit!('s9', {});
 
-      callbacks.onComplete!({ id: 'm1', sessionId: 's9', content: 'done' } as any);
+      callbacks.onComplete!({ id: 'm1', sessionId: 's9', content: 'done' } as ChatResponse);
       expect(mcpRecorder.onTurnEnd).toHaveBeenCalledWith('s9');
 
       mcpRecorder.onTurnEnd.mockClear();
-      callbacks.onResultError!({ message: 'boom' } as any);
+      callbacks.onResultError!({ subtype: 'error_during_execution', result: 'boom' });
       expect(mcpRecorder.onTurnEnd).toHaveBeenCalledWith('s9');
     });
 
@@ -282,7 +286,7 @@ describe('buildStreamCallbacks', () => {
       expect(() => {
         callbacks.onToolUse!({ id: 'tu1', name: 'Read', input: {}, status: 'pending' });
         callbacks.onToolResult!('tu1', { success: true });
-        callbacks.onComplete!({ id: 'm', sessionId: 's', content: '' } as any);
+        callbacks.onComplete!({ id: 'm', sessionId: 's', content: '' } as ChatResponse);
       }).not.toThrow();
     });
   });
@@ -321,7 +325,7 @@ describe('buildStreamCallbacks', () => {
 
       stopped = true; // Stop pressed while the tool ran
       callbacks.onToolResult!('tu1', { success: false, error: 'The user doesn\'t want to proceed with this tool use.' });
-      callbacks.onComplete!({ id: 'm1', sessionId: 's1', content: '' } as any);
+      callbacks.onComplete!({ id: 'm1', sessionId: 's1', content: '' } as ChatResponse);
       finishTurn();
       await settleAppends();
 
@@ -333,7 +337,7 @@ describe('buildStreamCallbacks', () => {
       callbacks.onSessionInit!('s1', {});
       callbacks.onToolUse!({ id: 'tu1', name: 'Read', input: {}, status: 'pending' });
       callbacks.onToolResult!('tu1', { success: true, output: 'ok' });
-      callbacks.onComplete!({ id: 'm1', sessionId: 's1', content: 'done' } as any);
+      callbacks.onComplete!({ id: 'm1', sessionId: 's1', content: 'done' } as ChatResponse);
       finishTurn();
       finishTurn();
       await settleAppends();
@@ -384,7 +388,7 @@ describe('buildStreamCallbacks', () => {
       const { callbacks, finishTurn } = buildStreamCallbacks({ ...baseDeps, mcpRecorder: recorder() });
       callbacks.onSessionInit!('s1', {});
       callbacks.onToolUse!({ id: 'tu1', name: 'Bash', input: {}, status: 'pending' });
-      callbacks.onResultError!({ subtype: 'error_during_execution' } as any);
+      callbacks.onResultError!({ subtype: 'error_during_execution' } as ResultErrorData);
       finishTurn();
       await settleAppends();
 
@@ -410,7 +414,7 @@ describe('buildStreamCallbacks', () => {
 
     it('SDK mode: does NOT feed the tracker from tool_use / tool_result (markers retired)', () => {
       const backgroundTracker = makeTracker();
-      const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode: 'sdk', backgroundTracker: backgroundTracker as any });
+      const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode: 'sdk', backgroundTracker: backgroundTracker as unknown as BackgroundTaskTracker });
 
       callbacks.onToolUse!({ id: 'tu1', name: 'Bash', input: { run_in_background: true }, status: 'pending' });
       callbacks.onToolResult!('tu1', { success: true, output: 'Command running in background with ID: b1' });
@@ -421,7 +425,7 @@ describe('buildStreamCallbacks', () => {
 
     it('CLI mode: DOES feed the tracker from tool_use / tool_result (its only signal)', () => {
       const backgroundTracker = makeTracker();
-      const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode: 'cli', backgroundTracker: backgroundTracker as any });
+      const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode: 'cli', backgroundTracker: backgroundTracker as unknown as BackgroundTaskTracker });
 
       callbacks.onToolUse!({ id: 'tu1', name: 'Bash', input: { run_in_background: true }, status: 'pending' });
       callbacks.onToolResult!('tu1', { success: true, output: 'Command running in background with ID: b1' });
@@ -433,10 +437,10 @@ describe('buildStreamCallbacks', () => {
     it('task_started registers on BOTH engines (poller seed, no markers)', () => {
       for (const engineMode of ['sdk', 'cli'] as const) {
         const backgroundTracker = makeTracker();
-        const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode, backgroundTracker: backgroundTracker as any });
+        const { callbacks } = buildStreamCallbacks({ ...baseDeps, engineMode, backgroundTracker: backgroundTracker as unknown as BackgroundTaskTracker });
 
-        callbacks.onTaskStarted!({ taskId: 't1', toolUseId: 'tu1', taskType: 'shell' } as any);
-        callbacks.onComplete!({ id: 'm', sessionId: 's', content: '' } as any);
+        callbacks.onTaskStarted!({ taskId: 't1', toolUseId: 'tu1', taskType: 'shell' });
+        callbacks.onComplete!({ id: 'm', sessionId: 's', content: '' } as ChatResponse);
 
         // The task id rides along: a resumed subagent's completion notice names
         // only the task, and the tracker maps it back to this tool_use_id.
@@ -455,9 +459,9 @@ describe('buildStreamCallbacks', () => {
         const backgroundTracker = makeTracker();
         // A stream per engine: the card is drawn once per task per stream (#30).
         const stream = { sessionId: `s-${engineMode}`, sockets: { size: 1 } };
-        const { callbacks } = buildStreamCallbacks({ ...baseDeps, stream, engineMode, backgroundTracker: backgroundTracker as any });
+        const { callbacks } = buildStreamCallbacks({ ...baseDeps, stream, engineMode, backgroundTracker: backgroundTracker as unknown as BackgroundTaskTracker });
 
-        callbacks.onTaskNotification!({ taskId: 't1', toolUseId: 'tu1', status: 'completed', summary: 'done' } as any);
+        callbacks.onTaskNotification!({ taskId: 't1', toolUseId: 'tu1', status: 'completed', summary: 'done' });
 
         if (engineMode === 'cli') {
           expect(backgroundTracker.trackTaskDone).toHaveBeenCalledWith('tu1');
@@ -510,7 +514,7 @@ describe('buildStreamCallbacks — completion card once per task per stream (RU-
     const emit = vi.fn();
     const trackTaskDone = vi.fn();
     const stream = { sessionId: 's1', sockets: { size: 1 } };
-    const { callbacks } = buildStreamCallbacks(depsFor(stream, emit, { engineMode: 'cli', backgroundTracker: { trackTaskDone } as any }));
+    const { callbacks } = buildStreamCallbacks(depsFor(stream, emit, { engineMode: 'cli', backgroundTracker: { trackTaskDone } as unknown as BackgroundTaskTracker }));
 
     callbacks.onTaskNotification!(notice);
     callbacks.onTaskNotification!({ ...notice });

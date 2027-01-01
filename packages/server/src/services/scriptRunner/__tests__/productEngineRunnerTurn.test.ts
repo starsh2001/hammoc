@@ -461,6 +461,34 @@ describe('SR-A v2 #3 — the resume leg waits out a detached follow-up before cl
   });
 });
 
+// Story 66.4 (QA REL-002): the follow-up the eviction waited out wrote its answer after the claim.
+// The history the hydration places stops at the stream's start, so that start is this turn's own
+// engine start — past the wait — and the answer counts as a prior turn.
+describe('Story 66.4 QA REL-002 — the Claude resume leg starts its turn after the eviction wait', () => {
+  it("moves the stream's start past the wait before the history loads", async () => {
+    streams.length = 0;
+    const claimedAt = Date.now() - 60_000;
+    vi.mocked(claimRunnerTurn).mockImplementationOnce(() => {
+      const stream = { pendingPermissions: new Map<string, unknown>(), startedAt: claimedAt };
+      streams.push(stream);
+      return { stream, emit: vi.fn() } as unknown as ReturnType<typeof claimRunnerTurn>;
+    });
+    let waitEndedAt = Number.NaN;
+    vi.mocked(evictResidentEngine).mockImplementationOnce(async () => {
+      waitEndedAt = Date.now();
+    });
+    const { hydrateSessionBuffer } = await import('../../../handlers/websocket.js');
+    let startAtHydration: number | undefined;
+    vi.mocked(hydrateSessionBuffer).mockImplementationOnce(async () => {
+      startAtHydration = (streams[0] as { startedAt?: number }).startedAt;
+    });
+    const engine = new ProductScriptEngine({ projectSlug: TEST_PROJECT, workingDirectory: home() });
+    await engine.send({ sessionId: 'S-cut', prompt: 'next', promptUuid: 'u-cut', mode: 'normal' } as EngineSendArgs).catch(() => undefined);
+    expect(startAtHydration).toBeGreaterThan(claimedAt);
+    expect(startAtHydration).toBeGreaterThanOrEqual(waitEndedAt);
+  });
+});
+
 describe('RU-14.3 v2 verify12 신규-A — the Claude resume leg keeps the text blocks of its stream apart', () => {
   const streamTurn = (chunks: Array<{ content: string; messageId?: string }>) =>
     vi.mocked(ChatService).mockImplementationOnce((() => ({

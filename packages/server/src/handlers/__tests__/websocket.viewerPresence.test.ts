@@ -30,7 +30,6 @@ import {
   stopSessionTurn,
   getProjectRelocationActivity,
   countResidentEnginesForCredentialChange,
-  hydrateSessionBuffer,
   startSessionTurn,
   isSessionFreeForRunner,
   getPendingQuestionCountsByProject,
@@ -67,6 +66,7 @@ vi.mock('fs', () => ({
 
 vi.mock('../../services/sessionBufferManager.js', () => ({
   sessionBufferManager: {
+    release: vi.fn(), reclaim: vi.fn().mockResolvedValue(undefined), verifyTakenOver: vi.fn().mockResolvedValue(true), // Story 66.2: buffer retention
     setCanonicalReplacedListener: vi.fn(),
     create: vi.fn(),
     rekey: vi.fn(),
@@ -75,6 +75,9 @@ vi.mock('../../services/sessionBufferManager.js', () => ({
     get: vi.fn().mockReturnValue(undefined),
     reloadFromJSONL: vi.fn().mockResolvedValue([]),
     loadOnce: vi.fn(), // RU-01.2.1 v2 #59 (undefined = no first load)
+    fillOnce: vi.fn(), // Story 66.4 (undefined = nothing to read for)
+    reading: vi.fn(() => false), // Story 66.4
+    confirmNoHistory: vi.fn(), // Story 66.4
     stampSend: vi.fn().mockReturnValue(undefined),
     lastSent: vi.fn().mockReturnValue(undefined),
     socketEdition: vi.fn().mockReturnValue(undefined),
@@ -741,12 +744,13 @@ describe('Story 63.1: viewer presence wiring', { timeout: 20000 }, () => {
     expect(resolved[0]).toMatchObject({ requestId: `tu-${sessionId}`, cancelled: true });
   });
 
-  it('SR-A v2 #7 a turn nobody watched drops its session buffer at the turn end', async () => {
+  // Story 66.2: the seam lets the buffer go (kept a few minutes, stamp-checked on a return) instead of dropping it.
+  it('SR-A v2 #7 a turn nobody watched lets its session buffer go at the turn end', async () => {
     const turn = await startTurn('claude', 'test-slug');
-    vi.mocked(sessionBufferManager.destroy).mockClear();
+    vi.mocked(sessionBufferManager.release).mockClear();
     turn.release();
     await turn.ended();
-    await waitFor(() => vi.mocked(sessionBufferManager.destroy).mock.calls.some((c) => c[0] === turn.sessionId));
+    await waitFor(() => vi.mocked(sessionBufferManager.release).mock.calls.some((c) => c[0] === turn.sessionId));
   });
 
   it('SR-A v2 #7 a turn someone is viewing keeps its buffer', async () => {
@@ -755,122 +759,17 @@ describe('Story 63.1: viewer presence wiring', { timeout: 20000 }, () => {
     socket.emit('session:join', turn.sessionId, 'test-slug');
     await settle();
     vi.mocked(sessionBufferManager.destroy).mockClear();
+    vi.mocked(sessionBufferManager.release).mockClear();
     turn.release();
     await turn.ended();
     await settle();
     expect(vi.mocked(sessionBufferManager.destroy).mock.calls.some((c) => c[0] === turn.sessionId)).toBe(false);
+    expect(vi.mocked(sessionBufferManager.release).mock.calls.some((c) => c[0] === turn.sessionId)).toBe(false);
   });
 
-  it('SR-A v2 #13 a screen joining while a headless turn loads its history gets the history once it lands', async () => {
-    const sessionId = crypto.randomUUID();
-    const claimed = claimRunnerTurn(sessionId, new AbortController(), 'test-slug')!;
-    let loaded = false;
-    const earlier = [{ id: 'h1', type: 'user', content: 'earlier turn', timestamp: '2026-11-01T00:00:00.000Z' }];
-    vi.mocked(sessionBufferManager.get).mockImplementation(
-      ((id: string) => (id === sessionId ? { messages: loaded ? earlier : [] } : undefined)) as never,
-    );
-    let finishLoad!: () => void;
-    vi.mocked(sessionBufferManager.reloadFromJSONL).mockImplementationOnce(
-      () => new Promise((resolve) => { finishLoad = () => { loaded = true; resolve([] as never); }; }),
-    );
-    try {
-      const hydrating = hydrateSessionBuffer(sessionId, 'test-slug');
-      const socket = await connectClient();
-      const histories: unknown[] = [];
-      socket.on('stream:history', (d: unknown) => histories.push(d));
-      socket.emit('session:join', sessionId, 'test-slug');
-      await waitFor(() => claimed.stream.sockets.size === 1);
-      expect(histories).toHaveLength(0);
-
-      finishLoad();
-      await hydrating;
-      await waitFor(() => histories.length === 1);
-    } finally {
-      vi.mocked(sessionBufferManager.get).mockReset();
-      vi.mocked(sessionBufferManager.get).mockReturnValue(undefined);
-      claimed.stream.status = 'completed';
-    }
-  });
-
-  // Verify round 1: the gap between the claim (empty buffer) and the load starting — the runner's
-  // resume leg waits there for a resident engine's detached follow-up (SR-A v2 #3).
-  it('SR-A v2 #13 a screen joining after the claim but before the history load starts still gets the history', async () => {
-    const sessionId = crypto.randomUUID();
-    const claimed = claimRunnerTurn(sessionId, new AbortController(), 'test-slug')!;
-    let loaded = false;
-    const earlier = [{ id: 'h1', type: 'user', content: 'earlier turn', timestamp: '2026-11-01T00:00:00.000Z' }];
-    vi.mocked(sessionBufferManager.get).mockImplementation(
-      ((id: string) => (id === sessionId ? { messages: loaded ? earlier : [] } : undefined)) as never,
-    );
-    // Keyed to this session: a late turn-end reload of an earlier case must not "load" it.
-    vi.mocked(sessionBufferManager.reloadFromJSONL).mockImplementation(async (id: string) => {
-      if (id === sessionId) loaded = true;
-      return [] as never;
-    });
-    try {
-      const socket = await connectClient();
-      const histories: unknown[] = [];
-      socket.on('stream:history', (d: unknown) => histories.push(d));
-      socket.emit('session:join', sessionId, 'test-slug');
-      await waitFor(() => claimed.stream.sockets.size === 1);
-      expect(histories).toHaveLength(0);
-
-      await hydrateSessionBuffer(sessionId, 'test-slug');
-      await waitFor(() => histories.length === 1);
-    } finally {
-      vi.mocked(sessionBufferManager.get).mockReset();
-      vi.mocked(sessionBufferManager.get).mockReturnValue(undefined);
-      vi.mocked(sessionBufferManager.reloadFromJSONL).mockReset();
-      vi.mocked(sessionBufferManager.reloadFromJSONL).mockResolvedValue([] as never);
-      claimed.stream.status = 'completed';
-    }
-  });
-
-  // Verify round 2: the claim lands while the join is still reading the permission memory, so the
-  // join's re-check (not the direct live join) hands the screen to the running stream.
-  it('SR-A v2 #13 a screen whose join re-check finds a fresh headless turn still gets the history', async () => {
-    const sessionId = crypto.randomUUID();
-    let loaded = false;
-    const earlier = [{ id: 'h1', type: 'user', content: 'earlier turn', timestamp: '2026-11-01T00:00:00.000Z' }];
-    vi.mocked(sessionBufferManager.get).mockImplementation(
-      ((id: string) => (id === sessionId ? { messages: loaded ? earlier : [] } : undefined)) as never,
-    );
-    vi.mocked(sessionBufferManager.reloadFromJSONL).mockImplementation(async (id: string) => {
-      if (id === sessionId) loaded = true;
-      return [] as never;
-    });
-    let claimed: ReturnType<typeof claimRunnerTurn> = null;
-    try {
-      const socket = await connectClient();
-      // Hold every preference read from here on — the join's permission-memory read among them.
-      const heldPrefs: Array<() => void> = [];
-      vi.mocked(preferencesService.readPreferences).mockImplementation(
-        () => new Promise((resolve) => { heldPrefs.push(() => resolve({} as never)); }),
-      );
-      const histories: unknown[] = [];
-      socket.on('stream:history', (d: unknown) => histories.push(d));
-      const statuses: Array<{ active: boolean }> = [];
-      socket.on('stream:status', (d: { active: boolean }) => statuses.push(d));
-      socket.emit('session:join', sessionId, 'test-slug');
-      await waitFor(() => heldPrefs.length > 0 && ioServer.sockets.adapter.rooms.get(`session:${sessionId}`)?.size === 1);
-      claimed = claimRunnerTurn(sessionId, new AbortController(), 'test-slug')!;
-      expect(claimed.stream.sockets.size).toBe(1); // already in the room, not yet given the history
-      vi.mocked(preferencesService.readPreferences).mockResolvedValue({} as never);
-      for (const release of heldPrefs) release();
-      await waitFor(() => statuses.some((s) => s.active));
-      expect(histories).toHaveLength(0);
-
-      await hydrateSessionBuffer(sessionId, 'test-slug');
-      await waitFor(() => histories.length === 1);
-    } finally {
-      vi.mocked(preferencesService.readPreferences).mockResolvedValue({} as never);
-      vi.mocked(sessionBufferManager.get).mockReset();
-      vi.mocked(sessionBufferManager.get).mockReturnValue(undefined);
-      vi.mocked(sessionBufferManager.reloadFromJSONL).mockReset();
-      vi.mocked(sessionBufferManager.reloadFromJSONL).mockResolvedValue([] as never);
-      if (claimed) claimed.stream.status = 'completed';
-    }
-  });
+  // SR-A v2 #13 (a screen joining while a headless turn has not loaded its history yet) moved
+  // to websocket.historyPending.test.ts with Story 66.4: the history now comes through the buffer
+  // manager's first-read gate, exercised there against the real manager.
 
   it('SR-A v2 #15 the account-switch count includes a runner resume turn on an engine outside the registry', async () => {
     const sessionId = crypto.randomUUID();

@@ -80,6 +80,9 @@ const workingDirectoryOf = (projectSlug: string): string | undefined =>
  * an empty folder would only be refused by the server (RU-03.2.2 v2 #11).
  */
 export function startSessionWithPrompt(opts: StartSessionWithPromptOptions): string {
+  // Not createNewSessionId (Story 66.4, SM decision 6): the first turn goes out before
+  // the screen opens, so this is no empty conversation — the screen waits for the
+  // server's answer with the running turn under the loading skeleton.
   const sessionId = generateUUID();
   // Every caller goes on to show this conversation; its screen may mount after an
   // engine handoff was announced and must still follow it (RU-03.2.1 v2 #36).

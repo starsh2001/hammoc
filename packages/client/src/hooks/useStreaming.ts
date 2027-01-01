@@ -17,8 +17,7 @@ import { useShallow } from 'zustand/react/shallow';
 import i18n from '../i18n';
 import { getSocket } from '../services/socket';
 import { useChatStore, appendEngineNotice, isCompactionCommand } from '../stores/chatStore';
-import { useMessageStore, getCanonicalBaseline, setCanonicalBaseline, resetHistoryPrefixRequest, WHOLE_HISTORY, type HistoryWindowState } from '../stores/messageStore';
-import { usePreferencesStore } from '../stores/preferencesStore';
+import { useMessageStore, getCanonicalBaseline, setCanonicalBaseline, resetHistoryPrefixRequest, isHistorySettled, WHOLE_HISTORY, type HistoryWindowState } from '../stores/messageStore';
 import { debugLog, debugLogger, setCLILogSocket } from '../utils/debugLogger';
 // Story 47.5: the live-segments → history conversion moved to utils so the stop watchdog (here),
 // the reconnect give-up path (here) and the send moment (chatStore) share ONE transform.
@@ -218,6 +217,16 @@ export function useStreaming() {
     // before its canonical came back. That canonical (the late resync reply) still becomes the
     // diff base, but it describes the finished turn — it must not end or replace the next one.
     let orphanedResync: string | null = null;
+    // Story 66.4 (QA REL-001): the running turn whose join said its history follows the turn's
+    // replay (historyPending on an active stream). While that turn runs, a history the server
+    // sends for the conversation holds only what came before the turn (the turn's lines are the
+    // replay's), so it goes in front of the turn's entries even on a screen that already shows
+    // the conversation. QA REL-003: the mark is that turn's (its turn counter), not the next
+    // history's — a just-ended turn's join gets its history as the turn end, and a re-join while
+    // the read is in flight (the watchdog's, leaving and coming back) gets the same history again.
+    // It is over once the turn ends on this screen (every turn end ticks the counter) or the
+    // socket drops.
+    let historyAfterReplay: { sessionId: string; turn: number } | null = null;
     const orphanResync = (sessionId: string) => {
       orphanedResync = sessionId;
       // A reply that never comes must not swallow a later join's history.
@@ -1126,7 +1135,7 @@ export function useStreaming() {
     };
 
     // Handle stream:status — server tells us if a background stream exists
-    const handleStreamStatus = (data: { active: boolean; sessionId: string; permissionMode?: PermissionMode; historyLoadFailed?: boolean; provider?: 'claude' | 'codex'; codexSettings?: CodexSessionSettings; lastResultError?: ResultErrorData; claudeModel?: string; claudeEffort?: ThinkingEffort; runnerOwner?: { instanceId: string; displayName?: string } | null; runnerTurn?: boolean }) => {
+    const handleStreamStatus = (data: { active: boolean; sessionId: string; permissionMode?: PermissionMode; historyLoadFailed?: boolean; historyPending?: boolean; provider?: 'claude' | 'codex'; codexSettings?: CodexSessionSettings; lastResultError?: ResultErrorData; claudeModel?: string; claudeEffort?: ThinkingEffort; runnerOwner?: { instanceId: string; displayName?: string } | null; runnerTurn?: boolean }) => {
       const chatState = useChatStore.getState();
       debugLog.stream('stream:status', {
         active: data.active,
@@ -1138,16 +1147,14 @@ export function useStreaming() {
         msgCount: useMessageStore.getState().messages.length,
       });
 
-      // Session join complete — clear loading indicator.
-      // When the join sends a stream:history it comes before this, so its messages
-      // are set — but a join that hands over a running or just-ended turn may send
-      // none (empty buffer) or one that predates the turn-end re-read. Loaded here
-      // means joined, not settled: data.active says the turn end still brings the
-      // settled history (RU-03.2.1 v2 verify29 #38).
-      // Only clear for the currently viewed session to avoid rapid-switch races.
-      // historyLoadFailed (server could not read the transcript) surfaces the
-      // retryable error state instead — rendering the empty new-session view over
-      // an existing session would let a send go out without resume.
+      // Story 66.4 (SM decision 5): the join's status no longer ends loading — only
+      // the conversation's history (stream:history, even an empty one), a turn end's
+      // or a failure does. The old rule let a running turn's join, whose history comes
+      // after the status, draw the new-session view over a conversation with history
+      // (and a send from it skipped resume). historyPending = the history follows;
+      // historyLoadFailed (an idle join could not read the transcript) = the
+      // retryable error state, unless the screen already shows the conversation.
+      // Only for the currently viewed session to avoid rapid-switch races.
       const msgStore = useMessageStore.getState();
       if (msgStore.currentSessionId && msgStore.currentSessionId !== data.sessionId) return;
       // The join's answer carries the conversation's runner owner (RU-03.2.1 v2 verify23 #29);
@@ -1160,13 +1167,17 @@ export function useStreaming() {
         restoreCodexRuntimeSettings(data.codexSettings);
       }
       restoreClaudeSelection(data);
-      if (!msgStore.currentSessionId || msgStore.currentSessionId === data.sessionId) {
+      if (msgStore.currentSessionId === data.sessionId) {
         if (data.historyLoadFailed) {
-          useMessageStore.setState({ isLoading: false, error: 'server' });
-        } else {
-          // Also clears a prior load error: a successful re-join (watchdog retry
-          // or manual retry) recovers the view.
-          useMessageStore.setState({ isLoading: false, error: null });
+          msgStore.setLoadError(data.sessionId, 'server');
+        } else if (data.historyPending) {
+          msgStore.markHistoryLoading(data.sessionId);
+          if (data.active) historyAfterReplay = { sessionId: data.sessionId, turn: useChatStore.getState().streamCompleteCount };
+        } else if (!isHistorySettled(msgStore.loadState)) {
+          // A join answers with its history first or says it follows — a status
+          // with neither is a turn-start signal (or a server breaking that rule):
+          // loading stands, and the watchdog covers a history that never comes.
+          debugLog.stream('stream:status before the history — still loading', { sessionId: data.sessionId, loadState: msgStore.loadState });
         }
       }
 
@@ -1360,12 +1371,15 @@ export function useStreaming() {
       setCanonicalBaseline(null);
       // Story 57.3: an earlier-page request on the dead socket never gets answered.
       resetHistoryPrefixRequest();
+      // Story 66.4: nor does a history its join said would follow the replay.
+      historyAfterReplay = null;
       // Keep streaming state - wait for reconnect
     };
 
-    // Handle successful reconnection — re-join session mid-stream.
-    // Initial background-stream probe is handled by ChatPage's emitJoin,
-    // so this only fires for genuine reconnections while already streaming.
+    // Handle successful reconnection mid-stream. The re-join itself is the chat screen's
+    // connect handler, once per connection (Story 66.1 — this handler used to send a
+    // second session:join); its stream:history / buffer replay carries the turn on. This
+    // only arms the give-up watchdog, which that re-join's stream:status clears.
     const handleReconnect = () => {
       // A connection attempt owns one timer; network flaps must not orphan the previous one.
       if (reconnectTimeoutId) {
@@ -1383,10 +1397,7 @@ export function useStreaming() {
       const sessionId = state.streamingSessionId
         || useMessageStore.getState().currentSessionId;
       if (sessionId && sessionId !== 'pending') {
-        const currentProjectSlug = useMessageStore.getState().currentProjectSlug;
-        debugLog.reconnect('session:join emitted', { sessionId, projectSlug: currentProjectSlug });
-        socket.emit('session:join', sessionId, currentProjectSlug ?? undefined);
-
+        debugLog.reconnect('reconnect watchdog armed', { sessionId });
         // Set timeout — if no stream:status received, assume stream completed.
         // Like the stop watchdog, it acts only on the turn it was armed for — which may be a send
         // whose start stamp the 1s waiting UI has not filled yet (isArmedTurn).
@@ -1571,8 +1582,9 @@ export function useStreaming() {
 
       /** True when the authoritative history already holds this task's confirmed card.
        *  toolUseId is the shared identity (TaskNotificationData ↔ HistoryMessage.taskToolUseId).
-       *  stream:history lands before buffer-replay on the same socket, so this reads the
-       *  settled state for this join. */
+       *  A ready history lands before buffer-replay on the same socket, so this reads the
+       *  settled state for this join. Story 66.4: one still being read lands after it — cut
+       *  at the running turn's start, so it holds none of the cards this replay carries. */
       const taskCardInHistory = (toolUseId?: string): boolean => {
         if (!toolUseId) return false;
         const store = useMessageStore.getState();
@@ -2466,6 +2478,13 @@ export function useStreaming() {
         });
       }
       restoreClaudeSelection(data);
+      if (data.historyLoadFailed) {
+        // Story 66.4: the read a running turn's join waited for failed — no history
+        // came, so nothing here is a canonical (the error state, unless the screen
+        // already shows the conversation).
+        useMessageStore.getState().setLoadError(data.sessionId, 'server');
+        return;
+      }
       // Story 57.2: an edition marks the buffer's canonical → it becomes the diff
       // base, even when empty. No edition (older server) → no base.
       // Story 57.3: the payload may be only the window of that canonical — the base
@@ -2493,9 +2512,22 @@ export function useStreaming() {
         debugLog.stream('late resync reply after the next turn opened — baseline only', { sessionId: data.sessionId, edition: data.edition });
         return;
       }
-      if (data.messages.length > 0) {
-        useMessageStore.getState().setMessages(data.messages, window);
-      }
+      // Story 66.4: an empty history is the server's word that the conversation has
+      // none (the new-session view) — no longer dropped as "nothing came". One that
+      // comes while a replayed turn still runs keeps that turn's entries after it (QA
+      // REL-001); the mark stays for that turn's next one (QA REL-003).
+      const mark = historyAfterReplay;
+      const afterReplay = !!mark && mark.sessionId === data.sessionId
+        && mark.turn === useChatStore.getState().streamCompleteCount;
+      if (!afterReplay) historyAfterReplay = null;
+      useMessageStore.getState().receiveHistory(data.messages, window, afterReplay);
+    };
+
+    // Story 66.4: the read this conversation's join waits for moved forward — the
+    // screen's history watchdog restarts its clocks (no notice = stuck, as before).
+    const handleHistoryProgress = (data: { sessionId: string; bytesRead: number }) => {
+      debugLog.stream('session:history-progress', data);
+      useMessageStore.getState().noteHistoryProgress(data.sessionId);
     };
 
     // Story 27.1: stream:complete-messages — single completion signal after JSONL flush.
@@ -2676,6 +2708,7 @@ export function useStreaming() {
     };
 
     socket.on('stream:history', handleStreamHistory);
+    socket.on('session:history-progress', handleHistoryProgress);
     socket.on('stream:history-prefix', handleStreamHistoryPrefix);
     socket.on('stream:complete-messages', handleStreamCompleteMessages);
     socket.on('stream:status', handleStreamStatus);
@@ -2827,6 +2860,7 @@ export function useStreaming() {
       socket.off('rateLimit:update', handleRateLimitUpdate);
       socket.off('apiHealth:update', handleApiHealthUpdate);
       socket.off('stream:history', handleStreamHistory);
+      socket.off('session:history-progress', handleHistoryProgress);
       socket.off('stream:history-prefix', handleStreamHistoryPrefix);
       socket.off('stream:complete-messages', handleStreamCompleteMessages);
       socket.off('stream:status', handleStreamStatus);

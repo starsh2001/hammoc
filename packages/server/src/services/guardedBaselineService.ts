@@ -71,6 +71,7 @@ import {
   writeSlugRecordOwner,
 } from '../utils/slugRecordAside.js';
 import { normalizeContextBuilderManifest } from '../utils/contextBuilderManifest.js';
+import { markNotReusable } from '../utils/readScope.js';
 import type { UnfinishedMove } from './agentRepoMoveBundle.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -381,6 +382,8 @@ class GuardedBaselineService {
     for (const dir of [resolveMethodologyArchiveRoot(slug), localBackupDir(slug)]) {
       await settleSlugRecord(dir, projectPath, options).catch((err) => {
         log.warn(`could not settle ${dir} for ${projectPath}: ${err instanceof Error ? err.message : String(err)}`);
+        // Left for the next read — which a project-list entry made now must not skip (Story 66.3).
+        markNotReusable();
       });
     }
   }
@@ -504,6 +507,7 @@ class GuardedBaselineService {
         if (claim && present) {
           await writeSlugRecordOwner(dir, projectPath).catch((err) => {
             log.warn(`could not record the owner of the guarded baseline of ${projectPath}: ${err instanceof Error ? err.message : String(err)}`);
+            markNotReusable();
           });
         }
         return true;
@@ -524,6 +528,7 @@ class GuardedBaselineService {
       return true;
     } catch (err) {
       log.warn(`could not create the guarded baseline for ${projectPath}: ${err instanceof Error ? err.message : String(err)}`);
+      markNotReusable();
       return false;
     }
   }

@@ -24,7 +24,7 @@ When Anthropic API rate limits are reached, the chat shows a rate limit error wi
 
 Hammoc automatically reconnects when the connection is lost. The header shows a status indicator: green (connected), yellow spinning (reconnecting), or red (disconnected with manual Reconnect button).
 
-On mobile, the app automatically recovers when returning from background.
+When you come back to the app — a phone screen turned back on, the app brought back from the background, a browser tab shown again or the network coming back — Hammoc first checks the connection with a quick round trip to the server (about 2 seconds at most) instead of reconnecting by default. A connection that answers is kept as it is: nothing reloads and an open conversation simply carries on. Only a connection that has already dropped or does not answer is reconnected, and the open conversation, a streaming reply included, is picked up again with one re-join. A reconnection attempt that hangs (common right after a phone wakes, while its network comes back) is dropped after 4 seconds and tried again, each attempt waits at most 6 seconds (longer, up to 20, on a slow network), and if WebSockets are blocked on the way to the server the app connects by HTTP polling instead. Phones and computers behave the same way.
 
 If the connection doesn't recover:
 
@@ -108,6 +108,7 @@ If you need to find or back up your data:
 | Global harness items | `~/.claude/` (skills, agents, commands, hooks, `CLAUDE.md`, `settings.json`); global and per-project local MCP servers in `~/.claude.json` |
 | Project harness items | `<project-root>/.claude/` (same layout as global; project takes precedence) |
 | Session data | `~/.claude/projects/` |
+| Conversation caches | `~/.claude/projects/<project folder>/history-cache/` — copies of large Claude conversations (`<id>.claude-records` with `<id>.claude-meta`, §2.2) and parse caches of Codex conversations (`<id>.json`); rebuilt when missing, not backed up (§13.23) |
 | Web Push VAPID keys | `~/.hammoc/vapid-keys.json` |
 | Web Push subscriptions | `~/.hammoc/push-subscriptions.json` |
 | TLS certificates | `~/.hammoc/key.pem`, `~/.hammoc/cert.pem` |
@@ -126,3 +127,12 @@ The Script Runner hub shows an availability banner when `isolated-vm` or `esbuil
 2. Reinstall Hammoc with optional dependencies included. For a global install, run `npm install -g hammoc --include=optional`; for a source checkout, run `npm install --include=optional` from the repository root. Avoid `--omit=optional`
 3. If installation reports a native build failure for `isolated-vm`, resolve the platform build prerequisites named in the npm output and retry. A successful Hammoc install alone does not prove that its optional runtime loaded
 4. Restart Hammoc and reopen the Script Runner hub to check the result. If it remains unavailable, use the reason shown in the banner to identify the failing dependency
+
+### 16.12 Older Codex conversations open empty
+
+Codex compresses the record of a conversation left idle for about two weeks and unpacks it again when the conversation continues. Hammoc reads compressed records with the zstd support Node.js has from 22.15. On an older Node.js such a conversation opens without its history, search, export and fork cannot read it either, and the server log says once that this Node.js has no zstd.
+
+1. Check `node --version` in the environment that launches Hammoc, and update to the latest Node.js 22 patch (22.15 or later)
+2. Restart Hammoc. The conversations open with their history — nothing has to be converted
+
+On such a Node.js, moving a project (§5.7) leaves its compressed Codex records pointing to the old folder, and the preview's notes say so. Update Node.js before moving a project that has Codex conversations.

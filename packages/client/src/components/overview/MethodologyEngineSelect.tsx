@@ -8,7 +8,7 @@
  * - **Default** (the reset state) omits the provider, so the server resolves
  *   the default-engine chain (project override > global > Claude). The loop
  *   runner is the one exception — it bakes that chain's answer into its
- *   source instead (`useLoopEngine`, BS-38).
+ *   source instead (`loopEngineFor`, BS-38).
  * - **Claude / Codex** pins the engine explicitly on every dispatch, beating
  *   the chain (chat:send's explicit provider wins over the default chain).
  *
@@ -31,7 +31,7 @@ import type { TFunction } from 'i18next';
 import type { EngineProvider } from '@hammoc/shared';
 import { useCliStatus } from '../../hooks/useCliStatus';
 import { useCodexStatus } from '../../hooks/useCodexStatus';
-import { useProjectEffectiveEngine } from '../../hooks/useProjectEffectiveEngine';
+import type { ProjectEffectiveEngineState } from '../../hooks/useProjectEffectiveEngine';
 import { DeviceLocalBadge } from '../DeviceLocalBadge';
 
 export type MethodologyEngineChoice = 'default' | EngineProvider;
@@ -122,14 +122,16 @@ export function useMethodologyEngineChoice(projectSlug: string): MethodologyEngi
  * the server computes it. `blocked` says why a run must wait instead of
  * silently switching engines. A failed read carries `reload` — the card's
  * retry reads the default engine again without a page reload (RU-04.2.1 v2 #25).
+ * `effective` is the project's effective engine (useProjectEffectiveEngine, or
+ * `effectiveEngineOf` over the read the overview shares with the loop cap —
+ * Story 66.1).
  */
 export type LoopEngineState =
   | { engine: EngineProvider; blocked: null | 'unavailable' }
   | { engine: undefined; blocked: 'resolving' }
   | { engine: undefined; blocked: 'failed'; reload: () => void };
 
-export function useLoopEngine(projectSlug: string, state: MethodologyEngineState): LoopEngineState {
-  const effective = useProjectEffectiveEngine(projectSlug);
+export function loopEngineFor(state: MethodologyEngineState, effective: ProjectEffectiveEngineState): LoopEngineState {
   const engine = state.engine ?? effective.engine;
   if (!engine) {
     return effective.failed

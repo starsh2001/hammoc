@@ -1,9 +1,10 @@
 /**
  * BS-47 — the Hami side panel: past conversations grouped with light rows.
  * Story 63.3: one sheet under a title — the projects tab and the tab bar are gone.
+ * Story 66.5: an unread conversation carries the session list's blue dot.
  */
 
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SessionListItem } from '@hammoc/shared';
 
@@ -76,6 +77,35 @@ describe('past conversations', () => {
     expect(screen.queryByTestId('quick-session-engine-badge')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('hami-past-q'));
     expect(onSelect).toHaveBeenCalledWith('q');
+  });
+
+  // Story 66.5: the session list's dot, from the same row value the unread-change event keeps live.
+  it('an unread row carries the blue dot before its title and says it to screen readers — live with the row value', () => {
+    useSessionStore.setState({
+      sessions: [
+        session({ sessionId: 'cur', isStreaming: true }),
+        session({ sessionId: 'b', name: '빌드 오류 모아줘', unread: true }),
+        session({ sessionId: 'old', modified: '2025-01-01T00:00:00Z' }),
+      ],
+    });
+    render(<HamiPanelBody projectSlug="res" currentSessionId="cur" onSelectSession={vi.fn()} />);
+    const row = screen.getByTestId('hami-past-b');
+    const dot = within(row).getByTestId('hami-past-unread');
+    expect(dot).toHaveAttribute('title', '읽지 않은 답변');
+    expect(dot).toHaveAttribute('aria-hidden', 'true');
+    expect(dot.nextElementSibling).toHaveTextContent('빌드 오류 모아줘');
+    expect(row).toHaveAccessibleName(/읽지 않은 답변/);
+    const old = screen.getByTestId('hami-past-old');
+    expect(within(old).queryByTestId('hami-past-unread')).not.toBeInTheDocument();
+    expect(old).not.toHaveAccessibleName(/읽지 않은 답변/);
+    expect(within(screen.getByTestId('hami-past-cur')).queryByTestId('hami-past-unread')).not.toBeInTheDocument();
+
+    // The server's unread change lands on the same row value the session list reads.
+    act(() => useSessionStore.getState().updateSessionUnread('old', true));
+    expect(within(screen.getByTestId('hami-past-old')).getByTestId('hami-past-unread')).toBeInTheDocument();
+    act(() => useSessionStore.getState().updateSessionUnread('b', false));
+    expect(within(screen.getByTestId('hami-past-b')).queryByTestId('hami-past-unread')).not.toBeInTheDocument();
+    expect(screen.getByTestId('hami-past-b')).not.toHaveAccessibleName(/읽지 않은 답변/);
   });
 
   it('says loading in words, not the raw key', () => {

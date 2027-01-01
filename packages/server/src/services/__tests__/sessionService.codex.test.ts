@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, unlink
 import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
+import zlib from 'zlib';
 import type { ReadStream } from 'fs';
 import { SessionService, rolloutWalkErrorProvesAbsence } from '../sessionService.js';
 import { parseCodexRollout, rolloutContainsConversationText, resolveCodexForkAncestry } from '../codexHistoryParser.js';
@@ -33,6 +34,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROLLOUT_FIXTURE = path.join(__dirname, 'fixtures', 'codex', 'rollout-snippet.jsonl');
 const THREAD_ID = '019f5a56-47ac-7743-8d4d-bd5bf4874e0a';
 const SLUG = 'D-test-project';
+const zstdOk = typeof (zlib as { zstdCompressSync?: unknown }).zstdCompressSync === 'function';
 
 let tmpRoot: string;
 let projectsDir: string;
@@ -1358,6 +1360,58 @@ describe('tool outputs delivered as content-block arrays (imagegen restore)', ()
     const tool = messages.find((m) => m.type === 'tool_use');
     expect(tool!.toolResult?.output).toBe(SAVED_NOTE);
     expect(tool!.toolResult?.images).toBeUndefined();
+  });
+});
+
+// ISSUE-198: Codex swaps an idle thread's rollout for `<name>.jsonl.zst` (and back on resume).
+describe.skipIf(!zstdOk)('compressed rollouts (ISSUE-198)', () => {
+  const compress = (plain: string): string => {
+    const zst = `${plain}.zst`;
+    writeFileSync(zst, zlib.zstdCompressSync(readFileSync(plain)));
+    unlinkSync(plain);
+    return zst;
+  };
+  const entry = (extra: Partial<SessionsIndex['entries'][number]> = {}) => ({
+    sessionId: THREAD_ID, firstPrompt: 'x', messageCount: 2, created: '2026-07-13T00:00:00Z', modified: '2026-07-13T00:00:00Z', provider: 'codex' as const, ...extra,
+  });
+
+  it('finds a compressed rollout and restores, searches and reads settings from it as from the plain one', async () => {
+    const plain = installRolloutFixture();
+    const expected = await parseCodexRollout(plain, THREAD_ID);
+    const word = expected.find((m) => m.type === 'assistant' && typeof m.content === 'string' && m.content.length > 8)!.content as string;
+    const zst = compress(plain);
+    writeIndex([entry()]);
+
+    expect(await service.getCodexRolloutPath(SLUG, THREAD_ID)).toBe(zst);
+    const restored = await service.getSessionMessages(SLUG, THREAD_ID, { limit: 100, offset: 0 });
+    expect(restored!.messages.map((m) => [m.type, m.content])).toEqual(expected.map((m) => [m.type, m.content]));
+    const hits = await service.listSessionsBySlug(SLUG, { query: word.slice(0, 8), searchContent: true });
+    expect(hits!.sessions.map((s) => s.sessionId)).toEqual([THREAD_ID]);
+  });
+
+  it('follows the swap both ways from the cached path and refreshes the cache', async () => {
+    const plain = installRolloutFixture();
+    writeIndex([entry({ codexRolloutPath: plain })]);
+    const zst = compress(plain);
+    expect(await service.getCodexRolloutPath(SLUG, THREAD_ID)).toBe(zst);
+    expect(readIndex().entries[0].codexRolloutPath).toBe(zst);
+
+    writeFileSync(plain, zlib.zstdDecompressSync(readFileSync(zst)));
+    unlinkSync(zst);
+    expect(await service.getCodexRolloutPath(SLUG, THREAD_ID)).toBe(plain);
+    expect(readIndex().entries[0].codexRolloutPath).toBe(plain);
+  });
+
+  it('reads the latest settings from a compressed rollout, newest first', async () => {
+    const plain = installRolloutFixture();
+    writeIndex([entry()]);
+    writeFileSync(plain, [
+      JSON.stringify({ type: 'turn_context', payload: { model: 'older', effort: 'low', approval_policy: 'on-request', sandbox_policy: { type: 'workspace-write' } } }),
+      JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-5.4', effort: 'high', approval_policy: 'never', sandbox_policy: { type: 'danger-full-access' } } }),
+      '',
+    ].join('\n'));
+    compress(plain);
+    expect(await service.getCodexSessionSettings(SLUG, THREAD_ID)).toMatchObject({ model: 'gpt-5.4', effort: 'high', approvalPolicy: 'never' });
   });
 });
 

@@ -142,12 +142,12 @@ describe('CodexAppServerClient', () => {
     const spawnFn = vi.fn(() => child);
     const client = new CodexAppServerClient({
       binaryPath: 'codex.cmd',
-      cwd: 'D:\work',
+      cwd: 'D:\\work',
       spawnFn,
       configOverrides: ['agents.max_concurrent_threads_per_session=5'],
     });
     void client.start().catch(() => {});
-    expect(spawnFn).toHaveBeenCalledWith('codex.cmd', 'D:\work', [
+    expect(spawnFn).toHaveBeenCalledWith('codex.cmd', 'D:\\work', [
       'app-server', '-c', 'agents.max_concurrent_threads_per_session=5',
     ]);
     child.emit('exit', 0, null);
@@ -465,7 +465,7 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
     'Error: failed to initialize sqlite state runtime under /home/u/.codex: failed to initialize state runtime at /home/u/.codex\n';
   let homeSeq = 0;
   /** A home no earlier test has primed (the gate is per server process). */
-  const freshHome = () => path.join('D:\homes', `h${process.pid}-${++homeSeq}-${Date.now()}`);
+  const freshHome = () => path.join('D:\\homes', `h${process.pid}-${++homeSeq}-${Date.now()}`);
 
   /** Fake that answers initialize itself; exits 0 on stdin EOF unless told otherwise. */
   function autoChild(opts: { answer?: boolean; exitOnEof?: boolean } = {}): FakeChild {
@@ -507,8 +507,8 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
       spawned.push(c);
       return c;
     });
-    const a = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: home });
-    const b = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: home });
+    const a = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: home });
+    const b = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: home });
     const started = Promise.all([a.start(), b.start()]);
 
     // The primer answered and got stdin EOF — but has not exited yet: nobody else spawned.
@@ -526,10 +526,10 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
   it('(2) a later launch in an already-primed home spawns without another dedicated lifetime', async () => {
     const home = freshHome();
     const spawnFn = vi.fn(() => autoChild());
-    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: home }).start();
+    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: home }).start();
     expect(spawnFn).toHaveBeenCalledTimes(2); // primer + real
 
-    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: home }).start();
+    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: home }).start();
     expect(spawnFn).toHaveBeenCalledTimes(3); // real only
   });
 
@@ -537,12 +537,12 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
     const stuckPrimer = autoChild({ answer: false });
     const queue = [stuckPrimer, autoChild(), autoChild()];
     const spawnFn = vi.fn(() => queue.shift()!);
-    const first = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: freshHome() });
+    const first = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: freshHome() });
     void first.start().catch(() => {});
     await vi.waitFor(() => expect(spawnFn).toHaveBeenCalledTimes(1));
 
     // Home 1's primer never answers — home 2 still primes and starts.
-    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: freshHome() }).start();
+    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: freshHome() }).start();
     expect(spawnFn).toHaveBeenCalledTimes(3);
     await first.shutdown();
     stuckPrimer.emit('exit', 0, null);
@@ -552,14 +552,14 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
     const home = freshHome();
     const queue = [dyingChild('Error: something unrelated\n'), autoChild()];
     const spawnFn = vi.fn(() => queue.shift()!);
-    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: home }).start();
+    await new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: home }).start();
     expect(spawnFn).toHaveBeenCalledTimes(2);
   });
 
   it('(5) re-spawns once when the process died initializing its state runtime', async () => {
     const queue = [dyingChild(STATE_FAILURE), autoChild()];
     const spawnFn = vi.fn(() => queue.shift()!);
-    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn });
+    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn });
     await client.start();
     expect(spawnFn).toHaveBeenCalledTimes(2);
     expect(client.hasExited()).toBe(false);
@@ -569,7 +569,7 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
   it('(6) any other death before initialize is not retried', async () => {
     const queue = [dyingChild('Error: invalid config.toml\n'), autoChild()];
     const spawnFn = vi.fn(() => queue.shift()!);
-    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn });
+    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn });
     await expect(client.start()).rejects.toThrow(/^codex app-server exited before answering initialize$/);
     expect(spawnFn).toHaveBeenCalledTimes(1);
   });
@@ -577,7 +577,7 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
   it('(7) a second state-runtime death fails with the cause line in the error', async () => {
     const queue = [dyingChild(STATE_FAILURE), dyingChild(STATE_FAILURE)];
     const spawnFn = vi.fn(() => queue.shift()!);
-    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn });
+    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn });
     await expect(client.start()).rejects.toThrow(
       /exited before answering initialize: failed to initialize sqlite state runtime under \/home\/u\/\.codex/
     );
@@ -589,7 +589,7 @@ describe('CodexAppServerClient — first launches in a fresh CODEX_HOME (RU-08 v
     const primer = autoChild({ exitOnEof: false });
     const queue = [primer, autoChild()];
     const spawnFn = vi.fn(() => queue.shift()!);
-    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\work', spawnFn, codexHome: home });
+    const client = new CodexAppServerClient({ binaryPath: 'codex', cwd: 'D:\\work', spawnFn, codexHome: home });
     const started = client.start();
     await vi.waitFor(() => expect(primer.stdin.writableEnded).toBe(true));
 

@@ -7,7 +7,6 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StreamCallbacks } from '@hammoc/shared';
-import { SCRIPT_RUNNER_ERRORS } from '../errors.js';
 
 const claimed = vi.hoisted(() => ({
   stream: {} as { userInterrupted?: boolean; sockets: Set<unknown>; pendingPermissions: Map<string, unknown> },

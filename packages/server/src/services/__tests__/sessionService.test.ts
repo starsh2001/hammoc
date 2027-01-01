@@ -789,13 +789,14 @@ describe('SessionService', () => {
         birthtime: mtime,
       });
 
-      mockFs.stat
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .mockResolvedValueOnce(mockStat(new Date('2026-01-01')) as any)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .mockResolvedValueOnce(mockStat(new Date('2026-01-02')) as any)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .mockResolvedValueOnce(mockStat(new Date('2026-01-03')) as any);
+      // Answered by file: the index is looked at too before it is read (Story 66.3).
+      const mtimes: Record<string, Date> = {
+        's1.jsonl': new Date('2026-01-01'),
+        's2.jsonl': new Date('2026-01-02'),
+        's3.jsonl': new Date('2026-01-03'),
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockImplementation((async (p: string) => (mtimes[path.basename(p)] ? mockStat(mtimes[path.basename(p)]) : undefined)) as any);
 
       const result = await service.listSessionsBySlug('project-hash', {
         query: 'react',
@@ -832,11 +833,10 @@ describe('SessionService', () => {
         birthtime: mtime,
       });
 
-      mockFs.stat
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .mockResolvedValueOnce(mockStat(new Date('2026-01-01')) as any)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .mockResolvedValueOnce(mockStat(new Date('2026-01-02')) as any);
+      // Answered by file: the index is looked at too before it is read (Story 66.3).
+      const mtimes: Record<string, Date> = { 's1.jsonl': new Date('2026-01-01'), 's2.jsonl': new Date('2026-01-02') };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockImplementation((async (p: string) => (mtimes[path.basename(p)] ? mockStat(mtimes[path.basename(p)]) : undefined)) as any);
 
       const { parseJSONLFile: mockParseJSONL } = await import('../historyParser.js');
       vi.mocked(mockParseJSONL).mockImplementation(async (filePath: string) => {
@@ -888,10 +888,10 @@ describe('SessionService', () => {
         birthtime: new Date(i),
       });
 
-      for (let i = 0; i < 120; i++) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        mockFs.stat.mockResolvedValueOnce(mockStat(i) as any);
-      }
+      // Answered by file (`s<i>.jsonl` → mtime i): the index is looked at too before it is read (Story 66.3).
+      const transcriptNo = (p: string) => /^s(\d+)\.jsonl$/.exec(path.basename(p))?.[1];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockImplementation((async (p: string) => (transcriptNo(p) !== undefined ? mockStat(Number(transcriptNo(p))) : undefined)) as any);
 
       const { parseJSONLFile: mockParseJSONL } = await import('../historyParser.js');
       vi.mocked(mockParseJSONL).mockResolvedValue([
@@ -933,10 +933,10 @@ describe('SessionService', () => {
       mockFs.readdir.mockResolvedValue(entries.map(e => `${e.sessionId}.jsonl`) as any);
 
       const mockStat = (i: number) => ({ mtimeMs: i, mtime: new Date(i), birthtime: new Date(i) });
-      for (let i = 0; i < 120; i++) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        mockFs.stat.mockResolvedValueOnce(mockStat(i) as any);
-      }
+      // Answered by file (`s<i>.jsonl` → mtime i): the index is looked at too before it is read (Story 66.3).
+      const transcriptNo = (p: string) => /^s(\d+)\.jsonl$/.exec(path.basename(p))?.[1];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockFs.stat.mockImplementation((async (p: string) => (transcriptNo(p) !== undefined ? mockStat(Number(transcriptNo(p))) : undefined)) as any);
 
       const { parseJSONLFile: mockParseJSONL } = await import('../historyParser.js');
       vi.mocked(mockParseJSONL).mockResolvedValue([

@@ -4,7 +4,33 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import type { RepresentativeSummary } from '@hammoc/shared';
+import type { QuickPanelType } from '../../../stores/panelStore';
+
+// Story 66.5: Hami's tab reads the summary through the shared Hami feed (the real one) and
+// joins the dashboard room — only the socket and the representative API are the test's.
+const { socket, api } = vi.hoisted(() => {
+  const listeners = new Map<string, Set<(data?: unknown) => void>>();
+  return {
+    socket: {
+      connected: true,
+      on: vi.fn((event: string, fn: (data?: unknown) => void) => {
+        listeners.set(event, (listeners.get(event) ?? new Set()).add(fn));
+      }),
+      off: vi.fn((event: string, fn?: (data?: unknown) => void) => {
+        if (fn) listeners.get(event)?.delete(fn);
+      }),
+      emit: vi.fn(),
+      fire: (event: string, data?: unknown) => {
+        for (const fn of [...(listeners.get(event) ?? [])]) fn(data);
+      },
+    },
+    api: { summary: vi.fn() },
+  };
+});
+vi.mock('../../../services/socket', () => ({ getSocket: () => socket }));
+vi.mock('../../../services/api/representative', () => ({ representativeApi: api }));
 
 // Mock content components to prevent xterm.js and socket.io import errors
 vi.mock('../../SessionQuickAccessPanel', () => ({
@@ -32,6 +58,8 @@ describe('PanelTabSwitcher', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // A summary read that never answers — the tabs as they are before the summary comes.
+    api.summary.mockReturnValue(new Promise(() => {}));
   });
 
   // TC-PTS-1: Renders 4 tab buttons (AC: 1)
@@ -239,6 +267,70 @@ describe('PanelTabSwitcher', () => {
       render(<PanelTabSwitcher {...defaultProps} types={panelTypes(true)} activePanel="hami" onSwitchPanel={onSwitchPanel} />);
       fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
       expect(onSwitchPanel).toHaveBeenLastCalledWith('sessions');
+    });
+  });
+
+  // Story 66.5: Hami's tab carries the floating button's badge (decisions + unread) and Hami's
+  // unread-replies dot — from the one summary, read only while the tab is drawn.
+  describe("Hami's tab badge and dot (Story 66.5)", () => {
+    const summary = (over: Partial<RepresentativeSummary>): RepresentativeSummary => ({ decisions: 0, inProgress: 0, unread: 0, ...over });
+    const renderWith = async (value: RepresentativeSummary, activePanel: QuickPanelType = 'sessions') => {
+      api.summary.mockResolvedValue(value);
+      render(<PanelTabSwitcher {...defaultProps} types={panelTypes(true)} activePanel={activePanel} />);
+      await act(async () => {});
+      return screen.getByTestId('panel-tab-hami');
+    };
+
+    it('nothing waiting → no badge, no dot, the name alone', async () => {
+      const tab = await renderWith(summary({ hamiReplies: 0 }));
+      expect(api.summary).toHaveBeenCalledTimes(1);
+      expect(within(tab).queryByTestId('panel-tab-hami-badge')).not.toBeInTheDocument();
+      expect(within(tab).queryByTestId('panel-tab-hami-replies')).not.toBeInTheDocument();
+      expect(tab).toHaveAttribute('aria-label', 'Hami');
+      expect(tab).toHaveAttribute('title', 'Hami');
+    });
+
+    it("the badge is the floating button's count — decisions + unread, 99+ past 99; the tooltip stays the name", async () => {
+      const tab = await renderWith(summary({ decisions: 1, unread: 2 }));
+      expect(within(tab).getByTestId('panel-tab-hami-badge')).toHaveTextContent('3');
+      expect(within(tab).getByTestId('panel-tab-hami-badge')).toHaveAttribute('aria-hidden', 'true');
+      expect(within(tab).queryByTestId('panel-tab-hami-replies')).not.toBeInTheDocument();
+      expect(tab).toHaveAttribute('aria-label', 'Hami · 알림 3');
+      expect(tab).toHaveAttribute('title', 'Hami');
+      act(() => socket.fire('representative:summary', summary({ decisions: 60, unread: 40 })));
+      expect(within(tab).getByTestId('panel-tab-hami-badge')).toHaveTextContent('99+');
+      expect(tab).toHaveAttribute('aria-label', 'Hami · 알림 100');
+    });
+
+    it.each<QuickPanelType>(['sessions', 'hami'])("Hami's replies add the dot — with %s the active tab", async (activePanel) => {
+      const tab = await renderWith(summary({ unread: 2, hamiReplies: 1 }), activePanel);
+      expect(tab).toHaveAttribute('aria-selected', String(activePanel === 'hami'));
+      expect(within(tab).getByTestId('panel-tab-hami-badge')).toHaveTextContent('2');
+      expect(within(tab).getByTestId('panel-tab-hami-replies')).toHaveAttribute('aria-hidden', 'true');
+      expect(tab).toHaveAttribute('aria-label', 'Hami · 알림 2 · 읽지 않은 Hami 답장 1개');
+      expect(tab).toHaveAttribute('title', 'Hami');
+    });
+
+    it('a broadcast moves the badge and the dot together; the last reply read takes the dot away', async () => {
+      const tab = await renderWith(summary({ unread: 1 }));
+      expect(within(tab).queryByTestId('panel-tab-hami-replies')).not.toBeInTheDocument();
+      act(() => socket.fire('representative:summary', summary({ unread: 2, hamiReplies: 1 })));
+      expect(within(tab).getByTestId('panel-tab-hami-badge')).toHaveTextContent('2');
+      expect(within(tab).getByTestId('panel-tab-hami-replies')).toBeInTheDocument();
+      act(() => socket.fire('representative:summary', summary({ unread: 1, hamiReplies: 0 })));
+      expect(within(tab).getByTestId('panel-tab-hami-badge')).toHaveTextContent('1');
+      expect(within(tab).queryByTestId('panel-tab-hami-replies')).not.toBeInTheDocument();
+    });
+
+    it("reads and joins the dashboard room only while Hami's tab is drawn", async () => {
+      const view = render(<PanelTabSwitcher {...defaultProps} />);
+      await act(async () => {});
+      expect(api.summary).not.toHaveBeenCalled();
+      expect(socket.emit).not.toHaveBeenCalledWith('dashboard:subscribe');
+      view.unmount();
+      await renderWith(summary({}));
+      expect(api.summary).toHaveBeenCalledTimes(1);
+      expect(socket.emit).toHaveBeenCalledWith('dashboard:subscribe');
     });
   });
 });

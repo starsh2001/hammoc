@@ -32,6 +32,7 @@ import { HarnessOnboardingBanner } from '../components/overview/HarnessOnboardin
 import { CodexHookApprovalNotice } from '../components/overview/CodexHookApprovalNotice';
 import { RunnerStopsNotice } from '../components/overview/RunnerStopsNotice';
 import { useMethodologyEngineChoice } from '../components/overview/MethodologyEngineSelect.js';
+import { useProjectRunnerRows } from '../hooks/useProjectRunnerRows.js';
 import { ProjectOverviewPage } from './ProjectOverviewPage.js';
 
 export function MethodologyOverview() {
@@ -46,6 +47,9 @@ export function MethodologyOverview() {
   // The methodology dashboards' engine pick (shared per project) — the
   // onboarding banner judges and launches with it (Story BS-33).
   const engineState = useMethodologyEngineChoice(projectSlug ?? '');
+  // The project's runs, read once for the stop notice and the methodology
+  // dashboard's launch buttons (Story 66.1).
+  const runs = useProjectRunnerRows(projectSlug);
 
   // In-flight guard for the banner's dashboard switch — one PATCH at a time.
   const [switching, setSwitching] = useState(false);
@@ -152,13 +156,13 @@ export function MethodologyOverview() {
   let overview;
   switch (methodology) {
     case 'bmad':
-      overview = <BmadOverview />;
+      overview = <BmadOverview runs={runs} />;
       break;
     case 'grovespec':
-      overview = <GrovespecOverview />;
+      overview = <GrovespecOverview runs={runs} />;
       break;
     case 'weavedoc':
-      overview = <WeavedocOverview />;
+      overview = <WeavedocOverview runs={runs} />;
       break;
     // Consumer epics register their overview here: one import + one case.
     default:
@@ -181,7 +185,7 @@ export function MethodologyOverview() {
       {unreadableNotice}
       {/* Runs of this project standing stopped (2026-10-21) — the dashboard is where
           a person starts more of them, so the ones waiting come first. */}
-      {projectSlug && <RunnerStopsNotice projectSlug={projectSlug} />}
+      {projectSlug && <RunnerStopsNotice projectSlug={projectSlug} rows={runs} />}
       {projectSlug && <HarnessOnboardingBanner projectSlug={projectSlug} engine={onboardingEngine} />}
       {/* Story BS-40: engine-independent — bundles register Codex hooks next to
           Claude's, so a Claude-first project still has Codex hooks left off. */}

@@ -1,134 +1,224 @@
 /**
- * useAppResumeRecovery - Recovers app state when browser resumes from background
+ * useAppResumeRecovery - Brings the connection back when the screen comes back (Story 66.1)
  *
- * On mobile, browsers suspend JS execution when backgrounded for a long time.
- * When the user returns, the socket connection is dead and auth may be stale.
- * This hook detects the resume via multiple browser events and:
- * 1. Force-reconnects the socket (disconnect + connect to reset backoff)
- * 2. Detects stale half-open connections (connected but actually dead)
- * 3. Re-validates auth if enough time has passed
- * 4. Delayed message fetch as safety net for JSONL flush timing
+ * A phone screen turned back on, a tab returned to, a BFCache restore or the network back
+ * online. The connection may be alive, dead without knowing it (a short hide over a network
+ * change), or already down. Rather than judging by how long the screen was hidden, ask:
+ * 1. Down → reconnect at once (backoff reset). A hung attempt is abandoned once after 4 s
+ *    (the socket service's watchdog); after that the library's retries carry on.
+ * 2. Looks up → a short round trip to the server. Answered → nothing to do: no disconnect, no
+ *    re-join, no re-read — the answer proves the link carried everything sent before it.
+ *    No answer within 2 s → reconnect as in 1. The link dropping during the check (the send
+ *    itself notices an expired ping deadline after a long sleep) → reconnect at once.
+ * 3. An in-app login in flight (Claude OAuth / Codex device auth): its process is bound to
+ *    this socket on the server, and the flow REQUIRES leaving the tab, so an unanswered check
+ *    does not tear the connection down — a dead link is ended by the library's ping deadline
+ *    and the login reports `connection-lost`. A dropped or already-down link reconnects.
+ * After a reconnect the open conversation is re-joined by the chat screen, once per
+ * connection. Triggers arriving while a check, a watched attempt or that re-join is in
+ * progress merge into it. Each resume ends with one report (`connection:resume-report`) the
+ * server writes to its log. Sign-in is re-checked after a hide of more than 5 minutes.
  */
 
-import { useEffect, useRef } from 'react';
-import { getSocket, forceReconnect } from '../services/socket';
+import { useEffect } from 'react';
+import type { ResumeOutcome, ResumeReport } from '@hammoc/shared';
+import {
+  getSocket,
+  isSocketConnectionAllowed,
+  reconnectWithWatchdog,
+  verifyConnection,
+  connectionAttemptCount,
+  currentTransport,
+  RESUME_WATCHDOG_MS,
+} from '../services/socket';
 import { isLoginInProgress } from '../services/loginState';
 import { useAuthStore } from '../stores/authStore';
 import { useMessageStore } from '../stores/messageStore';
-import { useChatStore } from '../stores/chatStore';
 import { debugLog } from '../utils/debugLogger';
-
 
 /** Re-check auth if page was hidden for more than 5 minutes */
 const AUTH_RECHECK_THRESHOLD_MS = 5 * 60 * 1000;
 
-/** Force reconnect if page was hidden for more than 3 seconds (may be half-open) */
-const FORCE_RECONNECT_THRESHOLD_MS = 3 * 1000;
+/**
+ * After a reconnect, how long the resume waits for the open conversation's re-join answer
+ * before it reports without it (the screen left the conversation, the answer never came).
+ */
+const RESYNC_WAIT_MS = 15_000;
 
-/** Delay before retry fetch after resume (gives JSONL time to flush) */
-const RESUME_FETCH_DELAY_MS = 1000;
+type Trigger = ResumeReport['trigger'];
+
+interface ResumeRun {
+  trigger: Trigger;
+  startedAt: number;
+  hiddenMs: number | null;
+  attemptsAtStart: number;
+  phase: 'verifying' | 'reconnecting' | 'resyncing' | 'done';
+  outcome: ResumeOutcome | null;
+  verifyMs: number | null;
+  connectMs: number | null;
+  resyncMs: number | null;
+  watchdog: boolean;
+  /** End of the reconnect's watched window — a trigger inside it merges. */
+  watchUntil: number;
+  cleanups: Array<() => void>;
+}
+
+const elapsed = (run: ResumeRun) => Math.round(performance.now() - run.startedAt);
 
 export function useAppResumeRecovery(): void {
-  const hiddenAtRef = useRef<number | null>(null);
-  const resumeFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   useEffect(() => {
-    /**
-     * Schedule a delayed session:join re-emit as a safety net.
-     * On resume, the server sends stream:history with fresh buffer data.
-     * This delayed retry covers cases where the initial join got stale data.
-     */
-    const scheduleResumeFetch = () => {
-      // Cancel any existing timer
-      if (resumeFetchTimerRef.current) {
-        clearTimeout(resumeFetchTimerRef.current);
-      }
+    let hiddenAt: number | null = null;
+    let current: ResumeRun | null = null;
 
-      resumeFetchTimerRef.current = setTimeout(() => {
-        resumeFetchTimerRef.current = null;
-
-        // Skip if streaming — stream:status handler manages this
-        if (useChatStore.getState().isStreaming) {
-          debugLog.reconnect('resumeFetch: skipped (streaming)');
-          return;
-        }
-
-        const msgState = useMessageStore.getState();
-        const { currentProjectSlug, currentSessionId } = msgState;
-        if (currentProjectSlug && currentSessionId) {
-          debugLog.reconnect('resumeFetch: syncing messages', {
-            projectSlug: currentProjectSlug,
-            sessionId: currentSessionId,
-          });
-          // Story 27.1: Re-join session to get fresh stream:history from server
-          const socket = getSocket();
-          socket.emit('session:join', currentSessionId, currentProjectSlug);
-        }
-      }, RESUME_FETCH_DELAY_MS);
+    const detach = (run: ResumeRun) => {
+      for (const cleanup of run.cleanups.splice(0)) cleanup();
     };
 
-    /**
-     * Core recovery logic — called from visibilitychange, pageshow, and online events.
-     * Idempotent: forceReconnect() is safe to call multiple times in quick succession.
-     */
-    const performRecovery = (source: string) => {
-      const hiddenAt = hiddenAtRef.current;
-      const hiddenDuration = hiddenAt ? Date.now() - hiddenAt : 0;
-      const socket = getSocket();
+    const finish = (run: ResumeRun) => {
+      if (run.phase === 'done') return;
+      run.phase = 'done';
+      detach(run);
+      if (current === run) current = null;
+      const report: ResumeReport = {
+        outcome: run.outcome ?? 'already-down',
+        trigger: run.trigger,
+        hiddenMs: run.hiddenMs,
+        verifyMs: run.verifyMs,
+        connectMs: run.connectMs,
+        resyncMs: run.resyncMs,
+        attempts: Math.max(0, connectionAttemptCount() - run.attemptsAtStart),
+        watchdog: run.watchdog,
+        transport: currentTransport(),
+      };
+      debugLog.reconnect('resume: done', { ...report });
+      // Sent on this connection, or — when the link is down (a held login) — buffered by
+      // socket.io and sent first thing on the next one.
+      getSocket().emit('connection:resume-report', report);
+    };
 
-      if (!socket.connected) {
-        // Socket is genuinely disconnected — force clean reconnect to reset backoff timer.
-        // We do this even mid-login: the socket is already dead (so the login PTY is gone
-        // anyway), and reviving the socket lets the next flow proceed / surface an error.
-        debugLog.reconnect(`${source}: socket disconnected → forceReconnect`, {
-          hiddenDuration,
-        });
-        forceReconnect();
-        scheduleResumeFetch();
-      } else if (hiddenDuration > FORCE_RECONNECT_THRESHOLD_MS && !isLoginInProgress()) {
-        // Socket claims connected but was hidden for a while — could be half-open.
-        // Force reconnect; server's ActiveStream buffer will replay any missed events.
-        // EXCEPTION: while an in-app Claude login is active we must NOT disconnect a still-LIVE
-        // socket. The login PTY is bound to it server-side (a disconnect tears it down, code 129),
-        // and the OAuth flow REQUIRES tabbing away to copy the code — which fires visibilitychange
-        // on return with the socket still healthy. Chat sessions tolerate reconnects (ActiveStream
-        // buffer replays); the login PTY is the one socket-bound flow with no such backstop.
-        debugLog.reconnect(`${source}: stale connection → forceReconnect`, {
-          hiddenDuration,
-        });
-        forceReconnect();
-        scheduleResumeFetch();
+    /** The open conversation's re-join answer, sent by the chat screen's connect handler. */
+    const awaitResync = (run: ResumeRun) => {
+      const { currentSessionId } = useMessageStore.getState();
+      if (!currentSessionId) {
+        finish(run);
+        return;
       }
+      run.phase = 'resyncing';
+      const socket = getSocket();
+      const onStatus = (data: { sessionId?: string }) => {
+        if (data?.sessionId !== currentSessionId) return;
+        run.resyncMs = elapsed(run);
+        finish(run);
+      };
+      socket.on('stream:status', onStatus);
+      const cap = setTimeout(() => finish(run), RESYNC_WAIT_MS);
+      run.cleanups.push(() => {
+        socket.off('stream:status', onStatus);
+        clearTimeout(cap);
+      });
+    };
 
-      // Re-validate auth if hidden long enough
-      if (hiddenAt && hiddenDuration > AUTH_RECHECK_THRESHOLD_MS) {
+    const reconnect = (run: ResumeRun) => {
+      run.phase = 'reconnecting';
+      run.watchUntil = performance.now() + RESUME_WATCHDOG_MS;
+      const socket = getSocket();
+      const onConnect = () => {
+        socket.off('connect', onConnect);
+        run.connectMs = elapsed(run);
+        awaitResync(run);
+      };
+      socket.on('connect', onConnect);
+      run.cleanups.push(() => socket.off('connect', onConnect));
+      reconnectWithWatchdog(() => {
+        run.watchdog = true;
+      });
+    };
+
+    const startResume = (trigger: Trigger, hiddenMs: number | null) => {
+      if (hiddenMs !== null && hiddenMs > AUTH_RECHECK_THRESHOLD_MS) {
         useAuthStore.getState().recheckAuth();
       }
+      // A signed-out screen never opens the connection (RU-03.1 v2 verify6 new-A).
+      if (!isSocketConnectionAllowed()) return;
+
+      const busy = current && (
+        current.phase === 'verifying'
+        || current.phase === 'resyncing'
+        || (current.phase === 'reconnecting' && performance.now() < current.watchUntil)
+      );
+      if (busy) {
+        debugLog.reconnect(`${trigger}: merged into the resume in progress`, { phase: current!.phase });
+        return;
+      }
+      // The previous resume is still waiting out the library's retries — this one takes
+      // over (a fresh attempt now); the previous one is reported as it stands.
+      if (current) finish(current);
+
+      const socket = getSocket();
+      const run: ResumeRun = {
+        trigger,
+        startedAt: performance.now(),
+        hiddenMs,
+        attemptsAtStart: connectionAttemptCount(),
+        phase: 'verifying',
+        outcome: null,
+        verifyMs: null,
+        connectMs: null,
+        resyncMs: null,
+        watchdog: false,
+        watchUntil: 0,
+        cleanups: [],
+      };
+      current = run;
+
+      if (!socket.connected) {
+        debugLog.reconnect(`${trigger}: socket down → reconnect`, { hiddenMs });
+        run.outcome = 'already-down';
+        reconnect(run);
+        return;
+      }
+
+      debugLog.reconnect(`${trigger}: verifying the connection`, { hiddenMs });
+      void verifyConnection().then((result) => {
+        if (current !== run || run.phase !== 'verifying') return;
+        if (result.ok) {
+          run.outcome = 'verified';
+          run.verifyMs = result.rttMs;
+          finish(run);
+          return;
+        }
+        if (result.reason === 'timeout' && isLoginInProgress()) {
+          debugLog.reconnect(`${trigger}: no answer during a login → connection kept`);
+          run.outcome = 'login-held';
+          finish(run);
+          return;
+        }
+        debugLog.reconnect(`${trigger}: check ${result.reason} → reconnect`);
+        run.outcome = result.reason === 'timeout' ? 'verify-timeout' : 'verify-dropped';
+        reconnect(run);
+      });
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        hiddenAtRef.current = Date.now();
+        hiddenAt = Date.now();
         return;
       }
-
-      // Page became visible again
-      performRecovery('visibilitychange');
-      hiddenAtRef.current = null;
+      const hiddenMs = hiddenAt === null ? null : Math.max(0, Date.now() - hiddenAt);
+      hiddenAt = null;
+      startResume('visibilitychange', hiddenMs);
     };
 
     // pageshow fires when page is restored from BFCache (back-forward cache).
     // Safari commonly uses BFCache, where visibilitychange may not fire.
     const handlePageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        performRecovery('pageshow');
-      }
+      if (event.persisted) startResume('pageshow', null);
     };
 
     // online fires when the browser detects network connectivity restored.
     // Covers Wi-Fi reconnect, mobile data switch, airplane mode off, etc.
     const handleOnline = () => {
-      performRecovery('online');
+      startResume('online', null);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -139,9 +229,10 @@ export function useAppResumeRecovery(): void {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('online', handleOnline);
-      if (resumeFetchTimerRef.current) {
-        clearTimeout(resumeFetchTimerRef.current);
-        resumeFetchTimerRef.current = null;
+      if (current) {
+        current.phase = 'done';
+        detach(current);
+        current = null;
       }
     };
   }, []);

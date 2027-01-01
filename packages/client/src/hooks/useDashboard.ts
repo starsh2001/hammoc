@@ -9,21 +9,31 @@ import type { DashboardProjectStatus, DashboardStatusChangeEvent } from '@hammoc
 import { getSocket } from '../services/socket';
 import { useDashboardStore } from '../stores/dashboardStore';
 
+/**
+ * Story 66.4 (AC 3, SM decision 3): what a project card's status line says.
+ * `confirmed` — its numbers (read, or changed live, since the list started listening).
+ * Not confirmed: `checking` — a read is out or coming (on opening, on every reconnect);
+ * `failed` — the last read failed (or answered with a stored copy) and none comes by itself;
+ * `unknown` — the last read answered without this project (its line shows nothing).
+ */
+export type ProjectStatusCheck = 'confirmed' | 'checking' | 'failed' | 'unknown';
+
 export interface UseDashboardReturn {
   projectStatuses: Map<string, DashboardProjectStatus>;
   totals: { totalSessions: number; activeSessions: number; runnersRunning: number; terminals: number };
   isLoading: boolean;
   getProjectStatus: (projectSlug: string) => DashboardProjectStatus | undefined;
-  /** The row is being read and the one held (if any) may be stale — show loading, not it. */
-  isProjectStatusLoading: (projectSlug: string) => boolean;
+  /** Whether the card's numbers are confirmed — and if not, why not. Held numbers show only when confirmed. */
+  projectStatusCheck: (projectSlug: string) => ProjectStatusCheck;
 }
 
 export function useDashboard(): UseDashboardReturn {
-  const { projectStatuses, confirmedSlugs, isLoading } = useDashboardStore(
+  const { projectStatuses, confirmedSlugs, isLoading, readState } = useDashboardStore(
     useShallow((s) => ({
       projectStatuses: s.projectStatuses,
       confirmedSlugs: s.confirmedSlugs,
       isLoading: s.isLoading,
+      readState: s.readState,
     }))
   );
 
@@ -75,9 +85,13 @@ export function useDashboard(): UseDashboardReturn {
     [projectStatuses]
   );
 
-  const isProjectStatusLoading = useCallback(
-    (projectSlug: string) => isLoading && !confirmedSlugs.has(projectSlug),
-    [isLoading, confirmedSlugs]
+  const projectStatusCheck = useCallback(
+    (projectSlug: string): ProjectStatusCheck => {
+      if (confirmedSlugs.has(projectSlug)) return 'confirmed';
+      if (readState === 'reading' || readState === 'due') return 'checking';
+      return readState === 'failed' ? 'failed' : 'unknown';
+    },
+    [readState, confirmedSlugs]
   );
 
   return {
@@ -85,6 +99,6 @@ export function useDashboard(): UseDashboardReturn {
     totals,
     isLoading,
     getProjectStatus,
-    isProjectStatusLoading,
+    projectStatusCheck,
   };
 }

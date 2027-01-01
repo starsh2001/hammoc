@@ -7,6 +7,7 @@
 
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
+import type { Request as ExpressRequest, Response as ExpressResponse, NextFunction } from 'express';
 import { existsSync, unlinkSync, readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, openSync, readSync, closeSync, fstatSync } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -88,6 +89,7 @@ import { preferencesService } from '../services/preferencesService.js';
 import { matchAcceptLanguage, resolveHumanLanguage, buildHumanLanguageNote } from '../utils/humanLanguageNote.js';
 import { createLogger, getEffectiveLogLevel } from '../utils/logger.js';
 import { systemHealthMonitor } from '../utils/systemHealthMonitor.js';
+import { markRequestStage, timeSocketEvents } from '../utils/requestTiming.js';
 import { claudeTurnConfig, resolveClaudeModelEffort } from '../services/claudeTurnSettings.js';
 import { shouldForwardCliProgress, shouldForwardCliPtyMirror } from '../utils/cliEngineUtils.js';
 import {
@@ -161,7 +163,7 @@ import { readSessionTailState, type SessionTailState } from '../utils/sessionTai
 import { createCloseTimeKeeper } from '../utils/transcriptCloseTimes.js';
 import { resolveLedgerHoldInactivityMs } from '../services/streamHandler.js';
 import { buildRawMessageTree, getActiveRawBranch, getDefaultRawBranchSelections, findBranchSelectionsForUuid, repairPostCompactParenting } from '../utils/messageTree.js';
-import { sessionBufferManager, sortHistoryMessagesByTimestamp, type ReloadTiming } from '../services/sessionBufferManager.js';
+import { sessionBufferManager, sortHistoryMessagesByTimestamp, type FirstLoad, type ReloadTiming } from '../services/sessionBufferManager.js';
 import { imageStorageService } from '../services/imageStorageService.js';
 import { isSnippetRef, resolveSnippet, listSnippets, SnippetError } from '../utils/snippetResolver.js';
 import { ClaudeLoginSession, deleteCredentials, type LoginMethod } from '../services/claudeLoginService.js';
@@ -169,9 +171,47 @@ import { CodexLoginSession, codexLogout } from '../services/codexLoginService.js
 import { accountInfoService } from '../services/accountInfoService.js';
 import { accountStorageService } from '../services/accountStorageService.js';
 import { storedAccountPlan } from '../services/accountPlan.js';
-import type { HistoryMessage, RawJSONLMessage, ImageRef, AccountDriftEvent, StreamHistoryPayload, StreamCompleteMessagesPayload, ResultErrorCard, CodexWriterLockInfo, CodexWriterLockHolder, CodexWriterLockResend } from '@hammoc/shared';
+import type { HistoryMessage, RawJSONLMessage, ImageRef, AccountDriftEvent, StreamHistoryPayload, StreamCompleteMessagesPayload, ResultErrorCard, CodexWriterLockInfo, CodexWriterLockHolder, CodexWriterLockResend, ResumeOutcome } from '@hammoc/shared';
 import { computeMessagesDiff, MESSAGES_DIFF_AUTH_KEY, HISTORY_WINDOW_AUTH_KEY, cutHistoryWindow, sliceHistoryPrefix } from '@hammoc/shared';
 const log = createLogger('websocket');
+
+// Story 66.1: the resume report's closed vocabularies (a Record keeps them in step with the
+// shared types at compile time).
+const RESUME_OUTCOMES: Record<ResumeOutcome, true> = {
+  verified: true, 'verify-timeout': true, 'verify-dropped': true, 'already-down': true, 'login-held': true,
+};
+const RESUME_TRIGGERS = new Set(['visibilitychange', 'pageshow', 'online']);
+const RESUME_TRANSPORTS = new Set(['websocket', 'polling']);
+/** A count or a duration (whole milliseconds — a phone may stay hidden for days). */
+const isResumeCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+/** A duration field, or null when the step did not happen. */
+const isResumeDuration = (v: unknown): v is number | null => v === null || isResumeCount(v);
+
+/**
+ * Story 66.1: one INFO line for a screen resume — `resume: outcome=… trigger=… device=…
+ * hidden=… verify=… connect=… resync=… attempts=… watchdog=… transport=…` (durations in ms,
+ * `-` for a step that did not happen). The device kind is read off the socket's handshake
+ * User-Agent, so the live server's lines can be split into phones and PCs. Null when the
+ * report is malformed.
+ */
+function formatResumeReport(report: unknown, userAgent: string | string[] | undefined): string | null {
+  if (!report || typeof report !== 'object') return null;
+  const r = report as Record<string, unknown>;
+  if (typeof r.outcome !== 'string' || !Object.hasOwn(RESUME_OUTCOMES, r.outcome)) return null;
+  if (typeof r.trigger !== 'string' || !RESUME_TRIGGERS.has(r.trigger)) return null;
+  for (const key of ['hiddenMs', 'verifyMs', 'connectMs', 'resyncMs'] as const) {
+    if (!isResumeDuration(r[key])) return null;
+  }
+  if (!isResumeCount(r.attempts)) return null;
+  if (typeof r.watchdog !== 'boolean') return null;
+  if (r.transport !== null && (typeof r.transport !== 'string' || !RESUME_TRANSPORTS.has(r.transport))) return null;
+  const ua = Array.isArray(userAgent) ? userAgent.join(' ') : userAgent ?? '';
+  const device = /Mobi|Android|iPhone|iPad|iPod/i.test(ua) ? 'mobile' : 'pc';
+  const ms = (v: unknown) => (v === null ? '-' : String(v));
+  return `resume: outcome=${r.outcome} trigger=${r.trigger} device=${device} hidden=${ms(r.hiddenMs)}`
+    + ` verify=${ms(r.verifyMs)} connect=${ms(r.connectMs)} resync=${ms(r.resyncMs)}`
+    + ` attempts=${r.attempts} watchdog=${r.watchdog ? 'yes' : 'no'} transport=${r.transport ?? '-'}`;
+}
 
 // Defense B: models already warned about a stale-binary 1M fallback (warn once per model per process)
 const warnedMissing1M = new Set<string>();
@@ -429,13 +469,6 @@ interface ActiveStream {
   /** RU-01.2.1 v2 #53: the chain items already waiting when this stream's turn began — they
    * were not queued on its result, so its failure does not stop them (haltChainOnFailure). */
   chainWaitingAtStart?: ReadonlySet<object>;
-  /**
-   * A headless stream's sockets that joined while its session buffer still lacked the prior
-   * turns — set from the stream's creation (its buffer may be new and empty) until
-   * hydrateSessionBuffer has loaded them, which then sends those sockets the history
-   * (SR-A v2 #13). Undefined once loaded, and on browser streams.
-   */
-  historyPendingJoins?: Set<SocketType>;
   chatService?: ChatEngine;
   resumeSessionAt?: string;
   expectedBranchTotal?: number;
@@ -3841,6 +3874,31 @@ export function listPendingInteractions(): PendingInteractionSummary[] {
 }
 
 /**
+ * Story 66.6: listPendingInteractions folded by project (projectSlugKey keys) — how many cards
+ * wait in each, with the first card's slug spelling (a project card's refresh is sent under it).
+ */
+function pendingInteractionsByProject(): Map<string, { projectSlug: string; count: number }> {
+  const byProject = new Map<string, { projectSlug: string; count: number }>();
+  for (const item of listPendingInteractions()) {
+    const key = projectSlugKey(item.projectSlug);
+    const entry = byProject.get(key);
+    if (entry) entry.count++;
+    else byProject.set(key, { projectSlug: item.projectSlug, count: 1 });
+  }
+  return byProject;
+}
+
+/**
+ * Story 66.6: the cards waiting for a person's answer (questions, tool approvals, confirmation
+ * cards — one per card) by project, counted off listPendingInteractions itself so a project card
+ * and Hami's decisions per project are one number (in-memory, no I/O). Map keys are
+ * projectSlugKey-folded — look up with projectSlugKey(slug).
+ */
+export function getPendingInteractionCountsByProject(): Map<string, number> {
+  return new Map([...pendingInteractionsByProject()].map(([key, { count }]) => [key, count]));
+}
+
+/**
  * The assistant's text block right above a parked card in the chat — the last block this
  * turn wrote before the card's `permission:request`, by collectTurnTextBlocks' block rule
  * (blocks the chat drops skipped). Undefined when the turn wrote none before it.
@@ -3919,13 +3977,47 @@ function syncAwaitingAnswerMarks(): void {
   }
 }
 
+/** Story 66.6: each project's waiting-card count as the dashboard was last told it (folded key). */
+const dashboardCardCounts = new Map<string, { projectSlug: string; count: number }>();
+let dashboardCardSyncQueued = false;
+
+/**
+ * Story 66.6 (SM decision 3): a card change re-draws the project cards whose waiting-card count
+ * changed — the debounced `dashboard:status-change`, which reads the count afresh — and no others.
+ * Compared once the caller's synchronous stretch is over: three callers announce a replaced or
+ * re-keyed stream's cards before they put the new stream in the map, and the comparison (and the
+ * count it keeps for the next one) must be of the state after the change.
+ */
+function queueDashboardCardSync(): void {
+  if (dashboardCardSyncQueued) return;
+  dashboardCardSyncQueued = true;
+  queueMicrotask(() => {
+    dashboardCardSyncQueued = false;
+    try {
+      const now = pendingInteractionsByProject();
+      for (const [key, entry] of now) {
+        if (dashboardCardCounts.get(key)?.count !== entry.count) triggerDashboardStatusChange(entry.projectSlug);
+      }
+      for (const [key, entry] of dashboardCardCounts) {
+        if (!now.has(key)) triggerDashboardStatusChange(entry.projectSlug);
+      }
+      dashboardCardCounts.clear();
+      for (const [key, entry] of now) dashboardCardCounts.set(key, entry);
+    } catch (err) {
+      log.warn(`project card refresh after a card change failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+}
+
 /**
  * Story 60.4: the pending list changed — after a short debounce, send the
  * whole list to the `decisions` room. Nobody subscribed ⇒ nothing is built.
+ * Story 66.6: the project cards whose waiting-card count changed are re-drawn too.
  */
 function notifyDecisionsChanged(): void {
   notifyRepresentativeSummaryChanged(); // Story 60.5: the row counts the same cards
   syncAwaitingAnswerMarks();
+  queueDashboardCardSync();
   if (decisionsDebounceTimer) clearTimeout(decisionsDebounceTimer);
   decisionsDebounceTimer = setTimeout(() => {
     decisionsDebounceTimer = null;
@@ -4575,6 +4667,33 @@ function emitBufferHistory(socket: Socket, payload: StreamHistoryPayload, atMost
   return sent;
 }
 
+/** Story 66.4 (AC 10, SM decision 9): how often a socket waiting for a history read hears how far it got. */
+export const HISTORY_PROGRESS_INTERVAL_MS = 2000;
+
+/**
+ * Story 66.4 (AC 10): while `socket` waits for `read`, a `session:history-progress` every
+ * interval — only when the read moved on since the last look, never on the clock alone: a read
+ * that stalls (or an event loop that stops) goes quiet, and the screen's watchdog runs out as
+ * before. Ends when the returned stop is called (the read settled), or once the socket left the
+ * conversation or its connection.
+ */
+function watchHistoryProgress(socket: Socket, sessionId: string, read: FirstLoad): () => void {
+  const bytesRead = (): number => read.progress.bytesRead + (read.progress.copyBytesRead ?? 0);
+  let last = bytesRead();
+  const timer = setInterval(() => {
+    if (!socket.connected || socketSessionRoom.get(socket.id) !== sessionId) {
+      clearInterval(timer);
+      return;
+    }
+    const now = bytesRead();
+    if (now <= last) return;
+    last = now;
+    socket.emit('session:history-progress', { sessionId, bytesRead: now });
+  }, HISTORY_PROGRESS_INTERVAL_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
 /**
  * RU-01.1.2 v2 #2: the buffer's canonical was replaced outside a turn end (a large
  * Codex transcript's background full read landed after the first entry answered
@@ -4676,12 +4795,13 @@ async function pollFileStabilityThenReload(
  * here reaches the wire.
  */
 function newReloadTiming(): ReloadTiming {
-  return { readParseMs: 0, bytesRead: 0, cache: 'none', treeTransformMs: 0, records: 0, messages: 0 };
+  return { readParseMs: 0, bytesRead: 0, copyBytesRead: 0, cache: 'none', treeTransformMs: 0, records: 0, messages: 0 };
 }
 
 function reloadStages(t: ReloadTiming): Record<string, number | string> {
   return {
-    readParse: t.readParseMs, bytesRead: t.bytesRead, cache: t.cache,
+    // Story 66.2: `bytesRead` stays the transcript's bytes; the on-disk copy's are `copyBytesRead`.
+    readParse: t.readParseMs, bytesRead: t.bytesRead, copyBytesRead: t.copyBytesRead, cache: t.cache,
     treeTransform: t.treeTransformMs, records: t.records, messages: t.messages,
   };
 }
@@ -4709,6 +4829,12 @@ function logTurnCost(
       }
     }
     log.info(`turnCost: event=${event} session=${sessionId} ${parts.join(' ')}`);
+    // Story 66.3: a join's reload stages ride its slow-request line too — the same values.
+    if (event !== 'turn-end') {
+      for (const [k, v] of Object.entries(stages)) {
+        if (TIMING_FIELDS.has(k) && typeof v === 'number') markRequestStage(`history.${k}`, v);
+      }
+    }
   } catch { /* instrumentation is best-effort */ }
 }
 
@@ -4858,9 +4984,11 @@ function cleanupStream(streamKey: string, expectedStream?: ActiveStream) {
     // — and the next visit served that copy instead of re-reading the transcript. The turn
     // end is that seam's missing half: same rule, applied once the stream is gone — unless the
     // turn end could not re-read the transcript, when the buffer is the only copy of the output.
+    // Story 66.2: let go rather than dropped — kept a few minutes for a screen coming back, which
+    // gets it only while the transcript is as this turn end read it (the CLI screen still goes).
     const room = io?.sockets.adapter.rooms.get(`session:${streamKey}`);
     if ((!room || room.size === 0) && !(expectedStream ?? current)?.bufferUnconfirmed) {
-      sessionBufferManager.destroy(streamKey);
+      sessionBufferManager.release(streamKey);
       deleteCliScreen(streamKey);
     }
     // RU-01.2.1 v2 #57: a turn that ended here took the engine over from any earlier stopped
@@ -5845,7 +5973,6 @@ export function createHeadlessStream(
     status: 'running',
     startedAt: Date.now(),
     chainWaitingAtStart: waitingChainItems(sessionId),
-    historyPendingJoins: new Set(),
   };
   // Story 60.4: a replaced stream's parked cards leave the pending list.
   if (activeStreams.get(sessionId)?.pendingPermissions.size) notifyDecisionsChanged();
@@ -5877,28 +6004,21 @@ export function createHeadlessStream(
  * destroyed) and before the turn writes the transcript, so the buffer holds
  * exactly the prior turns. Best effort: on failure the turn-end reload still
  * restores the full history.
+ * Story 66.4 (AC 9, SM decision 8): through the buffer manager's first-read gate — a buffer
+ * made empty and not read yet (`unread`), or one this turn took over from retention (Story 66.2:
+ * checked against the transcript first, read again when it moved on). A screen joining while
+ * this reads waits for the same read and gets the history from it; a join's read already in
+ * flight is the one this waits for. Read up to the turn's start, so a read still running when
+ * the turn writes holds the prior turns only. A failure leaves the buffer unread — the next
+ * join reads again.
  */
 export async function hydrateSessionBuffer(sessionId: string, projectSlug: string | null | undefined): Promise<void> {
-  const stream = activeStreams.get(sessionId);
-  const buf = sessionBufferManager.get(sessionId);
-  if (projectSlug && buf && buf.messages.length === 0) {
-    try {
-      await sessionBufferManager.reloadFromJSONL(sessionId, projectSlug);
-    } catch (err) {
-      log.warn(`hydrateSessionBuffer: failed to load history for ${sessionId}:`, err);
-    }
-  }
-  // SR-A v2 #13: a screen that joined since the stream was created found the buffer empty and
-  // got the running turn alone. It gets the history now — the same late delivery the live
-  // join's own recovery path makes after its reload. From here a join reads the buffer itself.
-  const joinedMeanwhile = stream?.historyPendingJoins;
-  if (!stream || !joinedMeanwhile) return;
-  stream.historyPendingJoins = undefined;
-  const loaded = sessionBufferManager.get(sessionId);
-  if (!loaded || loaded.messages.length === 0) return;
-  for (const socket of joinedMeanwhile) {
-    if (!socket.connected || !stream.sockets.has(socket)) continue;
-    emitBufferHistory(socket, { sessionId, messages: loaded.messages, ...(stream.provider ? { provider: stream.provider } : {}), ...(stream.codexSettings ? { codexSettings: stream.codexSettings } : {}) });
+  if (!projectSlug) return;
+  const read = sessionBufferManager.fillOnce(sessionId, projectSlug, { before: activeStreams.get(sessionId)?.startedAt });
+  try {
+    await read?.done;
+  } catch (err) {
+    log.warn(`hydrateSessionBuffer: failed to load history for ${sessionId}:`, err);
   }
 }
 
@@ -6922,6 +7042,9 @@ export async function spawnSessionTurn(opts: {
 
   const { stream } = createHeadlessStream(streamKey, abortController, opts.projectSlug);
   if (opts.fork) stream.isFork = true;
+  // Story 66.4 (AC 8 ④): a new conversation under a key minted just now has no prior turns — a
+  // screen joining its first turn is told so at once. A fork's copied turns are read on a join.
+  else sessionBufferManager.confirmNoHistory(streamKey);
   if (opts.runnerTurn) stream.runnerTurn = true;
   if (opts.unattended) stream.unattended = true;
   if (opts.denyApprovals) stream.denyApprovals = true;
@@ -7490,9 +7613,10 @@ function detachSocketFromSession(socket: Socket, sessionId?: string): void {
 
     // Story 27.1: Destroy buffer when no sockets remain AND no active stream.
     // Active stream needs the buffer for mid-stream joiners and completion.
+    // Story 66.2: let go rather than dropped — kept a few minutes for a screen coming back.
     const remaining = io.sockets.adapter.rooms.get(`session:${roomSessionId}`);
     if ((!remaining || remaining.size === 0) && !activeStreams.has(roomSessionId)) {
-      sessionBufferManager.destroy(roomSessionId);
+      sessionBufferManager.release(roomSessionId);
     }
 
     // Notify session list viewers when no sockets remain for this session
@@ -7564,6 +7688,9 @@ export function closeDeletedSessionViews(sessionIds: readonly string[]): void {
       if (oldest !== undefined) deletedSessionIds.delete(oldest);
     }
     evictSessionViewers(sessionId, 'session:deleted');
+    // Story 66.2: the screens' leave lets the buffer go for a while — a deleted conversation's
+    // goes now (also one already let go before the delete, when no screen was on it).
+    if (!activeStreams.has(sessionId)) sessionBufferManager.destroy(sessionId);
   }
 }
 
@@ -7843,9 +7970,9 @@ export async function initializeWebSocket(
   // cookie-session + on-headers expect a response-like object; a real
   // ServerResponse would try to send headers over the upgraded WebSocket.
   io.use((socket, next) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = { getHeader() {}, setHeader() {}, writeHead() {} } as any;
-    sessionMiddleware(socket.request as any, res, next as any);
+    // A stand-in response: cookie-session + on-headers only touch these three methods.
+    const res = { getHeader() {}, setHeader() {}, writeHead() {} } as unknown as ExpressResponse;
+    sessionMiddleware(socket.request as ExpressRequest, res, next as NextFunction);
   });
 
   // Authentication middleware (Story 2.5 - Task 4). The session middleware
@@ -7865,6 +7992,9 @@ export async function initializeWebSocket(
   io.on('connection', (socket) => {
     connectedClients++;
     log.info(`Client connected. Total: ${connectedClients}`);
+    // Story 66.3: every handler registered below is timed to its ack (or its end) and leaves a
+    // `slow-request:` line past 300 ms — the few that wait on purpose excepted (UNTIMED_SOCKET_EVENTS).
+    timeSocketEvents(socket as unknown as Parameters<typeof timeSocketEvents>[0]);
 
     // Set default language synchronously; resolved asynchronously below.
     // Handlers read socket.data.language at invocation time (not capture time).
@@ -7916,6 +8046,20 @@ export async function initializeWebSocket(
         });
       }
     })();
+
+    // Story 66.1: the screen-resume round-trip check — an answer is all it asks for. Its
+    // arrival proves the link carries both ways and that everything sent before it arrived.
+    socket.on('connection:probe', (ack) => {
+      if (typeof ack === 'function') ack();
+    });
+
+    // Story 66.1: one screen resume's outcome — one INFO line per resume (production too),
+    // grep-able by its `resume:` head. A malformed report is dropped with one warn line.
+    socket.on('connection:resume-report', (report) => {
+      const line = formatResumeReport(report, socket.handshake?.headers?.['user-agent']);
+      if (line) log.info(line);
+      else log.warn('resume: malformed report dropped');
+    });
 
     // Allow clients to re-request terminal access info (e.g., after late listener registration)
     socket.on('terminal:access:request', () => {
@@ -8789,34 +8933,27 @@ export async function initializeWebSocket(
 
         const permissionMode = claudePermissionModeOf(liveStream);
         log.info(`[PERM-TRACE] ${trace}: session=${sessionId}, engineMode=${permissionMode ?? 'none'}, socket=${socket.id}`);
+        const historyExtras = { ...(liveStream.provider ? { provider: liveStream.provider } : {}), ...(liveStream.codexSettings ? { codexSettings: liveStream.codexSettings } : {}) };
 
-        // Story 27.1: Deliver buffer messages (history + streaming data accumulated so far)
-        // so a new browser joining mid-stream sees the full context immediately.
+        // Story 66.4 (AC 8, SM decision 7): the history goes ahead of the status when the buffer
+        // holds it (ⓐ); otherwise the status says it is pending and the history — empty too — or
+        // the failure follows. The prior turns come through the buffer manager's first-read gate
+        // (RU-01.2.1 v2 #59, Story 66.4 AC 9): the turn's hydration in flight, or a read this join
+        // starts — for a buffer gone (all screens left briefly), made empty and not read yet, or
+        // taken over from retention and not checked yet (Story 66.2). The read stops at the turn's
+        // start: the turn's own lines are the replay's.
+        const slug = sessionProjectMap.get(sessionId) ?? liveStream.projectSlug;
+        const readOpts = { before: liveStream.startedAt };
+        const read = slug
+          ? sessionBufferManager.loadOnce(sessionId, slug, { streaming: true, ...readOpts })
+            ?? sessionBufferManager.fillOnce(sessionId, slug, readOpts)
+          : undefined;
         const buf = sessionBufferManager.get(sessionId);
-        // Buffer may have been destroyed if all sockets left briefly — recover from JSONL.
-        // RU-01.2.1 v2 #59: through the buffer manager's one first load — a join that comes
-        // while it reads (its buffer is registered, still empty) waits for the same read
-        // instead of taking the empty buffer as "the headless turn has not loaded yet" (that
-        // turn's loader had already sent its waiters).
-        const slug = sessionProjectMap.get(sessionId);
-        const recovery = slug ? sessionBufferManager.loadOnce(sessionId, slug, { streaming: true }) : undefined;
-        if (recovery) {
-          recovery.done
-            .then(() => {
-              const recovered = sessionBufferManager.get(sessionId);
-              if (!recovered || recovered.messages.length === 0) return;
-              if (socketSessionRoom.get(socket.id) !== sessionId || !socket.connected) return;
-              emitBufferHistory(socket, { sessionId, messages: recovered.messages, ...(liveStream.provider ? { provider: liveStream.provider } : {}), ...(liveStream.codexSettings ? { codexSettings: liveStream.codexSettings } : {}) });
-            })
-            .catch(() => { /* best effort */ });
-        } else if (buf && buf.messages.length > 0) {
-          emitBufferHistory(socket, { sessionId, messages: buf.messages, ...(liveStream.provider ? { provider: liveStream.provider } : {}), ...(liveStream.codexSettings ? { codexSettings: liveStream.codexSettings } : {}) });
-        } else if (buf) {
-          // Empty because a headless turn has not loaded its history yet (SR-A v2 #13) — the
-          // loader sends it to this socket when it lands.
-          liveStream.historyPendingJoins?.add(socket);
-        }
-        socket.emit('stream:status', { active: true, sessionId, permissionMode, ...(liveStream.provider ? { provider: liveStream.provider } : {}), ...(liveStream.provider === 'codex' ? {} : claudeSelectionForJoin(joiningEntry, peekJoinSelection(settingsSlug), liveStream)), ...(liveStream.codexSettings ? { codexSettings: liveStream.codexSettings } : {}), ...joinRunnerOwner(), runnerTurn: liveStream.runnerTurn === true });
+        // Holds what a read placed (or a fork's seed, or a new conversation's confirmed nothing).
+        const ready = !read && !!buf && !buf.unread && !buf.unverified;
+        const historyFirst = ready && buf.messages.length > 0;
+        if (historyFirst) emitBufferHistory(socket, { sessionId, messages: buf.messages, ...historyExtras });
+        socket.emit('stream:status', { active: true, sessionId, permissionMode, ...(liveStream.provider ? { provider: liveStream.provider } : {}), ...(liveStream.provider === 'codex' ? {} : claudeSelectionForJoin(joiningEntry, peekJoinSelection(settingsSlug), liveStream)), ...(liveStream.codexSettings ? { codexSettings: liveStream.codexSettings } : {}), ...joinRunnerOwner(), runnerTurn: liveStream.runnerTurn === true, ...(historyFirst ? {} : { historyPending: true }) });
         // Replay raw event buffer so the client can build streaming segments
         // (provider rides along — Story 41.4; on a codex stream engineMode still
         // holds the Claude transmission preference, never use it for detection).
@@ -8824,6 +8961,42 @@ export async function initializeWebSocket(
 
         // NOW add to broadcast set — live events flow from here
         liveStream.sockets.add(socket);
+
+        if (historyFirst) return;
+        if (ready) {
+          // ⓒ No prior turns, and that is known: the empty history right behind the replay, in
+          // the same synchronous run — ahead of the status it would draw "an empty conversation
+          // with no turn running" for a moment (the new-session view).
+          emitBufferHistory(socket, { sessionId, messages: buf.messages, ...historyExtras });
+          return;
+        }
+        if (!read) {
+          // No project to read the transcript by — the screen is told it failed (its retry, or
+          // the turn end, brings the history).
+          socket.emit('stream:history', { sessionId, messages: [], historyLoadFailed: true, ...historyExtras });
+          return;
+        }
+        // ⓑ ⓓ The read in flight brings the history — progress notices while it reads.
+        const stopProgress = watchHistoryProgress(socket, sessionId, read);
+        read.done.then(
+          () => {
+            stopProgress();
+            if (socketSessionRoom.get(socket.id) !== sessionId || !socket.connected) return;
+            const loaded = sessionBufferManager.get(sessionId);
+            if (!loaded || loaded.unread) {
+              // The read placed nothing here (its buffer went meanwhile): not "no history".
+              socket.emit('stream:history', { sessionId, messages: [], historyLoadFailed: true, ...historyExtras });
+              return;
+            }
+            emitBufferHistory(socket, { sessionId, messages: loaded.messages, ...historyExtras });
+          },
+          (err: unknown) => {
+            stopProgress();
+            log.warn(`session:join: failed to load the history of running ${sessionId}:`, err);
+            if (socketSessionRoom.get(socket.id) !== sessionId || !socket.connected) return;
+            socket.emit('stream:history', { sessionId, messages: [], historyLoadFailed: true, ...historyExtras });
+          },
+        );
       };
 
       if (!stream || stream.status !== 'running') {
@@ -8870,17 +9043,23 @@ export async function initializeWebSocket(
             socketToSession.set(socket.id, sessionId);
             log.info(`[PERM-TRACE] join-completed: session=${sessionId}, ledgerMode=${permissionMode ?? 'none'}, socket=${socket.id}`);
             const buf = sessionBufferManager.get(sessionId);
-            if (buf && buf.messages.length > 0) {
-              emitBufferHistory(socket, { sessionId, messages: buf.messages, ...(completedStream.provider ? { provider: completedStream.provider } : {}), ...(completedStream.codexSettings ? { codexSettings: completedStream.codexSettings } : {}) });
-            }
-            socket.emit('stream:status', { active: true, sessionId, permissionMode, ...(completedStream.provider ? { provider: completedStream.provider } : {}), ...(completedStream.provider === 'codex' ? {} : claudeSelectionForJoin(joiningEntry, peekJoinSelection(settingsSlug), completedStream)), ...(completedStream.codexSettings ? { codexSettings: completedStream.codexSettings } : {}), ...joinRunnerOwner(), runnerTurn: completedStream.runnerTurn === true });
+            const historyExtras = { ...(completedStream.provider ? { provider: completedStream.provider } : {}), ...(completedStream.codexSettings ? { codexSettings: completedStream.codexSettings } : {}) };
+            // Story 66.4 (AC 8 ②): history ahead when the buffer holds it; otherwise the status
+            // says it is pending — the turn end's messages (sent to the room, this socket too)
+            // bring it, or, when the turn end already placed none, the empty history right behind
+            // the replay (as a running turn's confirmed nothing — SM decision 7 ⓒ).
+            const ready = !!buf && !buf.unread && !buf.unverified;
+            const historyFirst = ready && buf.messages.length > 0;
+            if (historyFirst) emitBufferHistory(socket, { sessionId, messages: buf.messages, ...historyExtras });
+            socket.emit('stream:status', { active: true, sessionId, permissionMode, ...(completedStream.provider ? { provider: completedStream.provider } : {}), ...(completedStream.provider === 'codex' ? {} : claudeSelectionForJoin(joiningEntry, peekJoinSelection(settingsSlug), completedStream)), ...(completedStream.codexSettings ? { codexSettings: completedStream.codexSettings } : {}), ...joinRunnerOwner(), runnerTurn: completedStream.runnerTurn === true, ...(historyFirst ? {} : { historyPending: true }) });
             socket.emit('stream:buffer-replay', { sessionId, events: [...completedStream.buffer], engineMode: completedStream.engineMode, ...(completedStream.provider ? { provider: completedStream.provider } : {}), ...(completedStream.codexSettings ? { codexSettings: completedStream.codexSettings } : {}) });
             completedStream.sockets.add(socket);
+            // `streaming` goes false right before the turn end sends its messages.
+            if (ready && !historyFirst && !buf.streaming) emitBufferHistory(socket, { sessionId, messages: buf.messages, ...historyExtras });
             return;
           }
 
           // Inactive: deliver buffer messages or parse JSONL as fallback
-          let buf: ReturnType<typeof sessionBufferManager.get>;
           const resolvedSlug = projectSlug || sessionProjectMap.get(sessionId);
           let historyLoadFailed = false;
           let joinReload: ReloadTiming | undefined;
@@ -8899,17 +9078,31 @@ export async function initializeWebSocket(
           // buffer was dropped writes nowhere, and the buffer standing then may be another
           // join's newer load, still empty — that load is waited for too. Only a read this
           // join would start itself counts toward the one re-read.
+          // Story 66.2 (AC 7, 9): a buffer kept since the last screen left is this screen's only
+          // while the transcript is as the read that built it found it — otherwise it goes here
+          // and the first load below reads the transcript again.
+          // Story 66.4: a read is due again also for a buffer still standing unread (or unchecked)
+          // after the wait — the read placed nothing in it. That too is the one re-read: the loop
+          // never starts a third read of its own, whatever a read leaves behind.
+          await sessionBufferManager.reclaim(sessionId, resolvedSlug);
           let loaded = false;
           let reread = false;
           for (let first = true; resolvedSlug; first = false) {
-            if (!first && !sessionBufferManager.get(sessionId)) {
+            const standing = sessionBufferManager.get(sessionId);
+            const due = !standing || !!standing.unread || !!standing.unverified;
+            if (!first && due && !sessionBufferManager.reading(sessionId)) {
               if (reread) { historyLoadFailed = true; break; }
               reread = true;
             }
             const timing = newReloadTiming();
-            const load = sessionBufferManager.loadOnce(sessionId, resolvedSlug, { timing });
+            // Story 66.4 (AC 9): a buffer standing unread (a turn's whose read failed) or not
+            // checked since a turn took it over is filled through the same gate.
+            const load = sessionBufferManager.loadOnce(sessionId, resolvedSlug, { timing })
+              ?? sessionBufferManager.fillOnce(sessionId, resolvedSlug, { timing });
             if (!load) break;
             loaded = true;
+            // Story 66.4 (AC 10): progress notices while this socket waits.
+            const stopProgress = watchHistoryProgress(socket, sessionId, load);
             try {
               await load.done;
             } catch (err) {
@@ -8922,17 +9115,29 @@ export async function initializeWebSocket(
               // (A missing file is NOT this path: parseJSONLFile returns [] for it.)
               historyLoadFailed = true;
               break;
+            } finally {
+              stopProgress();
             }
             if (load.started) joinReload = timing;
           }
-          buf = historyLoadFailed ? undefined : sessionBufferManager.get(sessionId);
+          const buf = historyLoadFailed ? undefined : sessionBufferManager.get(sessionId);
           if (buf && !loaded) {
             // SR-D v2 #5: a buffer the failed turn's end built a moment before the engine
             // fallback recorded where its message went — a screen coming back sees it. (A
             // first load judged the records itself — a join that waited for it adds nothing.)
             await sessionBufferManager.applySessionHandoffs(sessionId);
           }
-          if (buf && buf.messages.length > 0) {
+          // Story 66.4 (AC 8, SM decision 7): the history goes ahead of the status whenever a read
+          // (or a buffer standing) found it — none too: the empty history is the server's word
+          // that the conversation has no history. Nothing read — no project to read by — is not
+          // "none": no history, and the status says the read failed.
+          const known = !!buf && !buf.unread && !buf.unverified;
+          if (!known) historyLoadFailed = true;
+          // The empty one goes right before the status below — a turn found running by then is
+          // answered as a running turn's confirmed nothing instead (SM decision 7 ⓒ).
+          let sendEmptyHistory: (() => void) | undefined;
+          if (known) {
+            const hasHistory = buf.messages.length > 0;
             // Story 41.4: provider from the session record — the refresh-safe
             // source on a deep-link join (no live stream, list cache may be cold).
             // One entry read derives provider and the last explicitly-selected
@@ -8951,7 +9156,8 @@ export async function initializeWebSocket(
               const entry = joiningEntry;
               // A conversation with history and no index entry is a Claude one — a Codex
               // conversation's entry is its only record (the send's resume rule, getSessionProvider).
-              joinProvider = entry?.provider ?? 'claude';
+              // One with neither is a new conversation: its engine is not chosen yet.
+              joinProvider = entry?.provider ?? (hasHistory ? 'claude' : undefined);
               if (entry) {
                 if (entry.provider === 'codex' && entry.codexModel) joinCodexModel = entry.codexModel;
                 if (entry.provider === 'codex' && entry.codexEffort) joinCodexEffort = entry.codexEffort;
@@ -8972,20 +9178,24 @@ export async function initializeWebSocket(
               ...(joiningCodexSettings ? { codexSettings: joiningCodexSettings } : {}),
               ...joinClaudeSelection,
             };
-            const sendStartedAt = performance.now();
-            const sentHistory = emitBufferHistory(socket, historyPayload);
-            logTurnCost(joinReload ? 'join-reload' : 'join-buffer', sessionId, {
-              ...(joinReload ? reloadStages(joinReload) : { messages: buf.messages.length }),
-              // Story 57.3: the window that went out (whole array = start 0).
-              sentMessages: sentHistory.messages.length,
-              windowStart: sentHistory.windowStart ?? 0,
-              send: performance.now() - sendStartedAt,
-            }, { payloadBytes: sentHistory });
+            const sendHistory = () => {
+              const sendStartedAt = performance.now();
+              const sentHistory = emitBufferHistory(socket, historyPayload);
+              logTurnCost(joinReload ? 'join-reload' : 'join-buffer', sessionId, {
+                ...(joinReload ? reloadStages(joinReload) : { messages: buf.messages.length }),
+                // Story 57.3: the window that went out (whole array = start 0).
+                sentMessages: sentHistory.messages.length,
+                windowStart: sentHistory.windowStart ?? 0,
+                send: performance.now() - sendStartedAt,
+              }, { payloadBytes: sentHistory });
+            };
+            if (hasHistory) sendHistory();
+            else sendEmptyHistory = sendHistory;
             // Ring seed (2026-09-10): restore the last known context usage from the
             // transcript so the ring doesn't sit empty until the next turn. Rides
             // the existing context:usage channel (the client takes the full object
             // when it has none yet). Best-effort — null keeps the ring hidden.
-            if (resolvedSlug) {
+            if (resolvedSlug && hasHistory) {
               try {
                 // The window follows the settings of the root the engine starts in (1M off).
                 const projectRoot = await projectService.resolveOriginalPath(resolvedSlug).catch(() => undefined);
@@ -9011,6 +9221,7 @@ export async function initializeWebSocket(
             joinLiveStream(lateStream, 'join-live(recheck)');
             return;
           }
+          sendEmptyHistory?.();
           socket.emit('stream:status', { active: false, sessionId, permissionMode,
             ...(joiningEntry ? { provider: joiningEntry.provider ?? 'claude' } : joinProvider ? { provider: joinProvider } : {}),
             ...(joiningCodexSettings ? { codexSettings: joiningCodexSettings } : {}),
@@ -9022,9 +9233,11 @@ export async function initializeWebSocket(
         // Per-session permission memory: restore the session's last mode from disk.
         // OFF (or legacy permissionSyncPolicy 'streaming') skips the restore, so the
         // client's default chain (project override → global) stands.
+        // Awaited (Story 66.3): reading and sending the history is this join's work, and a
+        // join is timed to the end of its handler (the slow-request line and its history stages).
         const resolvedSlug = projectSlug || sessionProjectMap.get(sessionId);
         if (resolvedSlug && UUID_RE.test(sessionId)) {
-          preferencesService.readPreferences().then(async (prefs) => {
+          await preferencesService.readPreferences().then(async (prefs) => {
             if (resolveSessionPermissionMemory(prefs)) {
               const projectPath = await projectService.resolveProjectPath(resolvedSlug);
               if (projectPath) {
@@ -9036,11 +9249,9 @@ export async function initializeWebSocket(
               }
             }
             await emitInactiveWithHistory();
-          }).catch(() => {
-            emitInactiveWithHistory();
-          });
+          }).catch(() => emitInactiveWithHistory());
         } else {
-          emitInactiveWithHistory();
+          await emitInactiveWithHistory();
         }
         return;
       }
@@ -10255,7 +10466,8 @@ export async function initializeWebSocket(
         if (!remaining || remaining.size === 0) {
           // Only destroy if no active stream (streaming continues in background)
           if (!activeStreams.has(disconnectSessionId)) {
-            sessionBufferManager.destroy(disconnectSessionId);
+            // Story 66.2: let go rather than dropped — kept a few minutes for a screen coming back.
+            sessionBufferManager.release(disconnectSessionId);
             // Story 37.7: drop the CLI mirror screen cache on the same room-empty seam
             // (no observer left to sync) so the session-lifetime Map does not leak.
             deleteCliScreen(disconnectSessionId);
@@ -10656,6 +10868,10 @@ async function handleChatSend(
       log.warn(`chat:send: resume=false corrected to resume for session ${sessionId} — a record already exists on disk`);
     }
   }
+  // Story 66.4 (AC 8 ⑤): a send that resumes nothing starts a new conversation — its stream's
+  // empty buffer is the whole history, and a screen joining its first turn is told so at once.
+  // Decided by the disk check above, never by the client's resume flag.
+  if (!effectiveResume && !forkSession) sessionBufferManager.confirmNoHistory(stream.sessionId);
 
   // ── Story 41.3 (AC2/AC3): resolve the effective PROVIDER first, before any
   // Claude-only resolution. Resuming ⇒ the session record's discriminator is

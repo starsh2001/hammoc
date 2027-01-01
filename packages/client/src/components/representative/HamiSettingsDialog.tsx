@@ -213,6 +213,7 @@ export function HamiSettingsDialog({ isOpen, onClose, projectSlug, onSaved }: Ha
   );
 
   // Story 61.2 (AC 14): the tool-bundle field answers on the tools card, like the workbench.
+  // It reads nothing itself: the watch above re-reads the same settings for both (Story 66.1).
   const toolsExternalChange = useProjectSettingsExternalChange(
     projectSlug,
     stored,
@@ -225,7 +226,7 @@ export function HamiSettingsDialog({ isOpen, onClose, projectSlug, onSaved }: Ha
       setDraft((d) => (d ? { ...d, tools } : d));
     },
     HAMMOC_TOOLS_PROTECTED_KEYS,
-    isOpen,
+    false,
   );
 
   // "Global default" runs the global Codex default model — its efforts, not the catalog

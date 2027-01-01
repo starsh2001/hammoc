@@ -86,6 +86,13 @@
   "loadingStatus": "로딩 중...",
   "cliStatusChecking": "CLI 상태 확인 중...",
   "backgroundRefreshAria": "백그라운드 새로고침 중",
+  "listState": {
+    "secondsAgo": "{{count}}초 전 기준",
+    "minutesAgo": "{{count}}분 전 기준",
+    "asOf": "{{time}} 기준",
+    "refreshFailed": "갱신 실패 · 마지막 확인 {{time}}",
+    "offlineCopy": "오프라인 사본 · {{time}} 기준"
+  },
   "project": {
     "title": "프로젝트 리스트",
     "ariaLabel": "프로젝트: {{name}}, 세션 {{count}}개",
@@ -1367,6 +1374,7 @@
     "scripts": "러너",
     "projectStatus": "프로젝트 상태: {{details}}",
     "statusLoading": "상태 확인 중…",
+    "statusFailed": "상태 확인 실패",
     "activeSessionsFormat": "{{active}}/{{total}} 활성 세션",
     "activeCount": "활성 {{count}}개",
     "terminalsFormat": "{{count}}개 터미널",
@@ -1377,6 +1385,8 @@
     "refreshTooltip": "새로고침",
     "pendingQuestionCount": "선택 대기 {{count}}개",
     "unreadSessionCount": "안읽음 {{count}}개",
+    "unreadErrorCount": "오류 {{count}}개",
+    "unreadErrorCountLabel": "오류로 끝난 안 읽은 대화 {{count}}개",
     "runnerRunningCount": "러너 실행 중 {{count}}개",
     "runnerPausedCount": "러너 일시정지 {{count}}개",
     "runnerErrorPausedCount": "오류로 멈춘 러너 {{count}}개"
@@ -2524,6 +2534,7 @@
       "CLAUDE_JSON_MERGED": "Claude Code 에 새 위치의 설정이 이미 있어 옛 설정을 합칩니다.",
       "CLAUDE_JSON_UNPARSABLE": "~/.claude.json 을 읽지 못해 그대로 둡니다.",
       "SQLITE_UNAVAILABLE": "Codex 스레드 색인은 고치지 않습니다(Node.js 22.13 이상 필요). Codex 에 옮긴 스레드가 안 보일 수 있습니다.",
+      "ZSTD_UNAVAILABLE": "압축된 Codex 스레드 기록은 고치지 않습니다(Node.js 22.15 이상 필요). 그 스레드는 옛 경로를 그대로 가리킵니다.",
       "CODEX_DB_UNREADABLE": "Codex 스레드 색인 하나를 열지 못해 그대로 둡니다.",
       "CODEX_TRUST_CONFLICT": "Codex 가 이미 새 위치를 신뢰하고 있어 옛 신뢰 항목은 그대로 둡니다.",
       "GIT_UNAVAILABLE": "git 을 찾지 못했습니다. 연결된 worktree 는 직접 고쳐야 합니다(git worktree repair).",

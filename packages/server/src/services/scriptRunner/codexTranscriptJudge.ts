@@ -40,10 +40,11 @@
  * Claude-headless only and a Codex adapter is outside this epic (52.3 fork
  * non-target precedent); the provider guard (hostRunner) enforces that.
  */
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import readline from 'node:readline';
 import type { HistoryMessage } from '@hammoc/shared';
 import { isCodexTurnAbortedMarker, parseCodexRollout } from '../codexHistoryParser.js';
+import { openRolloutStream } from '../codexRolloutFile.js';
 import { ScriptRunnerError, SCRIPT_RUNNER_ERRORS } from './errors.js';
 import { joinAnswerBlocks } from './transcriptJudge.js';
 import type { RecoveryJudgment } from './types.js';
@@ -133,7 +134,7 @@ async function scanTurnEvidence(rolloutPath: string): Promise<TurnEvidence> {
     messageLineByOrdinal: new Map(),
     taskCompleteLine: new Map(),
   };
-  const stream = createReadStream(rolloutPath, { encoding: 'utf-8' });
+  const stream = openRolloutStream(rolloutPath);
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   try {
     let lineNo = -1;

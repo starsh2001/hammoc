@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isWithin, samePath } from './pathContainment.js';
+import { judgedInReadScope } from './readScope.js';
 
 /**
  * Claude Code project-directory slug encoding.
@@ -76,7 +77,9 @@ function engineForm(p: string): string {
  */
 export function claudeEnginePath(projectPath: string): string {
   if (!isLocalAbsolute(projectPath)) return projectPath;
-  return engineForm(followLinks(diskSpelling(path.resolve(projectPath))));
+  // Worked out once per path in a read (Story 66.3 — `readScope`): a project-list read asked it
+  // ~4,000 times for 262 folders, each a file-system walk.
+  return judgedInReadScope(`engine\0${projectPath}`, () => engineForm(followLinks(diskSpelling(path.resolve(projectPath)))));
 }
 
 /** Most links followed for one path, as the bundle (and `fs.realpathSync`'s own loop limit). */
@@ -120,6 +123,10 @@ function storedTarget(p: string): string | null {
  */
 function diskSpelling(abs: string): string {
   if (process.platform !== 'win32' || !isLocalAbsolute(abs)) return abs;
+  return judgedInReadScope(`spelled\0${abs}`, () => diskSpellingNow(abs));
+}
+
+function diskSpellingNow(abs: string): string {
   try {
     // One call when only the case differs (no link on the way — its target is not this path's spelling).
     const real = fs.realpathSync.native(abs);
@@ -278,6 +285,10 @@ export function whereInFolder(p: string, root: string): string | null {
 
 /** Whether `p` leads to something: false when nothing is there, null when it cannot be told. */
 function leadsSomewhere(p: string): boolean | null {
+  return judgedInReadScope(`leads\0${p}`, () => leadsSomewhereNow(p));
+}
+
+function leadsSomewhereNow(p: string): boolean | null {
   try {
     fs.statSync(p);
     return true;

@@ -47,7 +47,7 @@ import { projectService, setUnreadChangeListener, type UnreadDetail } from './pr
 import { sessionService } from './sessionService.js';
 import { lastTurnErrorStore } from './lastTurnErrorStore.js';
 import { scriptRunnerHub } from './scriptRunnerHubService.js';
-import { clearSessionUnread, notifyRepresentativeSummaryChanged } from '../handlers/websocket.js';
+import { clearSessionUnread, notifyRepresentativeSummaryChanged, triggerDashboardStatusChange } from '../handlers/websocket.js';
 import { getRepresentativeResidencePath, isRepresentativeResidenceSlug } from '../utils/representativeResidence.js';
 import { projectSlugKey } from '../utils/claudeProjectSlug.js';
 import { createLogger } from '../utils/logger.js';
@@ -747,14 +747,18 @@ export class RepresentativeNewsService {
 export const representativeNewsService = new RepresentativeNewsService();
 
 /**
- * Wire the news' change signal (server boot, after the websocket layer):
+ * Wire the unread writes' change signal (server boot, after the websocket layer):
  * every unread write — a turn end's mark or only its details, a screen's
- * clear, mark-all-read, the delete cleanup — re-reads that project's news
- * and announces the change on `representative:summary`.
+ * clear, mark-all-read, the delete cleanup — re-reads that project's news,
+ * announces the change on `representative:summary` and re-draws that project's
+ * card (Story 66.6: its unread and error counts — a turn end that only rewrites
+ * an already-unread conversation's details changes no mark). The listener slot
+ * holds one function, so everything an unread write updates is done here.
  */
 export function wireRepresentativeNewsSignals(service: Pick<RepresentativeNewsService, 'invalidateProject'> = representativeNewsService): void {
   setUnreadChangeListener((projectSlug) => {
     service.invalidateProject(projectSlug);
     notifyRepresentativeSummaryChanged();
+    triggerDashboardStatusChange(projectSlug);
   });
 }

@@ -22,12 +22,14 @@ vi.mock('../../services/api/projects', () => ({
   projectsApi: { getSettings: (...args: unknown[]) => mockGetSettings(...args) },
 }));
 
-// The status probes are not under test — useLoopEngine reads availability off the passed state.
+// The status probes are not under test — loopEngineFor reads availability off the passed state.
 vi.mock('../useCliStatus', () => ({ useCliStatus: () => ({ isAvailable: true, isLoading: false }) }));
 vi.mock('../useCodexStatus', () => ({ useCodexStatus: () => ({ codexStatus: { cliInstalled: true, authenticated: true }, isLoading: false }) }));
 
-import { useProjectEffectiveEngine } from '../useProjectEffectiveEngine';
-import { useLoopEngine } from '../../components/overview/MethodologyEngineSelect';
+import { useProjectEffectiveEngine, effectiveEngineOf } from '../useProjectEffectiveEngine';
+import { useProjectSettingsRead } from '../useProjectSettingsRead';
+import { methodologyLoopMaxOf } from '../useMethodologyLoopMax';
+import { loopEngineFor } from '../../components/overview/MethodologyEngineSelect';
 import { usePreferencesStore } from '../../stores/preferencesStore';
 
 function state(overrides: Partial<MethodologyEngineState> = {}): MethodologyEngineState {
@@ -71,6 +73,47 @@ describe('useProjectEffectiveEngine', () => {
     });
     await waitFor(() => expect(result.current.engine).toBe('codex'));
     expect(mockGetSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('after a global default change the engine known before stands while it reads — a failed read leaves none (Story 66.1 keeps the rule)', async () => {
+    mockGetSettings.mockResolvedValueOnce({ effectiveProvider: 'claude' });
+    const { result } = renderHook(() => useProjectEffectiveEngine('p1'));
+    await waitFor(() => expect(result.current.engine).toBe('claude'));
+
+    let reject!: (e: Error) => void;
+    mockGetSettings.mockReturnValueOnce(new Promise((_r, rj) => { reject = rj; }));
+    act(() => {
+      const prefs = usePreferencesStore.getState().preferences;
+      usePreferencesStore.setState({ preferences: { ...prefs, defaultProvider: prefs.defaultProvider === 'codex' ? 'claude' : 'codex' } });
+    });
+    expect(result.current).toMatchObject({ engine: 'claude', failed: false });
+    await act(async () => reject(new Error('down')));
+    expect(result.current).toMatchObject({ engine: undefined, failed: true });
+
+    // The retry reads again: "checking" while it is out, then the new default.
+    let answer!: (v: unknown) => void;
+    mockGetSettings.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    act(() => result.current.reload());
+    expect(result.current).toMatchObject({ engine: undefined, failed: false });
+    await act(async () => answer({ effectiveProvider: 'codex' }));
+    expect(result.current).toMatchObject({ engine: 'codex', failed: false });
+  });
+
+  it('a read still out when the global default changes is dropped — its engine was the old default', async () => {
+    let first!: (v: unknown) => void;
+    mockGetSettings.mockReturnValueOnce(new Promise((r) => { first = r; }));
+    const { result } = renderHook(() => useProjectEffectiveEngine('p1'));
+    let second!: (v: unknown) => void;
+    mockGetSettings.mockReturnValueOnce(new Promise((r) => { second = r; }));
+    act(() => {
+      const prefs = usePreferencesStore.getState().preferences;
+      usePreferencesStore.setState({ preferences: { ...prefs, defaultProvider: prefs.defaultProvider === 'codex' ? 'claude' : 'codex' } });
+    });
+    // The old read answers first: dropped, so the new default's read still lands.
+    await act(async () => first({ effectiveProvider: 'claude' }));
+    expect(result.current.engine).toBeUndefined();
+    await act(async () => second({ effectiveProvider: 'codex' }));
+    expect(result.current.engine).toBe('codex');
   });
 
   it('a settings push during the initial GET wins over the late GET answer (RU-08 v2 #15)', async () => {
@@ -134,7 +177,7 @@ describe('useProjectEffectiveEngine', () => {
   });
 });
 
-describe('useLoopEngine', () => {
+describe('loopEngineFor', () => {
   beforeEach(() => {
     handlers.clear();
     mockGetSettings.mockReset();
@@ -148,14 +191,14 @@ describe('useLoopEngine', () => {
     ['a degraded pick follows the project default like Default', state({ choice: 'codex', engine: undefined, degraded: true, codexAvailable: false }), 'claude', 'claude'],
   ] as const)('%s', async (_label, engineState, effective, expected) => {
     mockGetSettings.mockResolvedValue({ effectiveProvider: effective });
-    const { result } = renderHook(() => useLoopEngine('p1', engineState));
+    const { result } = renderHook(() => loopEngineFor(engineState, useProjectEffectiveEngine('p1')));
     await waitFor(() => expect(result.current).toEqual({ engine: expected, blocked: null }));
   });
 
   it('is blocked (resolving → failed) until the project default is known — never a silent Claude', async () => {
     let reject!: (e: Error) => void;
     mockGetSettings.mockReturnValue(new Promise((_r, rj) => { reject = rj; }));
-    const { result } = renderHook(() => useLoopEngine('p1', state()));
+    const { result } = renderHook(() => loopEngineFor(state(), useProjectEffectiveEngine('p1')));
     expect(result.current).toEqual({ engine: undefined, blocked: 'resolving' });
     await act(async () => reject(new Error('down')));
     await waitFor(() => expect(result.current).toEqual({ engine: undefined, blocked: 'failed', reload: expect.any(Function) }));
@@ -163,7 +206,7 @@ describe('useLoopEngine', () => {
 
   it('RU-04.2.1 v2 #25 — reload after a failure: resolving while it reads, then the engine', async () => {
     mockGetSettings.mockRejectedValueOnce(new Error('down'));
-    const { result } = renderHook(() => useLoopEngine('p1', state()));
+    const { result } = renderHook(() => loopEngineFor(state(), useProjectEffectiveEngine('p1')));
     await waitFor(() => expect(result.current.blocked).toBe('failed'));
 
     let answer!: (v: unknown) => void;
@@ -190,7 +233,71 @@ describe('useLoopEngine', () => {
 
   it('an effective engine that is unavailable blocks with "unavailable"', async () => {
     mockGetSettings.mockResolvedValue({ effectiveProvider: 'codex' });
-    const { result } = renderHook(() => useLoopEngine('p1', state({ codexAvailable: false })));
+    const { result } = renderHook(() => loopEngineFor(state({ codexAvailable: false }), useProjectEffectiveEngine('p1')));
     await waitFor(() => expect(result.current).toEqual({ engine: 'codex', blocked: 'unavailable' }));
+  });
+});
+
+// Story 66.1 (⑷): the BMad / GroveSpec overview takes its loop engine and its loop cap from
+// one project settings read — one request per mount, reconnect, retry or default change.
+describe('Story 66.1 — the overview engine and loop cap share one settings read', () => {
+  beforeEach(() => {
+    handlers.clear();
+    mockGetSettings.mockReset();
+  });
+
+  function useOverviewSettings() {
+    const read = useProjectSettingsRead('p1', { followGlobalDefault: true });
+    return { engine: effectiveEngineOf(read), cap: methodologyLoopMaxOf(read, 'bmadLoopMax') };
+  }
+
+  it('one read on mount and one per reconnect answer both', async () => {
+    mockGetSettings.mockResolvedValue({ effectiveProvider: 'codex', bmadLoopMax: 7 });
+    const { result } = renderHook(() => useOverviewSettings());
+    await waitFor(() => expect(result.current.engine.engine).toBe('codex'));
+    expect(result.current.cap.loopMax).toBe(7);
+    expect(mockGetSettings).toHaveBeenCalledTimes(1);
+
+    mockGetSettings.mockResolvedValue({ effectiveProvider: 'claude', bmadLoopMax: 3 });
+    await act(async () => { handlers.get('connect')?.(undefined); });
+
+    expect(mockGetSettings).toHaveBeenCalledTimes(2);
+    expect(result.current.engine.engine).toBe('claude');
+    expect(result.current.cap.loopMax).toBe(3);
+  });
+
+  it('one retry reads for both, and a change on the feed lands for both without a read', async () => {
+    mockGetSettings.mockRejectedValueOnce(new Error('down'));
+    const { result } = renderHook(() => useOverviewSettings());
+    await waitFor(() => expect(result.current.cap.unread).toBe(true));
+    expect(result.current.engine.failed).toBe(true);
+    expect(result.current.cap.reload).toBe(result.current.engine.reload);
+
+    mockGetSettings.mockResolvedValueOnce({ effectiveProvider: 'claude', bmadLoopMax: 5 });
+    await act(async () => { result.current.engine.reload(); });
+    expect(mockGetSettings).toHaveBeenCalledTimes(2);
+    expect(result.current.engine).toMatchObject({ engine: 'claude', failed: false });
+    expect(result.current.cap).toMatchObject({ loopMax: 5, unread: false });
+
+    act(() => handlers.get('project:settings-changed')?.({ projectSlug: 'p1', settings: { effectiveProvider: 'codex', bmadLoopMax: 9 } }));
+    expect(mockGetSettings).toHaveBeenCalledTimes(2);
+    expect(result.current.engine.engine).toBe('codex');
+    expect(result.current.cap.loopMax).toBe(9);
+  });
+
+  it('a global default change reads once for both', async () => {
+    mockGetSettings.mockResolvedValue({ effectiveProvider: 'claude', bmadLoopMax: 4 });
+    const { result } = renderHook(() => useOverviewSettings());
+    await waitFor(() => expect(result.current.engine.engine).toBe('claude'));
+
+    mockGetSettings.mockResolvedValue({ effectiveProvider: 'codex', bmadLoopMax: 4 });
+    await act(async () => {
+      const prefs = usePreferencesStore.getState().preferences;
+      usePreferencesStore.setState({ preferences: { ...prefs, defaultProvider: prefs.defaultProvider === 'codex' ? 'claude' : 'codex' } });
+    });
+
+    expect(mockGetSettings).toHaveBeenCalledTimes(2);
+    expect(result.current.engine.engine).toBe('codex');
+    expect(result.current.cap.loopMax).toBe(4);
   });
 });

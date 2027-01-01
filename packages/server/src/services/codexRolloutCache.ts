@@ -54,6 +54,7 @@ import {
 } from './codexHistoryParser.js';
 import { createLogger } from '../utils/logger.js';
 import { relocationGate } from './projectRelocationGate.js';
+import { existingRolloutForm, openRolloutStream, rolloutTextSize, sameRollout } from './codexRolloutFile.js';
 
 const log = createLogger('codexRolloutCache');
 
@@ -124,6 +125,11 @@ export interface CodexCacheRequest {
    * needs history OLDER than the tail window (scroll-up pagination).
    */
   waitComplete?: boolean;
+  /**
+   * Story 66.4: counts the rollout bytes this call reads to answer, as it reads them (a join
+   * waiting for it sends progress notices). The background full build is not this call's.
+   */
+  progress?: { bytesRead: number };
 }
 
 export interface CodexCacheResult {
@@ -147,7 +153,7 @@ export async function readRolloutTailLines(
     const buffer = Buffer.allocUnsafe(size - start);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
     let chunk = buffer.subarray(0, bytesRead);
-    let coveredStart = start === 0;
+    const coveredStart = start === 0;
     if (!coveredStart) {
       // Drop the partial first line (its head lies before the window).
       const firstNewline = chunk.indexOf(0x0a);
@@ -246,7 +252,9 @@ export class CodexRolloutCache {
     const { sessionId, rolloutPath, projectDir, imageContext } = req;
 
     let entry = this.entries.get(sessionId);
-    if (entry && entry.rolloutPath !== rolloutPath) entry = undefined;
+    // ISSUE-198: Codex swaps a rollout between `.jsonl` and `.jsonl.zst` — same text, same offsets.
+    if (entry && !sameRollout(entry.rolloutPath, rolloutPath)) entry = undefined;
+    else if (entry) entry.rolloutPath = rolloutPath;
     // Built while the store was unreadable: resolve the fork lineage again (a
     // build still in flight finishes first — it swaps in, then this applies).
     if (entry?.ancestryProvisional && !entry.buildPromise) entry = undefined;
@@ -261,7 +269,7 @@ export class CodexRolloutCache {
 
     let size: number;
     try {
-      size = (await fsp.stat(rolloutPath)).size;
+      size = await rolloutTextSize(rolloutPath);
     } catch {
       // Rollout gone (rotated away mid-call) — answer from what we have.
       return entry
@@ -280,14 +288,14 @@ export class CodexRolloutCache {
       const lineage = await this.resolveAncestry(sessionId, rolloutPath, req);
       const inherited = lineage.ancestry.reduce((sum, s) => sum + s.endByte, 0);
       if (size + inherited <= this.tuning.tailThresholdBytes) {
-        entry = await this.buildFull(sessionId, rolloutPath, size, imageContext, lineage);
+        entry = await this.buildFull(sessionId, rolloutPath, size, imageContext, lineage, req.progress);
       } else {
         entry = await this.buildTailFirst(sessionId, rolloutPath, size, req, lineage);
       }
       this.entries.set(sessionId, entry);
     } else {
       if (size > entry.byteOffset) {
-        await this.consumeAppended(entry, rolloutPath, size, sessionId, imageContext);
+        await this.consumeAppended(entry, rolloutPath, size, sessionId, imageContext, req.progress);
       }
       // A failed background build left a tail window — try the full build again
       // rather than serving the window until eviction or restart (RU-08 v2 #11).
@@ -326,14 +334,25 @@ export class CodexRolloutCache {
     rolloutPath: string,
     size: number,
     imageContext: CodexImageContext | undefined,
-    lineage: Lineage
+    lineage: Lineage,
+    progress?: { bytesRead: number }
   ): Promise<CacheEntry> {
+    // ISSUE-198: a source may have been compressed or unpacked since its cut was resolved. One
+    // holding less text than its cut (a compressed file still being written) is read as it is
+    // but kept provisional — never persisted, resolved again on the next open.
+    const ancestry: CodexRolloutSegment[] = [];
+    let provisional = lineage.provisional;
+    for (const segment of lineage.ancestry) {
+      const source = existingRolloutForm(segment.path) ?? segment.path;
+      if ((await rolloutTextSize(source).catch(() => 0)) < segment.endByte) provisional = true;
+      ancestry.push({ path: source, endByte: segment.endByte });
+    }
     const entry: CacheEntry = {
       rolloutPath,
       byteOffset: 0,
       complete: false,
-      ancestry: lineage.ancestry,
-      ancestryProvisional: lineage.provisional,
+      ancestry,
+      ancestryProvisional: provisional,
       state: createCodexParseState(),
       acc: createCodexParseAccumulator(),
       buildPromise: null,
@@ -345,7 +364,7 @@ export class CodexRolloutCache {
     }
     await collectCodexUserPromptEventsFromFile(rolloutPath, entry.state);
     await parseCodexAncestry(entry.ancestry, entry.state, entry.acc, sessionId, imageContext);
-    await this.consumeAppended(entry, rolloutPath, size, sessionId, imageContext);
+    await this.consumeAppended(entry, rolloutPath, size, sessionId, imageContext, progress);
     entry.complete = true;
     return entry;
   }
@@ -382,7 +401,7 @@ export class CodexRolloutCache {
         dirty: true,
         persisting: false,
       };
-      await this.consumeAppended(candidate, rolloutPath, size, sessionId, imageContext);
+      await this.consumeAppended(candidate, rolloutPath, size, sessionId, imageContext, req.progress);
       tail = candidate;
       if (candidate.complete || candidate.acc.messages.length >= this.tuning.tailTargetMessages) break;
     }
@@ -422,17 +441,18 @@ export class CodexRolloutCache {
         // Heavy sweep OUTSIDE the session lock — increments on the tail entry
         // keep serving. The swap (and a catch-up for lines appended past the
         // sweep's end) happens under the lock.
-        const size = (await fsp.stat(rolloutPath)).size;
+        const size = await rolloutTextSize(rolloutPath);
         const built = await this.buildFull(sessionId, rolloutPath, size, req.imageContext, {
           ancestry: tail.ancestry,
           provisional: tail.ancestryProvisional,
         });
         await this.withLock(sessionId, async () => {
           const current = this.entries.get(sessionId);
-          if (!current || current.rolloutPath !== rolloutPath) return; // superseded
-          const nowSize = (await fsp.stat(rolloutPath).catch(() => null))?.size ?? built.byteOffset;
+          if (!current || !sameRollout(current.rolloutPath, rolloutPath)) return; // superseded
+          built.rolloutPath = current.rolloutPath; // the form it is in now
+          const nowSize = await rolloutTextSize(built.rolloutPath).catch(() => built.byteOffset);
           if (nowSize > built.byteOffset) {
-            await this.consumeAppended(built, rolloutPath, nowSize, sessionId, req.imageContext);
+            await this.consumeAppended(built, built.rolloutPath, nowSize, sessionId, req.imageContext);
           }
           built.dirty = true;
           this.entries.set(sessionId, built);
@@ -459,58 +479,61 @@ export class CodexRolloutCache {
     rolloutPath: string,
     size: number,
     sessionId: string,
-    imageContext?: CodexImageContext
+    imageContext?: CodexImageContext,
+    progress?: { bytesRead: number }
   ): Promise<void> {
-    const handle = await fsp.open(rolloutPath, 'r');
+    if (size <= entry.byteOffset) return;
+    const stream = openRolloutStream(rolloutPath, { start: entry.byteOffset, end: size - 1, highWaterMark: READ_CHUNK_BYTES });
+    let carry: Buffer = Buffer.alloc(0);
+    // A `.zst` decompresses in 16KB pieces: gather them and join once per read's worth —
+    // joining each piece onto the carry would copy it over and over.
+    let pending: Buffer[] = [];
+    let pendingBytes = 0;
+    const parseCompleteLines = async (): Promise<void> => {
+      carry = Buffer.concat(carry.length > 0 ? [carry, ...pending] : pending);
+      pending = [];
+      pendingBytes = 0;
+      const lastNewline = carry.lastIndexOf(0x0a);
+      if (lastNewline === -1) return; // giant line spanning chunks — keep growing
+      const lines = carry
+        .subarray(0, lastNewline + 1)
+        .toString('utf-8')
+        .split('\n')
+        .filter((l) => l.trim().length > 0);
+      parseCodexRolloutChunk(lines, entry.state, entry.acc, sessionId, imageContext);
+      entry.byteOffset += lastNewline + 1;
+      entry.dirty = true;
+      carry = Buffer.from(carry.subarray(lastNewline + 1));
+      await yieldLoop();
+    };
     try {
-      let carry: Buffer = Buffer.alloc(0);
-      let readPos = entry.byteOffset;
-      while (readPos < size) {
-        const len = Math.min(READ_CHUNK_BYTES, size - readPos);
-        const buffer = Buffer.allocUnsafe(len);
-        const { bytesRead } = await handle.read(buffer, 0, len, readPos);
-        if (bytesRead <= 0) break;
-        readPos += bytesRead;
-        carry = carry.length > 0 ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
-
-        const lastNewline = carry.lastIndexOf(0x0a);
-        if (lastNewline === -1) continue; // giant line spanning chunks — keep growing
-
-        const lines = carry
-          .subarray(0, lastNewline + 1)
-          .toString('utf-8')
-          .split('\n')
-          .filter((l) => l.trim().length > 0);
-        parseCodexRolloutChunk(lines, entry.state, entry.acc, sessionId, imageContext);
-        entry.byteOffset += lastNewline + 1;
-        entry.dirty = true;
-        carry = Buffer.from(carry.subarray(lastNewline + 1));
-        await yieldLoop();
+      for await (const chunk of stream) {
+        pending.push(chunk as Buffer);
+        pendingBytes += (chunk as Buffer).length;
+        // Story 66.4: live, per piece read — a join waiting for this read reports it.
+        if (progress) progress.bytesRead += (chunk as Buffer).length;
+        if (pendingBytes >= READ_CHUNK_BYTES) await parseCompleteLines();
       }
+      await parseCompleteLines();
     } finally {
-      await handle.close();
+      stream.destroy();
     }
   }
 
   /** Byte offset of the first line START at or after `start` (null if none). */
   private async firstLineStartAt(rolloutPath: string, start: number): Promise<number | null> {
     if (start === 0) return 0;
-    const handle = await fsp.open(rolloutPath, 'r');
+    const stream = openRolloutStream(rolloutPath, { start, highWaterMark: READ_CHUNK_BYTES });
     try {
       let pos = start;
-      const { size } = await handle.stat();
-      const probe = Buffer.allocUnsafe(READ_CHUNK_BYTES);
-      while (pos < size) {
-        const len = Math.min(READ_CHUNK_BYTES, size - pos);
-        const { bytesRead } = await handle.read(probe, 0, len, pos);
-        if (bytesRead <= 0) return null;
-        const idx = probe.subarray(0, bytesRead).indexOf(0x0a);
+      for await (const chunk of stream) {
+        const idx = (chunk as Buffer).indexOf(0x0a);
         if (idx !== -1) return pos + idx + 1;
-        pos += bytesRead;
+        pos += (chunk as Buffer).length;
       }
       return null;
     } finally {
-      await handle.close();
+      stream.destroy();
     }
   }
 
@@ -530,12 +553,15 @@ export class CodexRolloutCache {
     try {
       const raw = await fsp.readFile(this.cacheFilePath(projectDir, sessionId), 'utf-8');
       const doc = JSON.parse(raw) as PersistedCache;
-      if (doc.version !== CACHE_VERSION || doc.rolloutPath !== rolloutPath) return undefined;
-      const ancestry = Array.isArray(doc.ancestry) ? doc.ancestry : [];
-      for (const segment of ancestry) {
-        // The inherited prefix is immutable while its source keeps at least those bytes.
-        const sourceSize = (await fsp.stat(segment.path).catch(() => null))?.size;
-        if (sourceSize === undefined || sourceSize < segment.endByte) return undefined;
+      if (doc.version !== CACHE_VERSION || !sameRollout(doc.rolloutPath, rolloutPath)) return undefined;
+      const ancestry: CodexRolloutSegment[] = [];
+      for (const segment of Array.isArray(doc.ancestry) ? doc.ancestry : []) {
+        // The inherited prefix is immutable while its source keeps at least those bytes — in
+        // whichever form the source is now.
+        const source = existingRolloutForm(segment.path);
+        const sourceSize = source ? await rolloutTextSize(source).catch(() => undefined) : undefined;
+        if (!source || sourceSize === undefined || sourceSize < segment.endByte) return undefined;
+        ancestry.push({ path: source, endByte: segment.endByte });
       }
       const state: CodexParseState = {
         lineIndex: doc.lineIndex,

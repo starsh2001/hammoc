@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import os from 'node:os';
 import fsSync from 'node:fs';
 import path from 'node:path';
+import type { HarnessReadResponse, HarnessSkillListResponse, HarnessSkillSource } from '@hammoc/shared';
 
 const countTokensMock = vi.fn();
 vi.mock('@anthropic-ai/sdk', () => ({
@@ -23,7 +24,7 @@ vi.mock('../contextBuilderService.js', () => ({ contextBuilderService: { readMan
 vi.mock('../projectService.js', () => ({ projectService: { resolveOriginalPath: vi.fn() } }));
 
 import { tokenCountService } from '../tokenCountService.js';
-import { claudeMdService } from '../claudeMdService.js';
+import { claudeMdService, type ClaudeMdRef } from '../claudeMdService.js';
 import { harnessSkillService } from '../harnessSkillService.js';
 import { contextBuilderService } from '../contextBuilderService.js';
 
@@ -43,8 +44,8 @@ afterEach(() => {
 });
 
 function mockProjectClaudeMd(content: string): void {
-  vi.mocked(claudeMdService.read).mockImplementation(async (ref: any) => {
-    if (ref.scope === 'project') return { content, absolutePath: '/p/CLAUDE.md' } as any;
+  vi.mocked(claudeMdService.read).mockImplementation(async (ref: ClaudeMdRef) => {
+    if (ref.scope === 'project') return { content, absolutePath: '/p/CLAUDE.md' } as HarnessReadResponse;
     throw Object.assign(new Error('not found'), { code: 'HARNESS_FILE_NOT_FOUND' });
   });
 }
@@ -121,8 +122,8 @@ describe('non-blocking failure (AC-B3.c)', () => {
 describe('listTokenAttribution (AC-B1)', () => {
   it('enumerates CLAUDE.md + skills, computes bytes/approxTokens/contentHash', async () => {
     // project CLAUDE.md present; global absent.
-    vi.mocked(claudeMdService.read).mockImplementation(async (ref: any) => {
-      if (ref.scope === 'project') return { content: 'project memory body', absolutePath: '/p/CLAUDE.md' } as any;
+    vi.mocked(claudeMdService.read).mockImplementation(async (ref: ClaudeMdRef) => {
+      if (ref.scope === 'project') return { content: 'project memory body', absolutePath: '/p/CLAUDE.md' } as HarnessReadResponse;
       throw Object.assign(new Error('not found'), { code: 'HARNESS_FILE_NOT_FOUND' });
     });
     // one skill with a real SKILL.md on disk.
@@ -130,16 +131,22 @@ describe('listTokenAttribution (AC-B1)', () => {
     fsSync.mkdirSync(skillRoot, { recursive: true });
     fsSync.writeFileSync(path.join(skillRoot, 'SKILL.md'), 'skill body 한글', 'utf8');
     vi.mocked(harnessSkillService.listCards).mockResolvedValue({
-      cards: [{ name: 'demo', sources: [{ absoluteRoot: skillRoot } as any], activeScope: 'user' } as any],
+      cards: [{ name: 'demo', sources: [{ absoluteRoot: skillRoot } as HarnessSkillSource], activeScope: 'user' }],
       malformed: [],
-    } as any);
+    } as HarnessSkillListResponse);
     // context builder disabled → omitted.
     vi.mocked(contextBuilderService.readManifest).mockResolvedValue({
-      manifest: { version: 1, enabled: false, files: [], variables: {}, customCommands: [] },
+      manifest: {
+        version: 1,
+        enabled: false,
+        files: [],
+        variables: { gitBranch: false, activeBmadStory: false, recentCommits: false, today: false, uncommittedCount: false },
+        customCommands: [],
+      },
       mtime: '',
       scriptExists: false,
       entryRegistered: false,
-    } as any);
+    });
 
     const items = await tokenCountService.listTokenAttribution('p');
     const kinds = items.map((i) => i.kind);

@@ -10,6 +10,10 @@
  *   server refuses (409 EXTERNAL_CHANGE_STALE) and the notice is re-read to show the new
  *   value. The answer's settings view is handed back to the caller.
  * - A response that arrives after the screen moved to another project is dropped.
+ * - One instance per screen watches (`watch`): a screen with two notices over the same
+ *   settings (Hami settings — fallback & permission / tool bundles, Story 61.2 AC 14) has
+ *   the other only answer, so a file change or a reconnect reads the settings once and
+ *   both notices follow it (Story 66.1).
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -44,7 +48,8 @@ export function useProjectSettingsExternalChange(
   /** `refresh` = re-read after a file change (accepted values unchanged); `answer` = after accept / discard. */
   onSettings: (next: ProjectSettingsApiResponse, reason: 'refresh' | 'answer') => void,
   keys: readonly ProtectedProjectSettingsKey[],
-  enabled = true,
+  /** Join the harness feed and re-read on a file change or reconnect (false: answer only). */
+  watch = true,
 ): ProjectSettingsExternalChangeState {
   const { t } = useTranslation('settings');
   const [busy, setBusy] = useState(false);
@@ -65,7 +70,7 @@ export function useProjectSettingsExternalChange(
   };
 
   useEffect(() => {
-    if (!projectSlug || !enabled) return;
+    if (!projectSlug || !watch) return;
     const socket = getSocket();
     const subscribe = () => socket.emit('harness:subscribe', { scope: 'project', projectSlug });
     // While disconnected an emit is buffered and flushed right before `connect` fires,
@@ -89,7 +94,7 @@ export function useProjectSettingsExternalChange(
       socket.emit('harness:unsubscribe', { scope: 'project', projectSlug });
     };
     // `refresh` reads only refs and its argument, so it is not a dependency.
-  }, [projectSlug, enabled]);
+  }, [projectSlug, watch]);
 
   const pendingKeys = keys.filter((k) => settings?.externalChanges?.[k] !== undefined);
 

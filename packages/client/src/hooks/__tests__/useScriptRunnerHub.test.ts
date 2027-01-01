@@ -258,12 +258,13 @@ describe('useScriptRunnerHub', () => {
     expect(api.getInstance.mock.calls.length).toBe(afterHeal);
   });
 
-  it('reconnect rejoins rooms and refetches', async () => {
+  // Story 66.1: the socket re-joins its rooms itself on every connect — the hub only re-reads.
+  it('reconnect refetches, leaving the room re-join to the socket', async () => {
     renderHook(() => useScriptRunnerHub('proj'));
     await act(async () => {});
     act(() => handlers.get('connect')!(undefined));
     await act(async () => {});
-    expect(socketFns.rejoin).toHaveBeenCalled();
+    expect(socketFns.rejoin).not.toHaveBeenCalled();
     expect(api.listInstances).toHaveBeenCalledTimes(2);
   });
 });

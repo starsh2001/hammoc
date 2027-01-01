@@ -9,7 +9,6 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import type { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { EngineProvider, RawJSONLMessage, SubscriptionRateLimit } from '@hammoc/shared';
 import {

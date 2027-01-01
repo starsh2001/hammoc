@@ -49,6 +49,7 @@ const SESSION_ORIGIN_MAX_LENGTH = 200;
  * separators or control chars, capped length).
  */
 function sanitizeExportFilename(name: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what a download filename must not carry
   const cleaned = name.replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, '_').trim();
   // Cut by code point: a cut through a surrogate pair leaves half an emoji, which
   // encodeURIComponent refuses (RU-09.1.2 v2 #25).

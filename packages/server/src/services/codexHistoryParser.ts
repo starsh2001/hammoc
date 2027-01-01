@@ -54,7 +54,6 @@
  * resolveCodexForkAncestry (RU-08 v2 #1 / ISSUE-171).
  */
 
-import { createReadStream, promises as fsp } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import readline from 'readline';
@@ -71,6 +70,7 @@ import {
 import { codexToolFailureReason } from '../utils/codexErrors.js';
 import { transcriptAbortCard } from '../utils/transcriptAbortCard.js';
 import { createLogger } from '../utils/logger.js';
+import { openRolloutStream, rolloutTextSize } from './codexRolloutFile.js';
 
 const log = createLogger('codexHistoryParser');
 
@@ -1460,10 +1460,7 @@ async function streamRolloutLines(
   endByte?: number
 ): Promise<void> {
   if (endByte !== undefined && endByte <= 0) return;
-  const stream = createReadStream(rolloutPath, {
-    encoding: 'utf-8',
-    ...(endByte !== undefined && { end: endByte - 1 }),
-  });
+  const stream = openRolloutStream(rolloutPath, endByte !== undefined ? { end: endByte - 1 } : {});
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   try {
     let batch: string[] = [];
@@ -1563,23 +1560,18 @@ const MAX_SESSION_META_BYTES = 4 * 1024 * 1024;
  */
 export async function readCodexForkBase(rolloutPath: string): Promise<{ threadId: string; endByte: number } | null> {
   let first: string;
-  const handle = await fsp.open(rolloutPath, 'r');
+  const stream = openRolloutStream(rolloutPath, { end: MAX_SESSION_META_BYTES - 1, highWaterMark: 64 * 1024 });
   try {
     const chunks: Buffer[] = [];
-    let total = 0;
-    for (;;) {
-      const buf = Buffer.allocUnsafe(64 * 1024);
-      const { bytesRead } = await handle.read(buf, 0, buf.length, total);
-      if (bytesRead <= 0) break;
-      const piece = buf.subarray(0, bytesRead);
+    for await (const chunk of stream) {
+      const piece = chunk as Buffer;
       const nl = piece.indexOf(0x0a);
       chunks.push(nl === -1 ? piece : piece.subarray(0, nl));
-      total += bytesRead;
-      if (nl !== -1 || total >= MAX_SESSION_META_BYTES) break;
+      if (nl !== -1) break;
     }
     first = Buffer.concat(chunks).toString('utf-8');
   } finally {
-    await handle.close();
+    stream.destroy();
   }
   if (!first.includes('"forked_from_id"')) return null;
   let line: RolloutLine;
@@ -1735,12 +1727,12 @@ export async function readCodexTurnToolCalls(
   sessionId: string
 ): Promise<CodexRecordedToolCall[] | null> {
   try {
-    const { size } = await fsp.stat(rolloutPath);
+    const size = await rolloutTextSize(rolloutPath);
     if (size < fromByte) return null;
     if (size === fromByte) return [];
     const callLines: string[] = [];
     const recordTypes = new Map<string, string>();
-    const stream = createReadStream(rolloutPath, { encoding: 'utf-8', start: fromByte, end: size - 1 });
+    const stream = openRolloutStream(rolloutPath, { start: fromByte, end: size - 1 });
     const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
     try {
       for await (const raw of rl) {

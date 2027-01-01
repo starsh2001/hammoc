@@ -1,12 +1,16 @@
-import { ListOrdered, Loader2, Terminal } from 'lucide-react';
+import { AlertTriangle, ListOrdered, Loader2, Terminal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { DashboardProjectStatus } from '@hammoc/shared';
+import type { ProjectStatusCheck } from '../../hooks/useDashboard';
 
 interface ProjectStatusIndicatorsProps {
   status: DashboardProjectStatus | undefined;
-  /** The held status may be stale while it is re-read — show only a loading line, never it. */
-  loading?: boolean;
+  /**
+   * Story 66.4 (AC 3): whether the held status is confirmed. Not confirmed, it may be stale — a
+   * line says the check is under way (`checking`) or failed (`failed`), never the held counts.
+   */
+  check?: ProjectStatusCheck;
 }
 
 /** The runner axis — one chip per instance state, in the runner hub's state colors
@@ -43,8 +47,12 @@ function buildAriaLabel(status: DashboardProjectStatus, t: TFunction): string {
     parts.push(t('dashboard.unreadSessionCount', { count: status.unreadSessionCount }));
   }
 
-  if (status.pendingQuestionCount) {
-    parts.push(t('dashboard.pendingQuestionCount', { count: status.pendingQuestionCount }));
+  if (status.unreadErrorCount) {
+    parts.push(t('dashboard.unreadErrorCountLabel', { count: status.unreadErrorCount }));
+  }
+
+  if (status.pendingInteractionCount) {
+    parts.push(t('dashboard.pendingQuestionCount', { count: status.pendingInteractionCount }));
   }
 
   for (const badge of RUNNER_BADGES) {
@@ -59,10 +67,23 @@ function buildAriaLabel(status: DashboardProjectStatus, t: TFunction): string {
   return t('dashboard.projectStatus', { details: parts.join(', ') });
 }
 
-export function ProjectStatusIndicators({ status, loading = false }: ProjectStatusIndicatorsProps) {
+export function ProjectStatusIndicators({ status, check = 'confirmed' }: ProjectStatusIndicatorsProps) {
   const { t } = useTranslation('common');
 
-  if (loading) {
+  if (check === 'failed') {
+    return (
+      <div
+        className="flex items-center gap-1 text-xs text-gray-400 dark:text-gray-400 mt-1 whitespace-nowrap"
+        role="status"
+        data-testid="project-status-failed"
+      >
+        <AlertTriangle className="w-3 h-3 flex-shrink-0 text-amber-500 dark:text-amber-400" aria-hidden="true" />
+        <span>{t('dashboard.statusFailed')}</span>
+      </div>
+    );
+  }
+
+  if (check === 'checking') {
     return (
       <div
         className="flex items-center gap-1 text-xs text-gray-400 dark:text-gray-400 mt-1 whitespace-nowrap"
@@ -81,8 +102,9 @@ export function ProjectStatusIndicators({ status, loading = false }: ProjectStat
     status.activeSessionCount === 0 &&
     status.totalSessionCount === 0 &&
     status.terminalCount === 0 &&
-    !status.pendingQuestionCount &&
+    !status.pendingInteractionCount &&
     !status.unreadSessionCount &&
+    !status.unreadErrorCount &&
     RUNNER_BADGES.every((badge) => !status[badge.field]);
 
   if (allZeroAndIdle) return null;
@@ -115,14 +137,28 @@ export function ProjectStatusIndicators({ status, loading = false }: ProjectStat
         </div>
       )}
 
-      {/* Pending question count — same lamp as a session waiting on a question */}
-      {status.pendingQuestionCount != null && status.pendingQuestionCount > 0 && (
+      {/* Story 66.6: of those unread, the ones whose turn ended in an error or timed out —
+          the unread item's red sibling (a dot and a short label, the full wording in the tooltip) */}
+      {status.unreadErrorCount != null && status.unreadErrorCount > 0 && (
+        <div
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap text-red-600 dark:text-red-400"
+          title={t('dashboard.unreadErrorCountLabel', { count: status.unreadErrorCount })}
+          data-testid="project-unread-error-count"
+        >
+          <span className="w-2 h-2 bg-red-500 rounded-full" aria-hidden="true" />
+          <span>{t('dashboard.unreadErrorCount', { count: status.unreadErrorCount })}</span>
+        </div>
+      )}
+
+      {/* Cards waiting for a person (questions, tool approvals, confirmation cards — Story 66.6) —
+          same lamp as a session waiting on a question */}
+      {status.pendingInteractionCount != null && status.pendingInteractionCount > 0 && (
         <div className="flex shrink-0 items-center gap-1 whitespace-nowrap text-cyan-600 dark:text-cyan-300">
           <span className="relative flex flex-shrink-0 h-2 w-2">
             <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
             <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500" />
           </span>
-          <span>{t('dashboard.pendingQuestionCount', { count: status.pendingQuestionCount })}</span>
+          <span>{t('dashboard.pendingQuestionCount', { count: status.pendingInteractionCount })}</span>
         </div>
       )}
 

@@ -14,7 +14,7 @@ function shortSpelling(p: string): string {
 
 // RU-01.2.1 v2 verify22 new-A · new-B.
 describe('the name Hammoc up to 1.9.0 wrote', () => {
-  const bundle = () => import('../../../resources/agent-repo-move/0.5.11/src/paths.mjs');
+  const bundle = () => import('../../../resources/agent-repo-move/0.5.12/src/paths.mjs');
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'slug190-'));
   const long = path.join(base, 'LongFolderNameOfTheProjects', 'App');
   fs.mkdirSync(long, { recursive: true });
@@ -127,7 +127,7 @@ describe('projectSlugKey', () => {
 // follows the same rule (compared with the SDK's own function in verify43, 7/7) — Hammoc's name
 // for a path and the bundle's must be the same, or a move puts records where Hammoc never reads.
 describe('encodeClaudeProjectSlug — the engine length rule (#38)', () => {
-  const bundle = () => import('../../../resources/agent-repo-move/0.5.11/src/paths.mjs');
+  const bundle = () => import('../../../resources/agent-repo-move/0.5.12/src/paths.mjs');
 
   it('keeps a 200-character name whole and shortens a 201-character one', async () => {
     const { slugify } = await bundle();
@@ -261,7 +261,7 @@ describe('pathInsideRoot — what moves with a folder (#43)', () => {
 });
 
 describe('encodeClaudeProjectSlug — a path reached through a link (#41)', () => {
-  const bundle = () => import('../../../resources/agent-repo-move/0.5.11/src/paths.mjs');
+  const bundle = () => import('../../../resources/agent-repo-move/0.5.12/src/paths.mjs');
   const ci = process.platform === 'win32';
   let base: string;
   let real: string;

@@ -17,7 +17,6 @@ import {
   getSocket,
   joinProjectRoom,
   leaveProjectRoom,
-  rejoinProjectRooms,
 } from '../services/socket';
 
 export interface UseMethodologyStatusReturn {
@@ -173,8 +172,8 @@ export function useMethodologyStatus(
       pushTimer = setTimeout(requestRefresh, 500);
     };
 
+    // The socket re-joins its held project rooms itself on every connect, before this runs.
     const onReconnect = () => {
-      rejoinProjectRooms();
       scheduleRefetch();
     };
     const onRunnerChange = (data: { projectSlug: string }) => {

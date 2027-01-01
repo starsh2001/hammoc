@@ -12,6 +12,7 @@ import path from 'node:path';
 import { BackupRunService } from '../backupRunService.js';
 import { projectService } from '../projectService.js';
 import { sessionBufferManager } from '../sessionBufferManager.js';
+import { claudeConfigDir } from '../../utils/claudeConfigDir.js';
 
 vi.mock('../../handlers/websocket.js', () => ({ getIO: () => ({ to: () => ({ emit: () => {} }), emit: () => {} }) }));
 
@@ -40,5 +41,28 @@ describe('BackupRunService — session caches after an in-place restore', () => 
 
     expect(sessionBufferManager.get('idle-session')).toBeUndefined();
     expect(sessionBufferManager.get('live-session')).toBeDefined();
+  });
+
+  it('Story 66.2: removes every project\'s on-disk Claude copies before it returns — the Codex cache files stay', async () => {
+    // The transcript cache's own records root (the sandboxed home's), as in production.
+    const root = path.join(claudeConfigDir(), 'projects');
+    vi.mocked(projectService.getClaudeProjectsDir).mockReturnValue(root);
+    const slugs = ['restore-copies-a', 'restore-copies-b'];
+    const cacheDir = (slug: string) => path.join(root, slug, 'history-cache');
+    try {
+      for (const slug of slugs) {
+        await fs.mkdir(cacheDir(slug), { recursive: true });
+        for (const name of ['s1.claude-records', 's1.claude-meta', 's1.claude-meta.tmp', 'codex-1.json']) {
+          await fs.writeFile(path.join(cacheDir(slug), name), 'x');
+        }
+      }
+
+      const svc = new BackupRunService();
+      await (svc as unknown as { invalidateSessionCachesQuietly(): Promise<void> }).invalidateSessionCachesQuietly();
+
+      for (const slug of slugs) expect(await fs.readdir(cacheDir(slug))).toEqual(['codex-1.json']);
+    } finally {
+      for (const slug of slugs) await fs.rm(path.join(root, slug), { recursive: true, force: true });
+    }
   });
 });

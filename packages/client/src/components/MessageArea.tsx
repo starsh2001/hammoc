@@ -871,13 +871,13 @@ function useAutoScroll(
     // the bottom thousands of px up.
     if (isAtBottomRef.current && !unmoved) {
       lastReadingAnchorRef.current = null;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      // `timer` is read only when the command is disposed, which is never during startCommand.
       const hold = startCommand('elsewhere', 'open', () => {
         clearTimeout(timer);
         holdingBottomRef.current = false;
       });
       holdingBottomRef.current = true;
-      timer = setTimeout(() => endBottomHold(hold), READING_HOLD_MS);
+      const timer = setTimeout(() => endBottomHold(hold), READING_HOLD_MS);
       readingHoldUntilRef.current = performance.now() + READING_HOLD_MS;
       return;
     }
@@ -890,12 +890,11 @@ function useAutoScroll(
       : pickReadingAnchor(container, list, hiding, historyJumpRef?.current ?? null);
     lastReadingAnchorRef.current = anchor;
     if (!anchor) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const hold = startCommand('elsewhere', 'open', () => {
       clearTimeout(timer);
       readingAnchorRef.current = null;
     });
-    timer = setTimeout(() => endCardHold(hold), READING_HOLD_MS);
+    const timer = setTimeout(() => endCardHold(hold), READING_HOLD_MS);
     readingAnchorRef.current = anchor;
     readingHoldUntilRef.current = performance.now() + READING_HOLD_MS;
   }, [listRef, hideIntermediateSteps, historyJumpRef, dropCommand, startCommand, endBottomHold, endCardHold]);

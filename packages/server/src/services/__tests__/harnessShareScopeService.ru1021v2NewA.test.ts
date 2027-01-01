@@ -28,6 +28,10 @@ describe('harnessShareScopeService — RU-10.2.1 v2 신규-A', () => {
     git(repo, 'init', '-q');
     git(repo, 'config', 'user.email', 't@t');
     git(repo, 'config', 'user.name', 't');
+    // Every case here is about the repo's own rules, so keep the machine's global
+    // excludes out: Claude Code itself adds `**/.claude/settings.local.json` to
+    // `~/.config/git/ignore`, which would decide each case before these rules do.
+    git(repo, 'config', 'core.excludesFile', path.join(repo, '.git', 'no-global-excludes').replace(/\\/g, '/'));
     await fs.mkdir(path.join(repo, '.claude'));
     vi.spyOn(projectService, 'resolveOriginalPath').mockResolvedValue(repo);
   });

@@ -18,7 +18,7 @@
  *
  * No queue gating (`useQueueBusy` was the one-queue-per-project premise) —
  * concurrency defense is the runner's global cap; only an in-flight spawn
- * guard remains. The `loopEngine` prop (useLoopEngine, BS-38) is the engine
+ * guard remains. The `loopEngine` prop (loopEngineFor, BS-38) is the engine
  * every iteration's session is pinned to in the generated source — the
  * selector's pick, or on Default the project's effective default engine. The
  * note under the button names it; while it is unresolved or unavailable the
@@ -39,7 +39,7 @@ import type { BmadStatusResponse } from '@hammoc/shared';
 
 import { loopEngineCopy, type LoopEngineState } from './MethodologyEngineSelect';
 import { buildBmadAutoLoopScript, computeBmadLoopState } from '../../utils/bmadLoop.js';
-import { useMethodologyLoopMax } from '../../hooks/useMethodologyLoopMax.js';
+import type { MethodologyLoopMaxState } from '../../hooks/useMethodologyLoopMax.js';
 import { ApiError } from '../../services/api/client';
 import { useRunnerLaunch } from '../../hooks/useRunnerLaunch';
 import { resolveSnippetPrompts } from '../../services/api/snippetsApi';
@@ -51,19 +51,21 @@ import { launchedRuns, LaunchedWorkNotes, useLaunchGuard } from './LaunchedWork'
 interface BmadLoopCardProps {
   data: BmadStatusResponse;
   projectSlug: string;
-  /** The loop's engine (useLoopEngine) — always explicit in the generated source. */
+  /** The loop's engine (loopEngineFor) — always explicit in the generated source. */
   loopEngine: LoopEngineState;
+  /** The loop's iteration cap — from the settings read the loop engine shares (Story 66.1). */
+  cap: MethodologyLoopMaxState;
   /** What the overview's launch buttons already have going (useDashboardLaunches). */
   launches?: DashboardLaunches;
 }
 
-export function BmadLoopCard({ data, projectSlug, loopEngine, launches }: BmadLoopCardProps) {
+export function BmadLoopCard({ data, projectSlug, loopEngine, cap, launches }: BmadLoopCardProps) {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
   // In-flight spawn guard — the double-click defense (queue-busy gating is
   // gone; concurrent loop instances are a legitimate runner state).
   const [starting, setStarting] = useState(false);
-  const { loopMax, unread: capUnread, reload: reloadCap } = useMethodologyLoopMax(projectSlug, 'bmadLoopMax');
+  const { loopMax, unread: capUnread, reload: reloadCap } = cap;
   const { launch, dialog: runLevelDialog } = useRunnerLaunch(projectSlug);
   const { launch: launchOrOpen, dialog: launchedDialog } = useLaunchGuard(projectSlug);
   // Null while the run list is unknown — the button then starts nothing (LaunchedWork).
@@ -186,7 +188,8 @@ export function BmadLoopCard({ data, projectSlug, loopEngine, launches }: BmadLo
               type="button"
               onClick={() => {
                 loopEngine.reload();
-                reloadCap();
+                // The overview hands both from one read (Story 66.1) — one retry reads it.
+                if (reloadCap !== loopEngine.reload) reloadCap();
               }}
               data-testid="bmad-loop-engine-retry"
               className="ml-2 underline cursor-pointer hover:text-amber-900 dark:hover:text-amber-100"

@@ -6,7 +6,6 @@
 // to keep the shared package zero-runtime-dep — clients consume the parsed
 // JSON envelope and only need the TypeScript surface.
 
-import type { HarnessHookEvent } from './harness.js';
 import type { Methodology } from './project.js';
 
 export const HARNESS_BUNDLE_VERSION = 1 as const;
@@ -159,7 +158,7 @@ export interface ImportPreviewItem {
  * One unrecognised plugin from the source manifest — the project does not
  * currently have it installed. Surfaced as a red banner in the preview.
  */
-export interface ImportMissingPlugin extends BundlePluginRef {}
+export type ImportMissingPlugin = BundlePluginRef;
 
 export interface ImportPreview {
   /** One row per bundle item, in manifest order. */

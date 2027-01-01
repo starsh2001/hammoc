@@ -1829,6 +1829,8 @@ describe('WebSocket Handler', () => {
       mockState.sendImpl = vi.fn().mockResolvedValue({});
       mockState.sessionFileExists = true;
       const recordedId = '11111111-2222-3333-4444-555555555555';
+      const { sessionBufferManager } = await import('../../services/sessionBufferManager.js');
+      const confirmNoHistory = vi.spyOn(sessionBufferManager, 'confirmNoHistory');
 
       clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
         transports: ['websocket'],
@@ -1849,8 +1851,12 @@ describe('WebSocket Handler', () => {
         const chatOptions = mockState.sendImpl.mock.calls[0][2];
         expect(chatOptions).toHaveProperty('resume', recordedId);
         expect(chatOptions).not.toHaveProperty('sessionId');
+        // Story 66.4 (AC 8 ⑤): a recorded conversation is never answered "no history" — the
+        // disk decides, not the client's resume flag.
+        expect(confirmNoHistory).not.toHaveBeenCalled();
       } finally {
         mockState.sessionFileExists = false;
+        confirmNoHistory.mockRestore();
       }
     });
 
@@ -1858,6 +1864,8 @@ describe('WebSocket Handler', () => {
       vi.mocked(existsSync).mockReturnValue(true);
       mockState.sendImpl = vi.fn().mockResolvedValue({});
       const newId = '99999999-8888-7777-6666-555555555555';
+      const { sessionBufferManager } = await import('../../services/sessionBufferManager.js');
+      const confirmNoHistory = vi.spyOn(sessionBufferManager, 'confirmNoHistory');
 
       clientSocket = ioc(`http://localhost:${TEST_PORT}`, {
         transports: ['websocket'],
@@ -1866,16 +1874,23 @@ describe('WebSocket Handler', () => {
         clientSocket.on('connect', () => resolve());
       });
 
-      clientSocket.emit('chat:send', {
-        content: 'first message of a brand-new session',
-        workingDirectory: '/valid/path',
-        sessionId: newId,
-      });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      try {
+        clientSocket.emit('chat:send', {
+          content: 'first message of a brand-new session',
+          workingDirectory: '/valid/path',
+          sessionId: newId,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const chatOptions = mockState.sendImpl.mock.calls[0][2];
-      expect(chatOptions).toHaveProperty('sessionId', newId);
-      expect(chatOptions).not.toHaveProperty('resume');
+        const chatOptions = mockState.sendImpl.mock.calls[0][2];
+        expect(chatOptions).toHaveProperty('sessionId', newId);
+        expect(chatOptions).not.toHaveProperty('resume');
+        // Story 66.4 (AC 8 ⑤): the disk check found no record — a screen joining the first
+        // turn is told "no history" at once instead of waiting.
+        expect(confirmNoHistory).toHaveBeenCalledWith(newId);
+      } finally {
+        confirmNoHistory.mockRestore();
+      }
     });
 
     it('does not correct on a claude index entry without a JSONL (no real record to resume)', async () => {
@@ -3468,7 +3483,9 @@ describe('WebSocket Handler', () => {
       const historyIdx = names.indexOf('stream:history');
       expect(statusIdx).toBeGreaterThanOrEqual(0);
       expect(statusIdx).toBeLessThan(replayIdx);
-      if (historyIdx >= 0) expect(historyIdx).toBeLessThan(statusIdx);
+      // Story 66.4 (AC 8): the history goes ahead of the status, or the status says it is
+      // pending and the history follows.
+      if (historyIdx > statusIdx) expect(received[statusIdx].payload.historyPending).toBe(true);
       expect(received[statusIdx].payload).toMatchObject({ active: true, sessionId: SESSION });
 
       const events = received[replayIdx].payload.events as BufferedEvent[];
@@ -5310,10 +5327,12 @@ describe('WebSocket Handler', () => {
         const completed = finalizeStream(id);
         await vi.advanceTimersByTimeAsync(4999);
         expect(reload).not.toHaveBeenCalled();
+        expect(mockState.codexRolloutLocator).toHaveBeenCalledTimes(1); // the wait looked once, not on every tick
         await vi.advanceTimersByTimeAsync(101);
         await completed;
         expect(reload).toHaveBeenCalledTimes(1);
-        expect(mockState.codexRolloutLocator).toHaveBeenCalledTimes(1);
+        // Story 66.2: the reload looks once more — the source stamp it measures before reading.
+        expect(mockState.codexRolloutLocator).toHaveBeenCalledTimes(2);
         expect(statSync).not.toHaveBeenCalled();
       } finally { reload.mockRestore(); vi.useRealTimers(); }
     });

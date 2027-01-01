@@ -15,6 +15,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import { io, type Socket } from 'socket.io-client';
+import type { PendingDecision, SubscriptionRateLimit } from '@hammoc/shared';
 
 /** Hammoc `RepresentativeSummary` (packages/shared/src/types/project.ts) — the fields used. */
 export interface HamiSummary {
@@ -68,7 +69,8 @@ export interface DashboardProjectStatus {
   /** Conversations with a turn running now. */
   activeSessionCount?: number;
   totalSessionCount: number;
-  pendingQuestionCount?: number;
+  /** Cards waiting for a person (questions, approvals, confirmations) — the web card's "awaiting selection". */
+  pendingInteractionCount?: number;
   unreadSessionCount?: number;
   runnerRunningCount?: number;
 }
@@ -149,14 +151,49 @@ export const SESSION_EVENTS = [
 ] as const;
 export type SessionEventName = (typeof SESSION_EVENTS)[number];
 
+/**
+ * The payload fields of SESSION_EVENTS this module reads. Each event carries only some of them,
+ * so every reader checks the field it uses before trusting it.
+ */
+export interface SessionEventData {
+  sessionId?: string;
+  provider?: string;
+  /** stream:buffer-replay — the last turn's events, and whether that turn is still running. */
+  events?: ReplayedSessionEvent[];
+  turnOpen?: boolean;
+  /** stream:history — the recorded messages. */
+  messages?: unknown[];
+  messageId?: string;
+  content?: string;
+  role?: string;
+  timestamp?: string;
+  /** tool:call */
+  name?: string;
+  startedAt?: number;
+  /** result:error */
+  result?: string;
+  subtype?: string;
+  /** error */
+  message?: string;
+  code?: string;
+  /** stream:status · session:stream-change */
+  active?: boolean;
+}
+
+/** One event of a stream:buffer-replay. */
+export interface ReplayedSessionEvent {
+  event: string;
+  data: SessionEventData;
+}
+
 interface HammocEvents {
   state: [state: HammocState, message?: string];
   summary: [summary: HamiSummary];
   /** The decision inbox (raw decisions:list items). */
-  decisions: [items: any[]];
+  decisions: [items: PendingDecision[]];
   /** Claude subscription usage (rateLimit:update). */
-  rateLimit: [data: any];
-  session: [event: SessionEventName, data: any];
+  rateLimit: [data: SubscriptionRateLimit];
+  session: [event: SessionEventName, data: SessionEventData];
 }
 
 export interface HammocClientOptions {
@@ -463,7 +500,7 @@ export class HammocClient extends EventEmitter<HammocEvents> {
       this.emit('decisions', this.decisions);
     });
     for (const event of SESSION_EVENTS) {
-      socket.on(event as string, (data: unknown) => this.emit('session', event, data));
+      socket.on(event as string, (data: SessionEventData) => this.emit('session', event, data));
     }
     socket.on('connect_error', async (err) => {
       if (this.stopped) return;

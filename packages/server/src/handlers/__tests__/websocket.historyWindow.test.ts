@@ -22,6 +22,8 @@ import { sessionBufferManager } from '../../services/sessionBufferManager.js';
 import { sessionService } from '../../services/sessionService.js';
 import { codexRolloutCache } from '../../services/codexRolloutCache.js';
 import { sessionHandoffStore } from '../../services/sessionHandoffStore.js';
+import { createLogger } from '../../utils/logger.js';
+import { setSlowRequestThresholdForTests } from '../../utils/requestTiming.js';
 
 vi.mock('fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs')>();
@@ -189,6 +191,9 @@ vi.mock('../../utils/logger.js', () => ({
   createLogger: vi.fn().mockReturnValue({
     info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), verbose: vi.fn(),
   }),
+  // LogLevel.INFO — the turn-cost line asks it (without it that line, and the join's history
+  // stages it records, would fail silently inside its best-effort guard).
+  getEffectiveLogLevel: vi.fn().mockReturnValue(2),
 }));
 
 // Unique across this directory — suites run in parallel and each binds a real port.
@@ -386,6 +391,28 @@ describe('Story 57.3: session-entry history window', () => {
     const { w, l } = await seeded(conversation(5)); // 20 messages
     expect(Object.keys(w.histories[0]).sort()).toEqual(['edition', 'messages', 'sessionId']);
     expect(w.histories[0]).toEqual(l.histories[0]);
+  });
+
+  it('Story 66.3: a join is timed to the end of the history it sends — its slow-request line carries the send stage', async () => {
+    // Every module's logger is the one mock object here, the slow-request lines' included.
+    const warn = vi.mocked(createLogger)('slowRequest').warn as ReturnType<typeof vi.fn>;
+    const joinLines = () => warn.mock.calls.map((c) => String(c[0])).filter((line) => line.startsWith('slow-request: socket session:join'));
+    setSlowRequestThresholdForTests(0);
+    try {
+      // A recorded conversation's id (the permission-memory branch) and another id (the other branch).
+      for (const sid of [UUID(66003), `s663-${++sessionCounter}`]) {
+        reloadResult = conversation(3);
+        createHeadlessStream(sid, new AbortController(), SLUG);
+        await finalizeStream(sid);
+        warn.mockClear();
+        await join(await openTab(false), sid, SLUG);
+        await vi.waitFor(() => expect(joinLines()).toHaveLength(1));
+        // Ended after the history went out (its send is a stage), not when the handler handed the work off.
+        expect(joinLines()[0]).toMatch(/^slow-request: socket session:join end=done total=\d+ms stages=(?:\S*,)?history\.send=\d+(?:,\S*)? stall=/);
+      }
+    } finally {
+      setSlowRequestThresholdForTests();
+    }
   });
 
   it('a page asked for a target tool reaches back to that tool card', async () => {
@@ -717,7 +744,10 @@ describe('Story 57.3: session-entry history window', () => {
         await new Promise<void>((resolve) => { gates.push(resolve); });
         const fresh = structuredClone(messages);
         if (!target) sessionBufferManager.setMessages(sessionId, fresh);
-        else if (sessionBufferManager.get(sessionId) === target) target.messages = fresh;
+        else if (sessionBufferManager.get(sessionId) === target) {
+          target.messages = fresh;
+          delete target.unread; // Story 66.4: a placing read leaves the buffer read
+        }
         return fresh;
       });
       return { release: (n: number) => gates[n](), calls: () => gates.length };

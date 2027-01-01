@@ -4,8 +4,10 @@
  *
  * The list is re-read on mount, on every reconnect and on every
  * `representative:summary` (the news list's change signal, Story 63.2); every
- * request takes a turn number and only the latest one lands. The summary
- * broadcast goes to the `dashboard` room, joined while the list is on screen.
+ * request takes a turn number and only the latest one lands. The list is the
+ * app's one news read (the Hami feed store — Story 66.1), shared with the alert
+ * watcher and any other list on screen. The summary broadcast goes to the
+ * `dashboard` room, joined while the list is on screen.
  *
  * Reading is explicit only (Epic 63 hard constraint 3): opening an item's details, or
  * tapping it to go to its conversation or run (markRead), sends its read request with
@@ -15,15 +17,15 @@
  * — unless the server lists the same id again with a newer time, which wins.
  * A refused read keeps nothing and re-reads the list; open state and previews
  * are keyed by `id + at`, so a newer time comes back folded (SM 결정 5).
- * Screen-local state only, no global store (60.4 SM 결정 6).
+ * What the screen did with the list stays screen-local (60.4 SM 결정 6).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RepresentativeNewsItem, RepresentativeNewsList, RepresentativeNewsPreview, RunnerInstanceState } from '@hammoc/shared';
 import { runnerStateTone } from '../components/scriptRunner/runnerUi';
-import { getSocket } from '../services/socket';
 import { representativeApi } from '../services/api/representative';
 import { useDashboardStore } from '../stores/dashboardStore';
+import { holdHamiNews, refreshHamiNews, useHamiFeedStore } from '../stores/hamiFeedStore';
 
 /** The errors-and-stops group — the same test as the server's `sortNews`. */
 export function isUrgentNews(item: RepresentativeNewsItem): boolean {
@@ -83,8 +85,8 @@ export interface UseHamiNewsReturn {
 type ReadState = 'sending' | 'done' | 'failed';
 
 export function useHamiNews(): UseHamiNewsReturn {
-  const [list, setList] = useState<RepresentativeNewsList>();
-  const [loadFailed, setLoadFailed] = useState(false);
+  const list: RepresentativeNewsList | undefined = useHamiFeedStore((s) => s.news);
+  const loadFailed = useHamiFeedStore((s) => s.newsFailed);
   /** Items read on this screen (id → the item as seen). */
   const [kept, setKept] = useState<Map<string, RepresentativeNewsItem>>(() => new Map());
   const [reads, setReads] = useState<Record<string, ReadState>>({});
@@ -117,47 +119,28 @@ export function useHamiNews(): UseHamiNewsReturn {
   }, []);
 
   useEffect(() => {
-    const socket = getSocket();
     const { subscribe, unsubscribe } = useDashboardStore.getState();
-    let disposed = false;
-    let turn = 0;
-
-    const fetchList = () => {
-      const mine = ++turn;
-      representativeApi
-        .news()
-        .then((value) => {
-          if (disposed || mine !== turn) return;
-          setList(value);
-          setLoadFailed(false);
-          // The same id at a newer time: the server's item wins over the one kept here.
-          setKept((prev) => {
-            const newer = value.items.filter((i) => (prev.get(i.id)?.at ?? Infinity) < i.at);
-            if (newer.length === 0) return prev;
-            const next = new Map(prev);
-            for (const i of newer) next.delete(i.id);
-            return next;
-          });
-        })
-        .catch(() => {
-          if (!disposed && mine === turn) setLoadFailed(true);
-        });
-    };
-    refetchRef.current = fetchList;
-
     subscribe();
-    socket.on('representative:summary', fetchList);
-    socket.on('connect', fetchList);
-    fetchList();
-
+    const release = holdHamiNews();
+    refetchRef.current = refreshHamiNews;
     return () => {
-      disposed = true;
       refetchRef.current = () => {};
-      socket.off('representative:summary', fetchList);
-      socket.off('connect', fetchList);
+      release();
       unsubscribe();
     };
   }, []);
+
+  // The same id at a newer time: the server's item wins over the one kept here.
+  useEffect(() => {
+    if (!list) return;
+    setKept((prev) => {
+      const newer = list.items.filter((i) => (prev.get(i.id)?.at ?? Infinity) < i.at);
+      if (newer.length === 0) return prev;
+      const next = new Map(prev);
+      for (const i of newer) next.delete(i.id);
+      return next;
+    });
+  }, [list]);
 
   const sendRead = useCallback((item: RepresentativeNewsItem) => {
     const key = newsKey(item);

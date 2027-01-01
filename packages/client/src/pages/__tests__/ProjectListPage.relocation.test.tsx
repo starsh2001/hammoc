@@ -13,7 +13,7 @@ import { useProjectStore } from '../../stores/projectStore';
 import i18n from '../../i18n';
 
 vi.mock('../../hooks/useDashboard', () => ({
-  useDashboard: () => ({ projectStatuses: new Map(), totals: { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 }, isLoading: false, getProjectStatus: vi.fn(), isProjectStatusLoading: () => false }),
+  useDashboard: () => ({ projectStatuses: new Map(), totals: { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 }, isLoading: false, getProjectStatus: vi.fn(), projectStatusCheck: () => 'confirmed' }),
 }));
 vi.mock('../../stores/projectStore');
 vi.mock('../../components/NewProjectDialog', () => ({ NewProjectDialog: () => null }));

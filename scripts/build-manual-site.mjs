@@ -16,7 +16,34 @@ const escape = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '
 const plain = (node) => typeof node === 'string' ? node : Array.isArray(node) ? node.map(plain).join('') : node?.props ? plain(node.props.children) : '';
 const slug = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
 
-function render(source) {
+// Width and height let the browser reserve each lazy image's box before it loads;
+// without them, images loading during a smooth TOC jump push the target heading away.
+async function imageSizes(source) {
+  const sizes = new Map();
+  for (const [, src] of source.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
+    const handle = await fs.open(path.join(dir, src), 'r');
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(24), 0, 24, 0);
+      if (bytesRead < 24 || buffer.toString('latin1', 1, 4) !== 'PNG' || buffer.toString('latin1', 12, 16) !== 'IHDR') {
+        throw new Error(`${src}: manual images must be PNG files`);
+      }
+      sizes.set(src, { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) });
+    } finally {
+      await handle.close();
+    }
+  }
+  return sizes;
+}
+
+// A closing ** right after punctuation and before a letter (e.g. **없음(None)**으로) is not
+// right-flanking in CommonMark, so it ships as literal asterisks. Fail the build instead.
+function assertNoLiteralEmphasis(html, name) {
+  const text = html.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, '');
+  const hits = [...text.matchAll(/.{0,30}\*\*.{0,30}/g)].map(([hit]) => `  ${hit}`);
+  if (hits.length) throw new Error(`${name}: ${hits.length} unrendered "**" (move the closing ** before the punctuation or the parenthetical):\n${hits.join('\n')}`);
+}
+
+function render(source, sizes) {
   const headings = [];
   const used = new Map();
   const components = {};
@@ -32,7 +59,11 @@ function render(source) {
     };
   }
   components.table = ({ children }) => React.createElement('div', { className: 'table-scroll', tabIndex: 0, role: 'region', 'aria-label': '가로 스크롤 표' }, React.createElement('table', null, children));
-  components.img = ({ src, alt }) => React.createElement('img', { src, alt, loading: 'lazy', decoding: 'async' });
+  components.img = ({ src, alt }) => {
+    const size = sizes.get(src);
+    if (!size) throw new Error(`${src}: image size was not read — write images as ![alt](assets/name.png)`);
+    return React.createElement('img', { src, alt, ...size, loading: 'lazy', decoding: 'async' });
+  };
   components.a = ({ href, children }) => React.createElement('a', { href, ...(href?.startsWith('https://') ? { target: '_blank', rel: 'noreferrer' } : {}) }, children);
   const rendered = renderToStaticMarkup(React.createElement(Markdown, { remarkPlugins: [remarkGfm], components }, source));
   const html = rendered.replace(/(<h2\b[^>]*>[\s\S]*?<\/h2>)([\s\S]*?)(?=<h2\b|$)/g, (_, heading, body) => {
@@ -84,8 +115,14 @@ if (process.argv.includes('--privacy-only')) process.exit(0);
 await fs.copyFile(path.join(dir, 'home/index.html'), path.join(dir, 'home/en.html'));
 if (process.argv.includes('--home-only')) process.exit(0);
 
-const guidePage = page(render(await fs.readFile(path.join(dir, 'guide.md'), 'utf8')), false);
-const referencePage = page(render(await fs.readFile(path.join(root, 'docs/MANUAL.md'), 'utf8')), true);
+const renderFile = async (file) => {
+  const source = await fs.readFile(file, 'utf8');
+  const rendered = render(source, await imageSizes(source));
+  assertNoLiteralEmphasis(rendered.html, path.relative(root, file));
+  return rendered;
+};
+const guidePage = page(await renderFile(path.join(dir, 'guide.md')), false);
+const referencePage = page(await renderFile(path.join(root, 'docs/MANUAL.md')), true);
 // Keep the product logo pointing to the landing page; guide cross-links target guide.html.
 const linkGuide = html => html.replaceAll('href="index.html"', 'href="guide.html"').replace('class="brand" href="guide.html"', 'class="brand" href="index.html"');
 await fs.writeFile(path.join(dir, 'guide.html'), linkGuide(guidePage).replace('class="brand" href="index.html"','class="brand" href="ko.html"'));

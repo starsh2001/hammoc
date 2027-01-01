@@ -43,6 +43,7 @@ function decodeFixture(name: string): string {
 
 /** Strip ANSI CSI sequences and OSC title sets so plain-text assertions are stable. */
 function stripAnsi(s: string): string {
+  // eslint-disable-next-line no-control-regex -- matches ANSI escape sequences (ESC/BEL) on purpose
   return s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
 }
 

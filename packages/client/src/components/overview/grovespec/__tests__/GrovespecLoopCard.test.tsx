@@ -19,8 +19,18 @@ import {
   type RunnerInstanceRow,
 } from '@hammoc/shared';
 import { ApiError } from '../../../../services/api/client';
-import { GrovespecLoopCard } from '../GrovespecLoopCard';
-import { useLoopEngine, type LoopEngineState } from '../../MethodologyEngineSelect';
+import type { ComponentProps } from 'react';
+import { GrovespecLoopCard as LoopCardView } from '../GrovespecLoopCard';
+import { useProjectSettingsRead } from '../../../../hooks/useProjectSettingsRead';
+import { effectiveEngineOf } from '../../../../hooks/useProjectEffectiveEngine';
+import { methodologyLoopMaxOf, useMethodologyLoopMax } from '../../../../hooks/useMethodologyLoopMax';
+import { loopEngineFor, type LoopEngineState } from '../../MethodologyEngineSelect';
+
+/** The card with its cap read from the project settings, as the overview hands it down (Story 66.1). */
+function GrovespecLoopCard(props: Omit<ComponentProps<typeof LoopCardView>, 'cap'>) {
+  const cap = useMethodologyLoopMax(props.projectSlug, 'grovespecLoopMax');
+  return <LoopCardView {...props} cap={cap} />;
+}
 import i18n from '../../../../i18n';
 import { grovespecNextV2, grovespecStatusV2, grovespecStatusV2Unanswered } from '../../../../test-utils/grovespecV2Fixtures';
 
@@ -512,20 +522,26 @@ describe('GrovespecLoopCard — SR-B v2 #25: a start that waited on a dialog jud
 
 /**
  * RU-04.2.1 v2 #25 — the engine and the cap come from the same settings read.
- * The card runs on the real useLoopEngine here (not a prop fixture), so a read
- * that fails takes both down together, as in the app.
+ * The card runs on the real settings read here (not a prop fixture) — one read
+ * for both, as the overview wires it (Story 66.1) — so a read that fails takes
+ * both down together, as in the app.
  */
 describe('GrovespecLoopCard — RU-04.2.1 v2 #25: settings it could not read block the loops with a retry', () => {
   function LiveEngineCard({ pick }: { pick?: EngineProvider }) {
-    const loopEngine = useLoopEngine('test-slug', {
-      choice: pick ?? 'default',
-      setChoice: () => {},
-      engine: pick,
-      degraded: false,
-      claudeAvailable: true,
-      codexAvailable: true,
-    });
-    return <GrovespecLoopCard data={timelogData()} projectSlug="test-slug" loopEngine={loopEngine} />;
+    // As the overview wires it: one settings read for the engine and the cap (Story 66.1).
+    const projectSettings = useProjectSettingsRead('test-slug', { followGlobalDefault: true });
+    const loopEngine = loopEngineFor(
+      {
+        choice: pick ?? 'default',
+        setChoice: () => {},
+        engine: pick,
+        degraded: false,
+        claudeAvailable: true,
+        codexAvailable: true,
+      },
+      effectiveEngineOf(projectSettings),
+    );
+    return <LoopCardView data={timelogData()} projectSlug="test-slug" loopEngine={loopEngine} cap={methodologyLoopMaxOf(projectSettings, 'grovespecLoopMax')} />;
   }
 
   beforeEach(() => {
@@ -559,7 +575,7 @@ describe('GrovespecLoopCard — RU-04.2.1 v2 #25: settings it could not read blo
 
     await enabledRunner('grovespec-loop-ask');
     expect(screen.getByTestId('grovespec-loop-auto')).toBeEnabled();
-    expect(mockGetSettings.mock.calls.length - before).toBe(2); // the engine and the cap
+    expect(mockGetSettings.mock.calls.length - before).toBe(1); // one read for the engine and the cap (Story 66.1)
     expect(screen.queryByTestId('grovespec-loop-engine-blocked')).toBeNull();
     expect(screen.queryByTestId('grovespec-loop-cap-unread')).toBeNull();
     expect(screen.getByTestId('grovespec-loop-ask')).toHaveTextContent('9');

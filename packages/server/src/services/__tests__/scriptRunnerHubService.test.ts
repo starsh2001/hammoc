@@ -2057,7 +2057,7 @@ describe('Story 59.3 — the cause on rows, held members and the stop notice', (
     for (const { reusedHolds, emptyEntry, movedTo } of cases) {
       const metadata: HubDeps['readSessionMetadata'] = async (slug, root, ids) =>
         slug === REUSED && root === REUSED_ROOT
-          ? new Map(ids.filter((id) => reusedHolds || emptyEntry).map((id) => [id, { title: reusedHolds ? `${slug} title of ${id}` : '' }]))
+          ? new Map(ids.filter(() => reusedHolds || emptyEntry).map((id) => [id, { title: reusedHolds ? `${slug} title of ${id}` : '' }]))
           : perProject(slug, root, ids);
       const { hub, registry, root, kid, kidSid } = await kidTree(400, undefined, metadata);
       const deps = (hub as unknown as { deps: HubDeps }).deps;

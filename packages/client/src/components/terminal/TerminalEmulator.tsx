@@ -616,7 +616,7 @@ export function TerminalEmulator({
       fitAndResizeRef.current = null;
       lastSizeRef.current = { cols: 0, rows: 0 };
     };
-  }, [terminalId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [terminalId]);
 
   useEffect(() => {
     if (terminalRef.current) {

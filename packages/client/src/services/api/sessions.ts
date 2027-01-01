@@ -3,15 +3,16 @@
  * [Source: Story 3.4 - Task 1, Story 3.5 - Task 4]
  */
 
-import { api } from './client';
+import { api, type SourcedRead } from './client';
 import { triggerBlobDownload } from '../../utils/downloadFile';
 import type { SessionListResponse, SessionListParams, DeleteSessionResponse, DeleteSessionsBatchResponse, UpdateSessionNameResponse, UpdateSessionPinResponse, SessionOriginListResponse, MarkAllSessionsReadResponse, KickSessionViewersResponse, PromptHistoryData, SessionMcpReloadResponse, SessionEngineRestartResponse } from '@hammoc/shared';
 
 export const sessionsApi = {
   /**
-   * List all sessions for a project
+   * List all sessions for a project. `options.read` (Story 66.4): the session list's source-aware
+   * read — the answer's source, and the stored copy it draws while it has nothing to show.
    */
-  list: (projectSlug: string, options?: SessionListParams) => {
+  list: (projectSlug: string, options?: SessionListParams & { read?: SourcedRead<SessionListResponse> }) => {
     const params = new URLSearchParams();
     if (options?.includeEmpty) params.set('includeEmpty', 'true');
     if (options?.limit) params.set('limit', String(options.limit));
@@ -20,7 +21,8 @@ export const sessionsApi = {
     if (options?.searchContent) params.set('searchContent', 'true');
     if (options?.contentScanLimit) params.set('contentScanLimit', String(options.contentScanLimit));
     const qs = params.toString();
-    return api.get<SessionListResponse>(`/projects/${projectSlug}/sessions${qs ? `?${qs}` : ''}`);
+    const path = `/projects/${projectSlug}/sessions${qs ? `?${qs}` : ''}`;
+    return options?.read ? api.getWithSource<SessionListResponse>(path, options.read) : api.get<SessionListResponse>(path);
   },
 
   /** Delete a single session; `stopAwaiting` = the person confirmed stopping it if it waits for an answer (RU-09.1.2 v2 #46) */

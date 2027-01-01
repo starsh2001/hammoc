@@ -254,7 +254,7 @@ export function MermaidViewer() {
               ref={diagramRef}
               className="w-fit mx-auto [&_svg]:max-w-none [&_svg]:h-auto"
               style={{ zoom: scale }}
-              // eslint-disable-next-line react/no-danger -- svg is produced by
+              // The svg is produced by
               // mermaid with securityLevel 'strict' (dompurify-sanitized).
               dangerouslySetInnerHTML={{ __html: svg }}
             />

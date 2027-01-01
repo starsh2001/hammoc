@@ -16,7 +16,7 @@ export function CompletionStep() {
       navigate('/', { replace: true });
     }, 1500);
     return () => clearTimeout(timer);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="space-y-6 text-center py-8">

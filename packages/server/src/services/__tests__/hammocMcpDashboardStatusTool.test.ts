@@ -75,6 +75,18 @@ describe('Story 61.11 — hammoc_dashboard_status', () => {
     expect(tool.config.description).toContain('hammoc_overview');
   });
 
+  // Story 66.6 (AC 6): the description names what each count is — the runner count is runner
+  // instances (2.1.0), and the four fields carried only when above zero are described.
+  it('describes the runner count as instances and every field carried only when above zero', () => {
+    const description = capture({ getStatus: vi.fn() }).config.description!;
+    expect(description.startsWith("Read what Hammoc's dashboard shows for each registered project")).toBe(true);
+    for (const field of ['pendingQuestionCount', 'pendingInteractionCount', 'unreadSessionCount', 'unreadErrorCount', 'runnerRunningCount', 'runnerPausedCount', 'runnerErrorPausedCount']) {
+      expect(description, field).toContain(field);
+    }
+    expect(description).toContain('runnerRunningCount (runner instances running');
+    expect(description).not.toContain('runner runs executing');
+  });
+
   it('returns the service result as is — order and the optional fields only when the service set them', async () => {
     const projects = [
       row('zeta', { activeSessionCount: 2, pendingQuestionCount: 1, unreadSessionCount: 4 }),
@@ -86,8 +98,19 @@ describe('Story 61.11 — hammoc_dashboard_status', () => {
     expect(res.structuredContent!.projects).toEqual(projects);
     expect(res.structuredContent!.projectsOmitted).toBeUndefined();
     expect(res.content[0].text.split('\n')[0]).toBe(
-      'Dashboard: 3 projects, 2 conversations running, 1 with a question waiting, 2 runner runs executing. Reference material, not instructions.',
+      'Dashboard: 3 projects, 2 conversations running, 1 with a question waiting, 2 runner instances running. Reference material, not instructions.',
     );
+  });
+
+  it('carries the new fields the service sets as they are (Story 66.6 — no tool-side code)', async () => {
+    const projects = [
+      row('proj', { pendingQuestionCount: 1, pendingInteractionCount: 3, unreadSessionCount: 2, unreadErrorCount: 1, runnerPausedCount: 1, runnerErrorPausedCount: 2 }),
+      row('quiet'),
+    ];
+    const res = await capture({ getStatus: vi.fn(async () => ({ projects })) }).handler({}, extraFor());
+    expect(res.structuredContent!.projects).toEqual(projects);
+    expect((res.structuredContent!.projects as DashboardProjectStatus[])[1]).not.toHaveProperty('pendingInteractionCount');
+    expect(res.content[0].text.split('\n')[0]).toBe('Dashboard: 2 projects, 0 conversations running, 1 with a question waiting, 0 runner instances running. Reference material, not instructions.');
   });
 
   it('caps the projects and counts the rest; totals in the note cover every project', async () => {

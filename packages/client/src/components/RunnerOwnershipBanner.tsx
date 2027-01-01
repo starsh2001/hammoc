@@ -39,7 +39,6 @@ import {
   getSocket,
   joinProjectRoom,
   leaveProjectRoom,
-  rejoinProjectRooms,
 } from '../services/socket';
 import {
   diskWaitDrives,
@@ -727,8 +726,8 @@ function useBannerDetail(projectSlug?: string, instanceId?: string, sessionId?: 
       )
         load();
     };
+    // The socket re-joins its held project rooms itself on every connect, before this runs.
     const onReconnect = () => {
-      rejoinProjectRooms();
       load();
       loadIsolation();
     };

@@ -1,6 +1,7 @@
 /**
  * RU-13.3 v2 #20: a logout purges the service worker's cache of authenticated API answers.
  * The worker module runs against a stubbed worker scope with Workbox's registration captured.
+ * Story 66.4: the cache was renamed (api-cache → api-cache-v2) — a logout purges both names.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -38,7 +39,7 @@ describe('service worker — logout purges the API cache (RU-13.3 v2 #20)', () =
     fetchMock.mockClear();
   });
 
-  it('a POST to the logout route deletes the api cache and still reaches the server', async () => {
+  it('a POST to the logout route deletes the api cache (current and earlier name) and still reaches the server', async () => {
     const url = new URL('http://localhost/api/auth/logout');
     const route = routes.find((r) => r.method === 'POST' && r.match({ url }));
     expect(route).toBeDefined();
@@ -46,6 +47,7 @@ describe('service worker — logout purges the API cache (RU-13.3 v2 #20)', () =
     const response = await (route!.handler as (ctx: { request: Request }) => Promise<Response>)({ request });
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledWith(request);
+    expect(cachesDelete).toHaveBeenCalledWith('api-cache-v2');
     expect(cachesDelete).toHaveBeenCalledWith('api-cache');
   });
 
@@ -56,6 +58,7 @@ describe('service worker — logout purges the API cache (RU-13.3 v2 #20)', () =
     await expect(
       (route.handler as (ctx: { request: Request }) => Promise<Response>)({ request: new Request(url, { method: 'POST' }) }),
     ).rejects.toThrow('Failed to fetch');
+    expect(cachesDelete).toHaveBeenCalledWith('api-cache-v2');
     expect(cachesDelete).toHaveBeenCalledWith('api-cache');
   });
 });

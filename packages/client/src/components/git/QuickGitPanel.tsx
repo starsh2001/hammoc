@@ -11,7 +11,7 @@ import { GitBranch, GitCommitHorizontal, Loader2, Download, Sparkles, ChevronRig
 import { useGitStatus } from '../../hooks/useGitStatus';
 import { useGitStore } from '../../stores/gitStore';
 import { formatRelativeTime } from '../../utils/formatters';
-import { generateUUID } from '../../utils/uuid';
+import { createNewSessionId } from '../../utils/createdSessions';
 
 interface QuickGitPanelProps {
   projectSlug: string;
@@ -79,7 +79,7 @@ export function QuickGitPanel({
     // Close the panel only when it overlays the chat, so the new session's split
     // work is visible. In side-by-side layout the panel can stay open alongside it.
     if (isOverlay) onClose?.();
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     const params = new URLSearchParams({ task: '%split-commit' });
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}?${params.toString()}`);
   }, [projectSlug, navigate, isOverlay, onClose]);

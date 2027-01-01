@@ -482,34 +482,6 @@ function localBackupAbsolutePath(projectSlug: string): string {
   return localBackupFilePath(projectSlug, 'hooks.disabled.json');
 }
 
-async function getSettingsAbsolutePath(
-  scope: 'project' | 'user',
-  projectSlug?: string,
-): Promise<string> {
-  if (scope === 'user') {
-    return path.join(getUserHarnessRoot(), 'settings.json');
-  }
-  if (!projectSlug) {
-    throwMapped(HARNESS_ERRORS.HARNESS_ROOT_MISSING.code, 'projectSlug required for project scope');
-  }
-  const projectRoot = await resolveProjectRoot(projectSlug);
-  return path.join(projectRoot, '.claude', 'settings.json');
-}
-
-async function getBackupAbsolutePath(
-  scope: 'project' | 'user',
-  projectSlug?: string,
-): Promise<string> {
-  if (scope === 'user') {
-    return path.join(getUserHarnessRoot(), 'hooks.disabled.json');
-  }
-  if (!projectSlug) {
-    throwMapped(HARNESS_ERRORS.HARNESS_ROOT_MISSING.code, 'projectSlug required for project scope');
-  }
-  const projectRoot = await resolveProjectRoot(projectSlug);
-  return path.join(projectRoot, '.claude', 'hooks.disabled.json');
-}
-
 // ---------------------------------------------------------------------------
 // JSONC patch helpers — every read-modify-write sequence flows through these
 // so the round-trip preserves comments, key order, and trailing commas. The

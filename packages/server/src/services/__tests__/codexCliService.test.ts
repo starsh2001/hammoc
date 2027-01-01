@@ -1633,12 +1633,12 @@ describe('CodexCliService.deleteThreads (RU-09.1.2 v2 #43)', () => {
 
   it('deletes the thread after its sub-agent threads, deepest first, in one engine process', async () => {
     const threads: Record<string, FakeThread> = {
-      parent: { cwd: 'D:\proj' },
-      review: { cwd: 'D:\proj', parentThreadId: 'parent' },
-      spawned: { cwd: 'D:\proj', parentThreadId: 'parent' },
-      nested: { cwd: 'D:\proj', parentThreadId: 'spawned' },
-      other: { cwd: 'D:\proj' },
-      otherReview: { cwd: 'D:\proj', parentThreadId: 'other' },
+      parent: { cwd: 'D:\\proj' },
+      review: { cwd: 'D:\\proj', parentThreadId: 'parent' },
+      spawned: { cwd: 'D:\\proj', parentThreadId: 'parent' },
+      nested: { cwd: 'D:\\proj', parentThreadId: 'spawned' },
+      other: { cwd: 'D:\\proj' },
+      otherReview: { cwd: 'D:\\proj', parentThreadId: 'other' },
     };
     const client = makeStoreClient(threads);
     let spawns = 0;
@@ -1651,7 +1651,7 @@ describe('CodexCliService.deleteThreads (RU-09.1.2 v2 #43)', () => {
     expect(client.deletes.indexOf('nested')).toBeLessThan(client.deletes.indexOf('spawned'));
     expect(client.deletes.sort()).toEqual(['nested', 'parent', 'review', 'spawned']);
     expect(Object.keys(threads).sort()).toEqual(['other', 'otherReview']); // another thread's sub-agents stay
-    expect(client.listCalls[0]).toMatchObject({ cwd: 'D:\proj' });
+    expect(client.listCalls[0]).toMatchObject({ cwd: 'D:\\proj' });
     expect(client.listCalls[0]).not.toHaveProperty('useStateDbOnly'); // that listing has no parentThreadId
     expect(spawns).toBe(1);
     expect(client.shutdown).toHaveBeenCalled();

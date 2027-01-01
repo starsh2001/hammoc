@@ -30,6 +30,7 @@ vi.mock('../projectService.js', () => ({
 vi.mock('../../handlers/websocket.js', () => ({
   getActiveSessionCountsByProject: () => new Map(),
   getPendingQuestionCountsByProject: () => new Map(),
+  getPendingInteractionCountsByProject: () => new Map(),
 }));
 
 const mockRegistryList = vi.fn();

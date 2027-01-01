@@ -565,6 +565,8 @@ export const EVENT_COVERAGE: Readonly<Record<string, CoverageEntry>> = {
   'session:join': excluded('browser-only', SCREEN_SYNC),
   'session:leave': excluded('browser-only', SCREEN_SYNC),
   'presence:report': excluded('browser-only', "this browser's own screen state — which conversation it shows and whether a person is at it (Story 63.1)"),
+  'connection:probe': excluded('infrastructure', "a screen resume's round-trip check that the connection is alive — connection upkeep, not a person's action (Story 66.1)"),
+  'connection:resume-report': excluded('infrastructure', "a screen resume's timing report, written to the server log — connection diagnostics, not a person's action (Story 66.1)"),
   'stream:resync': excluded('browser-only', SCREEN_SYNC),
   'stream:load-prefix': excluded('browser-only', SCREEN_SYNC),
   'cli:request-screen-frame': excluded('browser-only', SCREEN_SYNC),

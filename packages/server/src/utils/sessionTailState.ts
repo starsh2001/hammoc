@@ -221,7 +221,10 @@ export async function readSessionTailState(filePath: string): Promise<SessionTai
   try {
     const { size, mtimeMs } = await stat(filePath);
     if (size <= 0) return null; // empty transcript — nothing to judge
-    return judgeTail(await claudeTranscriptCache.getRecords(filePath), mtimeMs);
+    // Story 66.2 (AC 6): a probe — the verdict needs every record, but checking a conversation
+    // (resident-engine reclaiming, the live count, background tasks) must not push the
+    // conversations being worked in out of the cache.
+    return judgeTail(await claudeTranscriptCache.getRecords(filePath, undefined, { purpose: 'probe', reader: 'tail' }), mtimeMs);
   } catch {
     return null;
   }

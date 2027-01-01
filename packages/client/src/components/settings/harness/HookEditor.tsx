@@ -456,7 +456,6 @@ export function HookEditor(props: Props) {
       return true;
     }
     try {
-      // eslint-disable-next-line no-new
       new RegExp(value);
       setMatcherError(null);
       return true;
@@ -894,7 +893,6 @@ export function HookEditor(props: Props) {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     pendingConfigRef.current = cfg;
     debounceRef.current = setTimeout(flushPendingSave, DEBOUNCE_MS);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bodyDraft, timeoutDraft, type, mode]);
 
   // Closing the editor (×, backdrop, Esc) sends the change still waiting out the debounce (#8).

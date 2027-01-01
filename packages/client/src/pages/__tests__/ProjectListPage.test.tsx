@@ -23,7 +23,7 @@ const mockUseDashboard = {
   totals: { totalSessions: 0, activeSessions: 0, runnersRunning: 0, terminals: 0 },
   isLoading: false,
   getProjectStatus: mockGetProjectStatus,
-  isProjectStatusLoading: () => false,
+  projectStatusCheck: () => 'confirmed',
 };
 
 vi.mock('../../hooks/useDashboard', () => ({
@@ -778,6 +778,90 @@ describe('ProjectListPage', () => {
       const z = zOf(container.querySelector('header'));
       expect(z).toBeGreaterThan(20);
       expect(z).toBeLessThan(50);
+    });
+  });
+
+  // Story 66.4 (AC 1, 3): where the list shown stands, said in the header; a re-read dims the
+  // cards but never their status line; the summary numbers dim while a card is not confirmed.
+  describe('list states (Story 66.4)', () => {
+    const NOW = new Date('2026-02-01T12:00:00Z').getTime();
+
+    afterEach(() => {
+      mockUseDashboard.projectStatusCheck = () => 'confirmed';
+    });
+
+    it('a failed read with a list drawn: the list stays, the header says when it was last confirmed — no error screen', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({
+        projects: mockProjects, error: '에러 발생', listSource: { origin: 'server', asOf: NOW - 60_000 },
+      } as never));
+      renderPage();
+      expect(screen.queryByText('오류가 발생했습니다')).toBeNull();
+      expect(screen.getByText('~/my-project')).toBeInTheDocument();
+      expect(screen.getByTestId('list-state')).toHaveAttribute('data-list-state', 'failed');
+    });
+
+    it('a failed read with nothing drawn: the error screen, as before', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ error: '에러 발생', listSource: null } as never));
+      renderPage();
+      expect(screen.getByText('오류가 발생했습니다')).toBeInTheDocument();
+    });
+
+    it('a stored copy drawn while the read failed: the copy is shown, marked offline', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({
+        projects: mockProjects, error: '에러 발생', listSource: { origin: 'copy', asOf: NOW - 120_000 },
+      } as never));
+      renderPage();
+      expect(screen.getByText('~/my-project')).toBeInTheDocument();
+      expect(screen.getByTestId('list-state')).toHaveAttribute('data-list-state', 'offline');
+      expect(screen.queryByText('오류가 발생했습니다')).toBeNull();
+    });
+
+    it('a slow re-read dims the cards after a moment — never their status line; a quick one changes nothing', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({
+        projects: mockProjects, isRefreshing: true, listSource: { origin: 'server', asOf: NOW - 10_000 },
+      } as never));
+      mockUseDashboard.projectStatusCheck = () => 'checking';
+      renderPage();
+      const dimmable = () => screen.getAllByTestId('project-card-dimmable');
+      expect(dimmable()[0].className).not.toContain('opacity-60');
+      act(() => { vi.advanceTimersByTime(300); });
+      for (const el of dimmable()) expect(el.className).toContain('opacity-60');
+      for (const el of screen.getAllByTestId('project-card-meta')) expect(el.className).toContain('opacity-60');
+      for (const line of screen.getAllByTestId('project-status-loading')) {
+        expect(line.closest('[data-testid="project-card-dimmable"]')).toBeNull();
+        expect(line.closest('.opacity-60')).toBeNull();
+      }
+    });
+
+    it('a copy being read again does not dim (it is already marked as a copy)', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({
+        projects: mockProjects, isRefreshing: true, listSource: { origin: 'copy', asOf: NOW - 120_000 },
+      } as never));
+      renderPage();
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(screen.getAllByTestId('project-card-dimmable')[0].className).not.toContain('opacity-60');
+    });
+
+    it('a card whose status could not be read says so in its status line', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+      mockUseDashboard.projectStatusCheck = () => 'failed';
+      renderPage();
+      expect(screen.getAllByTestId('project-status-failed')).toHaveLength(2);
+    });
+
+    it('the summary numbers dim after a moment while a card is not confirmed, and not when all are', () => {
+      vi.mocked(useProjectStore).mockReturnValue(createMockState({ projects: mockProjects }));
+      mockUseDashboard.projectStatusCheck = () => 'checking';
+      const { unmount } = renderPage();
+      const summary = () => screen.getByRole('status', { name: '대시보드 요약' });
+      expect(summary().querySelector('[data-dimmed]')).toBeNull();
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(summary().querySelectorAll('[data-dimmed]').length).toBeGreaterThan(0);
+      unmount();
+      mockUseDashboard.projectStatusCheck = () => 'confirmed';
+      renderPage();
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(summary().querySelector('[data-dimmed]')).toBeNull();
     });
   });
 });

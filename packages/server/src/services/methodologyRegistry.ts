@@ -16,6 +16,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import type { Methodology, ProjectSettings } from '@hammoc/shared';
 import { createLogger } from '../utils/logger.js';
+import { markNotReusable } from '../utils/readScope.js';
 
 const log = createLogger('methodologyRegistry');
 
@@ -157,14 +158,37 @@ async function probeMarker(
   marker: string,
 ): Promise<'present' | 'absent' | 'unreadable'> {
   const markerPath = path.join(originalPath, marker);
+  const { state, failure } = await markerState(markerPath);
+  if (state === 'unreadable') {
+    log.warn(`methodology marker "${markerPath}" could not be checked (${failure})`);
+    // A project-list entry made on it is made again at the next read (Story 66.3).
+    markNotReusable();
+  }
+  return state;
+}
+
+/** A marker's state by its stat alone — {@link probeMarker}'s judgment, said nowhere. */
+async function markerState(markerPath: string): Promise<{ state: 'present' | 'absent' | 'unreadable'; failure?: string }> {
   try {
-    return (await fs.stat(markerPath)).isDirectory() ? 'present' : 'absent';
+    return { state: (await fs.stat(markerPath)).isDirectory() ? 'present' : 'absent' };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return 'absent';
-    log.warn(`methodology marker "${markerPath}" could not be checked (${code ?? String(err)})`);
-    return 'unreadable';
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { state: 'absent' };
+    return { state: 'unreadable', failure: code ?? String(err) };
   }
+}
+
+/**
+ * Every marker's state, in registry order, as one string — what a reused project-list entry is
+ * checked by (Story 66.3: a marker may be a link whose target goes while the project folder's
+ * own stamp stays). Null when a marker cannot be checked (the entry is then made again, and
+ * its making says so). A look, not a detection: nothing is logged.
+ */
+export async function methodologyMarkersStamp(originalPath: string): Promise<string | null> {
+  const states = await Promise.all(
+    METHODOLOGY_DETECTION_REGISTRY.map(({ marker }) => markerState(path.join(originalPath, marker))),
+  );
+  return states.some((s) => s.state === 'unreadable') ? null : states.map((s) => s.state).join(',');
 }
 
 /** Every marker's state in one pass — see {@link scanMethodologyMarkers}. */

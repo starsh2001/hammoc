@@ -3,7 +3,8 @@
  * the project's runner instances (loop buttons) and the conversations the
  * next-step buttons started, with their live state. The overview page reads it
  * once and hands it to its cards (utils/dashboardLaunches matches a button to
- * its work).
+ * its work). The runner instances come in from the overview's one read
+ * (useProjectRunnerRows), which its stop notice shares (Story 66.1).
  *
  * The conversation list refetches when a conversation of the project starts or
  * ends a turn or raises / settles a question, and on reconnect. Null until the
@@ -18,7 +19,6 @@ import { useTranslation } from 'react-i18next';
 import type { RunnerInstanceRow, SessionOriginEntry } from '@hammoc/shared';
 import { sessionsApi } from '../services/api/sessions';
 import { getSocket, joinProjectRoom, leaveProjectRoom } from '../services/socket';
-import { useProjectRunnerRows } from './useProjectRunnerRows';
 
 const REFETCH_DEBOUNCE_MS = 250;
 const FIRST_READ_RETRY_MS = 1000;
@@ -103,8 +103,7 @@ function useSessionOrigins(projectSlug: string) {
   return [sessions, setSessions, invalidateRef] as const;
 }
 
-export function useDashboardLaunches(projectSlug: string): DashboardLaunches {
-  const runs = useProjectRunnerRows(projectSlug);
+export function useDashboardLaunches(projectSlug: string, runs: RunnerInstanceRow[] | null): DashboardLaunches {
   const [sessions, setSessions, invalidateRef] = useSessionOrigins(projectSlug);
   const { t } = useTranslation('common');
   const forgetSession = useCallback(

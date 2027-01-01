@@ -135,6 +135,8 @@ h2 { font-size: clamp(33px,3.15vw,44px); line-height: 1.18; letter-spacing: -.04
 .content .scope { color: #a7b5ce; font-size: 15px; line-height: 1.7 }
 .text-link { margin-top: 14px; gap: 8px; color: #91d9ff; font-weight: 610 }
 .text-link:hover { color: white }
+.install-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 28px; margin-top: 14px }
+.install-links .text-link { margin-top: 0 }
 #start { text-align: center; padding-block: clamp(80px,9vw,146px); background: radial-gradient(ellipse 48% 53% at 50% 52%,#17225491,transparent) }
 #start h2 { font-size: clamp(50px,5vw,84px); width: fit-content; margin: auto; padding: 0 .08em }
 .command { width: min(100%,452px); min-height: 72px; margin: 28px auto 0; background: #0b1123; border: 1px solid #49557b; border-radius: 14px; padding: 8px 12px 8px 23px }

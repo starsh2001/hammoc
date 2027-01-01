@@ -6,14 +6,15 @@
  * loaded from there by file-URL dynamic import — never from npm, never from the user's
  * PATH. Its types come from the declaration file it ships (`src/index.d.mts`).
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type * as AgentRepoMoveModule from '../../resources/agent-repo-move/0.5.11/src/index.mjs';
+import type * as AgentRepoMoveModule from '../../resources/agent-repo-move/0.5.12/src/index.mjs';
+import { stampSettled } from '../utils/fileStamp.js';
+import { onceInReadScope, outsideReadScope, withReadScope } from '../utils/readScope.js';
 
 /** The ONE place the bundled version is pinned (the import type path above must match). */
-export const AGENT_REPO_MOVE_VERSION = '0.5.11';
+export const AGENT_REPO_MOVE_VERSION = '0.5.12';
 
 export type AgentRepoMove = typeof AgentRepoMoveModule;
 export type {
@@ -25,7 +26,7 @@ export type {
   PlanOp,
   UndoProgress,
   UndoResult,
-} from '../../resources/agent-repo-move/0.5.11/src/index.mjs';
+} from '../../resources/agent-repo-move/0.5.12/src/index.mjs';
 
 const SERVER_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -96,47 +97,29 @@ const CLOSED_FIELD = 'hammocClosedAt';
 const journalCache = new Map<string, { stamp: string; move: UnfinishedMove | null; closed: boolean }>();
 
 /**
- * One look at the move journals shared by everything a single read runs (a project-list scan
- * judges every project's records, ~1,200 hold checks each reading all journals — 40k stats).
- * Scoped to that one read, never across reads: a later read looks afresh, so it never misses a
- * write that finished a move before it began. Inside the scope a move finishing mid-read keeps
- * the state the read began with — as if the read had run a moment earlier.
- */
-const journalSnapshotScope = new AsyncLocalStorage<{ seen: Map<string, Promise<unknown>>; open: boolean }>();
-
-/**
  * Run `fn` with one shared look at the move journals (nested calls join the outer one). Work
  * `fn` starts and leaves running inherits the scope, so the look ends with `fn`: what such work
  * reads after that is read afresh.
+ *
+ * One look shared by everything a single read runs (a project-list scan judges every project's
+ * records, ~1,200 hold checks each reading all journals — 40k stats). Scoped to that one read,
+ * never across reads: a later read looks afresh, so it never misses a write that finished a move
+ * before it began. Inside the scope a move finishing mid-read keeps the state the read began
+ * with — as if the read had run a moment earlier. The scope is the read scope of
+ * `utils/readScope` (Story 66.3), which the same read's path spellings and record holds share.
  */
 export async function withJournalSnapshot<T>(fn: () => Promise<T>): Promise<T> {
-  const outer = journalSnapshotScope.getStore();
-  if (outer?.open) return fn();
-  const store = { seen: new Map<string, Promise<unknown>>(), open: true };
-  return journalSnapshotScope.run(store, async () => {
-    try {
-      return await fn();
-    } finally {
-      store.open = false;
-    }
-  });
+  return withReadScope(fn);
 }
 
 /** Run `fn` outside any shared look — work that changes the journals reads them afresh. */
 export function outsideJournalSnapshot<T>(fn: () => T): T {
-  return journalSnapshotScope.exit(fn);
+  return outsideReadScope(fn);
 }
 
 /** `load()` once per key inside a {@link withJournalSnapshot} scope; outside one, every time. */
 export function inJournalSnapshot<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const store = journalSnapshotScope.getStore();
-  if (!store?.open) return load();
-  let seen = store.seen.get(key) as Promise<T> | undefined;
-  if (!seen) {
-    seen = load();
-    store.seen.set(key, seen);
-  }
-  return seen;
+  return onceInReadScope(key, load);
 }
 
 function journalMoveSteps(entries: unknown): JournalMoveStep[] | null {
@@ -326,25 +309,51 @@ export async function closedMoveIds(home: string): Promise<Set<string>> {
   return new Set((await journalViews(home)).filter((v) => v.closed).map((v) => v.id));
 }
 
-async function journalViews(home: string): Promise<Array<{ id: string; move: UnfinishedMove | null; closed: boolean }>> {
+/**
+ * The move journals as this read sees them — each journal's id with its file's stamp — in one
+ * value: a later read whose value differs knows a move began, ended or changed (Story 66.3 —
+ * what a reused project-list entry is checked against). One look per read, shared with the rest
+ * of the read. Null while a journal changed too recently for its stamp to be trusted
+ * ({@link stampSettled}): nothing made of the journals then is kept.
+ */
+export async function journalsStamp(home: string): Promise<string | null> {
+  const views = await journalViews(home);
+  return views.every((v) => v.settled) ? views.map((v) => `${v.id}@${v.stamp}`).join('|') : null;
+}
+
+interface JournalView {
+  id: string;
+  /** The journal file's `mtimeMs:size` when it was looked at. */
+  stamp: string;
+  /** Whether the stamp can be trusted ({@link stampSettled}). */
+  settled: boolean;
+  move: UnfinishedMove | null;
+  closed: boolean;
+}
+
+async function journalViews(home: string): Promise<JournalView[]> {
   const root = path.join(home, '.agent-repo-move', 'journal');
   return inJournalSnapshot(`views\0${root}`, () => readJournalViews(root));
 }
 
-async function readJournalViews(root: string): Promise<Array<{ id: string; move: UnfinishedMove | null; closed: boolean }>> {
+async function readJournalViews(root: string): Promise<JournalView[]> {
   const ids = (await fs.readdir(root).catch(() => [] as string[])).filter((id) => /^[\w.-]+$/.test(id)).sort();
   const views = await Promise.all(ids.map(async (id) => {
     const file = path.join(root, id, 'journal.json');
     let stamp: string;
+    let settled: boolean;
     try {
+      const lookedAt = Date.now();
       const st = await fs.stat(file);
       stamp = `${st.mtimeMs}:${st.size}`;
+      settled = stampSettled(st.mtimeMs, lookedAt);
     } catch {
       return null;
     }
     const key = `${root}\0${id}`;
     let cached = journalCache.get(key);
-    if (cached?.stamp !== stamp) {
+    // A journal changed too recently for its stamp to be trusted is read at every look and not kept.
+    if (!settled || cached?.stamp !== stamp) {
       let move: UnfinishedMove | null = null;
       let closed = false;
       try {
@@ -353,9 +362,10 @@ async function readJournalViews(root: string): Promise<Array<{ id: string; move:
         closed = isClosedJournal(journal);
       } catch { /* broken: names nothing */ }
       cached = { stamp, move, closed };
-      journalCache.set(key, cached);
+      if (settled) journalCache.set(key, cached);
+      else journalCache.delete(key);
     }
-    return { id, move: cached.move, closed: cached.closed };
+    return { id, stamp, settled, move: cached.move, closed: cached.closed };
   }));
-  return views.filter((v): v is { id: string; move: UnfinishedMove | null; closed: boolean } => v !== null);
+  return views.filter((v): v is JournalView => v !== null);
 }

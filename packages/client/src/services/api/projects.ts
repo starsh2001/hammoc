@@ -4,7 +4,7 @@
  * [Extended: Story 3.6 - Task 4: Project creation API]
  */
 
-import { api } from './client';
+import { api, type SourcedRead } from './client';
 import { socketIdHeader } from './socketHeader';
 import type {
   ProjectInfo,
@@ -52,10 +52,18 @@ export function withoutLegacyCopies(projects: ProjectInfo[]): ProjectInfo[] {
 }
 
 export const projectsApi = {
-  /** List all projects */
-  list: async (): Promise<ProjectListResponse> => {
-    const response = await api.get<ProjectListResponse>('/projects');
-    return { ...response, projects: withoutLegacyCopies(response.projects) };
+  /**
+   * List all projects. `read` (Story 66.4): the list screen's source-aware read — the answer's
+   * source, and the stored copy it draws while it has nothing to show (both one item per project).
+   */
+  list: async (read?: SourcedRead<ProjectListResponse>): Promise<ProjectListResponse> => {
+    const onePerProject = (r: ProjectListResponse): ProjectListResponse => ({ ...r, projects: withoutLegacyCopies(r.projects) });
+    if (!read) return onePerProject(await api.get<ProjectListResponse>('/projects'));
+    const { onSource, onCopy } = read;
+    return onePerProject(await api.getWithSource<ProjectListResponse>('/projects', {
+      onSource,
+      ...(onCopy ? { onCopy: (copy, source) => onCopy(onePerProject(copy), source) } : {}),
+    }));
   },
 
   /** Create a new project */

@@ -8,7 +8,7 @@
 import { useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Layers, BookOpen } from 'lucide-react';
-import type { BmadStatusResponse, BmadEpicStatus } from '@hammoc/shared';
+import type { BmadStatusResponse, BmadEpicStatus, RunnerInstanceRow } from '@hammoc/shared';
 
 import { useProjectStore } from '../stores/projectStore.js';
 import { useMethodologyStatus } from '../hooks/useMethodologyStatus.js';
@@ -23,10 +23,13 @@ import { DocumentStatusCard } from '../components/overview/DocumentStatusCard.js
 import { EpicProgressCard } from '../components/overview/EpicProgressCard.js';
 import {
   MethodologyEngineSelect,
-  useLoopEngine,
+  loopEngineFor,
   useMethodologyEngineChoice,
   type MethodologyEngineState,
 } from '../components/overview/MethodologyEngineSelect.js';
+import { useProjectSettingsRead } from '../hooks/useProjectSettingsRead.js';
+import { effectiveEngineOf } from '../hooks/useProjectEffectiveEngine.js';
+import { methodologyLoopMaxOf } from '../hooks/useMethodologyLoopMax.js';
 import { NextStepRecommender } from '../components/overview/NextStepRecommender.js';
 import { BmadLoopCard } from '../components/overview/BmadLoopCard.js';
 
@@ -150,6 +153,7 @@ function BmadSection({
   error,
   retry,
   projectSlug,
+  runs,
   engineState,
   engineControl,
 }: {
@@ -159,6 +163,8 @@ function BmadSection({
   error: string | null;
   retry: () => void;
   projectSlug: string;
+  /** The project's runs — the overview page's one read (MethodologyOverview, Story 66.1). */
+  runs: RunnerInstanceRow[] | null;
   /** The dashboard engine choice — `engine` is the effective explicit pick (undefined = server chain). */
   engineState: MethodologyEngineState;
   engineControl: React.ReactNode;
@@ -166,9 +172,12 @@ function BmadSection({
   const { t } = useTranslation('common');
   const engine = engineState.engine;
   // BS-38: the loop pins an explicit engine (pick, else the project default).
-  const loopEngine = useLoopEngine(projectSlug, engineState);
+  // The project default and the loop cap come from one settings read (Story 66.1).
+  const projectSettings = useProjectSettingsRead(projectSlug, { followGlobalDefault: true });
+  const loopEngine = loopEngineFor(engineState, effectiveEngineOf(projectSettings));
+  const loopCap = methodologyLoopMaxOf(projectSettings, 'bmadLoopMax');
   // What the launch buttons below already have going (read once for both cards).
-  const launches = useDashboardLaunches(projectSlug);
+  const launches = useDashboardLaunches(projectSlug, runs);
   return (
     <div className="px-6 pt-6 space-y-4">
       {/* Run-engine override for every launch surface below (GroveSpec/WeaveDoc
@@ -232,7 +241,7 @@ function BmadSection({
             launches={launches}
             onRefresh={retry}
           />
-          <BmadLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} launches={launches} />
+          <BmadLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} cap={loopCap} launches={launches} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <DocumentStatusCard
               documents={data.documents}
@@ -253,7 +262,7 @@ function BmadSection({
   );
 }
 
-export function BmadOverview() {
+export function BmadOverview({ runs }: { runs: RunnerInstanceRow[] | null }) {
   const { projectSlug } = useParams<{ projectSlug: string }>();
   const { projects } = useProjectStore();
   const project = projects.find((p) => p.projectSlug === projectSlug);
@@ -282,6 +291,7 @@ export function BmadOverview() {
             error={error}
             retry={retry}
             projectSlug={projectSlug}
+            runs={runs}
             engineState={engineState}
             engineControl={<MethodologyEngineSelect state={engineState} />}
           />

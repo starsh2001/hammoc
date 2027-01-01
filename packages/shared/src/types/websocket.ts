@@ -422,6 +422,43 @@ export interface PresenceReport {
   active: boolean;
 }
 
+/**
+ * Story 66.1: how a screen resume went (`connection:resume-report`).
+ * - verified: the round-trip check was answered — the connection was kept
+ * - verify-timeout: no answer within the check's limit — reconnected
+ * - verify-dropped: the connection dropped during the check — reconnected at once
+ * - already-down: the connection was down when the screen came back — reconnected
+ * - login-held: an in-app login was in flight and the check got no answer — not torn down
+ */
+export type ResumeOutcome = 'verified' | 'verify-timeout' | 'verify-dropped' | 'already-down' | 'login-held';
+
+/**
+ * Story 66.1: one screen resume's outcome, sent once its handling has finished (the check
+ * answered, or the reconnect and the open conversation's re-join done). Durations only, in
+ * milliseconds, measured from the moment the screen came back — never absolute times. A
+ * value is null when that step did not happen (no check ran, no reconnect, no open
+ * conversation).
+ */
+export interface ResumeReport {
+  outcome: ResumeOutcome;
+  /** What brought the screen back. */
+  trigger: 'visibilitychange' | 'pageshow' | 'online';
+  /** How long the screen was hidden (null without a hide — `online`, a BFCache restore). */
+  hiddenMs: number | null;
+  /** The round-trip check's answer time. */
+  verifyMs: number | null;
+  /** Resume → the new connection's `connect`. */
+  connectMs: number | null;
+  /** Resume → the open conversation's re-join answer (`stream:status`). */
+  resyncMs: number | null;
+  /** Connection attempts this resume started (forced and the library's retries). */
+  attempts: number;
+  /** Whether the resume watchdog abandoned a hung attempt. */
+  watchdog: boolean;
+  /** The transport the resume ended on (null when no connection). */
+  transport: 'websocket' | 'polling' | null;
+}
+
 // ===== Client to Server Events =====
 
 /**
@@ -534,6 +571,10 @@ export interface ClientToServerEvents {
   // this conversation" judgement (unread marks, conversation notifications)
   // reads only these reports, never session-room membership.
   'presence:report': (report: PresenceReport) => void;
+  // Story 66.1: the screen-resume round-trip check — the server only answers (ack), at once.
+  'connection:probe': (ack: () => void) => void;
+  // Story 66.1: one screen resume's outcome — the server logs it as one INFO line.
+  'connection:resume-report': (report: ResumeReport) => void;
   // Story 57.2: a turn-end diff did not match the client's canonical baseline —
   // re-send the session's canonical (as stream:history with an edition) to THIS
   // socket only. Ignored unless the socket is in that session's room.
@@ -814,7 +855,18 @@ export interface ServerToClientEvents {
   // session-list window (RU-03.2.1 v2 verify23 #29). Absent = not reported (other senders).
   // runnerTurn (active only): the open turn is the script runner's — the same mark the turn
   // carries from its first moment (RU-15.2 v2 verify24 신규-A). Absent = not reported.
-  'stream:status': (data: { active: boolean; sessionId: string; permissionMode?: PermissionMode; historyLoadFailed?: boolean; codexSettings?: CodexSessionSettings; provider?: EngineProvider; lastResultError?: ResultErrorCard; claudeModel?: string; claudeEffort?: ThinkingEffort; runnerOwner?: { instanceId: string; displayName?: string } | null; runnerTurn?: boolean }) => void;
+  // historyPending (session:join answers only, Story 66.4): no stream:history came ahead of
+  // this status — the read that brings it (or its failure: stream:history with
+  // historyLoadFailed) is under way, and session:history-progress reports it. A join answer
+  // with neither a history ahead of it nor this flag breaks the server's rule.
+  'stream:status': (data: { active: boolean; sessionId: string; permissionMode?: PermissionMode; historyLoadFailed?: boolean; historyPending?: boolean; codexSettings?: CodexSessionSettings; provider?: EngineProvider; lastResultError?: ResultErrorCard; claudeModel?: string; claudeEffort?: ThinkingEffort; runnerOwner?: { instanceId: string; displayName?: string } | null; runnerTurn?: boolean }) => void;
+  /**
+   * Story 66.4: a history read this socket waits for moved on — `bytesRead` (Claude: transcript
+   * plus on-disk copy bytes; Codex: rollout bytes) grew since the last notice. Sent at most every
+   * 2 seconds and only while the read advances; it stops when the read stalls or ends. The chat
+   * screen restarts its history watchdog on each one.
+   */
+  'session:history-progress': (data: { sessionId: string; bytesRead: number }) => void;
   'stream:detached': (data: { sessionId: string; reason: string }) => void;
   'permission:already-resolved': (data: { requestId: string }) => void;
   /** cancelled: closed without a person's answer (a stop, or the turn ending while it waited) — SR-A v2 #14. */
@@ -1124,7 +1176,19 @@ export const HISTORY_WINDOW_AUTH_KEY = 'historyWindow';
 
 export interface StreamHistoryPayload {
   sessionId: string;
+  /**
+   * Story 66.4: an empty array is the server's word that the conversation has no history (a read
+   * found none, or the conversation is new) — the chat screen draws the new-session view only on
+   * it (or on an id it made itself), never on a status signal alone.
+   */
   messages: HistoryMessage[];
+  /**
+   * Story 66.4: the read a join waited for (stream:status historyPending) failed — the history is
+   * unknown, not empty (`messages` is then empty and means nothing). The screen shows its
+   * retryable load error; the next join reads again. Only on a running turn's join: the idle
+   * join's failure rides its stream:status, as before.
+   */
+  historyLoadFailed?: boolean;
   /** Story 57.2: canonical edition (buffer canonical; Story 57.3: also the branch-switch reply). */
   edition?: number;
   /** Story 57.3: index of messages[0] in the canonical — absent = 0 = the whole canonical. */

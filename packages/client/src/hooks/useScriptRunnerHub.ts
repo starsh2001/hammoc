@@ -17,7 +17,6 @@ import {
   getSocket,
   joinProjectRoom,
   leaveProjectRoom,
-  rejoinProjectRooms,
 } from '../services/socket';
 import { useScriptRunnerStore } from '../stores/scriptRunnerStore';
 
@@ -107,8 +106,8 @@ export function useScriptRunnerHub(projectSlug: string | undefined, instanceId?:
         data.owner?.instanceId === rootId;
       if (relevant) onChange({ projectSlug });
     };
+    // The socket re-joins its held project rooms itself on every connect, before this runs.
     const onReconnect = () => {
-      rejoinProjectRooms();
       refresh();
     };
     // A 404 list / detail is not retried (v2 #31) — the project registered

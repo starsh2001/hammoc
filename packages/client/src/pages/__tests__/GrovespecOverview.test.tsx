@@ -149,7 +149,7 @@ describe('GrovespecOverview', () => {
   it('shows the GroveSpec skeleton during loading alongside the base overview', () => {
     setupMocks({ project: makeProject('grovespec'), isLoading: true });
 
-    const { container } = render(<GrovespecOverview />);
+    const { container } = render(<GrovespecOverview runs={null} />);
 
     expect(container.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0);
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
@@ -158,7 +158,7 @@ describe('GrovespecOverview', () => {
   it('shows the inline error card with retry on fetch failure', () => {
     setupMocks({ project: makeProject('grovespec'), error: '스캔 실패' });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.getByText('GroveSpec 현황 로드 실패')).toBeInTheDocument();
@@ -172,7 +172,7 @@ describe('GrovespecOverview', () => {
   it('shows the stale notice instead of the error card when cached data is visible', () => {
     setupMocks({ project: makeProject('grovespec'), data: mockGrovespecData, error: '스캔 실패' });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByTestId('methodology-stale-notice')).toBeInTheDocument();
     expect(screen.queryByTestId('methodology-load-error')).not.toBeInTheDocument();
@@ -185,7 +185,7 @@ describe('GrovespecOverview', () => {
   it('renders the summary card and next-step card on success', () => {
     setupMocks({ project: makeProject('grovespec'), data: mockGrovespecData });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     // Summary: badge + progress
     expect(screen.getByText('GroveSpec')).toBeInTheDocument();
@@ -203,7 +203,7 @@ describe('GrovespecOverview', () => {
   it('renders no GroveSpec cards for non-GroveSpec projects and skips the fetch', () => {
     setupMocks({ project: makeProject('none') });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.queryByText('GroveSpec')).not.toBeInTheDocument();
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
@@ -219,7 +219,7 @@ describe('GrovespecOverview', () => {
       envelopeMethodology: 'bmad',
     });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.queryByText('GroveSpec')).not.toBeInTheDocument();
     expect(screen.getByTestId('project-overview-page')).toBeInTheDocument();
@@ -236,7 +236,7 @@ describe('GrovespecOverview', () => {
       },
     });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByText('GroveSpec 아티팩트 파싱 오류')).toBeInTheDocument();
     expect(
@@ -261,7 +261,7 @@ describe('GrovespecOverview', () => {
       },
     });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     const banner = screen.getByTestId('grovespec-version-banner-mismatch');
     expect(screen.getByText('포맷 버전 불일치')).toBeInTheDocument();
@@ -282,7 +282,7 @@ describe('GrovespecOverview', () => {
       data: { ...mockGrovespecData, formatVersion: { state: 'ambiguous', declared: null } },
     });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByTestId('grovespec-version-banner-ambiguous')).toBeInTheDocument();
     expect(screen.getByText('버전 선언 중복')).toBeInTheDocument();
@@ -295,7 +295,7 @@ describe('GrovespecOverview', () => {
       data: { ...mockGrovespecData, formatVersion: { state: 'pre-versioning', declared: null } },
     });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByTestId('grovespec-version-advisory')).toBeInTheDocument();
     // Cards still render — the contract reads a pre-versioning install as format 1.
@@ -306,7 +306,7 @@ describe('GrovespecOverview', () => {
   it('a pre-gate payload without formatVersion renders exactly as before (supported)', () => {
     setupMocks({ project: makeProject('grovespec'), data: mockGrovespecData });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.queryByTestId('grovespec-version-advisory')).not.toBeInTheDocument();
     expect(screen.queryByTestId('grovespec-version-banner-mismatch')).not.toBeInTheDocument();
@@ -318,7 +318,7 @@ describe('GrovespecOverview', () => {
   it('renders the format-2 cards for a GroveSpec 1.0 project, and none of the format-1 ones', () => {
     setupMocks({ project: makeProject('grovespec'), data: grovespecStatusV2() });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByText('GroveSpec')).toBeInTheDocument();
     expect(screen.getByText('33%')).toBeInTheDocument();
@@ -338,7 +338,7 @@ describe('GrovespecOverview', () => {
     const problem = 'status --json exited 1: config.yaml: version 2 needs runtime 1.0';
     setupMocks({ project: makeProject('grovespec'), data: grovespecStatusV2Unanswered(problem) });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     const banner = screen.getByTestId('grovespec-runtime-problem');
     expect(banner).toHaveAttribute('role', 'alert');
@@ -359,7 +359,7 @@ describe('GrovespecOverview', () => {
       data: { ...grovespecStatusV2(), formatVersion: { state: 'mismatch', declared: '3' } },
     });
 
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
 
     expect(screen.getByTestId('grovespec-version-banner-mismatch')).toBeInTheDocument();
     expect(screen.queryByTestId('grovespec-next-v2')).not.toBeInTheDocument();
@@ -370,24 +370,24 @@ describe('GrovespecOverview', () => {
 
   it('offers a newer bundled GroveSpec for a format-1 and a format-2 project', () => {
     setupMocks({ project: makeProject('grovespec'), data: { ...mockGrovespecData, upgrade: { from: '0.30.1', to: '1.0.0', migrates: true } } });
-    const { unmount } = render(<GrovespecOverview />);
+    const { unmount } = render(<GrovespecOverview runs={null} />);
     expect(screen.getByTestId('grovespec-upgrade-offer')).toHaveTextContent('GroveSpec 1.0.0');
     unmount();
     setupMocks({ project: makeProject('grovespec'), data: { ...grovespecStatusV2(), upgrade: { from: '1.0.0', to: '1.0.1', migrates: false } } });
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
     expect(screen.getByTestId('grovespec-upgrade-offer')).toHaveTextContent('GroveSpec 1.0.1');
   });
 
   it('offers nothing without an offer, and nothing behind a closed gate', () => {
     setupMocks({ project: makeProject('grovespec'), data: mockGrovespecData });
-    const { unmount } = render(<GrovespecOverview />);
+    const { unmount } = render(<GrovespecOverview runs={null} />);
     expect(screen.queryByTestId('grovespec-upgrade-offer')).not.toBeInTheDocument();
     unmount();
     setupMocks({
       project: makeProject('grovespec'),
       data: { ...mockGrovespecData, formatVersion: { state: 'mismatch', declared: '3' }, upgrade: { from: '0.30.1', to: '1.0.0', migrates: true } },
     });
-    render(<GrovespecOverview />);
+    render(<GrovespecOverview runs={null} />);
     expect(screen.queryByTestId('grovespec-upgrade-offer')).not.toBeInTheDocument();
   });
 
@@ -399,14 +399,14 @@ describe('GrovespecOverview', () => {
       commits: [{ sha: 'aaaaaaa1111', subject: 'chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.0 (runtime and skills)' }],
     });
     setupMocks({ project: makeProject('grovespec'), data: { ...mockGrovespecData, upgrade: { from: '0.30.1', to: '1.0.0', migrates: true } } });
-    const { rerender } = render(<GrovespecOverview />);
+    const { rerender } = render(<GrovespecOverview runs={null} />);
     fireEvent.click(screen.getByTestId('grovespec-upgrade-button'));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '올리기' }));
     expect(await screen.findByTestId('grovespec-upgrade-done')).toBeInTheDocument();
     expect(mockRetry).toHaveBeenCalled();
     // The next status read answers as format 2, without an offer.
     setupMocks({ project: makeProject('grovespec'), data: grovespecStatusV2() });
-    rerender(<GrovespecOverview />);
+    rerender(<GrovespecOverview runs={null} />);
     expect(screen.getByTestId('grovespec-next-v2')).toBeInTheDocument();
     expect(screen.getByTestId('grovespec-upgrade-done')).toBeInTheDocument();
     upgrade.mockRestore();

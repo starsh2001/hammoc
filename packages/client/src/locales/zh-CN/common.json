@@ -86,6 +86,13 @@
   "loadingStatus": "加载中...",
   "cliStatusChecking": "正在检查 CLI 状态...",
   "backgroundRefreshAria": "正在后台刷新",
+  "listState": {
+    "secondsAgo": "截至 {{count}} 秒前",
+    "minutesAgo": "截至 {{count}} 分钟前",
+    "asOf": "截至 {{time}}",
+    "refreshFailed": "刷新失败 · 最后确认 {{time}}",
+    "offlineCopy": "离线副本 · 截至 {{time}}"
+  },
   "project": {
     "title": "项目列表",
     "ariaLabel": "项目：{{name}}，{{count}} 个会话",
@@ -1367,11 +1374,14 @@
     "scripts": "运行器",
     "projectStatus": "项目状态：{{details}}",
     "statusLoading": "正在检查状态…",
+    "statusFailed": "状态检查失败",
     "activeSessionsFormat": "{{active}}/{{total}} 个活跃会话",
     "activeCount": "{{count}} 个活跃",
     "terminalsFormat": "{{count}} 个终端",
     "pendingQuestionCount": "{{count}} 个等待选择",
     "unreadSessionCount": "{{count}} 个未读",
+    "unreadErrorCount": "{{count}} 个错误",
+    "unreadErrorCountLabel": "{{count}} 个以错误结束的未读对话",
     "runnerRunningCount": "{{count}} 个运行器运行中",
     "runnerPausedCount": "{{count}} 个运行器已暂停",
     "runnerErrorPausedCount": "{{count}} 个运行器因错误停止"
@@ -2515,6 +2525,7 @@
       "CLAUDE_JSON_MERGED": "Claude Code 已有新位置的设置，旧设置将合并到其中。",
       "CLAUDE_JSON_UNPARSABLE": "无法读取 ~/.claude.json，将保持不变。",
       "SQLITE_UNAVAILABLE": "不会更新 Codex 线程索引（需要 Node.js 22.13 或更高版本）；Codex 可能不会列出已移动的线程。",
+      "ZSTD_UNAVAILABLE": "不会更新已压缩的 Codex 线程记录（需要 Node.js 22.15 或更高版本）；这些线程仍会指向旧路径。",
       "CODEX_DB_UNREADABLE": "无法打开某个 Codex 线程索引，将保持不变。",
       "CODEX_TRUST_CONFLICT": "Codex 已信任新位置；旧的信任条目保持不变。",
       "GIT_UNAVAILABLE": "未找到 git；关联的 worktree 需要手动修复（git worktree repair）。",

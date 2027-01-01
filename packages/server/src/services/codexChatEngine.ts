@@ -27,6 +27,7 @@ import {
 import { codexCliService, parseCodexRateLimits } from './codexCliService.js';
 import { sessionService } from './sessionService.js';
 import { answerWithheldNotice, readCodexTurnToolCalls, type CodexRecordedToolCall } from './codexHistoryParser.js';
+import { existingRolloutForm, rolloutTextSize } from './codexRolloutFile.js';
 import { projectService } from './projectService.js';
 import { preferencesService } from './preferencesService.js';
 import { codexImageRefFromBase64, codexImageRefFromDataUrl, codexImageRefFromFile } from '../utils/codexImageRef.js';
@@ -1033,7 +1034,8 @@ export class CodexChatEngine implements ChatEngine {
     const rolloutSize = async (): Promise<number> => {
       rolloutPath ??= await this.deps.resolveRolloutPath(projectSlug, threadId).catch(() => null);
       if (!rolloutPath) return 0;
-      return (await fsp.stat(rolloutPath).catch(() => null))?.size ?? 0;
+      // ISSUE-198: in whichever form it is now (Codex unpacks a compressed rollout on resume).
+      return rolloutTextSize(existingRolloutForm(rolloutPath) ?? rolloutPath).catch(() => 0);
     };
 
     /**
@@ -1057,8 +1059,9 @@ export class CodexChatEngine implements ChatEngine {
       const read = async (): Promise<CodexRecordedToolCall[] | null> => {
         // Notifications still in the pipe come first — a card they open is not repeated.
         await client.outputSettled?.();
-        const file = rolloutPath ?? (await this.deps.resolveRolloutPath(projectSlug, threadId).catch(() => null));
-        if (!file) return null;
+        const recorded = rolloutPath ?? (await this.deps.resolveRolloutPath(projectSlug, threadId).catch(() => null));
+        if (!recorded) return null;
+        const file = existingRolloutForm(recorded) ?? recorded; // ISSUE-198: either form
         const present = await fsp.stat(file).then(
           () => true,
           (e: NodeJS.ErrnoException) => (e?.code === 'ENOENT' ? false : null),

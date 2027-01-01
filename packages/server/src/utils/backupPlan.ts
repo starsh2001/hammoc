@@ -263,6 +263,21 @@ export function buildSqliteExcludePatterns(codexSessionsRoot: string): string[] 
   return SQLITE_EXCLUDE_EXTENSIONS.map((ext) => path.join(anchor, '**', `*.${ext}`));
 }
 
+/**
+ * Story 66.2 (SM decision 4): the history caches every Claude project folder keeps — the Codex
+ * rollout cache's `<id>.json` and the Claude transcript copies — stay out of the backup. Both
+ * are rebuilt from the transcripts they derive from, an in-place restore removes them anyway
+ * (a restored cache would never be read), and the Codex cache is rewritten whole every turn
+ * (a fresh blob in the repository each round). Anchored to the Claude records root for the
+ * reason {@link buildSqliteExcludePatterns} gives: a bare `history-cache` would drop a folder
+ * of that name anywhere else in the backup. restic excludes a matched folder with everything
+ * under it.
+ */
+export function buildHistoryCacheExcludePatterns(claudeProjectsRoot: string): string[] {
+  const anchor = claudeProjectsRoot.replace(/[\\/]+$/, '');
+  return [path.join(anchor, '*', 'history-cache')];
+}
+
 /** Windows compares filenames case-insensitively; `Config.json` must not slip past `config.json`. */
 function nameKey(name: string): string {
   return process.platform === 'win32' ? name.toLowerCase() : name;
@@ -529,7 +544,10 @@ export async function buildBackupPlan(input: BackupPlanInput): Promise<BackupPla
 
   return {
     targetPaths: targets,
-    excludePatterns: buildSqliteExcludePatterns(roots.codexSessionsDir),
+    excludePatterns: [
+      ...buildSqliteExcludePatterns(roots.codexSessionsDir),
+      ...buildHistoryCacheExcludePatterns(roots.claudeProjectsDir),
+    ],
     redactionJobs,
     report: {
       unclassified: sortEntries(report.unclassified),

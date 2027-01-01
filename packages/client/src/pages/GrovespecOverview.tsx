@@ -30,6 +30,7 @@ import {
   isGrovespecV2,
   type GrovespecAnyStatusResponse,
   type GrovespecFormatVersion,
+  type RunnerInstanceRow,
 } from '@hammoc/shared';
 
 import { useProjectStore } from '../stores/projectStore.js';
@@ -41,9 +42,12 @@ import { ProjectOverviewPage } from './ProjectOverviewPage.js';
 import { MethodologyLoadError } from '../components/overview/MethodologyLoadError.js';
 import {
   MethodologyEngineSelect,
-  useLoopEngine,
+  loopEngineFor,
   useMethodologyEngineChoice,
 } from '../components/overview/MethodologyEngineSelect.js';
+import { useProjectSettingsRead } from '../hooks/useProjectSettingsRead.js';
+import { effectiveEngineOf } from '../hooks/useProjectEffectiveEngine.js';
+import { methodologyLoopMaxOf } from '../hooks/useMethodologyLoopMax.js';
 import { GrovespecSummaryCard } from '../components/overview/grovespec/GrovespecSummaryCard.js';
 import { GrovespecNextStepCard } from '../components/overview/grovespec/GrovespecNextStepCard.js';
 import { GrovespecLoopCard } from '../components/overview/grovespec/GrovespecLoopCard.js';
@@ -200,6 +204,7 @@ function GrovespecSection({
   error,
   retry,
   projectSlug,
+  runs,
 }: {
   data: GrovespecAnyStatusResponse | null;
   isLoading: boolean;
@@ -207,15 +212,20 @@ function GrovespecSection({
   error: string | null;
   retry: () => void;
   projectSlug: string;
+  /** The project's runs — the overview page's one read (MethodologyOverview, Story 66.1). */
+  runs: RunnerInstanceRow[] | null;
 }) {
   const { t } = useTranslation('common');
   // Dashboard-top run-engine override: everything below that launches a session
   // (recommendations, the loop runner) dispatches with this control's answer.
   const engineState = useMethodologyEngineChoice(projectSlug);
   // BS-38: the loop pins an explicit engine (pick, else the project default).
-  const loopEngine = useLoopEngine(projectSlug, engineState);
+  // The project default and the loop cap come from one settings read (Story 66.1).
+  const projectSettings = useProjectSettingsRead(projectSlug, { followGlobalDefault: true });
+  const loopEngine = loopEngineFor(engineState, effectiveEngineOf(projectSettings));
+  const loopCap = methodologyLoopMaxOf(projectSettings, 'grovespecLoopMax');
   // What the launch buttons below already have going (read once for both cards).
-  const launches = useDashboardLaunches(projectSlug);
+  const launches = useDashboardLaunches(projectSlug, runs);
   // Format-version gate (absent = pre-gate cached payload, read as supported).
   // A closed gate blocks every card: the payload behind it is the empty
   // skeleton, and rendering "0 nodes · 0 docs" over an unread foreign-format
@@ -291,7 +301,7 @@ function GrovespecSection({
             engine={engineState.engine}
             launches={launches}
           />
-          <GrovespecLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} isRefreshing={isRefreshing} isStale={error !== null} launches={launches} />
+          <GrovespecLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} cap={loopCap} isRefreshing={isRefreshing} isStale={error !== null} launches={launches} />
           <GrovespecPackagesCard data={data} projectSlug={projectSlug} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <GrovespecTreeCard data={data} projectSlug={projectSlug} />
@@ -314,7 +324,7 @@ function GrovespecSection({
             engine={engineState.engine}
             launches={launches}
           />
-          <GrovespecLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} isRefreshing={isRefreshing} isStale={error !== null} launches={launches} />
+          <GrovespecLoopCard data={data} projectSlug={projectSlug} loopEngine={loopEngine} cap={loopCap} isRefreshing={isRefreshing} isStale={error !== null} launches={launches} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <GrovespecTreeCard data={data} projectSlug={projectSlug} />
             <GrovespecSpecDocsCard data={data} projectSlug={projectSlug} />
@@ -325,7 +335,7 @@ function GrovespecSection({
   );
 }
 
-export function GrovespecOverview() {
+export function GrovespecOverview({ runs }: { runs: RunnerInstanceRow[] | null }) {
   const { projectSlug } = useParams<{ projectSlug: string }>();
   const { projects } = useProjectStore();
   const project = projects.find((p) => p.projectSlug === projectSlug);
@@ -356,6 +366,7 @@ export function GrovespecOverview() {
             error={error}
             retry={retry}
             projectSlug={projectSlug}
+            runs={runs}
           />
           {/* Visual separator between GroveSpec and general sections */}
           <div className="mx-6 border-t border-gray-300 dark:border-surface-line" />

@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { ChatPage } from '../ChatPage';
 import { useMessageStore } from '../../stores/messageStore';
 import { markStartedSend } from '../../utils/startedSends';
@@ -138,14 +138,15 @@ vi.mock('../../stores/sessionStore', () => ({
 // Mock socket service (Story 5.4 - abortResponse calls getSocket).
 // emit is a SHARED spy so tests can assert on emitted events (e.g. the
 // history watchdog's session:join re-emit); cleared by vi.clearAllMocks().
-const { mockSocketEmit, mockSocketOn } = vi.hoisted(() => ({ mockSocketEmit: vi.fn(), mockSocketOn: vi.fn() }));
+const { mockSocketEmit, mockSocketOn, mockSocketOff } = vi.hoisted(() => ({ mockSocketEmit: vi.fn(), mockSocketOn: vi.fn(), mockSocketOff: vi.fn() }));
 vi.mock('../../services/socket', () => ({
   setSocketSessionRefusedHandler: vi.fn(),
   getSocket: () => ({
     emit: mockSocketEmit,
-    // Shared so a test can drive a server event the page subscribed to (BS-46).
+    // Shared so a test can drive a server event the page subscribed to (BS-46),
+    // and tell the handlers still subscribed from the removed ones (Story 66.1).
     on: mockSocketOn,
-    off: vi.fn(),
+    off: mockSocketOff,
     connected: false,
   }),
   joinProjectRoom: vi.fn(),
@@ -384,6 +385,85 @@ describe('ChatPage', () => {
       const state = useMessageStore.getState();
       expect(state.currentProjectSlug).toBe('test-project');
       expect(state.currentSessionId).toBe('e601a565-33a5-4d32-8af1-bf2e10c106db');
+    });
+  });
+
+  // Story 66.1 (SM 결정 6): one session:join per (re)connection, from this screen's connect
+  // handler — whether a turn is streaming or not. The streaming hook (mocked here) no longer
+  // sends its own (useStreaming.test.ts), nor does the resume (useAppResumeRecovery.test.ts).
+  describe('Story 66.1 — the conversation is re-joined once per connection', () => {
+    const SID = 'fdabaf39-2eca-4d78-8e5e-86ae056d9dac';
+    /** The socket (re)connects: `connect` reaches the handlers still subscribed. */
+    const connect = () => {
+      const removed = new Set(mockSocketOff.mock.calls.filter(([event]) => event === 'connect').map(([, h]) => h));
+      const live = mockSocketOn.mock.calls
+        .filter(([event, h]) => event === 'connect' && !removed.has(h))
+        .map(([, h]) => h as () => void);
+      act(() => { for (const handler of live) handler(); });
+    };
+    const joins = () => mockSocketEmit.mock.calls.filter(([event]) => event === 'session:join');
+
+    it('not streaming: one join on the first connect and one per reconnect', () => {
+      renderChatPage();
+      connect();
+      expect(joins()).toEqual([['session:join', SID, 'test-project']]);
+
+      mockSocketEmit.mockClear();
+      connect();
+      expect(joins()).toEqual([['session:join', SID, 'test-project']]);
+      mockSocketEmit.mockClear();
+      connect();
+      expect(joins()).toEqual([['session:join', SID, 'test-project']]);
+    });
+
+    it('streaming: the reconnect is still one join — its history and buffer replay carry the turn on', () => {
+      useChatStore.setState({
+        isStreaming: true,
+        streamingSessionId: SID,
+        streamingMessageId: 'msg-1',
+        streamingSegments: [{ type: 'text', content: 'partial' }],
+        streamingStartedAt: new Date(),
+      });
+      renderChatPage();
+      connect();
+      mockSocketEmit.mockClear();
+
+      connect();
+
+      expect(joins()).toEqual([['session:join', SID, 'test-project']]);
+      expect(useChatStore.getState().isStreaming).toBe(true);
+    });
+
+    it('a Codex conversation given its real ID while the connection is down: the reconnect joins the new ID only', async () => {
+      const OLD = 'e601a565-33a5-4d32-8af1-bf2e10c106db';
+      const NEW = '019b0f3c-7a51-7d22-9e3a-5c1f2a4b6d70';
+      const router = createMemoryRouter(
+        [{ path: '/project/:projectSlug/session/:sessionId', element: <ChatPage /> }],
+        { initialEntries: [`/project/test-project/session/${OLD}`] },
+      );
+      render(<RouterProvider router={router} />);
+      connect();
+      expect(joins()).toEqual([['session:join', OLD, 'test-project']]);
+
+      // The server minted the conversation's ID mid-turn (codex birth) — the screen moves to it.
+      act(() => {
+        useChatStore.setState({
+          isStreaming: true,
+          streamingSessionId: NEW,
+          streamingMessageId: 'msg-1',
+          streamingSegments: [{ type: 'text', content: 'partial' }],
+          streamingStartedAt: new Date(),
+          rekeyedSessionId: NEW,
+        });
+      });
+      expect(mockNavigate).toHaveBeenCalledWith(`/project/test-project/session/${NEW}`, { replace: true });
+      await act(async () => { await router.navigate(`/project/test-project/session/${NEW}`, { replace: true }); });
+      mockSocketEmit.mockClear();
+
+      connect();
+
+      expect(joins()).toEqual([['session:join', NEW, 'test-project']]);
+      expect(useChatStore.getState().isStreaming).toBe(true);
     });
   });
 

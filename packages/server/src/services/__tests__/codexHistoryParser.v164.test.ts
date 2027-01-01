@@ -719,7 +719,7 @@ describe('a command that failed without output restores with its reason (RU-08 v
   });
 
   it('a non-command native item that failed silently gets a reason, never an empty error', () => {
-    const [card] = tools([completed({ type: 'ImageView', id: 'iv-x', path: 'D:\gone.png', status: 'failed' })]);
+    const [card] = tools([completed({ type: 'ImageView', id: 'iv-x', path: 'D:\\gone.png', status: 'failed' })]);
     expect(card.toolResult?.success).toBe(false);
     expect(card.toolResult?.error).toBeTruthy();
   });

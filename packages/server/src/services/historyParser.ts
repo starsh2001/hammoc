@@ -58,9 +58,11 @@ const yieldLoop = (): Promise<void> => new Promise((resolve) => setImmediate(res
  * line at a time by {@link takeJSONLLine} / {@link finishJSONLLines}.
  *
  * @param filePath Path to the JSONL session file
+ * @param onRead Story 66.4: told the size of each chunk as it is read (a read someone waits on
+ *   reports its progress from it)
  * @returns Array of parsed raw messages
  */
-export async function parseJSONLFile(filePath: string): Promise<RawJSONLMessage[]> {
+export async function parseJSONLFile(filePath: string, onRead?: (bytes: number) => void): Promise<RawJSONLMessage[]> {
   if (!existsSync(filePath)) {
     return [];
   }
@@ -76,6 +78,7 @@ export async function parseJSONLFile(filePath: string): Promise<RawJSONLMessage[
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
       if (bytesRead === 0) break;
       position += bytesRead;
+      onRead?.(bytesRead);
       carry = carry.length > 0 ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead);
 
       const lastNewline = carry.lastIndexOf(0x0a);
@@ -96,6 +99,11 @@ export async function parseJSONLFile(filePath: string): Promise<RawJSONLMessage[
  * The full parse's progress through a transcript, one complete line at a time.
  * Shared by `parseJSONLFile` and the incremental transcript cache, whose output
  * must equal the full parse's for the same bytes.
+ *
+ * Story 66.2: the transcript cache keeps this state and its records on disk across
+ * restarts. Changing what the line rules, `parseJSONLLine` or `dropUnreadPayloads`
+ * produce means bumping `CACHE_VERSION` in claudeTranscriptCache.ts — a copy made
+ * under the old rules is told apart by that number alone.
  */
 export interface JSONLLineState {
   records: RawJSONLMessage[];
@@ -169,7 +177,9 @@ export function finishJSONLLines(state: JSONLLineState, fragment: string): RawJS
  * the tail reader and the incremental transcript cache share it, so the synthetic-id
  * rule lives in one place). `lineIndex` is the line's slot in the full parse's
  * counting — it names uuid-less records (`__line-N`). Returns null for a line that
- * is not a JSON record (partial write, blank, garbage).
+ * is not a JSON record (partial write, blank, garbage). Story 66.2: the transcript
+ * cache's on-disk copy holds these records — change the rule and bump `CACHE_VERSION`
+ * in claudeTranscriptCache.ts.
  */
 export function parseJSONLLine(line: string, lineIndex: number): RawJSONLMessage | null {
   return parseLine(line, lineIndex).record;
@@ -208,6 +218,8 @@ function parseLine(line: string, lineIndex: number): { record: RawJSONLMessage |
  * The records and blocks themselves stay, so record counts, ids, block types and
  * image counts are unchanged. Files that are rewritten (relink, thinking strip)
  * re-read their own bytes, never these parsed records.
+ * Story 66.2: what this drops is what the transcript cache's on-disk copy holds —
+ * change it and bump `CACHE_VERSION` in claudeTranscriptCache.ts.
  */
 function dropUnreadPayloads(record: RawJSONLMessage, lineLength: number): number {
   const rec = record as RawJSONLMessage & { message?: unknown; toolUseResult?: unknown };

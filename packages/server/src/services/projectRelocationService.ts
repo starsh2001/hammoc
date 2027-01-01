@@ -257,7 +257,8 @@ export interface RelocationDeps {
   relocateSelections(fromSlug: string, toSlug: string): void;
   relocatePendingCodex(move: { fromSlug: string; toSlug: string; fromPath: string; toPath: string }, placeOf?: (sessionId: string) => 'from' | 'to'): void;
   invalidateCodexCache(projectSlug: string): Promise<void>;
-  invalidateClaudeCache(projectDir: string): void;
+  /** Story 66.2: also removes the on-disk Claude copies there — resolves once they are gone. */
+  invalidateClaudeCache(projectDir: string): Promise<void>;
   /** SR-C v2 #6: the open conversations' in-memory history (parsed under the old slug). */
   dropSessionBuffers(): void;
   relocateRunnerObserver(fromSlug: string, toSlug: string): void;
@@ -428,7 +429,9 @@ function keepRecordTimes(plan: MovePlan): MovePlan {
 }
 
 const isAgentRecord = (op: PlanOp) =>
-  op.kind === 'rewrite' && (op.provider === 'claude' || op.provider === 'codex') && typeof op.file === 'string' && op.file.endsWith('.jsonl');
+  op.kind === 'rewrite' && (op.provider === 'claude' || op.provider === 'codex') && typeof op.file === 'string'
+  // ISSUE-198: a Codex thread left idle is kept compressed as `rollout-….jsonl.zst` (agent-repo-move 0.5.12 rewrites it).
+  && (op.file.endsWith('.jsonl') || op.file.endsWith('.jsonl.zst'));
 
 /** Past a kept mtime by the least step the volume keeps: 1 ms, else FAT's 2 s. */
 const RECORD_TIME_STEPS_MS = [1, 2000];
@@ -1773,7 +1776,10 @@ export class ProjectRelocationService {
       this.deps.relocateSelections(fromSlug, toSlug);
       // Caches: codex history (rollouts grew/shrank with the paths) and Claude transcripts.
       await this.deps.invalidateCodexCache(toSlug);
-      this.deps.invalidateClaudeCache(path.join(projects, fromSlug));
+      // Story 66.2: the on-disk Claude copies of both folders describe the old paths (a tool that
+      // keeps a folder's name keeps its history-cache) — gone before the move settles.
+      await this.deps.invalidateClaudeCache(path.join(projects, fromSlug));
+      await this.deps.invalidateClaudeCache(path.join(projects, toSlug));
     }
     this.deps.dropSessionBuffers();
     // The tool swapped the schedule ledger file: re-apply its owner-only permissions.
@@ -1822,7 +1828,7 @@ export class ProjectRelocationService {
       this.deps.relocatePendingCodex({ fromSlug, toSlug, fromPath, toPath }, () => (fromDirExists ? 'from' : 'to'));
       for (const slug of slugs) {
         await this.deps.invalidateCodexCache(slug);
-        this.deps.invalidateClaudeCache(path.join(projects, slug));
+        await this.deps.invalidateClaudeCache(path.join(projects, slug));
       }
       // The unread marks are wherever the rollback left them — re-read both slugs.
       this.deps.relocateNews(fromSlug, toSlug);
@@ -2649,6 +2655,8 @@ export async function getProjectRelocationService(): Promise<ProjectRelocationSe
     forgetPausedWatchers: (slugs) => fileWatcherService.forgetPausedProjects(slugs),
     settleCaches: async (slugs) => {
       await codexRolloutCache.settlePersists();
+      // Story 66.2: and the Claude copies' (the gate already holds new ones off these slugs).
+      await claudeTranscriptCache.settlePersists();
       // A sessions-index backfill started before the window may still be writing.
       await SessionService.settleIndexWrites(slugs);
       // Debounced runner trace snapshots would otherwise land in the old folder later.

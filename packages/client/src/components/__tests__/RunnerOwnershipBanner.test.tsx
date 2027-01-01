@@ -461,7 +461,8 @@ describe('RunnerOwnershipBanner', () => {
     await act(async () => handlers.get('session:stream-change')!({ projectSlug: 'proj', sessionId: 'session-1', active: false }));
     await act(async () => handlers.get('connect')!());
     expect(api.getInstance).toHaveBeenCalledTimes(5);
-    expect(socketFns.rejoin).toHaveBeenCalledOnce();
+    // Story 66.1: the socket re-joins its rooms itself on connect — the banner only re-reads.
+    expect(socketFns.rejoin).not.toHaveBeenCalled();
     expect(screen.queryByTestId('runner-banner-summary')).not.toBeInTheDocument();
     unmount();
     expect(socketFns.leave).toHaveBeenCalledWith('proj');

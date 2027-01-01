@@ -1,5 +1,5 @@
 import type { LintRuleId } from '@hammoc/shared';
-import { generateUUID } from './uuid';
+import { createNewSessionId } from './createdSessions';
 
 export const LINT_RULE_SNIPPET: Readonly<Record<LintRuleId, string>> = {
   'naming/duplicate-across-sources': 'fix-lint-duplicate-name',
@@ -22,7 +22,7 @@ export function navigateToFixSession(
   snippetName: string,
   args: string[] = [],
 ): void {
-  const newSessionId = generateUUID();
+  const newSessionId = createNewSessionId();
   const task = [`%${snippetName}`, ...args.map(quoteArg)].join(' ');
   const params = new URLSearchParams({ task });
   navigate(

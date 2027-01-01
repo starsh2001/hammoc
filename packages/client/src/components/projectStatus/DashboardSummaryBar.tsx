@@ -9,6 +9,12 @@ interface DashboardSummaryBarProps {
     terminals: number;
   };
   projectCount: number;
+  /**
+   * Story 66.4 (AC 3): the totals sum a card whose status is not confirmed (being checked, or the
+   * check failed) — their numbers are dimmed so they do not read as current. The project count is
+   * the list's, not the dashboard's, and stays as it is.
+   */
+  dim?: boolean;
 }
 
 interface StatCardProps {
@@ -17,6 +23,7 @@ interface StatCardProps {
   value: number;
   variant?: 'default' | 'green' | 'blue' | 'yellow';
   subValue?: string;
+  dim?: boolean;
 }
 
 const cardStyles = {
@@ -42,7 +49,7 @@ const cardStyles = {
   },
 };
 
-function StatCard({ icon, label, value, variant = 'default', subValue }: StatCardProps) {
+function StatCard({ icon, label, value, variant = 'default', subValue, dim = false }: StatCardProps) {
   const isActive = variant !== 'default' && value > 0;
   const style = isActive ? cardStyles[variant] : cardStyles.default;
 
@@ -53,7 +60,7 @@ function StatCard({ icon, label, value, variant = 'default', subValue }: StatCar
       <div className={`mb-1 ${style.icon}`}>
         {icon}
       </div>
-      <div className={`text-2xl font-bold tabular-nums ${style.value}`}>
+      <div className={`text-2xl font-bold tabular-nums transition-opacity ${style.value} ${dim ? 'opacity-50' : ''}`} data-dimmed={dim || undefined}>
         {value}
       </div>
       {subValue && (
@@ -64,7 +71,7 @@ function StatCard({ icon, label, value, variant = 'default', subValue }: StatCar
   );
 }
 
-export function DashboardSummaryBar({ totals, projectCount }: DashboardSummaryBarProps) {
+export function DashboardSummaryBar({ totals, projectCount, dim = false }: DashboardSummaryBarProps) {
   const { t } = useTranslation('common');
 
   return (
@@ -82,24 +89,28 @@ export function DashboardSummaryBar({ totals, projectCount }: DashboardSummaryBa
         icon={<MessageSquare className="w-5 h-5" />}
         label={t('dashboard.sessions')}
         value={totals.totalSessions}
+        dim={dim}
       />
       <StatCard
         icon={<Activity className="w-5 h-5" />}
         label={t('dashboard.active')}
         value={totals.activeSessions}
         variant="green"
+        dim={dim}
       />
       <StatCard
         icon={<ListOrdered className="w-5 h-5" />}
         label={t('dashboard.scripts')}
         value={totals.runnersRunning}
         variant="blue"
+        dim={dim}
       />
       <StatCard
         icon={<Terminal className="w-5 h-5" />}
         label={t('dashboard.terminals')}
         value={totals.terminals}
         variant="yellow"
+        dim={dim}
       />
     </div>
   );

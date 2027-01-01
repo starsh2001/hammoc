@@ -81,6 +81,7 @@ vi.mock('fs', () => ({
 
 vi.mock('../../services/sessionBufferManager.js', () => ({
   sessionBufferManager: {
+    release: vi.fn(), reclaim: vi.fn().mockResolvedValue(undefined), verifyTakenOver: vi.fn().mockResolvedValue(true), // Story 66.2: buffer retention
     // SR-A v2 #7: a turn end drops the buffer of a session nobody is viewing.
     destroy: vi.fn(),
     setCanonicalReplacedListener: vi.fn(),
@@ -91,6 +92,9 @@ vi.mock('../../services/sessionBufferManager.js', () => ({
     get: vi.fn().mockReturnValue(undefined),
     reloadFromJSONL: vi.fn().mockResolvedValue([]),
     loadOnce: vi.fn(), // RU-01.2.1 v2 #59 (undefined = no first load)
+    fillOnce: vi.fn(), // Story 66.4 (undefined = nothing to read for)
+    reading: vi.fn(() => false), // Story 66.4
+    confirmNoHistory: vi.fn(), // Story 66.4
     stampSend: vi.fn().mockReturnValue(undefined),
     lastSent: vi.fn().mockReturnValue(undefined),
     socketEdition: vi.fn().mockReturnValue(undefined),
@@ -431,7 +435,7 @@ describe('RU-08 v2 #19: Codex writer lock refusal', () => {
   // RU-01.2.1 v2 verify38 #52: the lock refused the turn before the message reached the
   // Codex record — the tab that sent it gets its text back, whatever the card offers.
   describe('verify38 #52 the refused text goes back to the sending tab', () => {
-    const OWN = [{ pid: 5151, ppid: process.pid, path: 'C:\codex.exe', commandLine: 'codex.exe app-server' }, { pid: process.pid, ppid: 1, path: 'node.exe', commandLine: 'node server' }];
+    const OWN = [{ pid: 5151, ppid: process.pid, path: 'C:\\codex.exe', commandLine: 'codex.exe app-server' }, { pid: process.pid, ppid: 1, path: 'node.exe', commandLine: 'node server' }];
 
     for (const [name, answer] of [
       ['a holder with a quit button', [APP_CHAIN]],

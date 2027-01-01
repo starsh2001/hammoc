@@ -3,7 +3,7 @@
  * [Source: Story 43.3 - Task 5.2]
  */
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MethodologyOverview } from '../MethodologyOverview';
 import { useProjectStore } from '../../stores/projectStore';
@@ -33,8 +33,11 @@ vi.mock('sonner', () => ({
 }));
 
 // Mock the overview components with sentinels so we can assert which one renders
+// (and the runner list handed in — Story 66.1).
 vi.mock('../BmadOverview.js', () => ({
-  BmadOverview: () => <div data-testid="bmad-overview">BMad Overview</div>,
+  BmadOverview: ({ runs }: { runs?: unknown }) => (
+    <div data-testid="bmad-overview" data-runs={JSON.stringify(runs)}>BMad Overview</div>
+  ),
 }));
 vi.mock('../GrovespecOverview.js', () => ({
   GrovespecOverview: () => <div data-testid="grovespec-overview">GroveSpec Overview</div>,
@@ -56,11 +59,27 @@ vi.mock('../../components/overview/CodexHookApprovalNotice', () => ({
     <div data-testid="codex-hook-notice-sentinel" data-props={Object.keys(props).sort().join(',')}>{props.projectSlug}</div>
   ),
 }));
-// The stopped-runs notice (2026-10-21) reads the project's runner list on its own.
+// The stopped-runs notice (2026-10-21) shows the runner list this page reads (Story 66.1).
 vi.mock('../../components/overview/RunnerStopsNotice', () => ({
-  RunnerStopsNotice: ({ projectSlug }: { projectSlug: string }) => (
-    <div data-testid="runner-stops-notice-sentinel">{projectSlug}</div>
+  RunnerStopsNotice: ({ projectSlug, rows }: { projectSlug: string; rows: unknown }) => (
+    <div data-testid="runner-stops-notice-sentinel" data-rows={JSON.stringify(rows)}>{projectSlug}</div>
   ),
+}));
+// The page's one runner-list read (Story 66.1) — the real hook on a mocked API and socket.
+const runnerApi = vi.hoisted(() => ({ listInstances: vi.fn() }));
+vi.mock('../../services/api/scriptRunner', () => ({ scriptRunnerApi: runnerApi }));
+const socketListeners = vi.hoisted(() => new Map<string, Set<(arg?: unknown) => void>>());
+vi.mock('../../services/socket', () => ({
+  getSocket: () => ({
+    on: (event: string, cb: (arg?: unknown) => void) => {
+      if (!socketListeners.has(event)) socketListeners.set(event, new Set());
+      socketListeners.get(event)!.add(cb);
+    },
+    off: (event: string, cb: (arg?: unknown) => void) => { socketListeners.get(event)?.delete(cb); },
+    emit: vi.fn(),
+  }),
+  joinProjectRoom: vi.fn(),
+  leaveProjectRoom: vi.fn(),
 }));
 // The dashboards' engine pick (Story BS-33) — stubbed so no status probe runs.
 const engineChoiceMock = vi.hoisted(() => vi.fn(() => ({ engine: undefined as string | undefined })));
@@ -98,6 +117,26 @@ function makeProject(methodology: Methodology): ProjectInfo {
 describe('MethodologyOverview', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    socketListeners.clear();
+    runnerApi.listInstances.mockResolvedValue({ instances: [] });
+  });
+
+  it('reads the runner list once for the stop notice and the dashboard, and once per reconnect (Story 66.1)', async () => {
+    setupProjects([makeProject('bmad')]);
+    const rows = [{ instanceId: 'run-1', status: 'paused' }];
+    runnerApi.listInstances.mockResolvedValue({ instances: rows });
+    render(<MethodologyOverview />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('runner-stops-notice-sentinel')).toHaveAttribute('data-rows', JSON.stringify(rows))
+    );
+    expect(screen.getByTestId('bmad-overview')).toHaveAttribute('data-runs', JSON.stringify(rows));
+    expect(runnerApi.listInstances).toHaveBeenCalledTimes(1);
+
+    act(() => { for (const cb of [...(socketListeners.get('connect') ?? [])]) cb(); });
+    await act(async () => {});
+
+    expect(runnerApi.listInstances).toHaveBeenCalledTimes(2);
   });
 
   it('routes bmad projects to BmadOverview', () => {

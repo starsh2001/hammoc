@@ -24,15 +24,19 @@ import {
   createRunnerCanUseTool,
   DECISION_LIST_LIMIT,
   finalizeStream,
+  getPendingInteractionCountsByProject,
   initializeWebSocket,
   listPendingInteractions,
   notifyRepresentativeSummaryChanged,
+  rekeyStream,
   sessionHasPendingQuestion,
   stopSessionTurn,
   triggerDashboardStatusChange,
   type PendingInteractionSummary,
 } from '../websocket.js';
-import type { RepresentativeSummary } from '@hammoc/shared';
+import type { DashboardStatusChangeEvent, RepresentativeSummary } from '@hammoc/shared';
+import { dashboardService } from '../../services/dashboardService.js';
+import { projectSlugKey } from '../../utils/claudeProjectSlug.js';
 import { getRepresentativeResidenceSlug } from '../../utils/representativeResidence.js';
 import { sharedSessionOwnershipLedger } from '../../services/scriptRunner/sessionOwnership.js';
 import { RUNNER_SPAWN_TOOL_NAME } from '../../utils/mcpToolPolicy.js';
@@ -851,6 +855,147 @@ describe('WebSocket decision gathering (Story 60.4)', () => {
     expect(callerHasPerson(SESSION_ID)).toBe(true);
     stopSessionTurn(SESSION_ID);
     await finalizeStream(SESSION_ID, 'en', turn.stream);
+  });
+
+  // ── Story 66.6: the project card's "awaiting selection" = every waiting card ──
+
+  describe('Story 66.6 — waiting cards on the project card', () => {
+    const DEFAULT_ROW = { projectSlug: 'test-project', activeSessionCount: 0, totalSessionCount: 0, queueStatus: 'idle', terminalCount: 0 };
+    const key = (slug: string) => projectSlugKey(slug);
+
+    beforeEach(async () => {
+      // The broadcast row as the real service builds the field: counted off the live list
+      // when the debounced broadcast reads it (dashboardService.test covers the row itself).
+      vi.mocked(dashboardService.getProjectStatus).mockImplementation(async (slug: string) => {
+        const count = getPendingInteractionCountsByProject().get(projectSlugKey(slug)) ?? 0;
+        return { ...DEFAULT_ROW, projectSlug: slug, ...(count > 0 ? { pendingInteractionCount: count } : {}) };
+      });
+      // The previous test's turn end leaves a debounced card broadcast behind — let it go out
+      // before this test's viewer subscribes.
+      await sleep(350);
+    });
+
+    afterEach(() => {
+      vi.mocked(dashboardService.getProjectStatus).mockResolvedValue(DEFAULT_ROW as never);
+    });
+
+    const rowsOf = (statuses: unknown[], slug: string) =>
+      (statuses as DashboardStatusChangeEvent[]).filter((s) => s.projectSlug === slug);
+    const lastCount = (statuses: unknown[], slug: string) => rowsOf(statuses, slug).at(-1)?.status.pendingInteractionCount;
+
+    it('every waiting card counts one for its project — question, approval, confirmation; two in one conversation count 2; the same as Hami\'s decisions per project', { timeout: 15000 }, async () => {
+      const { summaries } = await dashboardViewer();
+      const turn = startTurn();
+      void turn.canUseTool('AskUserQuestion', { questions: [{ question: 'Which?' }] }, { toolUseID: 'pc-q' });
+      await waitFor(() => turn.stream.pendingPermissions.size === 1);
+      expect(getPendingInteractionCountsByProject().get(key('project-b'))).toBe(1);
+      void turn.canUseTool('Bash', { command: 'ls' }, { toolUseID: 'pc-p' });
+      await waitFor(() => turn.stream.pendingPermissions.size === 2);
+      expect(getPendingInteractionCountsByProject().get(key('project-b'))).toBe(2);
+      const { card } = await raiseCard('run-66-6-a');
+      const counts = getPendingInteractionCountsByProject();
+      expect(counts.get(key('project-a'))).toBe(1);
+      expect(counts.get(key('project-b'))).toBe(2);
+      expect(listPendingInteractions().find((p) => p.requestId === card.id)?.projectSlug).toBe('project-a');
+
+      // Hami's decisions per project count the very same list (keys folded).
+      expect(await waitFor(() => (summaries.at(-1)?.decisionsByProject?.['project-a'] ?? 0) === 1
+        && (summaries.at(-1)?.decisionsByProject?.['project-b'] ?? 0) === 2)).toBe(true);
+      const hami = new Map<string, number>();
+      for (const [slug, n] of Object.entries(summaries.at(-1)!.decisionsByProject ?? {})) hami.set(key(slug), (hami.get(key(slug)) ?? 0) + n);
+      expect(hami).toEqual(getPendingInteractionCountsByProject());
+
+      humanConfirmationLedger.closeForTarget('runner-resume', { projectSlug: 'project-b', instanceId: 'run-66-6-a' }, 'already-handled');
+      stopSessionTurn(SESSION_ID);
+      await finalizeStream(SESSION_ID, 'en', turn.stream);
+    });
+
+    it('an approval card parking and its answer each re-draw only that project card, with the count after the change', { timeout: 15000 }, async () => {
+      const { statuses } = await dashboardViewer();
+      const turn = startTurn();
+      const result = turn.canUseTool('Bash', { command: 'ls' }, { toolUseID: 'pd-1' });
+      expect(await waitFor(() => lastCount(statuses, 'project-b') === 1)).toBe(true);
+      const panel = await connectClient();
+      panel.emit('decisions:respond', { sessionId: SESSION_ID, requestId: 'pd-1', approved: true, interactionType: 'permission' });
+      await result;
+      expect(await waitFor(() => rowsOf(statuses, 'project-b').length === 2)).toBe(true);
+      expect(rowsOf(statuses, 'project-b')[1].status).not.toHaveProperty('pendingInteractionCount');
+      await sleep(400);
+      // One broadcast per change, none for a project whose count did not move.
+      expect(statuses).toHaveLength(2);
+      await finalizeStream(SESSION_ID, 'en', turn.stream);
+    });
+
+    it('a confirmation card opening and closing re-draws the calling project card', { timeout: 15000 }, async () => {
+      const { statuses } = await dashboardViewer();
+      await raiseCard('run-66-6-b');
+      expect(await waitFor(() => lastCount(statuses, 'project-a') === 1)).toBe(true);
+      humanConfirmationLedger.closeForTarget('runner-resume', { projectSlug: 'project-b', instanceId: 'run-66-6-b' }, 'already-handled');
+      expect(await waitFor(() => rowsOf(statuses, 'project-a').length === 2)).toBe(true);
+      expect(rowsOf(statuses, 'project-a')[1].status).not.toHaveProperty('pendingInteractionCount');
+      expect(rowsOf(statuses, 'project-b')).toEqual([]);
+    });
+
+    it('a stop clears every card from the project card', { timeout: 15000 }, async () => {
+      const { statuses } = await dashboardViewer();
+      const turn = startTurn();
+      void turn.canUseTool('Bash', { command: 'ls' }, { toolUseID: 'ps-1' });
+      void turn.canUseTool('Edit', { file_path: '/x' }, { toolUseID: 'ps-2' });
+      expect(await waitFor(() => lastCount(statuses, 'project-b') === 2)).toBe(true);
+      stopSessionTurn(SESSION_ID);
+      expect(await waitFor(() => rowsOf(statuses, 'project-b').length >= 2 && lastCount(statuses, 'project-b') === undefined)).toBe(true);
+      await finalizeStream(SESSION_ID, 'en', turn.stream);
+    });
+
+    it('a stream replaced in the same conversation drops its cards from the project card (counted after the swap)', { timeout: 15000 }, async () => {
+      const { statuses } = await dashboardViewer();
+      const turn = startTurn();
+      void turn.canUseTool('Bash', { command: 'ls' }, { toolUseID: 'pr-1' });
+      expect(await waitFor(() => lastCount(statuses, 'project-b') === 1)).toBe(true);
+      // The replacement announces the old stream's cards before it takes the key.
+      const replacement = startTurn();
+      expect(await waitFor(() => rowsOf(statuses, 'project-b').length === 2)).toBe(true);
+      expect(rowsOf(statuses, 'project-b')[1].status).not.toHaveProperty('pendingInteractionCount');
+      await finalizeStream(SESSION_ID, 'en', turn.stream);
+      await finalizeStream(SESSION_ID, 'en', replacement.stream);
+    });
+
+    it('a stream moving to its confirmed id over another one keeps the count right for the next change', { timeout: 15000 }, async () => {
+      const { statuses } = await dashboardViewer();
+      const holder = startTurn(); // two cards on the confirmed id
+      void holder.canUseTool('Bash', { command: 'ls' }, { toolUseID: 'pk-1' });
+      void holder.canUseTool('Edit', { file_path: '/x' }, { toolUseID: 'pk-2' });
+      const provisional = `pending-${crypto.randomUUID()}`;
+      const mover = startTurn(provisional); // one card on a provisional id
+      void mover.canUseTool('Write', { file_path: '/y' }, { toolUseID: 'pk-3' });
+      expect(await waitFor(() => lastCount(statuses, 'project-b') === 3)).toBe(true);
+      const before = rowsOf(statuses, 'project-b').length;
+
+      // The mover takes the confirmed id: the holder's two cards leave, its own one stays.
+      expect(rekeyStream(mover.stream, SESSION_ID)).toBe(provisional);
+      expect(await waitFor(() => rowsOf(statuses, 'project-b').length === before + 1)).toBe(true);
+      expect(lastCount(statuses, 'project-b')).toBe(1);
+      // A count kept from before the swap (2) would read the next card's 2 as "no change".
+      void mover.canUseTool('Edit', { file_path: '/z' }, { toolUseID: 'pk-4' });
+      expect(await waitFor(() => lastCount(statuses, 'project-b') === 2)).toBe(true);
+
+      stopSessionTurn(SESSION_ID);
+      await finalizeStream(SESSION_ID, 'en', holder.stream);
+      await finalizeStream(SESSION_ID, 'en', mover.stream);
+    });
+
+    it('a browser send replacing a stopping turn drops its cards from the project card', { timeout: 15000 }, async () => {
+      const { statuses } = await dashboardViewer();
+      const turn = startTurn();
+      void turn.canUseTool('Bash', { command: 'ls' }, { toolUseID: 'pb-1' });
+      expect(await waitFor(() => lastCount(statuses, 'project-b') === 1)).toBe(true);
+      // Stopping, its card not yet settled: a send right after a stop replaces it.
+      turn.stream.userInterrupted = true;
+      const sender = await connectClient();
+      sender.emit('chat:send', { content: 'again', workingDirectory: '/mock/project/path', sessionId: SESSION_ID });
+      expect(await waitFor(() => rowsOf(statuses, 'project-b').length >= 2 && lastCount(statuses, 'project-b') === undefined)).toBe(true);
+      await finalizeStream(SESSION_ID, 'en', turn.stream);
+    });
   });
 
   it('Story 60.5 — an empty dashboard room builds no summary', { timeout: 15000 }, async () => {

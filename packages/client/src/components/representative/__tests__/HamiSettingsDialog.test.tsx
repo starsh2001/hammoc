@@ -35,6 +35,21 @@ vi.mock('../../settings/GlobalSettingsSection', () => ({
     models?.find((m) => (id ? m.id === id : m.isDefault)),
 }));
 vi.mock('sonner', () => ({ toast: { error: mockToastError, success: vi.fn() } }));
+// The settings watch's feed (Story 66.1 — one re-read for both notices).
+const socketListeners = vi.hoisted(() => new Map<string, Set<(arg?: unknown) => void>>());
+vi.mock('../../../services/socket', () => ({
+  getSocket: () => ({
+    connected: false,
+    on: (event: string, cb: (arg?: unknown) => void) => {
+      if (!socketListeners.has(event)) socketListeners.set(event, new Set());
+      socketListeners.get(event)!.add(cb);
+    },
+    off: (event: string, cb: (arg?: unknown) => void) => { socketListeners.get(event)?.delete(cb); },
+    emit: vi.fn(),
+  }),
+}));
+const fireSocket = (event: string, arg?: unknown) =>
+  act(async () => { for (const cb of [...(socketListeners.get(event) ?? [])]) cb(arg); });
 
 import { HamiSettingsDialog } from '../HamiSettingsDialog';
 import { usePreferencesStore } from '../../../stores/preferencesStore';
@@ -64,6 +79,7 @@ describe('HamiSettingsDialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    socketListeners.clear();
     codexState.status = { cliInstalled: true, authenticated: true };
     usePreferencesStore.setState({ preferences: {}, updatePreference });
     mockGetSettings.mockResolvedValue(residenceSettings());
@@ -327,6 +343,41 @@ describe('HamiSettingsDialog', () => {
       await openDialog();
       fireEvent.click(screen.getByTestId('hami-settings-external-change-discard'));
       await waitFor(() => expect(mockToastError).toHaveBeenCalled());
+      expect(screen.getByTestId('hami-settings-external-change')).toBeInTheDocument();
+    });
+
+    it('Story 66.1: a reconnect or a file change reads the settings once for both notices; each still answers its own fields', async () => {
+      await openDialog();
+      expect(mockGetSettings).toHaveBeenCalledTimes(1);
+      const bothWaiting = residenceSettings({
+        hammocToolsOverride: { preset: 'standard' },
+        externalChanges: {
+          permissionModeOverride: { value: 'bypassPermissions', detectedAt: 'x' },
+          hammocToolsOverride: { value: { preset: 'all' }, detectedAt: 'x' },
+        },
+      });
+      mockGetSettings.mockResolvedValue(bothWaiting);
+
+      await fireSocket('connect');
+      expect(mockGetSettings).toHaveBeenCalledTimes(2);
+      await screen.findByTestId('hami-settings-external-change');
+      expect(screen.getByTestId('hami-tools-external-change')).toBeInTheDocument();
+
+      await fireSocket('harness:external-change', { projectSlug: 'res', path: '../.hammoc/settings.json' });
+      expect(mockGetSettings).toHaveBeenCalledTimes(3);
+
+      // The tools card answers the tool bundles alone; the dialog's own notice still waits.
+      mockResolveExternal.mockResolvedValue(residenceSettings({
+        hammocToolsOverride: { preset: 'all' },
+        externalChanges: { permissionModeOverride: { value: 'bypassPermissions', detectedAt: 'x' } },
+      }));
+      fireEvent.click(screen.getByTestId('hami-tools-external-change-accept'));
+      await waitFor(() => expect(screen.queryByTestId('hami-tools-external-change')).toBeNull());
+      expect(mockResolveExternal).toHaveBeenCalledWith('res', {
+        action: 'accept',
+        keys: ['hammocToolsOverride'],
+        expected: { hammocToolsOverride: { preset: 'all' } },
+      });
       expect(screen.getByTestId('hami-settings-external-change')).toBeInTheDocument();
     });
   });

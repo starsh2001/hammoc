@@ -8,7 +8,7 @@
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
-import { existsSync, type Dirent } from 'fs';
+import { existsSync, type Dirent, type Stats } from 'fs';
 import { fileURLToPath } from 'url';
 import type {
   PromptHistoryData,
@@ -62,6 +62,7 @@ import {
   detectMethodology,
   detectMethodologies,
   scanMethodologyMarkers,
+  methodologyMarkersStamp,
   resolveMethodology,
   getMethodologyBundleDir,
   getMethodologyOwnedPaths,
@@ -70,9 +71,12 @@ import {
 } from './methodologyRegistry.js';
 import { localBackupDir, resolveMethodologyArchivePath, resolveMethodologyArchiveRoot } from '../utils/harnessPaths.js';
 import { claudeConfigDir } from '../utils/claudeConfigDir.js';
-import { markSlugRecordOwner, removeSlugRecords, settleSlugRecord, slugRecordHold, slugRecordHolder } from '../utils/slugRecordAside.js';
+import { markSlugRecordOwner, removeSlugRecords, settleSlugRecord, slugRecordHold, slugRecordHolder, slugRecordJudgmentStamp } from '../utils/slugRecordAside.js';
 import { withFileLock } from '../utils/fileWriteQueue.js';
-import { withJournalSnapshot } from './agentRepoMoveBundle.js';
+import { inReadScope, markNotReusable, watchReusable, withReadScope } from '../utils/readScope.js';
+import { readSessionsIndexJson, readSessionsIndexWithStamp } from '../utils/sessionsIndexCache.js';
+import { stampSettled } from '../utils/fileStamp.js';
+import { markRequestStage, timeRequestStage } from '../utils/requestTiming.js';
 import { claudeEnginePath, encodeClaudeProjectSlug, legacyClaudeProjectSlugs, longSpelledPath, projectSlugKey } from '../utils/claudeProjectSlug.js';
 import { hammocToolCatalog } from '../utils/hammocToolBundles.js';
 import { isRepresentativeResidenceSlug } from '../utils/representativeResidence.js';
@@ -233,6 +237,163 @@ export const PROJECT_SELF_PROTECTED = 'PROJECT_SELF_PROTECTED';
  * small enough that a long-lived project directory stays cheap to scan.
  */
 const CWD_PROBE_LIMIT = 20;
+
+/**
+ * How many file-system looks a project-list read runs at once (Story 66.3): a list checks
+ * thousands of stamps, and one by one they took three times as long (12k transcripts measured
+ * on NTFS: 540–690 ms one by one, 160–200 ms 32 at a time).
+ */
+const STAT_CONCURRENCY = 32;
+
+/** `fn` over `items`, at most `limit` running at once; the results in the items' order. */
+async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// ── project-list entries reused while the disk is as they were made of (Story 66.3) ──
+
+/** A stamp of something that is not there. */
+const ABSENT = 'absent';
+
+/** `ino:size:mtimeMs` — what a later look compares. */
+function stampText(st: { ino: number; size: number; mtimeMs: number }): string {
+  return `${st.ino}:${st.size}:${st.mtimeMs}`;
+}
+
+/**
+ * The stamp of a stat taken after `lookedAt` (`Date.now()` before it). Null when it cannot stand
+ * for its file: the stat does not report the numbers (never a real file system's), or the file
+ * changed too recently to trust ({@link stampSettled}) — nothing made of it is reused.
+ */
+function stampOfStat(st: { ino?: unknown; size?: unknown; mtimeMs?: unknown } | null | undefined, lookedAt: number): string | null {
+  if (!st || typeof st.ino !== 'number' || typeof st.size !== 'number' || typeof st.mtimeMs !== 'number') return null;
+  return stampSettled(st.mtimeMs, lookedAt) ? stampText({ ino: st.ino, size: st.size, mtimeMs: st.mtimeMs }) : null;
+}
+
+/** `fs.stat(p)` with its stamp (null: not to be trusted), or null when the stat fails. */
+async function statWithStamp(p: string): Promise<{ st: Stats; stamp: string | null } | null> {
+  try {
+    const lookedAt = Date.now();
+    const st = await fs.stat(p);
+    return { st, stamp: stampOfStat(st, lookedAt) };
+  } catch {
+    return null;
+  }
+}
+
+/** The stamp of `p` now: {@link ABSENT} when nothing is there, null when it cannot be told. */
+async function lookAt(p: string): Promise<string | null> {
+  try {
+    const lookedAt = Date.now();
+    return stampOfStat(await fs.stat(p), lookedAt);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? ABSENT : null;
+  }
+}
+
+/**
+ * What the making of one slug folder's entry looked at, each before it was read — the stamp
+ * table of Story 66.3 (SM decision 1). A later read that finds every stamp unchanged gets what
+ * a fresh making would give, without making it.
+ */
+interface ProjectStamps {
+  /** The slug folder — a transcript added or removed, the index replaced by a rename. */
+  folder: string;
+  /** `sessions-index.json` ({@link ABSENT} when there is none). */
+  index: string;
+  /** Each transcript the making looked at: an append moves neither the folder nor the index. */
+  transcripts: Array<readonly [name: string, stamp: string]>;
+  /** The project's own side, once its path was found. */
+  project?: ProjectSideStamps;
+}
+
+/** Stamped just before the making reads the project's settings — what only that part depends on. */
+interface ProjectSideStamps {
+  /**
+   * The move journals and the slug records' generation ({@link slugRecordJudgmentStamp}) — what
+   * the guarded settings judgment and the record holds go by. A folder found to be no project
+   * never got this far and does not depend on them.
+   */
+  judgment: string;
+  /** The project folder (the entry's original path). */
+  path: string;
+  /** The project folder: whether it is there (the list leaves out a gone one), its top-level entries. */
+  root: string;
+  /** The methodology markers' states, when the folder is there — a marker may be a link. */
+  markers?: string;
+  /** `<project>/.hammoc/settings.json`, when the folder is there. */
+  settings?: string;
+  /** The guarded baseline folder (`guardedBaselineService.dirFor`) and its stamp: every record write there renames inside it. */
+  guardedDir: string;
+  guarded: string;
+}
+
+/**
+ * One making's looks: the stamps it collects (`blind` once one could not be taken), and the
+ * slug folder's names and transcript stats, each taken once and shared by every use in it.
+ */
+interface BuildRecord {
+  index?: string;
+  transcripts: Map<string, string>;
+  project?: ProjectSideStamps;
+  blind: boolean;
+  /** The slug folder's names (null: they could not be read). */
+  names?: Promise<string[] | null>;
+  /** Each transcript's modification time (null: its stat failed). */
+  mtimes: Map<string, Promise<number | null>>;
+}
+
+function newBuildRecord(): BuildRecord {
+  return { transcripts: new Map(), blind: false, mtimes: new Map() };
+}
+
+/** A slug folder's entry as it was made (frozen), and what the making looked at. `info` null = not a project. */
+interface RememberedProject {
+  info: Readonly<ProjectInfo> | null;
+  stamps: ProjectStamps;
+}
+
+function noteStamp(record: BuildRecord, stamp: string | null): string {
+  if (stamp === null) record.blind = true;
+  return stamp ?? '';
+}
+
+/** The guarded baseline folder of a project path, or null when none can be named for it. */
+function guardedDirOf(projectPath: string): string | null {
+  try {
+    return guardedBaselineService.dirFor(projectPath);
+  } catch {
+    return null;
+  }
+}
+
+/** A copy of a remembered entry for one read — never the remembered object itself. */
+function handOut(info: Readonly<ProjectInfo>, projectSlug: string): ProjectInfo {
+  const out: ProjectInfo = { ...info, projectSlug };
+  if (info.detectedMethodologies) out.detectedMethodologies = [...info.detectedMethodologies];
+  if (info.unreadableMethodologyMarkers) out.unreadableMethodologyMarkers = [...info.unreadableMethodologyMarkers];
+  // Worked out at every read: the residence setting moves it without touching the folder.
+  if (isRepresentativeResidenceSlug(projectSlug)) out.isRepresentativeResidence = true;
+  return out;
+}
+
+/** The entry as kept: without what every read works out again, frozen. */
+function keepable(info: ProjectInfo): Readonly<ProjectInfo> {
+  const { isRepresentativeResidence: _residence, ...kept } = info;
+  if (kept.detectedMethodologies) Object.freeze(kept.detectedMethodologies);
+  if (kept.unreadableMethodologyMarkers) Object.freeze(kept.unreadableMethodologyMarkers);
+  return Object.freeze(kept);
+}
 
 /**
  * How many rotated `<archive>.bak-<stamp>` snapshots of one methodology archive
@@ -719,6 +880,15 @@ class ProjectService {
   private legacyNames: LegacyNameTable | null = null;
 
   /**
+   * Each slug folder's entry as last made, with what the making looked at (Story 66.3), by the
+   * slug as asked. Memory only — a restart makes every entry afresh.
+   */
+  private readonly remembered = new Map<string, RememberedProject>();
+
+  /** The list read running now: the next one waits for it to end, then looks at the disk itself (Story 66.3). */
+  private listing: Promise<unknown> = Promise.resolve();
+
+  /**
    * Get the Claude projects directory path
    * @returns Path to `<config dir>/projects/` — the engine's config folder (CLAUDE_CONFIG_DIR,
    *   else ~/.claude), where it writes conversation records (RU-09.1.2 v2 #55)
@@ -733,11 +903,41 @@ class ProjectService {
    *   "now" — on-disk timestamps only advance at turn end, so without this override a
    *   mid-turn fetch would rank a streaming project by its previous turn.
    * @returns Array of ProjectInfo sorted by lastModified (descending)
+   *
+   * Story 66.3 — reused entries. Each slug folder's entry is kept with the stamps of what its
+   * making looked at (`ProjectStamps`: the slug folder, the index, every transcript it stat'd,
+   * the project folder, its methodology markers and settings file, the guarded baseline folder,
+   * the move journals and the slug records' generation), each taken BEFORE it was read. A read
+   * takes the stamps again and reuses the entry only when every one is unchanged — the disk is
+   * then what the making read, so the reuse gives what a fresh making would ("reused = made
+   * afresh"; a write landing during a making leaves an older stamp, and the next read makes it
+   * again). Judged by the disk alone, not by events, so a write by the CLI or another tool is
+   * seen like Hammoc's own. Made afresh, as before: a changed stamp, a making that met an
+   * error or something unreadable, a folder or path being relocated. Worked out at every read:
+   * whether the path is there, the Hami residence mark, a streaming project's "now", the twin
+   * hiding, the engine-name adoption request and the old-name table. A reused project skips its
+   * guarded settings judgment — every input of it is in the stamps, and with the same inputs it
+   * writes nothing (the settle is remembered, the judgment gives the same value, an adopted
+   * baseline is there); a changed input changes a stamp, so the first read after it judges and
+   * writes as before.
+   *
+   * One list read at a time: a read waits for the one running to end — failed or not — then
+   * checks the stamps itself; it never takes the earlier read's list, so a write made while
+   * that one ran is seen. A screen opening (the list and the card states at once) so makes each
+   * project once, and nothing when nothing changed. A list read asked for inside a read (one
+   * scan nested in another) joins it instead of waiting for itself.
    */
   async scanProjects(activeProjectSlugs?: ReadonlySet<string>): Promise<ProjectInfo[]> {
-    // One look at the move journals for the whole read: each project's record checks would
-    // otherwise re-read every journal (~1,200 checks per list).
-    return withJournalSnapshot(() => this.readProjectList(activeProjectSlugs));
+    if (inReadScope()) return this.readProjectList(activeProjectSlugs);
+    const waitStarted = performance.now();
+    const turn = this.listing.then(async () => {
+      markRequestStage('scan.wait', performance.now() - waitStarted);
+      // One look at the move journals, each path's spelling and each record hold for the whole
+      // read: each project's record checks would otherwise re-read every journal (~1,200 checks per list).
+      return withReadScope(() => this.readProjectList(activeProjectSlugs));
+    });
+    this.listing = turn.catch(() => undefined);
+    return turn;
   }
 
   private async readProjectList(activeProjectSlugs?: ReadonlySet<string>): Promise<ProjectInfo[]> {
@@ -753,7 +953,7 @@ class ProjectService {
     // Read all entries in the projects directory
     let entries: string[];
     try {
-      entries = await fs.readdir(projectsDir);
+      entries = await timeRequestStage('scan.list', () => fs.readdir(projectsDir));
     } catch (error) {
       // Permission denied or other error
       if ((error as NodeJS.ErrnoException).code === 'EACCES') {
@@ -769,33 +969,53 @@ class ProjectService {
     /** Every folder's records and the path they name, listed or not — rule ③ of {@link legacyNameTable}. */
     const folders: Array<{ projectSlug: string; originalPath: string }> = [];
 
-    for (const entry of entries) {
-      const projectPath = path.join(projectsDir, entry);
+    // Every entry's stat (is it a folder — the slug folder's stamp, too), then the stamps of every
+    // remembered entry whose folder and judgment are unchanged, all looked at at once.
+    const checkStarted = performance.now();
+    const folderLooks = await mapLimited(entries, STAT_CONCURRENCY, (entry) => statWithStamp(path.join(projectsDir, entry)));
+    const isFolder = (i: number) => folderLooks[i]?.st?.isDirectory() === true;
+    const candidates: Array<{ entry: string; remembered: RememberedProject }> = [];
+    for (const [i, entry] of entries.entries()) {
+      const remembered = this.remembered.get(entry);
+      const folder = isFolder(i) ? folderLooks[i]!.stamp : null;
+      if (remembered && folder !== null && (await this.mayReuse(entry, remembered, folder))) candidates.push({ entry, remembered });
+    }
+    const unchanged = await this.stillAsMade(candidates.map((c) => ({ dir: path.join(projectsDir, c.entry), stamps: c.remembered.stamps })));
+    const kept = new Map(candidates.filter((_, i) => unchanged[i]).map((c) => [c.entry, c.remembered]));
+    markRequestStage('scan.check', performance.now() - checkStarted, candidates.length);
 
-      // Check if it's a directory
-      try {
-        const stat = await fs.stat(projectPath);
-        if (!stat.isDirectory()) {
-          continue;
-        }
-      } catch {
-        continue;
-      }
+    let built = 0;
+    const buildStarted = performance.now();
+    for (const [i, entry] of entries.entries()) {
+      if (!isFolder(i)) continue;
 
-      // Try sessions-index.json first, fall back to JSONL-based discovery
-      let projectInfo = await this.parseSessionsIndex(projectPath, entry);
-      if (!projectInfo) {
-        projectInfo = await this.buildProjectFromDirectory(projectPath, entry);
+      let remembered = kept.get(entry);
+      // A making earlier in this read that changed a slug record (a settle) changed what every
+      // project was checked against: the rest are made afresh, in the list's order, as before.
+      const side = remembered?.stamps.project;
+      if (side && side.judgment !== (await slugRecordJudgmentStamp())) remembered = undefined;
+      if (!remembered) {
+        built++;
+        remembered = await this.makeEntry(path.join(projectsDir, entry), entry, folderLooks[i]!.stamp);
       }
-      if (projectInfo) {
-        folders.push({ projectSlug: projectInfo.projectSlug, originalPath: projectInfo.originalPath });
-        // Filter out projects whose originalPath no longer exists
-        const pathExists = await this.checkPathExists(projectInfo.originalPath);
-        if (pathExists) {
-          projects.push(projectInfo);
-        }
+      if (!remembered.info) continue;
+      const projectInfo = handOut(remembered.info, entry);
+      folders.push({ projectSlug: projectInfo.projectSlug, originalPath: projectInfo.originalPath });
+      // Filter out projects whose originalPath no longer exists. A project folder this read found
+      // there (its stamp) is; any other is asked as before.
+      const root = remembered.stamps.project?.root;
+      const pathExists = (root && root !== ABSENT) || (await this.checkPathExists(projectInfo.originalPath));
+      if (pathExists) {
+        projects.push(projectInfo);
       }
     }
+    markRequestStage('scan.build', performance.now() - buildStarted, built);
+    // A folder gone from the list takes its entry along (another spelling of a listed name keeps its own).
+    const listedKeys = new Set(entries.filter((_, i) => isFolder(i)).map(projectSlugKey));
+    for (const slug of this.remembered.keys()) {
+      if (!listedKeys.has(projectSlugKey(slug))) this.remembered.delete(slug);
+    }
+    const namesStarted = performance.now();
 
     // Hide stale twins: a pre-1.9.1 encoder bug stripped the leading hyphen from
     // POSIX slugs, splitting one project across two directories (Hammoc-created
@@ -821,6 +1041,7 @@ class ProjectService {
     // The names a screen or bookmark from before may still address a project by (#90).
     this.legacyNames = await legacyNameTable(deduped, projects.filter((p) => !deduped.includes(p)), folders, pathKey);
     setLegacySlugAliases(this.legacyNames.aliases);
+    markRequestStage('scan.names', performance.now() - namesStarted);
 
     // Streaming projects' last activity is "now" — override before sorting so the
     // displayed timestamp and the sort position stay consistent. Membership is
@@ -844,6 +1065,153 @@ class ProjectService {
     });
 
     return deduped;
+  }
+
+  /**
+   * Whether a remembered entry may be checked at all: its slug folder and — for a project — the
+   * slug-record judgment unchanged, and neither its slug nor its path being relocated (each step
+   * of a move changes what a making sees — made afresh then, as before, and not remembered).
+   */
+  private async mayReuse(slug: string, remembered: RememberedProject, folder: string): Promise<boolean> {
+    const side = remembered.stamps.project;
+    return (
+      remembered.stamps.folder === folder &&
+      !relocationGate.blocksProject(slug, remembered.info?.originalPath) &&
+      (!side || side.judgment === (await slugRecordJudgmentStamp()))
+    );
+  }
+
+  /**
+   * Per remembered entry, whether every other stamp it was made with is still what the disk
+   * shows — all of them looked at together, {@link STAT_CONCURRENCY} at a time. Under a project
+   * folder that was not there, nothing was stamped and nothing is looked at.
+   */
+  private async stillAsMade(items: ReadonlyArray<{ dir: string; stamps: ProjectStamps }>): Promise<boolean[]> {
+    const same = items.map(() => true);
+    const looks: Array<{ item: number; was: string; now: () => Promise<string | null> }> = [];
+    items.forEach(({ dir, stamps }, item) => {
+      looks.push({ item, was: stamps.index, now: () => lookAt(path.join(dir, 'sessions-index.json')) });
+      for (const [name, was] of stamps.transcripts) looks.push({ item, was, now: () => lookAt(path.join(dir, name)) });
+      const side = stamps.project;
+      if (!side) return;
+      // The baseline folder a making would use now — the path's spelling on disk names it (the
+      // twin hiding works the same spelling out in this read anyway).
+      if (guardedDirOf(side.path) !== side.guardedDir) {
+        same[item] = false;
+        return;
+      }
+      looks.push({ item, was: side.root, now: () => lookAt(side.path) });
+      looks.push({ item, was: side.guarded, now: () => lookAt(side.guardedDir) });
+      if (side.markers !== undefined) looks.push({ item, was: side.markers, now: () => methodologyMarkersStamp(side.path) });
+      if (side.settings !== undefined) looks.push({ item, was: side.settings, now: () => lookAt(path.join(side.path, '.hammoc', 'settings.json')) });
+    });
+    const now = await mapLimited(looks, STAT_CONCURRENCY, (look) => (same[look.item] ? look.now() : Promise.resolve(null)));
+    looks.forEach((look, i) => {
+      if (now[i] !== look.was) same[look.item] = false;
+    });
+    return same;
+  }
+
+  /**
+   * One slug folder's entry, made afresh — the index branch, else the transcript branch, as
+   * before — with the stamps of what the making looked at, each taken before what it covers was
+   * read. Remembered for the next read only when every stamp could be taken, nothing on the way
+   * met an error or something unreadable (`markNotReusable`), and neither the slug nor the path
+   * is being relocated; otherwise what was remembered goes.
+   */
+  private async makeEntry(projectDir: string, projectSlug: string, folder: string | null): Promise<RememberedProject> {
+    const record = newBuildRecord();
+    const { value: info, reusable } = await watchReusable(async () =>
+      (await this.parseSessionsIndex(projectDir, projectSlug, record)) ??
+      (await this.buildProjectFromDirectory(projectDir, projectSlug, record)),
+    );
+    const made: RememberedProject = {
+      info: info ? keepable(info) : null,
+      stamps: {
+        folder: folder ?? '',
+        index: record.index ?? '',
+        transcripts: [...record.transcripts],
+        ...(record.project && { project: record.project }),
+      },
+    };
+    const kept =
+      reusable &&
+      folder !== null &&
+      !record.blind &&
+      record.index !== undefined &&
+      !relocationGate.blocksProject(projectSlug, info?.originalPath);
+    if (kept) this.remembered.set(projectSlug, made);
+    else this.remembered.delete(projectSlug);
+    return made;
+  }
+
+  /**
+   * The project side's stamps (SM decision 1), taken before the making reads its settings, the
+   * guarded baseline and the markers: the move journals and the slug records' generation, the
+   * project folder, the guarded baseline folder and — the folder being there — the markers'
+   * states and the settings file.
+   */
+  private async lookAtProjectSide(originalPath: string, record: BuildRecord): Promise<void> {
+    const guardedDir = guardedDirOf(originalPath);
+    if (guardedDir === null) {
+      // A path no baseline folder can be named for: nothing to stamp it by — made every read.
+      record.blind = true;
+      return;
+    }
+    const judgment = noteStamp(record, await slugRecordJudgmentStamp());
+    const [root, guarded] = await Promise.all([lookAt(originalPath), lookAt(guardedDir)]);
+    const side: ProjectSideStamps = { judgment, path: originalPath, root: noteStamp(record, root), guardedDir, guarded: noteStamp(record, guarded) };
+    if (root !== null && root !== ABSENT) {
+      const [markers, settings] = await Promise.all([
+        methodologyMarkersStamp(originalPath),
+        lookAt(path.join(originalPath, '.hammoc', 'settings.json')),
+      ]);
+      side.markers = noteStamp(record, markers);
+      side.settings = noteStamp(record, settings);
+    }
+    record.project = side;
+  }
+
+  /** The slug folder's names, read once per making; null when they cannot be read (the making is then not kept). */
+  private async folderNames(projectDir: string, record: BuildRecord): Promise<string[] | null> {
+    record.names ??= (async () => {
+      try {
+        return (await fs.readdir(projectDir)) as string[];
+      } catch {
+        return null;
+      }
+    })();
+    const names = await record.names;
+    if (names === null) markNotReusable();
+    return names;
+  }
+
+  /**
+   * Each named transcript's modification time, its stat taken once per making and shared by
+   * every use — the recency order of the path probe, the unindexed count and times, the
+   * transcript branch's count and times (Story 66.3: the list took two stats of each) — and
+   * kept as its stamp. Null where the stat failed (the making is then not kept).
+   */
+  private transcriptMtimes(projectDir: string, names: readonly string[], record: BuildRecord): Promise<Array<number | null>> {
+    return mapLimited(names, STAT_CONCURRENCY, (name) => {
+      let mtime = record.mtimes.get(name);
+      if (!mtime) {
+        mtime = (async () => {
+          try {
+            const lookedAt = Date.now();
+            const st = await fs.stat(path.join(projectDir, name));
+            const ms = st.mtime.getTime();
+            record.transcripts.set(name, noteStamp(record, stampOfStat(st, lookedAt)));
+            return ms;
+          } catch {
+            markNotReusable();
+            return null;
+          }
+        })();
+        record.mtimes.set(name, mtime);
+      }
+      return mtime;
+    });
   }
 
   /**
@@ -872,21 +1240,26 @@ class ProjectService {
    * Parse sessions-index.json file from a project directory
    * @param projectPath Full path to the project directory in ~/.claude/projects/
    * @param projectSlug The folder name (hash/slug)
+   * @param record The making's looks (Story 66.3) — the stamps the list keeps the result by
    * @returns ProjectInfo or null if parsing fails
    */
   async parseSessionsIndex(
     projectPath: string,
-    projectSlug: string
+    projectSlug: string,
+    record: BuildRecord = newBuildRecord(),
   ): Promise<ProjectInfo | null> {
     const indexPath = path.join(projectPath, 'sessions-index.json');
 
     try {
-      const content = await fs.readFile(indexPath, 'utf-8');
-      const index: SessionsIndexFile = JSON.parse(content);
+      // The parsed index is reused while the file is unchanged (frozen — read only here).
+      const read = await readSessionsIndexWithStamp(indexPath);
+      // The cache's stamp is a trusted one (taken and judged before the read), or null.
+      record.index = noteStamp(record, read.stamp && stampText(read.stamp));
+      const index = read.value as SessionsIndexFile;
 
       const entries = index.entries || [];
 
-      const originalPath = await this.resolveOriginalPathFromIndex(projectPath, indexPath, index);
+      const originalPath = await this.resolveOriginalPathFromIndex(projectPath, indexPath, index, record);
 
       if (!originalPath) {
         // Don't throw error, just skip - this might be a corrupted or empty project
@@ -903,17 +1276,16 @@ class ProjectService {
         .map((e) => new Date(e.modified!).getTime());
 
       // Scan for .jsonl files not in index (Hammoc sessions, SDK not yet synced)
-      // and collect their mtimes for lastModified calculation
-      try {
-        const files = await fs.readdir(projectPath);
-        for (const f of files) {
-          if (!f.endsWith('.jsonl') || indexedSessionIds.has(f.replace('.jsonl', ''))) continue;
+      // and collect their mtimes for lastModified calculation. A stat that fails ends the
+      // count there, the failed file counted — as the one-by-one loop this was did.
+      const files = await this.folderNames(projectPath, record);
+      if (files) {
+        const unindexed = files.filter((f) => f.endsWith('.jsonl') && !indexedSessionIds.has(f.replace('.jsonl', '')));
+        for (const mtime of await this.transcriptMtimes(projectPath, unindexed, record)) {
           sessionCount++;
-          const fileStat = await fs.stat(path.join(projectPath, f));
-          modifiedTimestamps.push(fileStat.mtime.getTime());
+          if (mtime === null) break;
+          modifiedTimestamps.push(mtime);
         }
-      } catch {
-        // Failed to read directory - use index data only
       }
 
       // Calculate lastModified
@@ -926,6 +1298,8 @@ class ProjectService {
         lastModified = stat.mtime.toISOString();
       }
 
+      // The project side is stamped before its settings, baseline and markers are read.
+      await this.lookAtProjectSide(originalPath, record);
       // Read project settings first so a methodologyOverride can inform resolution
       const settings = await this.readProjectSettings(originalPath);
 
@@ -962,7 +1336,10 @@ class ProjectService {
         throw error;
       }
 
-      // File doesn't exist or is invalid JSON - skip this project
+      // File doesn't exist or is invalid JSON - skip this project. No index is a stamp of its
+      // own (the transcript branch follows); anything else met on the way is not kept.
+      if (record.index === undefined && (error as NodeJS.ErrnoException).code === 'ENOENT') record.index = ABSENT;
+      else markNotReusable();
       return null;
     }
   }
@@ -975,7 +1352,8 @@ class ProjectService {
   private async resolveOriginalPathFromIndex(
     projectPath: string,
     indexPath: string,
-    index: SessionsIndexFile
+    index: SessionsIndexFile,
+    record: BuildRecord = newBuildRecord(),
   ): Promise<string | null> {
     const entries = index.entries || [];
 
@@ -992,7 +1370,7 @@ class ProjectService {
     // If still no originalPath, try extracting cwd from .jsonl session files
     // (Hammoc-created sessions may lack projectPath in index entries)
     if (!originalPath || typeof originalPath !== 'string') {
-      originalPath = await this.extractCwdFromSessionFiles(projectPath) ?? undefined;
+      originalPath = await this.extractCwdFromSessionFiles(projectPath, record) ?? undefined;
       if (originalPath && entries.length > 0) await this.backfillIndexProjectPath(projectPath, indexPath, originalPath);
     }
 
@@ -1018,7 +1396,8 @@ class ProjectService {
         await writeFileAtomic(indexPath, JSON.stringify(index, null, 2));
       });
     } catch {
-      // Best-effort backfill — the next lookup retries.
+      // Best-effort backfill — the next lookup retries (a list making that met this is not kept).
+      markNotReusable();
     }
   }
 
@@ -1072,6 +1451,7 @@ class ProjectService {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== PROJECT_SETTINGS_UNREADABLE) throw err;
       log.warn(String((err as Error).message));
+      markNotReusable();
       return null;
     }
   }
@@ -1094,6 +1474,8 @@ class ProjectService {
    * listed (an answer to one could not be recorded). The screens say the project runs narrower.
    */
   private async unguardedSettingsView(originalPath: string, raw: ProjectSettings): Promise<GuardedSettingsView> {
+    // Narrowed against the global values, which no stamp covers: a list making that came here is not kept.
+    markNotReusable();
     const narrowed = narrowProtectedSettings(pickProtectedSettings(raw), await preferencesService.getEffectivePreferences());
     return {
       settings: ProjectService.withAcceptedFields(raw, narrowed),
@@ -1131,6 +1513,12 @@ class ProjectService {
    * (file written, record not yet) is never mistaken for a hand edit.
    */
   async readGuardedProjectSettings(originalPath: string): Promise<GuardedSettingsView> {
+    // One read (Story 66.3): the record holds and path spellings its steps ask again and again
+    // are judged once — inside a project-list read, that read's.
+    return withReadScope(() => this.judgeProjectSettings(originalPath));
+  }
+
+  private async judgeProjectSettings(originalPath: string): Promise<GuardedSettingsView> {
     const raw = await this.readRawProjectSettingsOrNull(originalPath);
     if (raw === null) return this.acceptedSettingsOnly(originalPath);
     // No baseline could be made (no folder yet): the file as it is — what adoption would accept.
@@ -1158,6 +1546,7 @@ class ProjectService {
         } catch (err) {
           // The accepted values still stand; only the notice is not kept this time.
           log.warn(`[GUARD] could not record the waiting settings change for ${originalPath}: ${String(err)}`);
+          markNotReusable();
         }
       }
       return {
@@ -2253,7 +2642,7 @@ class ProjectService {
     const indexPath = path.join(projectDir, 'sessions-index.json');
     let index: SessionsIndexFile | null = null;
     try {
-      const parsed = JSON.parse(await fs.readFile(indexPath, 'utf-8')) as unknown;
+      const parsed = await readSessionsIndexJson(indexPath);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) index = parsed as SessionsIndexFile;
     } catch {
       // Index missing or invalid — the transcripts below
@@ -2482,7 +2871,7 @@ class ProjectService {
     const projectDir = path.join(this.getClaudeProjectsDir(), projectSlug);
     const indexPath = path.join(projectDir, 'sessions-index.json');
     try {
-      const index: SessionsIndexFile = JSON.parse(await fs.readFile(indexPath, 'utf-8'));
+      const index = (await readSessionsIndexJson(indexPath)) as SessionsIndexFile;
       const originalPath = await this.resolveOriginalPathFromIndex(projectDir, indexPath, index);
       if (originalPath) return originalPath;
     } catch (error) {
@@ -2552,28 +2941,10 @@ class ProjectService {
    * Used as fallback when sessions-index.json doesn't exist (e.g., VS Code extension projects).
    * Only reads the first 4KB to avoid loading large conversation logs.
    */
-  /**
-   * Sort transcript file names newest-first by modification time. Files whose
-   * stat fails sort last rather than aborting the ordering — an unreadable
-   * transcript should cost us that one candidate, not the whole project.
-   */
-  private async orderByRecency(projectDir: string, names: string[]): Promise<string[]> {
-    const stamped = await Promise.all(
-      names.map(async (name) => {
-        try {
-          const s = await fs.stat(path.join(projectDir, name));
-          return { name, mtime: s.mtime.getTime() };
-        } catch {
-          return { name, mtime: -1 };
-        }
-      })
-    );
-    return stamped.sort((a, b) => b.mtime - a.mtime).map((e) => e.name);
-  }
-
-  private async extractCwdFromSessionFiles(projectDir: string): Promise<string | null> {
+  private async extractCwdFromSessionFiles(projectDir: string, record: BuildRecord = newBuildRecord()): Promise<string | null> {
     try {
-      const files = await fs.readdir(projectDir);
+      const files = await this.folderNames(projectDir, record);
+      if (files === null) return null;
       const jsonlFiles = files.filter((f) => f.endsWith('.jsonl'));
       if (jsonlFiles.length === 0) return null;
 
@@ -2583,14 +2954,21 @@ class ProjectService {
       // first such file drops the entire project from the list even when an
       // intact transcript sits right beside it. Newest first, since the most
       // recent session is the likeliest to be complete; capped so a directory
-      // holding hundreds of transcripts stays cheap to scan.
-      const ordered = await this.orderByRecency(projectDir, jsonlFiles);
+      // holding hundreds of transcripts stays cheap to scan. A file whose stat
+      // fails sorts last rather than aborting the ordering — an unreadable
+      // transcript costs that one candidate, not the whole project.
+      const mtimes = await this.transcriptMtimes(projectDir, jsonlFiles, record);
+      const ordered = jsonlFiles
+        .map((name, i) => ({ name, mtime: mtimes[i] ?? -1 }))
+        .sort((a, b) => b.mtime - a.mtime)
+        .map((e) => e.name);
 
       for (const name of ordered.slice(0, CWD_PROBE_LIMIT)) {
         let handle;
         try {
           handle = await fs.open(path.join(projectDir, name), 'r');
         } catch {
+          markNotReusable();
           continue;
         }
         try {
@@ -2616,6 +2994,7 @@ class ProjectService {
       }
     } catch {
       // Failed to read directory or file
+      markNotReusable();
     }
     return null;
   }
@@ -2626,24 +3005,25 @@ class ProjectService {
    */
   private async buildProjectFromDirectory(
     projectDir: string,
-    projectSlug: string
+    projectSlug: string,
+    record: BuildRecord = newBuildRecord(),
   ): Promise<ProjectInfo | null> {
-    const originalPath = await this.extractCwdFromSessionFiles(projectDir);
+    const originalPath = await this.extractCwdFromSessionFiles(projectDir, record);
     if (!originalPath) return null;
 
     let sessionCount = 0;
     const mtimes: number[] = [];
 
-    try {
-      const files = await fs.readdir(projectDir);
-      for (const f of files) {
-        if (!f.endsWith('.jsonl')) continue;
+    // The same stats the path probe ordered by. A stat that fails ends the count there, the
+    // failed file counted — as the one-by-one loop this was did.
+    const files = await this.folderNames(projectDir, record);
+    if (files) {
+      const transcripts = files.filter((f) => f.endsWith('.jsonl'));
+      for (const mtime of await this.transcriptMtimes(projectDir, transcripts, record)) {
         sessionCount++;
-        const fileStat = await fs.stat(path.join(projectDir, f));
-        mtimes.push(fileStat.mtime.getTime());
+        if (mtime === null) break;
+        mtimes.push(mtime);
       }
-    } catch {
-      // Failed to read directory
     }
 
     let lastModified: string;
@@ -2654,6 +3034,8 @@ class ProjectService {
       lastModified = stat.mtime.toISOString();
     }
 
+    // The project side is stamped before its settings, baseline and markers are read.
+    await this.lookAtProjectSide(originalPath, record);
     // Read settings first so a methodologyOverride can inform resolution;
     // isBmadProject is derived from methodology (Epic 43).
     const settings = await this.readProjectSettings(originalPath);
@@ -2691,11 +3073,32 @@ class ProjectService {
    * resolver must accept every project the list shows, for the same reason.
    */
   async resolveProjectInfo(projectSlug: string): Promise<ProjectInfo | null> {
-    const projectDir = path.join(this.getClaudeProjectsDir(), projectSlug);
-    return (
-      (await this.parseSessionsIndex(projectDir, projectSlug)) ??
-      (await this.buildProjectFromDirectory(projectDir, projectSlug))
-    );
+    const { info } = await this.entryFor(projectSlug);
+    return info ? handOut(info, projectSlug) : null;
+  }
+
+  /**
+   * One slug folder's entry for a lookup of one project (Story 66.3): the one the list or an
+   * earlier lookup remembered while every stamp it was made with holds, else made afresh — the
+   * same making and memory as the list's, in one read scope of its own (or the read it is in).
+   * A slug that is not a folder is made as before and nothing is remembered for it.
+   */
+  private entryFor(projectSlug: string): Promise<RememberedProject> {
+    return withReadScope(async () => {
+      const projectDir = path.join(this.getClaudeProjectsDir(), projectSlug);
+      const look = await statWithStamp(projectDir);
+      const folder = look?.st?.isDirectory() === true ? look.stamp : null;
+      const remembered = this.remembered.get(projectSlug);
+      if (
+        remembered &&
+        folder !== null &&
+        (await this.mayReuse(projectSlug, remembered, folder)) &&
+        (await this.stillAsMade([{ dir: projectDir, stamps: remembered.stamps }]))[0]
+      ) {
+        return remembered;
+      }
+      return this.makeEntry(projectDir, projectSlug, folder);
+    });
   }
 
   /**
@@ -2725,11 +3128,7 @@ class ProjectService {
    * @throws Error with code 'PROJECT_NOT_FOUND' if project cannot be resolved
    */
   async resolveOriginalPath(projectSlug: string): Promise<string> {
-    const projectDir = path.join(this.getClaudeProjectsDir(), projectSlug);
-    let info = await this.parseSessionsIndex(projectDir, projectSlug);
-    if (!info) {
-      info = await this.buildProjectFromDirectory(projectDir, projectSlug);
-    }
+    const { info } = await this.entryFor(projectSlug);
     if (!info) {
       const err = new Error('프로젝트를 찾을 수 없습니다.');
       (err as NodeJS.ErrnoException).code = 'PROJECT_NOT_FOUND';

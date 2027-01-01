@@ -17,7 +17,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HAMMOC_PLUGIN_KEY, type HarnessPluginCard } from '@hammoc/shared';
 import { useHarnessPluginStore } from '../../../stores/harnessPluginStore';
-import { generateUUID } from '../../../utils/uuid';
+import { createNewSessionId } from '../../../utils/createdSessions';
 import { getSocket } from '../../../services/socket';
 import { HammocToolsPluginNotice } from './HammocToolsCard';
 import { EngineSkippedNotice } from './EngineSkippedNotice';
@@ -100,7 +100,7 @@ export function PluginPanel({ projectSlug }: Props) {
   }, [handleExternalChange, projectSlug]);
 
   const handleNewSession = () => {
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     dismissBanner();
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
   };

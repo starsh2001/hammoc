@@ -15,7 +15,6 @@
  */
 
 import os from 'node:os';
-import path from 'node:path';
 import { stat } from 'node:fs/promises';
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AccountInfo } from '@hammoc/shared';

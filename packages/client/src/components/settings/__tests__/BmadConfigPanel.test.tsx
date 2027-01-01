@@ -41,11 +41,11 @@ vi.mock('../../../stores/bmadCoreConfigStore', async (importActual) => {
 vi.mock('../../../services/socket', () => ({
   getSocket: () => ({ emit: vi.fn(), on: vi.fn(), off: vi.fn() }),
 }));
-vi.mock('../harness/bmad/BmadToggleWidget', () => ({ BmadToggleWidget: ({ keyDef }: any) => <div data-testid={`w-${keyDef.id}`} /> }));
-vi.mock('../harness/bmad/BmadStringWidget', () => ({ BmadStringWidget: ({ keyDef }: any) => <div data-testid={`w-${keyDef.id}`} /> }));
-vi.mock('../harness/bmad/BmadPathWidget', () => ({ BmadPathWidget: ({ keyDef }: any) => <div data-testid={`w-${keyDef.id}`} /> }));
-vi.mock('../harness/bmad/BmadGlobWidget', () => ({ BmadGlobWidget: ({ keyDef }: any) => <div data-testid={`w-${keyDef.id}`} /> }));
-vi.mock('../harness/bmad/BmadArrayWidget', () => ({ BmadArrayWidget: ({ keyDef }: any) => <div data-testid={`w-${keyDef.id}`} /> }));
+vi.mock('../harness/bmad/BmadToggleWidget', () => ({ BmadToggleWidget: ({ keyDef }: { keyDef: { id: string } }) => <div data-testid={`w-${keyDef.id}`} /> }));
+vi.mock('../harness/bmad/BmadStringWidget', () => ({ BmadStringWidget: ({ keyDef }: { keyDef: { id: string } }) => <div data-testid={`w-${keyDef.id}`} /> }));
+vi.mock('../harness/bmad/BmadPathWidget', () => ({ BmadPathWidget: ({ keyDef }: { keyDef: { id: string } }) => <div data-testid={`w-${keyDef.id}`} /> }));
+vi.mock('../harness/bmad/BmadGlobWidget', () => ({ BmadGlobWidget: ({ keyDef }: { keyDef: { id: string } }) => <div data-testid={`w-${keyDef.id}`} /> }));
+vi.mock('../harness/bmad/BmadArrayWidget', () => ({ BmadArrayWidget: ({ keyDef }: { keyDef: { id: string } }) => <div data-testid={`w-${keyDef.id}`} /> }));
 vi.mock('@uiw/react-codemirror', () => ({
   default: ({ value, onChange, theme }: { value: string; onChange?: (v: string) => void; theme?: string }) => (
     <textarea data-testid="cm" data-theme={theme} value={value} onChange={(e) => onChange?.(e.target.value)} />

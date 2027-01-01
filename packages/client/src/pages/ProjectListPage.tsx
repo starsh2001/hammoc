@@ -13,7 +13,7 @@ import { resolveAssistantEnabled } from '@hammoc/shared';
 import { RefreshCw, FolderOpen, AlertCircle, Settings, Plus, Eye, EyeOff, MoreVertical, Pin, ChevronDown, ArrowUpDown, Archive } from 'lucide-react';
 import { useProjectStore } from '../stores/projectStore';
 import { useDashboardStore } from '../stores/dashboardStore';
-import { BackgroundRefreshIndicator } from '../components/BackgroundRefreshIndicator';
+import { BackgroundRefreshIndicator, LIST_STATE_DELAY_MS } from '../components/BackgroundRefreshIndicator';
 import { EmptyStateIcon } from '../components/EmptyStateIcon';
 import { useAuthStore } from '../stores/authStore';
 import { ProjectCard } from '../components/ProjectCard';
@@ -35,6 +35,7 @@ import { LayoutToggleButton } from '../components/LayoutToggleButton';
 import { useClickOutside } from '../hooks/useClickOutside';
 import { useOverlayEscape } from '../hooks/useOverlayEscape';
 import { useDashboard } from '../hooks/useDashboard';
+import { useDelayedFlag } from '../hooks/useDelayedFlag';
 import { usePreferencesStore } from '../stores/preferencesStore';
 import { api } from '../services/api/client';
 
@@ -87,9 +88,9 @@ function ProjectListPageSkeleton() {
 export function ProjectListPage() {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
-  const { projects, isLoading, isRefreshing, error, fetchProjects, clearError, deleteProject, installMethodology, transitionMethodology, methodologyBundles, fetchMethodologyBundles, showHidden, hideProject, unhideProject, setShowHidden, pinProject, unpinProject, unfinishedRelocations, relocationRuns, fetchUnfinishedRelocations, undoRelocation, hasListed } = useProjectStore();
+  const { projects, isLoading, isRefreshing, error, fetchProjects, clearError, deleteProject, installMethodology, transitionMethodology, methodologyBundles, fetchMethodologyBundles, showHidden, hideProject, unhideProject, setShowHidden, pinProject, unpinProject, unfinishedRelocations, relocationRuns, fetchUnfinishedRelocations, undoRelocation, hasListed, listSource } = useProjectStore();
   const { logout } = useAuthStore();
-  const { totals, getProjectStatus, isProjectStatusLoading } = useDashboard();
+  const { totals, getProjectStatus, projectStatusCheck } = useDashboard();
   const assistantEnabled = usePreferencesStore((s) => resolveAssistantEnabled(s.preferences));
   const [isNewProjectDialogOpen, setIsNewProjectDialogOpen] = useState(false);
   // Story BS-35: the project whose "Move location…" dialog is open — captured when it
@@ -251,6 +252,16 @@ export function ProjectListPage() {
     [listableProjects]
   );
 
+  // Story 66.4 (AC 1, 3): a re-read of the list a real answer drew dims the cards after a moment —
+  // all but their status lines, which say the dashboard read's own state. The totals dim while
+  // they sum a card not confirmed (being checked, or the check failed).
+  const listDimmed = useDelayedFlag(isRefreshing && listSource?.origin === 'server', LIST_STATE_DELAY_MS);
+  const totalsUnconfirmed = visibleProjects.some((p) => {
+    const check = projectStatusCheck(p.projectSlug);
+    return check === 'checking' || check === 'failed';
+  });
+  const totalsDimmed = useDelayedFlag(totalsUnconfirmed, LIST_STATE_DELAY_MS);
+
   // Fetch server info (version, hostname, IP/port)
   useEffect(() => {
     api.get<{ version: string; hostname: string; localIP: string | null; port: number }>('/server/info')
@@ -365,8 +376,9 @@ export function ProjectListPage() {
     [navigate]
   );
 
-  // Error state
-  if (error) {
+  // Error state — only with no project to show: a failed re-read leaves the list drawn, and the
+  // header says the refresh failed (Story 66.4 AC 2).
+  if (error && listableProjects.length === 0) {
     return (
       <div className="h-dvh flex flex-col bg-[var(--bg-page)] transition-colors duration-200">
         {/* Header — same layer as the main header below (RU-09.2.1 v2 #30). */}
@@ -447,7 +459,12 @@ export function ProjectListPage() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center">
                 <h1 className="min-w-0 truncate text-base font-semibold text-white dark:text-white">{serverHostname || t('project.title')}</h1>
-                <BackgroundRefreshIndicator isRefreshing={isRefreshing} className="ml-2" />
+                <BackgroundRefreshIndicator
+                  isRefreshing={isRefreshing}
+                  className="ml-2"
+                  listState={{ source: listSource, failed: error !== null }}
+                  textClassName="text-white/70"
+                />
               </div>
               {serverAddress && (
                 <p className="text-xs text-white/60 dark:text-gray-300 font-mono truncate">
@@ -606,7 +623,7 @@ export function ProjectListPage() {
 
         {/* Dashboard Summary Bar */}
         {!isLoading && visibleProjects.length > 0 && (
-          <DashboardSummaryBar totals={totals} projectCount={visibleProjects.length} />
+          <DashboardSummaryBar totals={totals} projectCount={visibleProjects.length} dim={totalsDimmed} />
         )}
 
         {/* Project Grid */}
@@ -628,7 +645,8 @@ export function ProjectListPage() {
               onArchive={openArchive}
               methodologyBundles={methodologyBundles}
               dashboardStatus={getProjectStatus(project.projectSlug)}
-              dashboardStatusLoading={isProjectStatusLoading(project.projectSlug)}
+              statusCheck={projectStatusCheck(project.projectSlug)}
+              dim={listDimmed}
               closesUnfinishedRelocation={closesUnfinishedRelocation(project.projectSlug)}
             />
           );

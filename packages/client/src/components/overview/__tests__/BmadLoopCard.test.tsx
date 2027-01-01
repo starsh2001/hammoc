@@ -11,8 +11,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { RUNNER_RUN_LEVEL_REQUIRED, type BmadStatusResponse, type EngineProvider, type RunnerInstanceRow } from '@hammoc/shared';
 import { toast } from 'sonner';
-import { BmadLoopCard } from '../BmadLoopCard';
-import { useLoopEngine, type LoopEngineState } from '../MethodologyEngineSelect';
+import type { ComponentProps } from 'react';
+import { BmadLoopCard as LoopCardView } from '../BmadLoopCard';
+import { useProjectSettingsRead } from '../../../hooks/useProjectSettingsRead';
+import { effectiveEngineOf } from '../../../hooks/useProjectEffectiveEngine';
+import { methodologyLoopMaxOf, useMethodologyLoopMax } from '../../../hooks/useMethodologyLoopMax';
+import { loopEngineFor, type LoopEngineState } from '../MethodologyEngineSelect';
+
+/** The card with its cap read from the project settings, as the overview hands it down (Story 66.1). */
+function BmadLoopCard(props: Omit<ComponentProps<typeof LoopCardView>, 'cap'>) {
+  const cap = useMethodologyLoopMax(props.projectSlug, 'bmadLoopMax');
+  return <LoopCardView {...props} cap={cap} />;
+}
 import { buildBmadAutoLoopScript } from '../../../utils/bmadLoop';
 import { ApiError } from '../../../services/api/client';
 import i18n from '../../../i18n';
@@ -365,20 +375,26 @@ describe('BmadLoopCard — SR-B v2 #25: a start that waited on the run-level pic
 
 /**
  * RU-04.2.1 v2 #25 — the engine and the cap come from the same settings read.
- * The card runs on the real useLoopEngine here (not a prop fixture), so a read
- * that fails takes both down together, as in the app.
+ * The card runs on the real settings read here (not a prop fixture) — one read
+ * for both, as the overview wires it (Story 66.1) — so a read that fails takes
+ * both down together, as in the app.
  */
 describe('BmadLoopCard — RU-04.2.1 v2 #25: settings it could not read block the loop with a retry', () => {
   function LiveEngineCard({ pick }: { pick?: EngineProvider }) {
-    const loopEngine = useLoopEngine('test-slug', {
-      choice: pick ?? 'default',
-      setChoice: () => {},
-      engine: pick,
-      degraded: false,
-      claudeAvailable: true,
-      codexAvailable: true,
-    });
-    return <BmadLoopCard data={loopData()} projectSlug="test-slug" loopEngine={loopEngine} />;
+    // As the overview wires it: one settings read for the engine and the cap (Story 66.1).
+    const projectSettings = useProjectSettingsRead('test-slug', { followGlobalDefault: true });
+    const loopEngine = loopEngineFor(
+      {
+        choice: pick ?? 'default',
+        setChoice: () => {},
+        engine: pick,
+        degraded: false,
+        claudeAvailable: true,
+        codexAvailable: true,
+      },
+      effectiveEngineOf(projectSettings),
+    );
+    return <LoopCardView data={loopData()} projectSlug="test-slug" loopEngine={loopEngine} cap={methodologyLoopMaxOf(projectSettings, 'bmadLoopMax')} />;
   }
   const renderLive = (pick?: EngineProvider) =>
     render(
@@ -416,7 +432,7 @@ describe('BmadLoopCard — RU-04.2.1 v2 #25: settings it could not read block th
     );
 
     await enabledRun();
-    expect(mockGetSettings.mock.calls.length - before).toBe(2); // the engine and the cap
+    expect(mockGetSettings.mock.calls.length - before).toBe(1); // one read for the engine and the cap (Story 66.1)
     expect(screen.queryByTestId('bmad-loop-engine-blocked')).toBeNull();
     expect(screen.queryByTestId('bmad-loop-cap-unread')).toBeNull();
     expect(screen.getByTestId('bmad-loop-run')).toHaveTextContent('7');

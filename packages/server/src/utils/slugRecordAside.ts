@@ -39,8 +39,9 @@ import { claudeConfigDir } from './claudeConfigDir.js';
 import { productionHomes } from './hammocSelfRoots.js';
 import { getHammocHomeRoot, getLocalBackupRoot } from './harnessPaths.js';
 import { createLogger } from './logger.js';
+import { forgetReadScopeJudgments, judgedInReadScope, markNotReusable } from './readScope.js';
 import type { RelocationSettleProblem } from '@hammoc/shared';
-import { inJournalSnapshot, loadAgentRepoMove, outsideJournalSnapshot, unfinishedMoves, type UnfinishedMove } from '../services/agentRepoMoveBundle.js';
+import { inJournalSnapshot, journalsStamp, loadAgentRepoMove, outsideJournalSnapshot, unfinishedMoves, type UnfinishedMove } from '../services/agentRepoMoveBundle.js';
 
 const log = createLogger('slugRecordAside');
 
@@ -128,15 +129,39 @@ export function serializeSlugRecord<T>(dir: string, fn: () => Promise<T>): Promi
 /** Folders already settled for a path in this process — the settle a read passes each time. */
 const settled = new Set<string>();
 const settledKey = (dir: string, ownerPath: string) => `${comparablePath(dir)}\0${comparablePath(ownerPath)}`;
+/** One more each time the settled memo is forgotten — part of what a reused project-list entry checks. */
+let settledGeneration = 0;
 
 /**
  * Forget every settled folder: a relocation, whose tool renames record folders, calls it, and
  * every change here does too. What changes the roots behind this process's back (a backup
  * restore, a person) is still settled again where the records are used — the transition and
- * the harness settle without the memo.
+ * the harness settle without the memo. The path spellings and record holds a read open now has
+ * worked out are made again too (Story 66.3 — `utils/readScope`), and every project-list entry
+ * made before is made again at the next read ({@link slugRecordJudgmentStamp}).
  */
 export function forgetSettledSlugRecords(): void {
   settled.clear();
+  settledGeneration++;
+  forgetReadScopeJudgments();
+}
+
+/**
+ * What every judgment of a project's records reads besides the project's own folders, as one
+ * value a later read compares (Story 66.3): the move journals — each id with its file's stamp —
+ * and the generation of the settled memo, which every change of a slug record moves on
+ * ({@link forgetSettledSlugRecords}). Looked at once per read. Null when the journals cannot be
+ * looked at — the judgments then go by no move (as `heldMoves` does) — or one changed too
+ * recently for its stamp to be trusted: nothing made of them is reused.
+ */
+export async function slugRecordJudgmentStamp(): Promise<string | null> {
+  const generation = settledGeneration;
+  try {
+    const journals = await journalsStamp(productionHomes().home);
+    return journals === null ? null : `${generation}|${journals}`;
+  } catch {
+    return null;
+  }
 }
 
 // ── moves ──
@@ -165,6 +190,15 @@ interface MoveStep {
  * moving back at its undo. The journal is the same one Hammoc's relocation writes (the tool
  * keeps it after its backup is forgotten). No journal, or one that cannot be read, proves
  * nothing.
+ *
+ * Finished moves stay in this list, however old (Story 66.3 · ISSUE-179). A finished move is
+ * the only proof that an owner record still naming the old path is this project's — a project
+ * moved by agent-repo-move outside Hammoc keeps its old owner records until a read settles
+ * them. Left out, such a record would be judged another path's and set aside, and the baseline
+ * adopted afresh: whatever the settings file gained by hand would be accepted as it stands
+ * (Epic 62). Which records still lean on a move cannot be told without reading every slug's
+ * records, so no cut-off is safe; the cost is small — one look at the journals per read, and the
+ * path spellings the steps need worked out once per path ({@link follow} through `readScope`).
  */
 async function journaledMoves(): Promise<MoveStep[]> {
   return inJournalSnapshot(`moves\0${productionHomes().home}`, readJournaledMoves);
@@ -294,6 +328,15 @@ async function recordAt(m: UnfinishedMove, root: string, fromPath: string, toPat
  * next place to mistake it for another path's records, or for none, and adopt the files).
  */
 export async function slugRecordHold(dir: string, ownerPath: string): Promise<SlugRecordHold | null> {
+  // Once per folder and path in a read until a slug record changes (Story 66.3 — a guarded
+  // settings read asked it four to five times). A held record is read where the journal shows
+  // it, which nothing a reused project-list entry checks can see: what is made of it is not reused.
+  const hold = await judgedInReadScope(`hold\0${comparablePath(dir)}\0${comparablePath(ownerPath)}`, () => holdNow(dir, ownerPath));
+  if (hold) markNotReusable();
+  return hold;
+}
+
+async function holdNow(dir: string, ownerPath: string): Promise<SlugRecordHold | null> {
   for (const m of await heldMoves()) {
     const fromInside = whereInFolder(ownerPath, m.from);
     const rel = fromInside ?? whereInFolder(ownerPath, m.to);
@@ -751,20 +794,26 @@ export async function removeSlugRecords(dir: string, ownerPath: string): Promise
  * `atSlug: false` leaves the folder at `dir` alone — after a relocation it holds what the move
  * just brought (the tool may have rewritten its owner to `ownerPath` already), and what an
  * earlier project left there was set aside before the move (`setAsideSlugRecordForArrival`).
+ *
+ * The settled memo is forgotten only before a record is changed: forgetting it makes every
+ * project-list entry again at the next read (Story 66.3), and a new project's folder — with no
+ * record an earlier project left — changes none.
  */
 export async function supersedeSlugRecords(dir: string, ownerPath: string, options: { atSlug?: boolean } = {}): Promise<void> {
   await serializeSlugRecord(dir, async () => {
     if (await slugRecordHold(dir, ownerPath)) return;
-    forgetSettledSlugRecords();
     const stamp = new Date().toISOString();
     if (options.atSlug !== false && (await isDirectory(dir))) {
       const owner = await readOwner(dir);
       if (owner.state === 'absent' || (owner.state === 'owner' && !owner.superseded && sameFolder(owner.path, ownerPath))) {
+        forgetSettledSlugRecords();
         await writeOwnerRecord(dir, { path: ownerPath, superseded: stamp });
         await setAsideSlugRecord(dir);
       }
     }
-    for (const other of await ownedElsewhere(dir, ownerPath)) await writeOwnerRecord(other, { path: ownerPath, superseded: stamp });
+    const elsewhere = await ownedElsewhere(dir, ownerPath);
+    if (elsewhere.length > 0) forgetSettledSlugRecords();
+    for (const other of elsewhere) await writeOwnerRecord(other, { path: ownerPath, superseded: stamp });
   });
 }
 

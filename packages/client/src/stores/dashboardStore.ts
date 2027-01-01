@@ -13,6 +13,15 @@ import type { DashboardProjectStatus, DashboardStatusChangeEvent, ProjectListCha
 import { getSocket } from '../services/socket';
 import { dashboardApi } from '../services/api/dashboard';
 import { useProjectStore } from './projectStore';
+import type { ReadSource } from '../services/api/client';
+
+/**
+ * Story 66.4 (AC 3, SM decision 3): where the full status read stands — what a card not confirmed
+ * says. `due`: its rows were marked unconfirmed and a read is coming (the list screen reads on
+ * opening and on every reconnect) · `reading`: one is out · `done`: the last one answered ·
+ * `failed`: the last one failed, or answered with a stored copy — no read comes by itself.
+ */
+export type DashboardReadState = 'due' | 'reading' | 'done' | 'failed';
 
 interface DashboardState {
   projectStatuses: Map<string, DashboardProjectStatus>;
@@ -23,6 +32,7 @@ interface DashboardState {
    */
   confirmedSlugs: ReadonlySet<string>;
   isLoading: boolean;
+  readState: DashboardReadState;
 }
 
 interface DashboardActions {
@@ -84,14 +94,23 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
   projectStatuses: new Map(),
   confirmedSlugs: new Set(),
   isLoading: false,
+  readState: 'due',
 
   fetchStatus: async () => {
     const fetchId = ++newestFetch;
     const since = liveChangeSeq;
-    set({ isLoading: true });
+    set({ isLoading: true, readState: 'reading' });
+    // A failed read with no connection is still due: the reconnect reads again.
+    const failed = () => set({ isLoading: false, readState: getSocket().connected ? 'failed' : 'due' });
+    const heard: { source?: ReadSource } = {};
     try {
-      const response = await dashboardApi.getStatus();
+      const response = await dashboardApi.getStatus({ onSource: (source) => { heard.source = source; } });
       if (fetchId !== newestFetch) return;
+      // Story 66.4: the service worker's stored copy confirms no card — the server was out of reach.
+      if (heard.source?.origin === 'copy') {
+        failed();
+        return;
+      }
       // The response is the project set: a row it lacks (a deleted project, a moved
       // project's old slug) goes — unless a live change touched it since the request.
       set((state) => {
@@ -103,14 +122,15 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
         for (const [slug, status] of state.projectStatuses) {
           if ((rowChangedAt.get(slug) ?? 0) > since) next.set(slug, status);
         }
-        return { projectStatuses: next, confirmedSlugs: new Set(next.keys()), isLoading: false };
+        return { projectStatuses: next, confirmedSlugs: new Set(next.keys()), isLoading: false, readState: 'done' };
       });
     } catch {
-      if (fetchId === newestFetch) set({ isLoading: false });
+      if (fetchId === newestFetch) failed();
     }
   },
 
-  markUnconfirmed: () => set({ confirmedSlugs: new Set() }),
+  // A read out keeps going (its answer confirms the rows); otherwise one is due.
+  markUnconfirmed: () => set((state) => ({ confirmedSlugs: new Set(), readState: state.readState === 'reading' ? 'reading' : 'due' })),
 
   updateProjectStatus: (event: DashboardStatusChangeEvent) => {
     if (removedSlugs.has(event.projectSlug)) {

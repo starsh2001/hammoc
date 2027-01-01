@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RepresentativeNewsItem } from '@hammoc/shared';
 import { buildRepresentativeSummary, getRepresentativeSummary } from '../representativeSummaryService.js';
+import { NEWS_LIMITS, RepresentativeNewsService, sortNews } from '../representativeNewsService.js';
 import type { ClassifiedOverview } from '../hammocMcpOverviewTools.js';
 import type { InstanceDescriptor } from '../scriptRunner/scriptRunnerRegistry.js';
 import type { PendingInteractionSummary } from '../../handlers/websocket.js';
@@ -172,6 +173,24 @@ describe('getRepresentativeSummary — the news computation shared with the list
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(summary).toMatchObject({ decisions: 1, inProgress: 0, unread: 130 });
     expect(summary.latest).toMatchObject({ kind: 'unread', at: T('01:00:00') + 129 });
+  });
+
+  // Story 66.5 (SM 결정 1): the floating button's and Hami's tab's dot read hamiReplies — a
+  // Hami reply the news list cuts off past its cap still counts, so the dot stays.
+  it('counts the Hami replies the news list cuts off past its cap', async () => {
+    const items = sortNews([
+      ...Array.from({ length: NEWS_LIMITS.items }, (_, i) => news({ id: `n${i}`, at: T('02:00:00') + i })),
+      // Older than every other item: sorted past the cap.
+      ...Array.from({ length: 3 }, (_, i) => news({ id: `r${i}`, kind: 'hamiReply', at: T('01:00:00') + i })),
+    ]);
+    const service = new RepresentativeNewsService();
+    vi.spyOn(service, 'snapshot').mockResolvedValue({ classified: classified(), items, asOf: T('05:00:00') });
+
+    const list = await service.list();
+    expect(list.omitted).toBe(3);
+    expect(list.items.some((item) => item.kind === 'hamiReply')).toBe(false);
+    const summary = await getRepresentativeSummary(service, () => ({ running: 0, paused: 0, errors: 0 }));
+    expect(summary).toMatchObject({ unread: NEWS_LIMITS.items + 3, hamiReplies: 3 });
   });
 
   // 2026-10-21: the runs chip's numbers ride the same summary.

@@ -91,6 +91,41 @@ describe('HamiFloatingButton', () => {
     expect(screen.getByTestId('hami-fab-badge')).toHaveTextContent(shown);
   });
 
+  // Story 66.5: Hami's own unread replies — a blue dot apart from the badge, said in the label.
+  describe("Hami's own replies (Story 66.5)", () => {
+    it('no dot with no replies, nor from a server without the count', () => {
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 2, hamiReplies: 0 };
+      const view = renderButton();
+      expect(screen.queryByTestId('hami-fab-replies')).not.toBeInTheDocument();
+      expect(screen.getByTestId('hami-fab')).toHaveAccessibleName('Hami 열기 · 알림 2');
+      view.unmount();
+      summaryState.value = { decisions: 0, inProgress: 0, unread: 2 };
+      renderButton();
+      expect(screen.queryByTestId('hami-fab-replies')).not.toBeInTheDocument();
+      expect(screen.getByTestId('hami-fab')).toHaveAccessibleName('Hami 열기 · 알림 2');
+    });
+
+    it('a reply adds the dot (hidden from screen readers) and its count to the label — the badge and the menu stay', () => {
+      summaryState.value = { decisions: 1, inProgress: 0, unread: 2, hamiReplies: 1 };
+      renderButton();
+      const button = screen.getByTestId('hami-fab');
+      expect(within(button).getByTestId('hami-fab-replies')).toHaveAttribute('aria-hidden', 'true');
+      expect(screen.getByTestId('hami-fab-badge')).toHaveTextContent('3');
+      expect(button).toHaveAttribute('data-alert', 'true');
+      expect(button).toHaveAccessibleName('Hami 열기 · 알림 3 · 읽지 않은 Hami 답장 1개');
+      fireEvent.click(button);
+      expect(screen.getByTestId('hami-fab-menu-notifications')).toHaveTextContent('알림3');
+    });
+
+    it('the 99+ badge and the dot show together', () => {
+      summaryState.value = { decisions: 60, inProgress: 0, unread: 40, hamiReplies: 30 };
+      renderButton();
+      expect(screen.getByTestId('hami-fab-badge')).toHaveTextContent('99+');
+      expect(screen.getByTestId('hami-fab-replies')).toBeInTheDocument();
+      expect(screen.getByTestId('hami-fab')).toHaveAccessibleName('Hami 열기 · 알림 100 · 읽지 않은 Hami 답장 30개');
+    });
+  });
+
   it('a press pops the menu with the counts; a row opens the tab on that branch', () => {
     summaryState.value = { decisions: 2, inProgress: 0, unread: 5, runs: { running: 1, paused: 0, errors: 1 } } as RepresentativeSummary;
     renderButton();

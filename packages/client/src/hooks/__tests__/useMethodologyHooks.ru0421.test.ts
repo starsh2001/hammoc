@@ -12,6 +12,7 @@ import type { MethodologyStatusEnvelope, ProjectSettingsApiResponse, SessionOrig
 import { useMethodologyStatus } from '../useMethodologyStatus';
 import { useMethodologyLoopMax } from '../useMethodologyLoopMax';
 import { useDashboardLaunches } from '../useDashboardLaunches';
+import { useProjectRunnerRows } from '../useProjectRunnerRows';
 import { methodologyStatusApi } from '../../services/api/methodologyStatus';
 import { scriptRunnerApi } from '../../services/api/scriptRunner';
 import { projectsApi } from '../../services/api/projects';
@@ -94,7 +95,7 @@ describe('RU-04.2.1 v2 #11 — stop tracking', () => {
 
   it('a read already out when tracking stopped does not bring the conversation back', async () => {
     vi.mocked(sessionsApi.listOrigins).mockResolvedValueOnce({ sessions: [entry('dev-1')] });
-    const { result } = renderHook(() => useDashboardLaunches('proj'));
+    const { result } = renderHook(() => useDashboardLaunches('proj', null));
     await waitFor(() => expect(result.current.sessions).toHaveLength(1));
 
     // A turn change sends a read; it is still out when "stop tracking" lands.
@@ -206,26 +207,27 @@ describe('RU-04.2.1 verify v2 new-1 — a failed first read of the launch lists'
     vi.mocked(sessionsApi.listOrigins)
       .mockRejectedValueOnce(new Error('503'))
       .mockResolvedValue({ sessions: [] });
-    const { result } = renderHook(() => useDashboardLaunches('proj'));
+    const { result } = renderHook(() => useDashboardLaunches('proj', null));
     await waitFor(() => expect(sessionsApi.listOrigins).toHaveBeenCalledTimes(1));
     expect(result.current.sessions).toBeNull();
 
     await waitFor(() => expect(result.current.sessions).toEqual([]), { timeout: 3000 });
   });
 
+  // Story 66.1: the runner list is the overview's one read (useProjectRunnerRows), handed to
+  // the launch buttons and the stop notice — the retry lives with that read.
   it('reads the runner list again on its own after the first read fails', async () => {
-    vi.mocked(sessionsApi.listOrigins).mockResolvedValue({ sessions: [] });
     vi.mocked(scriptRunnerApi.listInstances).mockRejectedValueOnce(new Error('503'));
-    const { result } = renderHook(() => useDashboardLaunches('proj'));
+    const { result } = renderHook(() => useProjectRunnerRows('proj'));
     await waitFor(() => expect(scriptRunnerApi.listInstances).toHaveBeenCalledTimes(1));
-    expect(result.current.runs).toBeNull();
+    expect(result.current).toBeNull();
 
-    await waitFor(() => expect(result.current.runs).toEqual([]), { timeout: 3000 });
+    await waitFor(() => expect(result.current).toEqual([]), { timeout: 3000 });
   });
 
   it('a failed refetch after a list landed keeps that list and does not retry', async () => {
     vi.mocked(sessionsApi.listOrigins).mockResolvedValueOnce({ sessions: [] }).mockRejectedValue(new Error('503'));
-    const { result } = renderHook(() => useDashboardLaunches('proj'));
+    const { result } = renderHook(() => useDashboardLaunches('proj', null));
     await waitFor(() => expect(result.current.sessions).toEqual([]));
 
     act(() => fire('connect'));

@@ -12,7 +12,8 @@
  * that used to follow every screen is retired (owner request 2026-10-21).
  *
  * Fed by the project's instance list — the runner tab's own read — refetched on
- * `runner:instances-change` and on reconnect. Silent until the first read lands;
+ * `runner:instances-change` and on reconnect; the overview page reads it once and
+ * shares it with its launch buttons (Story 66.1). Silent until the first read lands;
  * a failed refetch keeps the last list (a failed read must not hide a real stop).
  */
 
@@ -21,7 +22,6 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PauseCircle, ScrollText, ShieldAlert } from 'lucide-react';
 import type { RunnerInstanceRow } from '@hammoc/shared';
-import { useProjectRunnerRows } from '../../hooks/useProjectRunnerRows';
 import {
   formatAutoResumeTime,
   RunnerInterjectionNote,
@@ -75,11 +75,12 @@ export function stoppedRuns(rows: readonly RunnerInstanceRow[]): RunnerInstanceR
 
 interface RunnerStopsNoticeProps {
   projectSlug: string;
+  /** The project's instance list (useProjectRunnerRows) — null until read. */
+  rows: RunnerInstanceRow[] | null;
 }
 
-export function RunnerStopsNotice({ projectSlug }: RunnerStopsNoticeProps) {
+export function RunnerStopsNotice({ projectSlug, rows }: RunnerStopsNoticeProps) {
   const { t } = useTranslation('common');
-  const rows = useProjectRunnerRows(projectSlug);
   const stops = useMemo(() => (rows ? stoppedRuns(rows) : []), [rows]);
 
   if (stops.length === 0) return null;

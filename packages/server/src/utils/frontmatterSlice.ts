@@ -11,8 +11,8 @@
  * missing either made the patch prepend a second block.
  */
 export const BOM = '﻿';
-const FRONTMATTER_RE = /^﻿?---[ \t]*\r?\n(?:---|([\s\S]*?)\r?\n---)[ \t]*(?:\r?\n)?/;
-const OPENING_RE = /^﻿?---[ \t]*\r?\n/;
+const FRONTMATTER_RE = /^\uFEFF?---[ \t]*\r?\n(?:---|([\s\S]*?)\r?\n---)[ \t]*(?:\r?\n)?/;
+const OPENING_RE = /^\uFEFF?---[ \t]*\r?\n/;
 
 export interface FrontmatterSlice {
   /**

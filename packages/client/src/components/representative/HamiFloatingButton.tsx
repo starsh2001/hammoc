@@ -14,7 +14,9 @@
  *
  * Looks: calm (dark tile, cyan bell, thin border) · something waiting (the cyan
  * avatar tile with a white count badge) — never translucent. While one of Hami's
- * conversations has a turn in progress a light runs round the tile (2026-12-24). The page places it
+ * conversations has a turn in progress a light runs round the tile (2026-12-24). Hami's
+ * own unread replies (the summary's hamiReplies) add a small blue dot at the tile's
+ * bottom-right corner, apart from the badge's count (Story 66.5). The page places it
  * and fades the button group while its content scrolls (useScrollActivity).
  *
  * Where it shows is the page's call (not on the Hami screen, the project list, the
@@ -112,6 +114,8 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
   const decisions = summary?.decisions ?? 0;
   const unread = summary?.unread ?? 0;
   const total = decisions + unread;
+  // Hami's own share of the unread — absent from older servers (Story 66.5).
+  const replies = summary?.hamiReplies ?? 0;
   const working = useHamiWorking(summary);
   const bubble =useHamiAlertStore((s) => (s.current?.target === 'bubble' ? s.current : null));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -170,7 +174,8 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
   if (keyboardUp) return null;
 
   const counts = total > 0 ? t('hami.fab.counts', { count: total }) : '';
-  const label = [t('hami.fab.label', { name }), working ? t('hami.working', { name }) : '', counts].filter(Boolean).join(' · ');
+  const repliesLabel = replies > 0 ? t('hami.repliesBadge', { name, count: replies }) : '';
+  const label = [t('hami.fab.label', { name }), working ? t('hami.working', { name }) : '', counts, repliesLabel].filter(Boolean).join(' · ');
 
   const menuCounts: Record<HamiBranch, number> = { notifications: total, runs: hamiRunsCount(summary) };
   const menuRow = 'flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-sky-500/10 focus:outline-none focus-visible:bg-sky-500/10';
@@ -245,6 +250,14 @@ export function HamiFloatingButton({ surface }: HamiFloatingButtonProps) {
           >
             {total > 99 ? '99+' : total}
           </span>
+        )}
+        {/* The session list's unread dot, ringed off the avatar like the badge — the label says it. */}
+        {replies > 0 && (
+          <span
+            className="absolute -bottom-1 -right-1 w-3 h-3 rounded-full bg-blue-500 dark:bg-blue-400 border-2 border-white dark:border-surface-page"
+            data-testid="hami-fab-replies"
+            aria-hidden="true"
+          />
         )}
       </button>
     </div>

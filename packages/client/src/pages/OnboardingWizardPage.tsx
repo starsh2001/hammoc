@@ -149,7 +149,7 @@ function OnboardingWizardContent() {
     }
     init();
     return () => { cancelled = true; };
-  }, [isServerUnreachable]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isServerUnreachable]);
 
   // Session expiration detection: if auth drops after password step, go back to password
   useEffect(() => {

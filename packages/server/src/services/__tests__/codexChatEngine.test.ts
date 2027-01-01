@@ -1988,10 +1988,10 @@ describe('CodexChatEngine', () => {
         const client = new FakeCodexClient();
         const clientFactory = vi.fn(() => client);
         const engine = new CodexChatEngine(
-          { workingDirectory: 'D:\work' },
+          { workingDirectory: 'D:\\work' },
           {
             clientFactory,
-            resolveBinary: () => 'C:\npm\codex.cmd',
+            resolveBinary: () => 'C:\\npm\\codex.cmd',
             resolveMaxAgentThreads,
             resolveAsyncQuestions,
             resolveWindowsSandboxOverride,
@@ -2009,7 +2009,7 @@ describe('CodexChatEngine', () => {
       it('passes the resolved limit as a config override on the spawn', async () => {
         const resolve = vi.fn(async () => 5);
         const { response, opts } = await runWithLimit(resolve);
-        expect(resolve).toHaveBeenCalledWith('D:\work');
+        expect(resolve).toHaveBeenCalledWith('D:\\work');
         expect(opts.configOverrides).toEqual(['agents.max_concurrent_threads_per_session=5', ...WAIT_FOR_ANSWERS]);
         expect(response.isError).toBe(false);
       });
@@ -2033,7 +2033,7 @@ describe('CodexChatEngine', () => {
       it('names the Windows sandbox on the spawn when the resolver gives one, for the working folder', async () => {
         const resolve = vi.fn(async () => 'windows.sandbox="unelevated"');
         const { opts } = await runWithLimit(async () => undefined, async () => false, resolve);
-        expect(resolve).toHaveBeenCalledWith('D:\work');
+        expect(resolve).toHaveBeenCalledWith('D:\\work');
         expect(opts.configOverrides).toEqual([...WAIT_FOR_ANSWERS, 'windows.sandbox="unelevated"']);
       });
 

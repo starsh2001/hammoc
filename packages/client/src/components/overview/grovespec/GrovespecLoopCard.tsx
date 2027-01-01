@@ -19,7 +19,7 @@
  *
  * No queue gating (`useQueueBusy` was the one-queue-per-project premise) —
  * concurrency defense is the runner's global cap; only an in-flight spawn
- * guard remains. The `loopEngine` prop (useLoopEngine, BS-38) is the engine
+ * guard remains. The `loopEngine` prop (loopEngineFor, BS-38) is the engine
  * every iteration's session is pinned to in the generated source — the
  * selector's pick, or on Default the project's effective default engine;
  * while it is unresolved or unavailable both runners stay disabled with the
@@ -60,7 +60,7 @@ import {
   computeGrovespecLoopState,
   type GrovespecWaitingItem,
 } from '../../../utils/grovespecLoop.js';
-import { useMethodologyLoopMax } from '../../../hooks/useMethodologyLoopMax.js';
+import type { MethodologyLoopMaxState } from '../../../hooks/useMethodologyLoopMax.js';
 import { computeGrovespecNextSteps } from '../../../utils/grovespecRecommendations.js';
 import { useRunnerLaunch } from '../../../hooks/useRunnerLaunch';
 import { toastRunnerError } from '../../scriptRunner/runnerUi';
@@ -170,21 +170,22 @@ interface GrovespecLoopCardProps {
   projectSlug: string;
   isRefreshing?: boolean;
   isStale?: boolean;
-  /** The loop's engine (useLoopEngine) — always explicit in the generated source. */
+  /** The loop's engine (loopEngineFor) — always explicit in the generated source. */
   loopEngine: LoopEngineState;
+  /** One cap for both runners, from project settings › GroveSpec — the settings read the loop engine shares (Story 66.1). */
+  cap: MethodologyLoopMaxState;
   /** What the overview's launch buttons already have going (useDashboardLaunches). */
   launches?: DashboardLaunches;
 }
 
-export function GrovespecLoopCard({ data, projectSlug, loopEngine, isRefreshing, isStale, launches }: GrovespecLoopCardProps) {
+export function GrovespecLoopCard({ data, projectSlug, loopEngine, cap, isRefreshing, isStale, launches }: GrovespecLoopCardProps) {
   const { t } = useTranslation('common');
   const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
   // In-flight spawn guard — the double-click defense (queue-busy gating is
   // gone; concurrent loop instances are a legitimate runner state).
   const [starting, setStarting] = useState(false);
-  // One cap for both runners, from project settings › GroveSpec.
-  const { loopMax, unread: capUnread, reload: reloadCap } = useMethodologyLoopMax(projectSlug, 'grovespecLoopMax');
+  const { loopMax, unread: capUnread, reload: reloadCap } = cap;
   const { launch, dialog: runLevelDialog } = useRunnerLaunch(projectSlug);
   const { launch: launchOrOpen, dialog: launchedDialog } = useLaunchGuard(projectSlug);
   // Null while the run list is unknown — the buttons then start nothing (LaunchedWork).
@@ -387,7 +388,8 @@ export function GrovespecLoopCard({ data, projectSlug, loopEngine, isRefreshing,
               type="button"
               onClick={() => {
                 loopEngine.reload();
-                reloadCap();
+                // The overview hands both from one read (Story 66.1) — one retry reads it.
+                if (reloadCap !== loopEngine.reload) reloadCap();
               }}
               data-testid="grovespec-loop-engine-retry"
               className="ml-2 underline cursor-pointer hover:text-amber-900 dark:hover:text-amber-100"

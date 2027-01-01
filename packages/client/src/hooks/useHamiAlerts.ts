@@ -14,6 +14,12 @@
  * that arrives while the screen is not in front or a phone's keyboard is up joins the
  * baseline silently (the phone path covered the person's absence — 확정 결정 13). Hami's
  * own screens, the project list, login and onboarding show neither. Nothing here reads anything.
+ *
+ * The summary and the list come from the app's one Hami feed (Story 66.1) — the pieces on
+ * screen share its reads. This watcher holds it and hears each landing: a summary read is
+ * the baseline while one is due (the start, a reconnect) and otherwise no signal (a piece
+ * coming on screen asked for it); a summary broadcast is the live signal; the list the feed
+ * reads on it lands with that signal's baseline flag — the feed lands only its newest read.
  */
 
 import { useEffect, useRef } from 'react';
@@ -22,8 +28,15 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { RepresentativeSummary } from '@hammoc/shared';
 import { getSocket } from '../services/socket';
-import { representativeApi } from '../services/api/representative';
 import { useDashboardStore } from '../stores/dashboardStore';
+import {
+  holdHamiNews,
+  holdHamiSummary,
+  listenHamiNews,
+  listenHamiSummary,
+  type HamiNewsOutcome,
+  type HamiSummarySource,
+} from '../stores/hamiFeedStore';
 import { usePreferencesStore } from '../stores/preferencesStore';
 import { useProjectStore } from '../stores/projectStore';
 import { useFileStore } from '../stores/fileStore';
@@ -52,16 +65,16 @@ export function useHamiAlerts(enabled: boolean): void {
     if (!enabled) return;
     const socket = getSocket();
     const { subscribe, unsubscribe } = useDashboardStore.getState();
-    let disposed = false;
-    let turn = 0;
     let seen: Set<string> | null = null;
     let lastList: { asOf: number; omitted: number } | null = null;
     let decisions: DecisionCounts | null = null;
+    // A summary read is the baseline while this is set. The feed drops a read when a live
+    // summary came after it was asked — a late answer must not take the baseline back
+    // (RU-03.2.2 v2 #9).
     let rebase = true;
-    // A baseline read lands only when it is the latest one and no live summary came after it
-    // was asked — a late answer must not take the baseline back (RU-03.2.2 v2 #9).
-    let rebaseTurn = 0;
-    let liveSummaries = 0;
+    // Whether the next list to land is a baseline — set by its signal (the start, a
+    // reconnect, a live summary); the feed lands only the newest read.
+    let listBaseline = true;
     // Grown decisions not told yet: a list read a later signal overtook carries them on.
     let pendingDecisions: HamiAlert[] = [];
 
@@ -99,62 +112,57 @@ export function useHamiAlerts(enabled: boolean): void {
       return taken;
     };
 
-    const fetchList = (asBaseline: boolean) => {
-      const mine = ++turn;
-      representativeApi
-        .news()
-        .then((list) => {
-          if (disposed || mine !== turn) return;
-          const baseline = asBaseline || seen === null;
-          const olderThan = lastList && lastList.omitted > 0 ? lastList.asOf : undefined;
-          const result = newNewsAlerts(seen ?? new Set(), list.items, olderThan);
-          seen = result.seen;
-          lastList = { asOf: list.asOf, omitted: list.omitted };
-          const grown = takePendingDecisions();
-          if (!baseline) deliver([...grown, ...result.alerts]);
-        })
-        .catch(() => {
-          // A missed list is taken up by the next signal; the decisions still tell.
-          if (disposed || mine !== turn) return;
-          const grown = takePendingDecisions();
-          if (!asBaseline) deliver(grown);
-        });
+    const onList = (outcome: HamiNewsOutcome) => {
+      const grown = takePendingDecisions();
+      if ('failed' in outcome) {
+        // A missed list is taken up by the next signal; the decisions still tell.
+        if (!listBaseline) deliver(grown);
+        return;
+      }
+      const { list } = outcome;
+      const baseline = listBaseline || seen === null;
+      const olderThan = lastList && lastList.omitted > 0 ? lastList.asOf : undefined;
+      const result = newNewsAlerts(seen ?? new Set(), list.items, olderThan);
+      seen = result.seen;
+      lastList = { asOf: list.asOf, omitted: list.omitted };
+      if (!baseline) deliver([...grown, ...result.alerts]);
     };
 
-    const onSummary = (summary: RepresentativeSummary) => {
+    const onSummary = (summary: RepresentativeSummary, source: HamiSummarySource) => {
+      if (source === 'read') {
+        // The start's or a reconnect's read; a piece coming on screen asked for any other.
+        if (!rebase) return;
+        takeSummary(summary, true);
+        rebase = false;
+        return;
+      }
       const asBaseline = rebase || decisions === null;
       rebase = false;
-      liveSummaries++;
       pendingDecisions.push(...takeSummary(summary, asBaseline));
-      fetchList(asBaseline);
+      // The feed reads the list again on this broadcast; its answer is told with this.
+      listBaseline = asBaseline;
     };
 
-    // First values, and again after every reconnect: both are baselines.
+    // First values, and again after every reconnect (the feed reads both): baselines.
     const rebaseline = () => {
       rebase = true;
       pendingDecisions = [];
-      const mine = ++rebaseTurn;
-      const liveBefore = liveSummaries;
-      representativeApi
-        .summary()
-        .then((summary) => {
-          if (disposed || mine !== rebaseTurn || liveSummaries !== liveBefore) return;
-          takeSummary(summary, true);
-          rebase = false;
-        })
-        .catch(() => {});
-      fetchList(true);
+      listBaseline = true;
     };
 
     subscribe();
-    socket.on('representative:summary', onSummary);
+    const stopSummary = listenHamiSummary(onSummary);
+    const stopList = listenHamiNews(onList);
     socket.on('connect', rebaseline);
-    rebaseline();
+    const releaseSummary = holdHamiSummary();
+    const releaseList = holdHamiNews();
 
     return () => {
-      disposed = true;
-      socket.off('representative:summary', onSummary);
+      stopSummary();
+      stopList();
       socket.off('connect', rebaseline);
+      releaseSummary();
+      releaseList();
       unsubscribe();
       useHamiAlertStore.getState().dismiss();
     };

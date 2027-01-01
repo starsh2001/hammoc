@@ -31,7 +31,7 @@ import { useOverlayEscape } from '../../hooks/useOverlayEscape';
 import { GitFileList } from './GitFileList';
 import { LazyDiffViewer } from '../LazyDiffViewer';
 import { ConfirmModal } from '../ConfirmModal';
-import { generateUUID } from '../../utils/uuid';
+import { createNewSessionId } from '../../utils/createdSessions';
 import { formatDate } from '../../utils/formatters';
 
 export function GitTab() {
@@ -222,7 +222,7 @@ export function GitTab() {
   // task search-param handler; ChatPage resolves it server-side.
   const handleSplitCommit = useCallback(() => {
     if (!projectSlug) return;
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     const params = new URLSearchParams({ task: '%split-commit' });
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}?${params.toString()}`);
   }, [projectSlug, navigate]);

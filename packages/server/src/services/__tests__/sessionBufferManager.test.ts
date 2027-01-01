@@ -52,7 +52,8 @@ describe('SessionBufferManager', () => {
   describe('create()', () => {
     it('should create a new buffer', () => {
       const buffer = manager.create('s1');
-      expect(buffer).toEqual({ sessionId: 's1', messages: [], streaming: false, socketRecords: new Map() });
+      // Story 66.4: made empty — nothing read has placed its messages yet.
+      expect(buffer).toEqual({ sessionId: 's1', messages: [], streaming: false, socketRecords: new Map(), unread: true });
       expect(manager.size).toBe(1);
     });
 
@@ -235,7 +236,6 @@ describe('SessionBufferManager', () => {
       manager.create('codex-1');
       const codexHistory = [makeMsg('u1', 'user'), makeMsg('a1')];
       vi.mocked(sessionService.getSessionProvider).mockResolvedValueOnce('codex');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vi.mocked(sessionService.getSessionMessages).mockResolvedValueOnce({
         messages: codexHistory,
         pagination: { total: 2, limit: 100000, offset: 0, hasMore: false },
@@ -615,7 +615,9 @@ describe('SessionBufferManager', () => {
       // Registered and still empty while it reads — not an empty conversation.
       expect(manager.get('c1')!.messages).toEqual([]);
       const second = manager.loadOnce('c1', 'p');
-      expect(second).toEqual({ done: first.done, started: false });
+      // Story 66.4: with the read's live progress — the same object for every caller.
+      expect(second).toEqual({ done: first.done, started: false, progress: first.progress });
+      expect(second!.progress).toBe(first.progress);
       await vi.waitFor(() => expect(reads).toHaveLength(1));
       const history = [makeMsg('u1', 'user'), makeMsg('a1')];
       reads[0](history);
@@ -661,6 +663,126 @@ describe('SessionBufferManager', () => {
       manager.create('c2');
       expect(manager.loadOnce('c2', 'p')).toBeUndefined();
       expect(sessionService.getSessionProvider).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Story 66.4 — the gate also fills an existing buffer (fillOnce), and a new conversation is said to have none', () => {
+    // Each transcript read waits until the test releases it; it keeps the progress object it was handed.
+    let reads: Array<{ progress?: { bytesRead: number }; release: (result: HistoryMessage[] | Error) => void }>;
+    const at = (ms: number, m: HistoryMessage): HistoryMessage => ({ ...m, timestamp: new Date(ms).toISOString() });
+    const ids = (sessionId: string) => manager.get(sessionId)!.messages.map((m) => m.id);
+
+    beforeEach(() => {
+      reads = [];
+      vi.mocked(sessionService.getSessionProvider).mockResolvedValue('codex');
+      vi.mocked(sessionService.getSessionMessages).mockImplementation((_slug, _sid, _opts, progress) => new Promise((resolve, reject) => {
+        reads.push({
+          progress,
+          release: (result) => (result instanceof Error
+            ? reject(result)
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            : resolve({ messages: result, pagination: { total: result.length, limit: 100000, offset: 0, hasMore: false }, lastAgentCommand: null, branchPoints: {} } as any)),
+        });
+      }));
+    });
+
+    afterEach(() => {
+      vi.mocked(sessionService.getSessionProvider).mockResolvedValue('claude');
+      vi.mocked(sessionService.getSessionMessages).mockReset();
+    });
+
+    it('a stream\'s buffer made empty is unread: one read fills it, shared by every caller and by loadOnce; a failure leaves it in place, unread', async () => {
+      const buffer = manager.create('c1', true);
+      expect(buffer.unread).toBe(true);
+      const fill = manager.fillOnce('c1', 'p')!;
+      expect(fill.started).toBe(true);
+      const join = manager.fillOnce('c1', 'p')!;
+      expect(join).toEqual({ done: fill.done, started: false, progress: fill.progress });
+      expect(manager.loadOnce('c1', 'p')).toEqual({ done: fill.done, started: false, progress: fill.progress });
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      // The read counts into the gate's progress — what a waiting join reports.
+      expect(reads[0].progress).toBe(fill.progress);
+
+      reads[0].release(new Error('EIO'));
+      await expect(fill.done).rejects.toThrow('EIO');
+      await expect(join.done).rejects.toThrow('EIO');
+      expect(manager.get('c1')).toBe(buffer); // a running turn's buffer is never dropped
+      expect(buffer.unread).toBe(true); // …nor taken for an empty conversation
+
+      const again = manager.fillOnce('c1', 'p')!;
+      expect(again.started).toBe(true);
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      reads[1].release([makeMsg('u1', 'user'), makeMsg('a1')]);
+      await again.done;
+      expect(ids('c1')).toEqual(['u1', 'a1']);
+      expect(buffer.unread).toBeUndefined();
+      // Read: nothing left to fill.
+      expect(manager.fillOnce('c1', 'p')).toBeUndefined();
+      expect(sessionService.getSessionMessages).toHaveBeenCalledTimes(2);
+    });
+
+    it('nothing to fill: no buffer (loadOnce makes one), or one a read placed', () => {
+      expect(manager.fillOnce('none', 'p')).toBeUndefined();
+      manager.create('placed');
+      manager.setMessages('placed', [makeMsg('a')]);
+      expect(manager.fillOnce('placed', 'p')).toBeUndefined();
+      expect(sessionService.getSessionMessages).not.toHaveBeenCalled();
+    });
+
+    it('`before` (a running turn\'s start): the read places the prior turns only — the turn\'s own messages are its replay\'s', async () => {
+      const start = Date.now();
+      manager.create('c1', true);
+      const fill = manager.fillOnce('c1', 'p', { before: start })!;
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      reads[0].release([
+        at(start - 2000, makeMsg('u1', 'user')),
+        at(start - 1000, makeMsg('a1')),
+        at(start, makeMsg('u2', 'user')),
+        at(start + 500, makeMsg('a2')),
+      ]);
+      await fill.done;
+      expect(ids('c1')).toEqual(['u1', 'a1']);
+    });
+
+    it('a turn-end reload waits for the gate read in flight — the later read is the one the buffer keeps', async () => {
+      manager.create('c1', true);
+      const fill = manager.fillOnce('c1', 'p', { before: Date.now() })!;
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      const turnEnd = manager.reloadFromJSONL('c1', 'p');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(reads).toHaveLength(1); // the turn end has not read yet
+
+      reads[0].release([makeMsg('older', 'user')]);
+      await fill.done;
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      reads[1].release([makeMsg('older', 'user'), makeMsg('newer')]);
+      await turnEnd;
+      expect(ids('c1')).toEqual(['older', 'newer']);
+    });
+
+    it('confirmNoHistory: a new conversation\'s empty buffer is its history — never a buffer a read is filling, nor one holding messages', async () => {
+      const fresh = manager.create('n1', true);
+      manager.confirmNoHistory('n1');
+      expect(fresh.unread).toBeUndefined();
+      expect(manager.fillOnce('n1', 'p')).toBeUndefined(); // nothing to read for
+
+      const reading = manager.create('n2', true);
+      const fill = manager.fillOnce('n2', 'p')!;
+      manager.confirmNoHistory('n2');
+      expect(reading.unread).toBe(true);
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      reads[0].release([makeMsg('a')]);
+      await fill.done;
+
+      manager.confirmNoHistory('no-buffer'); // nothing to confirm — and nothing made
+      expect(manager.get('no-buffer')).toBeUndefined();
+    });
+
+    it('a fork\'s seed (setMessages) is the history a join answers with', () => {
+      const seeded = manager.create('f1', true);
+      manager.setMessages('f1', [makeMsg('copied')]);
+      expect(seeded.unread).toBeUndefined();
+      expect(manager.fillOnce('f1', 'p')).toBeUndefined();
     });
   });
 

@@ -13,8 +13,10 @@ describe('useMessageStore', () => {
       messages: [],
       currentProjectSlug: null,
       currentSessionId: null,
+      loadState: null,
       isLoading: false,
       error: null,
+      historyProgress: 0,
     });
     vi.clearAllMocks();
   });
@@ -307,6 +309,147 @@ describe('useMessageStore', () => {
       const state = useMessageStore.getState();
       expect(state.error).toBeNull();
       expect(state.messages).toEqual(mockMessages);
+    });
+  });
+
+  // Story 66.4 (SM decision 5): the five states and the two values derived from them.
+  describe('history load state (Story 66.4)', () => {
+    const SID = 'session-66-4';
+    const open = (created = false) => useMessageStore.getState().openSession('proj', SID, created);
+    const turnPrompt = { id: 'user-live', type: 'user' as const, content: 'running prompt', timestamp: '2026-12-31T00:00:09Z' };
+
+    it('opens unknown (the skeleton), or empty for an id this tab just made', () => {
+      open();
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'unknown', isLoading: true, error: null, messages: [] });
+
+      open(true);
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'empty', isLoading: false, error: null });
+    });
+
+    it('asking moves unknown to loading only — a shown or failed conversation stays as it is', () => {
+      open();
+      useMessageStore.getState().markHistoryLoading(SID);
+      expect(useMessageStore.getState().loadState).toBe('loading');
+
+      useMessageStore.getState().setMessages(mockMessages);
+      useMessageStore.getState().markHistoryLoading(SID);
+      expect(useMessageStore.getState().loadState).toBe('loaded');
+
+      open();
+      useMessageStore.getState().setLoadError(SID, 'timeout');
+      useMessageStore.getState().markHistoryLoading(SID);
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'failed', error: 'timeout' });
+    });
+
+    it('a failure is ignored once the history is shown (loaded or empty)', () => {
+      open();
+      useMessageStore.getState().receiveHistory([]);
+      useMessageStore.getState().setLoadError(SID, 'server');
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'empty', error: null, isLoading: false });
+
+      useMessageStore.getState().receiveHistory(mockMessages);
+      useMessageStore.getState().setLoadError(SID, 'timeout');
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'loaded', error: null });
+    });
+
+    it('a retry goes back to loading; the history after it recovers the view', () => {
+      open();
+      useMessageStore.getState().setLoadError(SID, 'timeout');
+      useMessageStore.getState().retryHistoryLoad(SID);
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'loading', isLoading: true, error: null });
+
+      useMessageStore.getState().receiveHistory(mockMessages);
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'loaded', isLoading: false, error: null, messages: mockMessages });
+    });
+
+    it('a history before the first one is placed goes in front of the running turn\'s entries', () => {
+      open();
+      useMessageStore.getState().addMessages([turnPrompt]);
+
+      useMessageStore.getState().receiveHistory(mockMessages, { windowStart: 4, prefix: null });
+
+      const state = useMessageStore.getState();
+      expect(state.messages.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'user-live']);
+      expect(state).toMatchObject({ loadState: 'loaded', windowStart: 4 });
+    });
+
+    it('the same goes after a timeout — the failed screen held the running turn\'s entries', () => {
+      open();
+      useMessageStore.getState().addMessages([turnPrompt]);
+      useMessageStore.getState().setLoadError(SID, 'timeout');
+
+      useMessageStore.getState().receiveHistory([]);
+
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'empty', error: null, messages: [turnPrompt] });
+    });
+
+    // QA REL-001: a re-join while a turn runs, on a screen that already shows the conversation —
+    // the history follows the replay, cut at the turn's start.
+    it('a shown list takes a history that follows a running turn\'s replay in front of the entries newer than it', () => {
+      open();
+      useMessageStore.getState().receiveHistory(mockMessages);
+      // A turn that ended while the screen was away (its bubble, now in the history) and the running one.
+      const endedTurnBubble = { id: 'user-away', type: 'user' as const, content: 'asked before', timestamp: '2026-01-15T10:00:10Z' };
+      useMessageStore.getState().addMessages([endedTurnBubble, turnPrompt]);
+      const historyNow = [
+        ...mockMessages,
+        { id: 'msg-3', type: 'user' as const, content: 'asked before', timestamp: '2026-01-15T10:00:10Z' },
+        { id: 'msg-4', type: 'assistant' as const, content: 'answered', timestamp: '2026-01-15T10:00:20Z' },
+      ];
+
+      useMessageStore.getState().receiveHistory(historyNow, undefined, true);
+
+      expect(useMessageStore.getState().messages.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'msg-3', 'msg-4', 'user-live']);
+      expect(useMessageStore.getState().loadState).toBe('loaded');
+    });
+
+    it('an empty one keeps the running turn\'s entries — a new conversation\'s first turn', () => {
+      open(true);
+      useMessageStore.getState().addMessages([turnPrompt]);
+
+      useMessageStore.getState().receiveHistory([], undefined, true);
+
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'empty', messages: [turnPrompt] });
+    });
+
+    it('a settled list is replaced by the next history (a re-join), and a turn end settles by its size', () => {
+      open();
+      useMessageStore.getState().receiveHistory(mockMessages);
+      useMessageStore.getState().addMessages([turnPrompt]);
+
+      useMessageStore.getState().receiveHistory(mockMessages);
+      expect(useMessageStore.getState().messages).toEqual(mockMessages);
+
+      useMessageStore.getState().setMessages([]);
+      expect(useMessageStore.getState().loadState).toBe('empty');
+    });
+
+    it('a wire-equal history still settles a state that was waiting for it', () => {
+      open();
+      useMessageStore.getState().receiveHistory(mockMessages);
+      useMessageStore.getState().setLoadError(SID, 'timeout'); // ignored — settled
+      useMessageStore.setState({ loadState: 'loading', isLoading: true });
+
+      useMessageStore.getState().setMessages([...mockMessages]);
+
+      expect(useMessageStore.getState()).toMatchObject({ loadState: 'loaded', isLoading: false });
+    });
+
+    it('read-progress notices count for the open conversation; opening another resets them', () => {
+      open();
+      useMessageStore.getState().noteHistoryProgress(SID);
+      useMessageStore.getState().noteHistoryProgress('other');
+      useMessageStore.getState().noteHistoryProgress(SID);
+      expect(useMessageStore.getState().historyProgress).toBe(2);
+
+      open();
+      expect(useMessageStore.getState().historyProgress).toBe(0);
+    });
+
+    it('clearing leaves no conversation: not loading, no error', () => {
+      open();
+      useMessageStore.getState().clearMessages();
+      expect(useMessageStore.getState()).toMatchObject({ loadState: null, isLoading: false, error: null, currentSessionId: null });
     });
   });
 });

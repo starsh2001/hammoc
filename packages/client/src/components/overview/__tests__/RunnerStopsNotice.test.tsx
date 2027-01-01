@@ -2,7 +2,8 @@
  * RunnerStopsNotice (2026-10-21) — the overview lists this project's runs that
  * stand paused or stopped by an error, one row per stop a resume lifts, errors
  * first; it follows the project's runner list live and leaves once nothing is
- * stopped.
+ * stopped. The list is the overview's one read (useProjectRunnerRows, shared with
+ * the launch buttons — Story 66.1), rendered here as the overview feeds it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
@@ -34,6 +35,13 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { RunnerStopsNotice, stoppedRuns } from '../RunnerStopsNotice';
+import { useProjectRunnerRows } from '../../../hooks/useProjectRunnerRows';
+
+/** The notice as the overview feeds it: the page reads the list once and hands it down. */
+function LiveNotice({ projectSlug }: { projectSlug: string }) {
+  const rows = useProjectRunnerRows(projectSlug);
+  return <RunnerStopsNotice projectSlug={projectSlug} rows={rows} />;
+}
 
 const row = (instanceId: string, overrides: Partial<RunnerInstanceRow> = {}): RunnerInstanceRow => ({
   instanceId,
@@ -50,7 +58,7 @@ async function renderNotice(instances: RunnerInstanceRow[]) {
   api.listInstances.mockResolvedValue(list(instances));
   const result = render(
     <MemoryRouter>
-      <RunnerStopsNotice projectSlug="D--repo-app" />
+      <LiveNotice projectSlug="D--repo-app" />
     </MemoryRouter>,
   );
   await act(async () => {});
@@ -192,7 +200,9 @@ describe('RunnerStopsNotice', () => {
     await renderNotice([row('paused', { state: 'paused' })]);
     api.listInstances.mockRejectedValue(new Error('offline'));
     await act(async () => handlers.get('connect')!());
-    expect(socketFns.rejoin).toHaveBeenCalled();
+    expect(api.listInstances).toHaveBeenCalledTimes(2);
+    // The socket re-joins its held project rooms itself on every connect (Story 66.1).
+    expect(socketFns.rejoin).not.toHaveBeenCalled();
     expect(screen.getByTestId('runner-stops-notice')).toBeInTheDocument();
   });
 
@@ -203,7 +213,7 @@ describe('RunnerStopsNotice', () => {
       api.listInstances.mockRejectedValue(new ApiError(404, 'PROJECT_NOT_FOUND', 'gone'));
       render(
         <MemoryRouter>
-          <RunnerStopsNotice projectSlug="D--repo-app" />
+          <LiveNotice projectSlug="D--repo-app" />
         </MemoryRouter>,
       );
       await act(async () => {});

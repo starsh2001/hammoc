@@ -4,6 +4,8 @@
  * Story 63.3: one sheet, past conversations — light rows grouped in progress /
  * today / yesterday / this week / earlier; the open conversation carries a cyan
  * band; answering and question-waiting show. No engine badge, no message count.
+ * Story 66.5: an unread conversation carries the session list's blue dot before its
+ * title — the same row value, kept live by the same unread-change event.
  * (Its projects tab went with Story 63.3 — the Hami news bar and its pages carry
  * what needs a person now.)
  * QuickPanel provides the container (slide, resize, sides, the phone sheet).
@@ -54,7 +56,7 @@ export function HamiPanelBody({ projectSlug, currentSessionId, onSelectSession }
   currentSessionId?: string;
   onSelectSession: (sessionId: string) => void;
 }) {
-  const { t, i18n } = useTranslation('common');
+  const { t, i18n } = useTranslation(['common', 'chat']);
   const { sessions, isLoading, isLoadingMore, hasMore, loadMoreSessions, searchSessions, clearSearch, fetchSessions, resetSearchState, searchQuery, isSearching } = useSessionStore();
   const [inputValue, setInputValue] = useState('');
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -128,8 +130,19 @@ export function HamiPanelBody({ projectSlug, currentSessionId, onSelectSession }
                       }`}
                     >
                       {isCurrent && <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-0.5 rounded bg-sky-500 dark:bg-sky-400" />}
-                      <span className={`block truncate ${isCurrent ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-700 dark:text-gray-200'}`}>
-                        {s.name || s.firstPrompt || t('hami.panel.untitled')}
+                      {/* The quick session panel's title line: the unread dot, then the title that shrinks first. */}
+                      <span className={`flex items-center gap-1 min-w-0 ${isCurrent ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-700 dark:text-gray-200'}`}>
+                        {s.unread && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400 flex-shrink-0"
+                            title={t('chat:sessionListItem.unread')}
+                            aria-hidden="true"
+                            data-testid="hami-past-unread"
+                          />
+                        )}
+                        <span className="truncate min-w-0">{s.name || s.firstPrompt || t('hami.panel.untitled')}</span>
+                        {/* The row's name is its content — the session list's row says it too. */}
+                        {s.unread && <span className="sr-only">{t('chat:sessionListItem.unread')}</span>}
                       </span>
                       <span className="flex items-center gap-2 mt-0.5 text-xs text-gray-500 dark:text-gray-400 min-w-0">
                         {isCurrent && <span className="text-sky-700 dark:text-sky-300">{t('hami.panel.current')}</span>}

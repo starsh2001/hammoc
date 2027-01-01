@@ -111,7 +111,7 @@ describe('observability routes', () => {
     });
 
     it('PUT 200: persists a valid tokenizer', async () => {
-      vi.mocked(preferencesService.writePreferences).mockResolvedValue({} as any);
+      vi.mocked(preferencesService.writePreferences).mockResolvedValue({});
       const res = await request(app)
         .put('/api/harness/observability/tokenizer-pref')
         .send({ tokenizer: 'size/4' });

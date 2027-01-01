@@ -10,6 +10,7 @@ import type { ListItem, LoopOffer, NextStep } from './protocol.js';
 import type { MethodologyActions, MethodologyOffers } from './methodology.js';
 import type { DashboardProjectStatus, GitStatus, HamiSummary, HammocClient, MethodologyStatus, NewsItem, ProjectInfo, Residence } from './hammocClient.js';
 import type { ConversationTarget } from './conversation.js';
+import type { BmadStatusResponse, GrovespecAnyStatusResponse, WeavedocDerived, WeavedocStatus } from '@hammoc/shared';
 import { truncate, truncateBytes } from './format.js';
 import { createLogger } from '../../utils/logger.js';
 
@@ -82,7 +83,7 @@ export class Directory {
       } else {
         const s = statusBySlug.get(p.slug);
         if (s?.activeSessionCount) badges.push(`작업 ${s.activeSessionCount}`);
-        if (s?.pendingQuestionCount) badges.push(`선택 대기 ${s.pendingQuestionCount}`);
+        if (s?.pendingInteractionCount) badges.push(`선택 대기 ${s.pendingInteractionCount}`);
         if (s?.unreadSessionCount) badges.push(`안읽음 ${s.unreadSessionCount}`);
         if (s?.runnerRunningCount) badges.push(`러너 ${s.runnerRunningCount}`);
       }
@@ -144,7 +145,7 @@ export class Directory {
     const out: string[] = [];
     const conv = [`대화 ${status?.totalSessionCount ?? '?'}개`];
     if (status?.activeSessionCount) conv.push(`응답 중 ${status.activeSessionCount}`);
-    if (status?.pendingQuestionCount) conv.push(`선택 대기 ${status.pendingQuestionCount}`);
+    if (status?.pendingInteractionCount) conv.push(`선택 대기 ${status.pendingInteractionCount}`);
     if (status?.unreadSessionCount) conv.push(`안읽음 ${status.unreadSessionCount}`);
     if (status?.runnerRunningCount) conv.push(`러너 ${status.runnerRunningCount}`);
     out.push(conv.join(' · '));
@@ -275,10 +276,10 @@ const GROVESPEC_STATUS_LABEL: Record<string, string> = {
  *   WeaveDoc: no progress bar. Shows truth and material counts plus open items.
  */
 export function methodologyLines(m: MethodologyStatus): string[] {
-  const s = m.status as any;
-  if (!s) return [];
+  if (!m.status) return [];
   switch (m.methodology) {
     case 'grovespec': {
+      const s = m.status as GrovespecAnyStatusResponse;
       const progress = s.derived?.progress;
       if (!progress) return ['GroveSpec'];
       const lines = [`GroveSpec ${progressBar(progress.done, progress.total)}`];
@@ -291,7 +292,7 @@ export function methodologyLines(m: MethodologyStatus): string[] {
       return lines;
     }
     case 'bmad': {
-      const epics = (s.epics ?? []) as Array<{ stories: Array<{ status: string }>; plannedStories?: number }>;
+      const epics = (m.status as BmadStatusResponse).epics ?? [];
       let done = 0;
       let total = 0;
       let epicsDone = 0;
@@ -305,9 +306,9 @@ export function methodologyLines(m: MethodologyStatus): string[] {
       return [`BMad ${progressBar(done, total)}`, `에픽 ${epics.length}개 중 완료 ${epicsDone}`];
     }
     case 'weavedoc': {
-      const d = s.derived;
+      const d = (m.status as WeavedocStatus).derived;
       if (!d) return ['WeaveDoc'];
-      const open = d.openItems ?? {};
+      const open: Partial<WeavedocDerived['openItems']> = d.openItems ?? {};
       const items = [
         open.conflicts === null ? '충돌 ?' : open.conflicts ? `충돌 ${open.conflicts}` : '',
         open.questions ? `질문 ${open.questions}` : '',

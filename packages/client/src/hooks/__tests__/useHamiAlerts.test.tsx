@@ -238,6 +238,26 @@ describe('useHamiAlerts', () => {
     expect(screen.queryByTestId('hami-bubble')).not.toBeInTheDocument();
   });
 
+  // Story 66.1: the floating button holds the same feed (and subscribed to the reconnect
+  // first) — the reconnect still reads each once, and both answers are the baseline.
+  it('#7b with another piece holding the feed, a reconnect reads once for all and its answers are baselines', async () => {
+    await mount();
+    const summaryReads = api.summary.mock.calls.length;
+    const newsReads = api.news.mock.calls.length;
+    api.summary.mockResolvedValue(summary({ decisions: 2, unread: 4, decisionsByProject: { p1: 2 } }));
+    api.news.mockResolvedValue(list([...BASE, item('d', 4)]));
+
+    await act(async () => { listeners.get('connect')?.forEach((fn) => fn()); });
+    await act(async () => {});
+
+    expect(api.summary.mock.calls.length - summaryReads).toBe(1);
+    expect(api.news.mock.calls.length - newsReads).toBe(1);
+    expect(screen.queryByTestId('hami-bubble')).not.toBeInTheDocument();
+    // What changes after it is news again.
+    await broadcast([...BASE, item('d', 4), item('e', 5)], summary({ decisions: 2, unread: 5, decisionsByProject: { p1: 2 } }));
+    expect(screen.getByTestId('hami-bubble')).toHaveTextContent('title e');
+  });
+
   it('#8 a kind switched off drops out; all off → nothing', async () => {
     usePreferencesStore.setState({ preferences: { hamiBubbles: { conversationEnded: false } }, loaded: true });
     await mount();

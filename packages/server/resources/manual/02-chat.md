@@ -27,6 +27,8 @@ Claude's responses stream in real-time, character by character. You'll see:
 - **Earlier messages load as you scroll up** — Reach the top of the message list and the previous page attaches automatically; a **"Load more messages"** button at the top of the list does the same thing
 - **Your place is kept** — While earlier messages are added above, the message you were reading stays where it was on screen; the view does not jump to the bottom
 - **Stays fast at any length** — Only the messages near the screen are kept on the page, so scrolling and streaming stay smooth however long the conversation grows
+- **Quick to reopen** — For a Claude conversation whose record is 8 MB or larger, the server keeps a copy of what it already read (in a `history-cache` folder next to the record, §16.10), so reopening it — even after a server restart — and ending a turn read only what was added since. The first time such a conversation is opened, the whole record is read once. The copy is checked against the record each time and rebuilt when anything differs; deleting it is harmless
+- **While it loads** — A conversation shows a loading screen until its history arrives; the **new session** screen appears only when the server says the conversation has no messages, or for a session you just created. A turn already running in it shows under the loading screen. Reading a very large record can take a while: as long as the server reports progress, the screen keeps waiting instead of showing an error
 
 ### 2.3 Markdown & Code Blocks
 

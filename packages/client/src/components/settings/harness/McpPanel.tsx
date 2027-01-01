@@ -33,7 +33,7 @@ import { useFileStore } from '../../../stores/fileStore';
 import { getSocket } from '../../../services/socket';
 import { ApiError } from '../../../services/api/client';
 import { updateMcp } from '../../../services/api/harnessMcpsApi';
-import { generateUUID } from '../../../utils/uuid';
+import { createNewSessionId } from '../../../utils/createdSessions';
 import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { McpEditor } from './McpEditor';
 import { McpCreateDialog } from './McpCreateDialog';
@@ -416,7 +416,7 @@ export function McpPanel({ projectSlug, onOpenLintPreferences }: Props) {
   };
 
   const handleNewSession = () => {
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     dismissBanner();
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
   };

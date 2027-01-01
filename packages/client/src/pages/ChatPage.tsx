@@ -51,6 +51,7 @@ import { useOverlayEscape } from '../hooks/useOverlayEscape';
 import { getSocket } from '../services/socket';
 import { generateUUID, isUuid } from '../utils/uuid';
 import { consumeStartedSend } from '../utils/startedSends';
+import { createNewSessionId, takeCreatedSession } from '../utils/createdSessions';
 import { buildForkSendOptions } from '../utils/forkSendOptions';
 import { getAgentId } from '../utils/agentUtils';
 import { debugLog, debugLogger } from '../utils/debugLogger';
@@ -236,6 +237,7 @@ function ChatConversation() {
     currentProjectSlug: storeProjectSlug,
     currentSessionId: storeSessionId,
     error,
+    historyProgress,
     clearMessages,
     windowStart: historyWindowStart,
     prefixSummary,
@@ -247,6 +249,7 @@ function ChatConversation() {
     currentProjectSlug: s.currentProjectSlug,
     currentSessionId: s.currentSessionId,
     error: s.error,
+    historyProgress: s.historyProgress,
     clearMessages: s.clearMessages,
     windowStart: s.windowStart,
     prefixSummary: s.prefixSummary,
@@ -463,15 +466,17 @@ function ChatConversation() {
   // the move on the conversation BEFORE telling anyone. Follow it from the record
   // — once, and only for that send's screen (a later visit keeps seeing just the
   // "moved · open" line, E7).
-  // RU-03.2.1 v2 verify29 #38: the join settles loading even when it hands over a
-  // turn that is still running or just ended and not yet re-read — that history
-  // can predate the move record. Only the history the turn end settles carries it
+  // RU-03.2.1 v2 verify29 #38: the join's history settles loading even when the join
+  // hands over a turn that is still running or just ended and not yet re-read — that
+  // history can predate the move record. Only the history the turn end settles carries it
   // (the turn-end re-read reads the record), so the decision waits while this
   // conversation's turn is open; a move recorded later reaches this screen, now in
   // the room, as the notice above. The screen claims the mark on arrival and holds
   // it only while it shows this conversation: leaving (another conversation, a
   // follow by the notice, closing) drops it, so coming back never moves again.
   const startedSendRef = useRef<{ sessionId: string; held: boolean } | null>(null);
+  // Story 66.4: whether this tab made the open conversation's id (an empty conversation).
+  const createdSessionRef = useRef<{ sessionId: string; created: boolean } | null>(null);
   const turnOpenHere = useChatStore((s) => !!sessionId && s.isStreaming
     && (s.streamingSessionId === sessionId || s.rekeyedSessionId === sessionId));
   useEffect(() => {
@@ -871,7 +876,7 @@ function ChatConversation() {
       resetSelectedEffort();
       resetPermissionMode('agent-launch');
       pendingAgentCommandRef.current = agentCommand;
-      const newSessionId = generateUUID();
+      const newSessionId = createNewSessionId();
       navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
     }
   }, [handleSendMessage, clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
@@ -983,22 +988,12 @@ function ChatConversation() {
       // then render the whole transcript in one paint. A local last-seen pre-paint was tried
       // here and reverted: entering a session whose conversation had advanced painted the stale
       // snapshot first and the missing turns visibly popped in a beat later (two-stage render).
-      useMessageStore.setState({
-        currentProjectSlug: projectSlug,
-        currentSessionId: sessionId,
-        // Clear any prior session's messages so a self-navigation to a new
-        // sessionId (e.g. from an overlay panel like QuickGitPanel, which does
-        // not remount ChatPage) starts empty. stream:history overwrites this for
-        // existing sessions; for a brand-new session it stays empty, which the
-        // URL task-param auto-send below depends on (messages.length === 0 guard).
-        messages: [],
-        isLoading: true,
-        // A load error belongs to the PREVIOUS session — don't carry it across.
-        error: null,
-        // Story 57.3: so is the history window.
-        windowStart: 0,
-        prefixSummary: null,
-      });
+      // Story 66.4: an id this tab just made is an empty conversation from the start (SM
+      // decision 6) — claimed once, kept across StrictMode's effect re-run.
+      if (createdSessionRef.current?.sessionId !== sessionId) {
+        createdSessionRef.current = { sessionId, created: takeCreatedSession(sessionId) };
+      }
+      useMessageStore.getState().openSession(projectSlug, sessionId, createdSessionRef.current.created);
       resetHistoryPrefixRequest();
 
       // Clear stale segments from previous session
@@ -1093,7 +1088,7 @@ function ChatConversation() {
   }, [projectSlug, sessionId, clearStreamingSegments]);
 
   // History-delivery watchdog. The transcript arrives ONLY as a server push
-  // (stream:history → stream:status) after session:join — there is no HTTP
+  // (stream:history) after session:join — there is no HTTP
   // fallback — so a join or reply lost to a dying connection would leave the
   // skeleton forever. The old fail-safe simply cleared isLoading, which rendered
   // the empty NEW-SESSION view over an existing session (and a send from that
@@ -1105,9 +1100,13 @@ function ChatConversation() {
   // deduped into a no-op. Now: re-join every 5s with forceReplay (bypasses the
   // server dedup; delivery is idempotent), surface a retryable 'timeout' error
   // at 10s for user feedback, and KEEP retrying behind the error screen — the
-  // view recovers automatically the moment the server answers
-  // (stream:history/stream:status handlers clear the error). Re-arms whenever
-  // loading restarts (session switch, manual retry).
+  // view recovers automatically the moment the conversation's history arrives.
+  // Re-arms whenever loading restarts (session switch, manual retry).
+  //
+  // Story 66.4: a long transcript's first read can take longer than 10s. While it
+  // moves the server says so (session:history-progress, every 2s it advanced) and
+  // each notice restarts both clocks — the error means "10s without a word", and a
+  // read that stops (or a server that hangs) still fails exactly as before.
   useEffect(() => {
     const watching = storeLoading || error === 'timeout';
     if (!watching || !sessionId) return;
@@ -1132,7 +1131,7 @@ function ChatConversation() {
       clearInterval(rejoinIntervalId);
       if (failTimeoutId) clearTimeout(failTimeoutId);
     };
-  }, [storeLoading, error, sessionId, projectSlug]);
+  }, [storeLoading, error, sessionId, projectSlug, historyProgress]);
 
   // Clean up on component unmount (not on sessionId change):
   // - Clear messages
@@ -1233,6 +1232,8 @@ function ChatConversation() {
       if (hasJoined) return;
       hasJoined = true;
       socket.emit('session:join', sessionId, projectSlug);
+      // Story 66.4: asked — unknown becomes loading (a shown conversation stays shown).
+      useMessageStore.getState().markHistoryLoading(sessionId);
     };
 
     const handleConnect = () => {
@@ -1620,7 +1621,7 @@ function ChatConversation() {
     resetSelectedModel();
     resetSelectedEffort();
     resetPermissionMode('new-session');
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
   }, [clearMessages, clearStreamingSegments, resetSelectedModel, resetSelectedEffort, resetPermissionMode, navigate, projectSlug]);
 
@@ -1632,7 +1633,7 @@ function ChatConversation() {
     // AND destroys the session buffer, forcing a fresh transcript parse (the
     // failed attempt may have joined the room with a broken/empty state).
     if (projectSlug && sessionId) {
-      useMessageStore.setState({ isLoading: true, error: null });
+      useMessageStore.getState().retryHistoryLoad(sessionId);
       const socket = getSocket();
       socket.emit('session:leave', sessionId);
       socket.emit('session:join', sessionId, projectSlug);
@@ -2036,6 +2037,10 @@ function ChatConversation() {
 
   // Loading state
   if (isLoading) {
+    // Story 66.4 (AC 6): a turn of this conversation that is already running (the join's
+    // status and replay come before a history still being read) shows under the skeleton —
+    // the history slot stays a skeleton until the history arrives. Read-only, like the input.
+    const runningTurnShown = !isSessionMismatch && (turnOpenHere || hasStreamingSegments);
     return (
       <div
         data-testid="chat-page"
@@ -2054,17 +2059,31 @@ function ChatConversation() {
           aria-label={t('chatPage.ariaLabel')}
           className="flex-1 flex flex-col min-h-0 overflow-hidden"
         >
-          <section
-            role="log"
-            aria-label={t('messageArea.ariaLabel')}
-            aria-live="polite"
-            data-testid="message-area"
-            className="flex-1 overflow-y-auto"
-          >
-            <div className="content-container p-4">
-              <MessageListSkeleton />
-            </div>
-          </section>
+          {runningTurnShown ? (
+            <CodexQuestionAnswerContext.Provider value={null}>
+              <MessageArea
+                isStreaming={isStreaming && !!streamingSessionId}
+                compactionPhase={compactionPhase}
+                hideIntermediateSteps={hideIntermediateSteps}
+              >
+                <div data-testid="history-loading-skeleton">
+                  <MessageListSkeleton />
+                </div>
+              </MessageArea>
+            </CodexQuestionAnswerContext.Provider>
+          ) : (
+            <section
+              role="log"
+              aria-label={t('messageArea.ariaLabel')}
+              aria-live="polite"
+              data-testid="message-area"
+              className="flex-1 overflow-y-auto"
+            >
+              <div className="content-container p-4">
+                <MessageListSkeleton />
+              </div>
+            </section>
+          )}
         </main>
         <InputArea disabled>
           <ChatInput
@@ -2269,6 +2288,9 @@ function ChatConversation() {
           isForking={isForking}
           floatingAction={hamiFab}
           emptyState={
+            // Story 66.4 (AC 7): past the loading and error returns above the history is
+            // settled, and an empty list there is the empty state (the server's empty
+            // history or an id this tab just made) — never drawn over a running turn.
             isEmpty && !isStreaming && !hasStreamingSegments ? (
               // Story 41.4: the unborn-session empty state is the ONE allowed
               // engine-selection surface — it dies with the first send, which

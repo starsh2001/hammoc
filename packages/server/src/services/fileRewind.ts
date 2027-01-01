@@ -46,6 +46,7 @@ const log = createLogger('fileRewind');
 function silentPrompt(): { prompt: AsyncIterable<SDKUserMessage>; end: () => void } {
   let end!: () => void;
   const ended = new Promise<void>((resolve) => { end = resolve; });
+  // eslint-disable-next-line require-yield -- yields nothing on purpose: the prompt stays open, sending no user turn, until end()
   async function* nothingUntilEnded(): AsyncGenerator<SDKUserMessage, void> {
     await ended;
   }

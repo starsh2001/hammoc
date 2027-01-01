@@ -10,9 +10,37 @@ import type {
 } from '@hammoc/shared';
 import { ptyService } from './ptyService.js';
 import { projectService } from './projectService.js';
-import { getActiveSessionCountsByProject, getPendingQuestionCountsByProject } from '../handlers/websocket.js';
+import {
+  getActiveSessionCountsByProject,
+  getPendingInteractionCountsByProject,
+  getPendingQuestionCountsByProject,
+} from '../handlers/websocket.js';
 import { sharedScriptRunnerRegistry } from './scriptRunner/scriptRunnerRegistry.js';
 import { projectSlugKey } from '../utils/claudeProjectSlug.js';
+import { markRequestStage, timeRequestStage } from '../utils/requestTiming.js';
+
+const NO_UNREAD = { unread: 0, unreadError: 0 } as const;
+
+/**
+ * A project's unread marks (`.hammoc/unread-sessions.json`) and, of those, the conversations whose
+ * last unseen turn ended in an error or timed out (Story 66.6 — the details sidecar's outcome). The
+ * sidecar is read only when something is unread, and only marked ids count: mark-all-read leaves
+ * the details behind. A missing or unreadable file counts as zero (the badge is best-effort).
+ */
+function readUnreadCounts(originalPath: string): Promise<{ unread: number; unreadError: number }> {
+  return projectService.readUnreadSessions(originalPath)
+    .then(async (ids) => {
+      if (ids.length === 0) return NO_UNREAD;
+      const details = await projectService.readUnreadDetails(originalPath);
+      let unreadError = 0;
+      for (const id of ids) {
+        const outcome = details[id]?.outcome;
+        if (outcome === 'error' || outcome === 'timeout') unreadError++;
+      }
+      return { unread: ids.length, unreadError };
+    })
+    .catch(() => NO_UNREAD);
+}
 
 /**
  * The project card's runner axis: every runner INSTANCE (children included) counted by its
@@ -81,37 +109,39 @@ class DashboardService {
     const generation = this.generation;
 
     // Story 60.1: the representative's residence is not a project the owner lists.
-    const projects = (await projectService.scanProjects()).filter((p) => !p.isRepresentativeResidence);
+    const projects = (await timeRequestStage('cards.scan', () => projectService.scanProjects())).filter((p) => !p.isRepresentativeResidence);
     const activeCounts = getActiveSessionCountsByProject();
     const pendingQuestionCounts = getPendingQuestionCountsByProject();
+    const pendingInteractionCounts = getPendingInteractionCountsByProject();
 
-    // Unread marks live in each project's sidecar file — a missing/unreadable
-    // file simply counts as zero (the badge is best-effort decoration). Read by
-    // the scan's own originalPath: going by slug re-read and re-parsed every
-    // project's sessions index (megabytes) just to learn that path again.
-    const unreadCounts = await Promise.all(
-      projects.map((project) =>
-        projectService.readUnreadSessions(project.originalPath)
-          .then((ids) => ids.length)
-          .catch(() => 0)
-      )
-    );
+    // Unread marks live in each project's sidecar file. Read by the scan's own
+    // originalPath: going by slug re-read and re-parsed every project's sessions
+    // index (megabytes) just to learn that path again.
+    const unreadCounts = await timeRequestStage('cards.unread', () => Promise.all(
+      projects.map((project) => readUnreadCounts(project.originalPath))
+    ), projects.length);
 
+    const rowsStarted = performance.now();
     const statuses: DashboardProjectStatus[] = projects.map((project, i) => {
       const slug = project.projectSlug;
-      // Both count maps are keyed by the case-folded slug (Windows drive-letter
+      // The count maps are keyed by the case-folded slug (Windows drive-letter
       // casing can differ between the registered slug and a live stream's slug).
       const pqCount = pendingQuestionCounts.get(projectSlugKey(slug)) ?? 0;
+      const piCount = pendingInteractionCounts.get(projectSlugKey(slug)) ?? 0;
+      const { unread, unreadError } = unreadCounts[i];
       return {
         projectSlug: slug,
         activeSessionCount: activeCounts.get(projectSlugKey(slug)) ?? 0,
         totalSessionCount: project.sessionCount,
         terminalCount: ptyService.getSessionsByProject(slug).length,
         ...(pqCount > 0 && { pendingQuestionCount: pqCount }),
-        ...(unreadCounts[i] > 0 && { unreadSessionCount: unreadCounts[i] }),
+        ...(piCount > 0 && { pendingInteractionCount: piCount }),
+        ...(unread > 0 && { unreadSessionCount: unread }),
+        ...(unreadError > 0 && { unreadErrorCount: unreadError }),
         ...runnerStatusFields(slug),
       };
     });
+    markRequestStage('cards.runner', performance.now() - rowsStarted);
 
     const response = { projects: statuses };
     // A change during this read may be missing from it: answer this request, keep nothing.
@@ -136,11 +166,10 @@ class DashboardService {
 
     const activeCount = getActiveSessionCountsByProject().get(projectSlugKey(projectSlug)) ?? 0;
     const pqCount = getPendingQuestionCountsByProject().get(projectSlugKey(projectSlug)) ?? 0;
+    const piCount = getPendingInteractionCountsByProject().get(projectSlugKey(projectSlug)) ?? 0;
     const terminalCount = ptyService.getSessionsByProject(projectSlug).length;
     const totalSessionCount = project.sessionCount;
-    const unreadCount = await projectService.readUnreadSessions(project.originalPath)
-      .then((ids) => ids.length)
-      .catch(() => 0);
+    const { unread, unreadError } = await readUnreadCounts(project.originalPath);
 
     return {
       projectSlug,
@@ -148,7 +177,9 @@ class DashboardService {
       totalSessionCount,
       terminalCount,
       ...(pqCount > 0 && { pendingQuestionCount: pqCount }),
-      ...(unreadCount > 0 && { unreadSessionCount: unreadCount }),
+      ...(piCount > 0 && { pendingInteractionCount: piCount }),
+      ...(unread > 0 && { unreadSessionCount: unread }),
+      ...(unreadError > 0 && { unreadErrorCount: unreadError }),
       ...runnerStatusFields(projectSlug),
     };
   }

@@ -16,7 +16,9 @@
  * Sampling is passive (one histogram + two counters every 10s, timer
  * unref'd) — safe to run always. Consumers call describe() to append the
  * latest picture to diagnostic log lines (abnormal disconnects, suppressed
- * history delivery).
+ * history delivery). A 100 ms stall tick (Story 66.3) keeps the recent
+ * stretches the loop stood still, for the slow-request lines
+ * (utils/requestTiming.ts — stallsBetween()).
  */
 
 import { monitorEventLoopDelay, type IntervalHistogram } from 'perf_hooks';
@@ -29,6 +31,25 @@ const SAMPLE_INTERVAL_MS = 10_000;
 /** A single loop stall this long gets its own warn line — it means the
  *  Hammoc process itself froze, which no external load can explain away. */
 const LOOP_STALL_WARN_MS = 1_000;
+
+/**
+ * The stall tick (Story 66.3): a short timer whose lateness marks when the event loop stood
+ * still, so a slow request can say how much of its time overlapped a stall. The histogram
+ * above cannot — it is reset every 10 s and has no times.
+ */
+const STALL_TICK_MS = 100;
+/** A tick later than this was held up — its late part is kept as a stall. */
+const STALL_LATE_MS = 100;
+/** How long stalls are kept: longer than any request a slow-request line reports. */
+const STALL_KEEP_MS = 5 * 60_000;
+/** At most this many stalls are kept (a ring: the oldest goes first). */
+const STALL_KEEP_COUNT = 1_000;
+
+/** A stretch the event loop stood still, in `performance.now()` milliseconds. */
+interface Stall {
+  from: number;
+  to: number;
+}
 
 interface CpuTimes {
   busy: number;
@@ -54,12 +75,18 @@ class SystemHealthMonitor {
   private lastSampleAt = Date.now();
   /** Human-readable summary of the last COMPLETED window. */
   private lastWindowSummary = 'no sample yet';
+  private stallTimer: NodeJS.Timeout | null = null;
+  /** When the running stall tick is due. */
+  private stallTickDue = 0;
+  /** Recent stalls, oldest first. */
+  private stalls: Stall[] = [];
 
   start(): void {
     if (this.timer) return;
     this.histogram.enable();
     this.timer = setInterval(() => this.sample(), SAMPLE_INTERVAL_MS);
     this.timer.unref();
+    this.scheduleStallTick();
   }
 
   stop(): void {
@@ -67,7 +94,49 @@ class SystemHealthMonitor {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (this.stallTimer) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
+    this.stalls = [];
     this.histogram.disable();
+  }
+
+  private scheduleStallTick(): void {
+    this.stallTickDue = performance.now() + STALL_TICK_MS;
+    this.stallTimer = setTimeout(() => {
+      const now = performance.now();
+      if (now - this.stallTickDue > STALL_LATE_MS) this.noteStall({ from: this.stallTickDue, to: now });
+      this.scheduleStallTick();
+    }, STALL_TICK_MS);
+    this.stallTimer.unref();
+  }
+
+  private noteStall(stall: Stall): void {
+    this.stalls.push(stall);
+    const keepFrom = stall.to - STALL_KEEP_MS;
+    let drop = 0;
+    while (drop < this.stalls.length && (this.stalls[drop].to < keepFrom || this.stalls.length - drop > STALL_KEEP_COUNT)) drop++;
+    if (drop > 0) this.stalls = this.stalls.slice(drop);
+  }
+
+  /**
+   * How long, and in how many stretches, the event loop stood still between `from` and `to`
+   * (`performance.now()` milliseconds) — a stall still going on at `to` (the tick overdue now)
+   * included. Nothing while the monitor is not running.
+   */
+  stallsBetween(from: number, to: number): { ms: number; count: number } {
+    let ms = 0;
+    let count = 0;
+    const ongoing = this.stallTimer && to - this.stallTickDue > STALL_LATE_MS ? [{ from: this.stallTickDue, to }] : [];
+    for (const stall of [...this.stalls, ...ongoing]) {
+      const overlap = Math.min(stall.to, to) - Math.max(stall.from, from);
+      if (overlap > 0) {
+        ms += overlap;
+        count++;
+      }
+    }
+    return { ms, count };
   }
 
   private sample(): void {

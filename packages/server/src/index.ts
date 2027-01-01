@@ -40,6 +40,8 @@ import { diskSpaceMonitor } from './services/diskSpaceMonitor.js';
 import { claudeSessionDeadlineWatcher } from './services/claudeSessionDeadlineWatcher.js';
 import { g2Service } from './services/g2/g2Service.js';
 import { getProjectRelocationService, saveOwnWritesForRestart } from './services/projectRelocationService.js';
+import { relocationGate } from './services/projectRelocationGate.js';
+import { claudeTranscriptCache } from './services/claudeTranscriptCache.js';
 import {
   installProductRunnerOptions,
   preregisterRunnerLocks,
@@ -438,6 +440,12 @@ async function main() {
   const unfinishedRelocationsChecked = getProjectRelocationService()
     .then((service) => service.detectUnfinishedOnBoot())
     .catch((err) => log.warn(`unfinished-relocation check skipped: ${err instanceof Error ? err.message : String(err)}`));
+  // Story 66.2 (AC 4): once per start, the on-disk Claude transcript copies nothing reads any
+  // more — Claude Code deletes sessions past its cleanup period on its own, and their copies
+  // would stay forever. After the relocation check, so a half-moved project's folders are skipped.
+  void unfinishedRelocationsChecked
+    .then(() => claudeTranscriptCache.sweepOrphanCopies((slug) => relocationGate.isUnfinishedSlug(slug)))
+    .catch((err) => log.warn(`transcript copy sweep skipped: ${err instanceof Error ? err.message : String(err)}`));
   // RU-09.1.1 v2 #38 · #41: a project's records Hammoc wrote under a name from before it named
   // folders like the engine take the engine's name — after the runner restore (a move reloads its runners) and
   // before the schedules, whose ledger names the project by that slug. It never throws.

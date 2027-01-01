@@ -23,7 +23,7 @@ import type {
 } from '@hammoc/shared';
 import { toast } from 'sonner';
 import { projectsApi } from '../services/api/projects';
-import { ApiError } from '../services/api/client';
+import { ApiError, type ReadSource } from '../services/api/client';
 import { getSocket } from '../services/socket';
 import { invalidateSlashCommandsCache, SLASH_COMMANDS_CHANGED_EVENT } from '../hooks/useSlashCommands';
 import i18n from '../i18n';
@@ -61,6 +61,13 @@ interface ProjectState {
   isLoading: boolean;
   isRefreshing: boolean;
   error: string | null;
+  /**
+   * Story 66.4 (AC 1, 5): where the list shown came from and the moment it describes — a server
+   * answer, or a stored copy (drawn while nothing else could be). Null until a read drew one.
+   * With `isLoading` / `isRefreshing` (reading) and `error` (the last read failed) it is the
+   * list's state the header draws.
+   */
+  listSource: ReadSource | null;
   // Story 3.6 - Project creation state
   isCreating: boolean;
   createError: string | null;
@@ -203,6 +210,38 @@ const recentProjectActivity = new Map<string, { at: number; lastModified: string
 // nothing applied (RU-03.2.2 v2 #11).
 let newestProjectsFetch: Promise<void> = Promise.resolve();
 
+/**
+ * A list answer with the conversation activity that arrived while it was read re-applied — the
+ * answer's snapshot predates it and would otherwise revert the card's timestamp and position.
+ * Keeps whichever timestamp is fresher, then restores the lastModified-descending order the
+ * server sorts by.
+ */
+function withRecentActivity(projects: ProjectInfo[], fetchStartedAt: number): ProjectInfo[] {
+  if (recentProjectActivity.size === 0) return projects;
+  let touched = false;
+  const reconciled = projects.map((p) => {
+    const activity = recentProjectActivity.get(p.projectSlug);
+    if (
+      activity &&
+      activity.at >= fetchStartedAt &&
+      new Date(activity.lastModified).getTime() > new Date(p.lastModified).getTime()
+    ) {
+      touched = true;
+      return { ...p, lastModified: activity.lastModified };
+    }
+    return p;
+  });
+  if (touched) {
+    reconciled.sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
+  }
+  // Prune stale entries after reconciliation
+  const now = Date.now();
+  for (const [slug, entry] of recentProjectActivity) {
+    if (now - entry.at > 10_000) recentProjectActivity.delete(slug);
+  }
+  return reconciled;
+}
+
 // Where this tab stands in the server's list of finished relocations, and the chain its
 // reads run on. Tab-lived, not subscription-lived: the app drops the relocation
 // subscription on sign-out and takes a new one on sign-in (RU-09.2.1 v2 #15), and a
@@ -317,6 +356,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
   isLoading: false,
   isRefreshing: false,
   error: null,
+  listSource: null,
   // Story 3.6 - Project creation state
   isCreating: false,
   createError: null,
@@ -353,43 +393,36 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       const fetchVersion = get()._fetchVersion + 1;
       set({ isLoading: !hasCachedData, isRefreshing: hasCachedData, error: null, _fetchVersion: fetchVersion });
       const fetchStartedAt = Date.now();
+      const current = () => get()._fetchVersion === fetchVersion;
+      // Story 66.4 (AC 1, 5): nothing drawn yet — after a wait the stored copy is drawn while
+      // this read goes on. Never over a list a real answer drew: a copy is not newer than it.
+      const heard: { source?: ReadSource } = {};
+      const drawCopy = (copy: { projects: ProjectInfo[] }, source: ReadSource) => {
+        if (!current() || get().listSource?.origin === 'server') return;
+        set({ projects: withRecentActivity(copy.projects, fetchStartedAt), listSource: source, isLoading: false, isRefreshing: true });
+      };
       try {
-        const { projects } = await projectsApi.list();
+        const { projects } = await projectsApi.list({
+          onSource: (source) => { heard.source = source; },
+          ...(!hasCachedData && get().listSource === null ? { onCopy: drawCopy } : {}),
+        });
         // Discard stale response if a newer fetch was issued meanwhile — and settle
         // with that newer fetch, so the caller still waits for the list
-        if (get()._fetchVersion !== fetchVersion) return newestProjectsFetch;
-        // Re-apply conversation activity that arrived while this fetch was in flight —
-        // the response snapshot predates it and would otherwise revert the card's
-        // timestamp and position. Keep whichever timestamp is fresher, then restore
-        // the lastModified-descending order the server sorts by.
-        let reconciled = projects;
-        if (recentProjectActivity.size > 0) {
-          let touched = false;
-          reconciled = projects.map((p) => {
-            const activity = recentProjectActivity.get(p.projectSlug);
-            if (
-              activity &&
-              activity.at >= fetchStartedAt &&
-              new Date(activity.lastModified).getTime() > new Date(p.lastModified).getTime()
-            ) {
-              touched = true;
-              return { ...p, lastModified: activity.lastModified };
-            }
-            return p;
-          });
-          if (touched) {
-            reconciled.sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
-          }
-          // Prune stale entries after reconciliation
-          const now = Date.now();
-          for (const [slug, entry] of recentProjectActivity) {
-            if (now - entry.at > 10_000) recentProjectActivity.delete(slug);
-          }
+        if (!current()) return newestProjectsFetch;
+        const source: ReadSource = heard.source ?? { origin: 'server', asOf: Date.now() };
+        if (source.origin === 'copy') {
+          // The service worker answered with its copy — the server was out of reach: the read
+          // failed. The copy is drawn only where no real answer drew the list.
+          const failed = { error: i18n.t('notification:project.loadError'), isLoading: false, isRefreshing: false };
+          if (get().listSource?.origin === 'server') set(failed);
+          else set({ ...failed, projects: withRecentActivity(projects, fetchStartedAt), listSource: source });
+          return;
         }
-        set({ projects: reconciled, hasListed: true, isLoading: false, isRefreshing: false });
+        set({ projects: withRecentActivity(projects, fetchStartedAt), listSource: source, hasListed: true, isLoading: false, isRefreshing: false });
       } catch (err) {
         // Discard stale error if a newer fetch was issued meanwhile (settling with it)
-        if (get()._fetchVersion !== fetchVersion) return newestProjectsFetch;
+        if (!current()) return newestProjectsFetch;
+        // The list drawn stays — the page draws the failure over it (Story 66.4 AC 2).
         if (err instanceof ApiError) {
           set({ error: err.message, isLoading: false, isRefreshing: false });
         } else {

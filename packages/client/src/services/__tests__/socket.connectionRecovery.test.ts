@@ -131,27 +131,17 @@ describe('socket layer recovers the connection without any screen hook (RU-03.1 
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
-  it('force-resets the engine once after three consecutive reconnect errors', async () => {
+  // Story 66.1 (SM 결정 4): the reset after three consecutive reconnect errors is gone. Every
+  // attempt already opens a new engine, so the stale session id it was for never carries
+  // over, and a forced reconnect now comes from one place — the resume watchdog
+  // (socket.reconnectPolicy.test.ts).
+  it('consecutive reconnect errors leave the retries to socket.io — no forced reset (Story 66.1)', async () => {
     const { socket } = await signedInSocket();
 
-    socket.fireIo('reconnect_error', new Error('e1'));
-    socket.fireIo('reconnect_error', new Error('e2'));
-    expect(socket.disconnect).not.toHaveBeenCalled();
-    socket.fireIo('reconnect_error', new Error('e3'));
-
-    expect(socket.disconnect).toHaveBeenCalledTimes(1);
-    expect(socket.connect).toHaveBeenCalledTimes(1);
-  });
-
-  it('a successful connect resets the reconnect-error count', async () => {
-    const { socket } = await signedInSocket();
-
-    socket.fireIo('reconnect_error', new Error('e1'));
-    socket.fireIo('reconnect_error', new Error('e2'));
-    connected(socket);
-    socket.fireIo('reconnect_error', new Error('e3'));
+    for (let i = 1; i <= 6; i++) socket.fireIo('reconnect_error', new Error(`e${i}`));
 
     expect(socket.disconnect).not.toHaveBeenCalled();
+    expect(socket.connect).not.toHaveBeenCalled();
   });
 
   it('the auth store re-reads the sign-in state when the socket session is refused', async () => {

@@ -22,7 +22,7 @@ function leafRules(css: string): Rule[] {
   const stack: string[] = [];
   const rules: Rule[] = [];
   let buf = '';
-  let hasChild: boolean[] = [];
+  const hasChild: boolean[] = [];
   for (const ch of src) {
     if (ch === '{') {
       stack.push(buf.trim());

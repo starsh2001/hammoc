@@ -77,7 +77,6 @@ import type {
 import { resolveEffectiveModel, sanitizeToolResultContent, effectiveModelIs1M, isAutoNative1MModel, realModelId, isFailedTaskToolResult } from '@hammoc/shared';
 import { engine1MOptions } from '../utils/engine1MContext.js';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
 import { watch, mkdirSync, writeFileSync, createWriteStream, type FSWatcher, type WriteStream } from 'fs';
 import { sessionService } from './sessionService.js';
@@ -141,6 +140,7 @@ function keyLabel(k: string): string {
 /** Strip control characters from custom free-text answers before PTY injection.
  *  CR/LF would be interpreted as Enter (premature submit), ANSI escapes as cursor keys. */
 function sanitizeCustomText(text: string): string {
+  // eslint-disable-next-line no-control-regex -- strips control characters on purpose: they would act as keys in the PTY
   return text.replace(/[\r\n\x1b\x00-\x1f]/g, '').trim();
 }
 

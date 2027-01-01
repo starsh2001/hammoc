@@ -1,7 +1,7 @@
 /**
  * Story BS-52 — the GroveSpec upgrade against real repositories and the real
  * bundled runtimes: a format-1 project written with the 0.30.1 bundle moves
- * onto 1.0.0 (runtime swap + GroveSpec's own migrations, each a commit), and
+ * onto 1.0.4 (runtime swap + GroveSpec's own migrations, each a commit), and
  * every refusal leaves the project exactly as it was.
  */
 
@@ -108,8 +108,8 @@ describe('GroveSpec upgrade (BS-52)', () => {
 
   it('offers the newest bundle to an older install, and nothing to a current one', async () => {
     await v1Project(root, ['done', 'approved', 'draft']);
-    expect(await grovespecUpgradeOffer(root)).toEqual({ from: '0.30.1', to: '1.0.0', migrates: true });
-    await fs.writeFile(path.join(root, '.grovespec', 'VERSION'), '1.0.0\n');
+    expect(await grovespecUpgradeOffer(root)).toEqual({ from: '0.30.1', to: '1.0.4', migrates: true });
+    await fs.writeFile(path.join(root, '.grovespec', 'VERSION'), '1.0.4\n');
     expect(await grovespecUpgradeOffer(root)).toBeUndefined();
     await fs.rm(path.join(root, '.grovespec', 'VERSION'));
     expect(await grovespecUpgradeOffer(root)).toBeUndefined();
@@ -125,16 +125,16 @@ describe('GroveSpec upgrade (BS-52)', () => {
     expect(result.upgraded).toBe(true);
     if (!result.upgraded) return;
     expect(result.from).toBe('0.30.1');
-    expect(result.to).toBe('1.0.0');
+    expect(result.to).toBe('1.0.4');
     const subjects = result.commits.map((c) => c.subject);
-    expect(subjects[0]).toBe('chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.0 (runtime and skills)');
+    expect(subjects[0]).toBe('chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.4 (runtime and skills)');
     expect(subjects.slice(1).every((s) => s.startsWith('migrate: '))).toBe(true);
     // 0.x → 1.0 ends with the format-2 stamp, then the nodes become specs (SPEC-N under docs/specs).
     expect(subjects.slice(-2)).toEqual([expect.stringMatching(/format 2/), 'migrate: nodes are specs (GroveSpec 1.0)']);
     // The commits are the branch's, in order, on top of where it was.
     expect((await p.git('log', '--format=%s', `${start}..HEAD`)).split('\n').reverse()).toEqual(subjects);
 
-    expect(await installedGrovespecRuntime(root)).toBe('1.0.0');
+    expect(await installedGrovespecRuntime(root)).toBe('1.0.4');
     expect(await fs.readFile(path.join(root, '.grovespec', 'config.yaml'), 'utf-8')).toMatch(/^version: 2$/m);
     for (const host of ['.claude', '.agents']) {
       const skills = await skillsOf(root, host);
@@ -148,7 +148,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
     // The unrelated edit is still the person's, uncommitted; nothing else is left over.
     expect(await p.git('status', '--porcelain')).toBe('M notes.txt');
     // The project now answers the 1.0 runtime.
-    const cli = path.join(await bundle('1.0.0'), '.grovespec', 'bin', 'grovespec.mjs');
+    const cli = path.join(await bundle('1.0.4'), '.grovespec', 'bin', 'grovespec.mjs');
     const { stdout } = await run(process.execPath, [cli, 'status', '--json'], { cwd: root });
     expect(JSON.parse(stdout).protocol).toBe('grovespec-status/v2');
   }, TIMEOUT);
@@ -161,7 +161,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
 
     const result = await runGrovespecUpgrade(root, undefined, IDLE);
 
-    expect(result).toMatchObject({ upgraded: false, reason: 'migration', step: 'packages', rollback: 'done', start, from: '0.30.1', to: '1.0.0' });
+    expect(result).toMatchObject({ upgraded: false, reason: 'migration', step: 'packages', rollback: 'done', start, from: '0.30.1', to: '1.0.4' });
     if (result.upgraded) return;
     expect(result.lines.join('\n')).toMatch(/TASK-2 is implemented/);
     expect(await p.head()).toBe(start);
@@ -181,7 +181,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
     const result = await runGrovespecUpgrade(root, undefined, IDLE);
 
     // Only the fourth step (`specs`) moves the tree: the steps before it committed, and all of it was undone.
-    expect(result).toMatchObject({ upgraded: false, reason: 'dirty-records', step: 'specs', rollback: 'done', start, from: '0.30.1', to: '1.0.0' });
+    expect(result).toMatchObject({ upgraded: false, reason: 'dirty-records', step: 'specs', rollback: 'done', start, from: '0.30.1', to: '1.0.4' });
     if (result.upgraded) return;
     expect(result.lines[0]).toMatch(/^uncommitted changes .*the tree.* — commit or set them aside first/);
     expect(result.lines.join('\n')).toMatch(/^\s+M docs\/tree\.md$/m);
@@ -193,7 +193,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
     // Committed, the same upgrade goes through.
     await p.git('commit', '-q', '-am', 'tree: a note');
     const again = await runGrovespecUpgrade(root, undefined, IDLE);
-    expect(again).toMatchObject({ upgraded: true, from: '0.30.1', to: '1.0.0' });
+    expect(again).toMatchObject({ upgraded: true, from: '0.30.1', to: '1.0.4' });
     if (!again.upgraded) return;
     expect(again.commits.map((c) => c.subject).at(-1)).toBe('migrate: nodes are specs (GroveSpec 1.0)');
   }, TIMEOUT);
@@ -226,7 +226,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
     const src = await bundle('0.30.1');
     await copyTree(path.join(src, '.grovespec'), path.join(root, '.grovespec'));
     expect(await runGrovespecUpgrade(root, undefined, IDLE)).toMatchObject({ upgraded: false, reason: 'not-a-repository' });
-    await fs.writeFile(path.join(root, '.grovespec', 'VERSION'), '1.0.0\n');
+    await fs.writeFile(path.join(root, '.grovespec', 'VERSION'), '1.0.4\n');
     expect(await runGrovespecUpgrade(root, undefined, IDLE)).toMatchObject({ upgraded: false, reason: 'up-to-date' });
     await expect(runGrovespecUpgrade(root, '9.9.9', IDLE)).rejects.toMatchObject({ code: 'NO_METHODOLOGY_VERSION' });
   }, TIMEOUT);
@@ -253,8 +253,8 @@ describe('GroveSpec upgrade (BS-52)', () => {
     const ignore = await fs.readFile(path.join(root, '.grovespec', '.gitignore'), 'utf-8');
     // npm drops every .gitignore from a package: an npm-installed Hammoc's bundle carries none.
     const npmDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gs-npm-'));
-    const npmBundle = path.join(npmDir, '1.0.0');
-    await copyTree(await bundle('1.0.0'), npmBundle);
+    const npmBundle = path.join(npmDir, '1.0.4');
+    await copyTree(await bundle('1.0.4'), npmBundle);
     await fs.rm(path.join(npmBundle, '.grovespec', '.gitignore'));
     vi.mocked(bundledVersionDirs).mockResolvedValueOnce([npmBundle]);
     try {
@@ -265,7 +265,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
       expect(await fs.readFile(path.join(root, '.grovespec', '.gitignore'), 'utf-8')).toBe(ignore);
       for (const n of ['LICENSE', 'NOTICE', 'TRADEMARK.md']) expect(await exists(path.join(root, '.grovespec', n))).toBe(false);
       expect(await p.git('show', '--name-only', '--format=', result.commits[0].sha)).not.toMatch(/^\.grovespec\/(\.gitignore|LICENSE|NOTICE|TRADEMARK\.md)$/m);
-      expect(await installedGrovespecRuntime(root)).toBe('1.0.0');
+      expect(await installedGrovespecRuntime(root)).toBe('1.0.4');
       expect(await p.git('status', '--porcelain')).toBe('');
     } finally {
       await fs.rm(npmDir, { recursive: true, force: true });
@@ -282,7 +282,7 @@ describe('GroveSpec upgrade (BS-52)', () => {
 
   it('swaps only the runtime when the format does not change', async () => {
     const p = await v2Project(root);
-    const src = await bundle('1.0.0');
+    const src = await bundle('1.0.4');
     await copyTree(path.join(src, '.grovespec'), path.join(root, '.grovespec'));
     await copyTree(path.join(src, '.claude'), path.join(root, '.claude'));
     await fs.writeFile(path.join(root, '.grovespec', 'VERSION'), '0.99.0\n');
@@ -290,12 +290,12 @@ describe('GroveSpec upgrade (BS-52)', () => {
     await p.git('config', 'user.email', 't@t');
     await p.commitAll('runtime 0.99.0');
 
-    expect(await grovespecUpgradeOffer(root)).toEqual({ from: '0.99.0', to: '1.0.0', migrates: false });
+    expect(await grovespecUpgradeOffer(root)).toEqual({ from: '0.99.0', to: '1.0.4', migrates: false });
     const result = await runGrovespecUpgrade(root, undefined, IDLE);
     expect(result.upgraded).toBe(true);
     if (!result.upgraded) return;
-    expect(result.commits.map((c) => c.subject)).toEqual(['chore(grovespec): upgrade GroveSpec 0.99.0 -> 1.0.0 (runtime and skills)']);
-    expect(await installedGrovespecRuntime(root)).toBe('1.0.0');
+    expect(result.commits.map((c) => c.subject)).toEqual(['chore(grovespec): upgrade GroveSpec 0.99.0 -> 1.0.4 (runtime and skills)']);
+    expect(await installedGrovespecRuntime(root)).toBe('1.0.4');
   }, TIMEOUT);
 
   it('moves an install whose setup never ran (no config) by the runtime swap alone — it has no records to migrate (BS-59)', async () => {
@@ -313,12 +313,12 @@ describe('GroveSpec upgrade (BS-52)', () => {
     await git('add', '-A');
     await git('commit', '-q', '-m', 'chore: initialize repository with GroveSpec runtime');
 
-    expect(await grovespecUpgradeOffer(root)).toEqual({ from: '0.30.1', to: '1.0.0', migrates: false });
+    expect(await grovespecUpgradeOffer(root)).toEqual({ from: '0.30.1', to: '1.0.4', migrates: false });
     const result = await runGrovespecUpgrade(root, undefined, IDLE);
-    expect(result).toMatchObject({ upgraded: true, from: '0.30.1', to: '1.0.0' });
+    expect(result).toMatchObject({ upgraded: true, from: '0.30.1', to: '1.0.4' });
     if (!result.upgraded) return;
-    expect(result.commits.map((c) => c.subject)).toEqual(['chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.0 (runtime and skills)']);
-    expect(await installedGrovespecRuntime(root)).toBe('1.0.0');
+    expect(result.commits.map((c) => c.subject)).toEqual(['chore(grovespec): upgrade GroveSpec 0.30.1 -> 1.0.4 (runtime and skills)']);
+    expect(await installedGrovespecRuntime(root)).toBe('1.0.4');
     expect(await exists(path.join(root, '.grovespec', 'config.yaml'))).toBe(false);
     expect(await git('status', '--porcelain')).toBe('');
   }, TIMEOUT);

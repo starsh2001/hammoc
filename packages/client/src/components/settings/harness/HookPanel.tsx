@@ -30,7 +30,7 @@ import { useHarnessHookStore } from '../../../stores/harnessHookStore';
 import { useFileStore } from '../../../stores/fileStore';
 import { getSocket } from '../../../services/socket';
 import { ApiError } from '../../../services/api/client';
-import { generateUUID } from '../../../utils/uuid';
+import { createNewSessionId } from '../../../utils/createdSessions';
 import { navigateToFixSession, LINT_RULE_SNIPPET } from '../../../utils/harnessFixNavigation';
 import { HookEditor } from './HookEditor';
 import { HookCopyTypeWarningDialog } from './HookCopyTypeWarningDialog';
@@ -429,7 +429,7 @@ export function HookPanel({ projectSlug, onOpenLintPreferences }: Props) {
   };
 
   const handleNewSession = () => {
-    const newSessionId = generateUUID();
+    const newSessionId = createNewSessionId();
     dismissBanner();
     navigate(`/project/${projectSlug}/session/${encodeURIComponent(newSessionId)}`);
   };

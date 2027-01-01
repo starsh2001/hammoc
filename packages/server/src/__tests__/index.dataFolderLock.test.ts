@@ -79,7 +79,7 @@ vi.mock('../services/orphanEngineCleanup.js', () => ({ cleanupOrphanEngines: vi.
 
 class ExitCalled extends Error {}
 const EVENTS = ['uncaughtException', 'unhandledRejection', 'exit', 'SIGTERM', 'SIGINT'] as const;
-let listenersBefore: Map<string, Function[]>;
+let listenersBefore: Map<string, Array<(...args: never[]) => unknown>>;
 let exitSpy: ReturnType<typeof vi.spyOn>;
 const argvBefore = process.argv;
 

@@ -20,11 +20,10 @@ import { Server as SocketIOServer } from 'socket.io';
 import { io as ioc, Socket as ClientSocket } from 'socket.io-client';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import type { PromptChainItem } from '@hammoc/shared';
-import { initializeWebSocket, getActiveStreamMetaByProject, getChainItems, spawnSessionTurn, pushChainItems } from '../websocket.js';
+import { initializeWebSocket, getChainItems, spawnSessionTurn, pushChainItems } from '../websocket.js';
 import { engineFallbackService } from '../../services/engineFallbackService.js';
 import { projectService } from '../../services/projectService.js';
 import { preferencesService } from '../../services/preferencesService.js';
-import { relocationGate } from '../../services/projectRelocationGate.js';
 
 const { mockState } = vi.hoisted(() => {
   const mockState = {
@@ -299,9 +298,6 @@ async function waitFor(cond: () => boolean, timeoutMs = 4000): Promise<boolean> 
   }
   return true;
 }
-// 1×1 transparent PNG.
-const PNG = { mimeType: 'image/png', name: 'a.png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=' };
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Callbacks = any;
 /** A send that completes cleanly. */
@@ -309,13 +305,6 @@ const completes = (extra: Record<string, unknown> = {}) => async (_c: unknown, c
   cb.onComplete({ id: 'm-1', sessionId: '', content: 'done', lastMessage: 'done', done: true, ...extra });
   return { done: true, ...extra };
 };
-/** A send that stays open until the turn is aborted. */
-const hangs = (opts: { abortController?: AbortController }) =>
-  new Promise((resolve) => opts.abortController?.signal.addEventListener('abort', () => resolve({ done: false })));
-const sendsOf = (content: string) => mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === content).length;
-/** The options a recorded engine send got (sendMessageWithCallbacks' third argument). */
-const sendOptionsOf = (content: string) =>
-  mockState.sendImpl.mock.calls.filter((c: unknown[]) => c[0] === content).map((c: unknown[]) => c[2] as { images?: Array<{ name: string }> });
 
 describe('RU-10.2.2 v2 verify16 #31 — snippet sends carry the screen language', () => {
   let httpServer: HttpServer;

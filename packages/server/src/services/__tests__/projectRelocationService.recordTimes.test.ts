@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const home = os.homedir(); // the per-worker sandbox
 process.env.CODEX_HOME = path.join(home, '.codex');
@@ -41,8 +42,13 @@ const times: Record<string, Date> = {
   aaaaaaaa: new Date('2026-01-05T10:00:00.000Z'), // oldest
   bbbbbbbb: new Date('2026-03-05T10:00:00.000Z'), // newest
   cx000001: new Date('2026-02-05T10:00:00.000Z'), // Codex, in between
+  cx000002: new Date('2026-02-20T10:00:00.000Z'), // Codex, idle — kept compressed (ISSUE-198)
 };
 const rollout = path.join(home, '.codex', 'sessions', '2026', '02', '05', 'rollout-2026-02-05T10-00-00-cx000001.jsonl');
+// Codex keeps an idle thread as `<rollout>.zst` while Hammoc's index still names the `.jsonl`.
+const packedName = path.join(home, '.codex', 'sessions', '2026', '02', '20', 'rollout-2026-02-20T10-00-00-cx000002.jsonl');
+const packed = `${packedName}.zst`;
+const unpack = (file: string) => zlib.zstdDecompressSync(fs.readFileSync(file)).toString('utf8');
 
 const userLine = (text: string) => JSON.stringify({ type: 'user', cwd: fromPath, sessionId: 'x', message: { role: 'user', content: text } });
 const assistantLine = (text: string) => JSON.stringify({ type: 'assistant', cwd: fromPath, sessionId: 'x', message: { role: 'assistant', content: [{ type: 'text', text }] } });
@@ -75,16 +81,19 @@ beforeAll(async () => {
   }
   fs.mkdirSync(path.dirname(rollout), { recursive: true });
   fs.writeFileSync(rollout, `${JSON.stringify({ type: 'session_meta', payload: { id: 'cx000001', cwd: fromPath } })}\n`);
+  fs.mkdirSync(path.dirname(packed), { recursive: true });
+  fs.writeFileSync(packed, zlib.zstdCompressSync(Buffer.from(`${JSON.stringify({ type: 'session_meta', payload: { id: 'cx000002', cwd: fromPath } })}\n`)));
 
   const entry = (sessionId: string, extra: Record<string, unknown> = {}) => ({
     sessionId, firstPrompt: `prompt ${sessionId}`, messageCount: 2, created: times[sessionId].toISOString(), modified: times[sessionId].toISOString(), projectPath: fromPath, ...extra,
   });
   fs.writeFileSync(path.join(dir, 'sessions-index.json'), JSON.stringify({
     version: 1,
-    entries: [entry('aaaaaaaa'), entry('bbbbbbbb'), entry('cx000001', { provider: 'codex', codexRolloutPath: rollout })],
+    entries: [entry('aaaaaaaa'), entry('bbbbbbbb'), entry('cx000001', { provider: 'codex', codexRolloutPath: rollout }), entry('cx000002', { provider: 'codex', codexRolloutPath: packedName })],
   }));
   for (const id of ['aaaaaaaa', 'bbbbbbbb']) fs.utimesSync(path.join(dir, `${id}.jsonl`), times[id], times[id]);
   fs.utimesSync(rollout, times.cx000001, times.cx000001);
+  fs.utimesSync(packed, times.cx000002, times.cx000002);
   await getProjectRelocationService(); // warm the lazily wired service (dynamic imports)
 }, 120_000);
 
@@ -92,6 +101,7 @@ afterAll(() => {
   relocationGate.resetForTests();
   fs.rmSync(base, { recursive: true, force: true });
   fs.rmSync(rollout, { force: true });
+  fs.rmSync(packed, { force: true });
 });
 
 describe('a relocation keeps the conversations\' last activity (RU-09.1.2 v2 verify28 new-A · verify29 new-A)', { timeout: 120_000 }, () => {
@@ -100,7 +110,7 @@ describe('a relocation keeps the conversations\' last activity (RU-09.1.2 v2 ver
       page: rows(await sessionService.listSessionsBySlug(fromSlug, { limit: 20 })),
       full: rows(await sessionService.listSessionsBySlug(fromSlug, {})),
     };
-    expect(before.page.map(([id]) => id)).toEqual(['bbbbbbbb', 'cx000001', 'aaaaaaaa']);
+    expect(before.page.map(([id]) => id)).toEqual(['bbbbbbbb', 'cx000002', 'cx000001', 'aaaaaaaa']);
     await SessionService.settleIndexWrites([fromSlug]);
     const indexBefore = indexTimes(fromSlug);
     const rolloutSize = fs.statSync(rollout).size;
@@ -122,6 +132,10 @@ describe('a relocation keeps the conversations\' last activity (RU-09.1.2 v2 ver
     expectJustPast(mtimeOf(path.join(moved, 'aaaaaaaa.jsonl')), times.aaaaaaaa.getTime());
     expectJustPast(mtimeOf(path.join(moved, 'bbbbbbbb.jsonl')), times.bbbbbbbb.getTime());
     expectJustPast(mtimeOf(rollout), times.cx000001.getTime());
+    // The compressed rollout too: rewritten, still compressed, its last activity kept (ISSUE-198).
+    expect(fs.existsSync(packedName)).toBe(false);
+    expect(unpack(packed)).toContain(JSON.stringify(toPath).slice(1, -1));
+    expectJustPast(mtimeOf(packed), times.cx000002.getTime());
 
     // Two reads of each path: same order and times as before the move (to the step), and the index too.
     for (let i = 0; i < 2; i++) {

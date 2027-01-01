@@ -46,6 +46,7 @@ vi.mock('fs', () => ({
 
 vi.mock('../../services/sessionBufferManager.js', () => ({
   sessionBufferManager: {
+    release: vi.fn(), reclaim: vi.fn().mockResolvedValue(undefined), verifyTakenOver: vi.fn().mockResolvedValue(true), // Story 66.2: buffer retention
     // SR-A v2 #7: a turn end drops the buffer of a session nobody is viewing.
     destroy: vi.fn(),
     setCanonicalReplacedListener: vi.fn(),
@@ -56,6 +57,9 @@ vi.mock('../../services/sessionBufferManager.js', () => ({
     get: vi.fn().mockReturnValue(undefined),
     reloadFromJSONL: vi.fn().mockResolvedValue([]),
     loadOnce: vi.fn(), // RU-01.2.1 v2 #59 (undefined = no first load)
+    fillOnce: vi.fn(), // Story 66.4 (undefined = nothing to read for)
+    reading: vi.fn(() => false), // Story 66.4
+    confirmNoHistory: vi.fn(), // Story 66.4
     // Story 57.2 edition bookkeeping — no buffer here, so no edition is stamped.
     stampSend: vi.fn().mockReturnValue(undefined),
     lastSent: vi.fn().mockReturnValue(undefined),

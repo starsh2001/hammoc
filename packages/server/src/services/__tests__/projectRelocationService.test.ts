@@ -225,7 +225,12 @@ function harness(): Harness {
     invalidateCodexCache: async (slug) => {
       calls.push(`cache:codex:${slug}`);
     },
-    invalidateClaudeCache: () => calls.push('cache:claude'),
+    // Story 66.2: resolves a turn later, as removing the on-disk copies does — the cleanup waits for it.
+    invalidateClaudeCache: async (dir) => {
+      calls.push(`cache:claude:${path.basename(dir)}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      calls.push(`cache:claude:${path.basename(dir)}:gone`);
+    },
     dropSessionBuffers: () => calls.push('buffers:drop'),
     relocateRunnerObserver: () => calls.push('observer'),
     relocateRunnerWatches: (m) => calls.push(`watches:${m.fromSlug}->${m.toSlug}`),
@@ -339,7 +344,7 @@ describe('plan (AC4–8)', () => {
     expect(await s.plan(FROM_SLUG, taken)).toMatchObject({ rejected: 'invalid-path', details: { code: 'DEST_EXISTS' } });
     if (process.platform === 'win32') {
       // Rooted but drive-less: it would resolve against the server's own drive.
-      expect(await s.plan(FROM_SLUG, '\elsewhere')).toMatchObject({ rejected: 'invalid-path', details: { code: 'NOT_ABSOLUTE' } });
+      expect(await s.plan(FROM_SLUG, '\\elsewhere')).toMatchObject({ rejected: 'invalid-path', details: { code: 'NOT_ABSOLUTE' } });
     }
     expect(h.tool.planMove).not.toHaveBeenCalled();
   });
@@ -436,7 +441,11 @@ describe('apply — the pre-response stages (AC9)', () => {
       'codex:park',
       `selections:${FROM_SLUG}->${TO_SLUG}`,
       `cache:codex:${TO_SLUG}`,
-      'cache:claude',
+      // Story 66.2: the old and the new folder's Claude copies, each gone before the next step
+      `cache:claude:${FROM_SLUG}`,
+      `cache:claude:${FROM_SLUG}:gone`,
+      `cache:claude:${TO_SLUG}`,
+      `cache:claude:${TO_SLUG}:gone`,
       // SR-C v2 #6: open conversations' in-memory history was parsed under the old slug
       'buffers:drop',
       'ledger:harden',
@@ -552,6 +561,11 @@ describe('failure (AC16) and unfinished moves (AC12)', () => {
     expect(c.indexOf(`runners:reload:${FROM_SLUG}`)).toBeLessThan(resume);
     expect(resume).toBeLessThan(c.indexOf('emit:project:relocation-failed'));
     expect(h.events.at(-1)?.data).toMatchObject({ code: 'SOURCE_BUSY', journalId: 'j9', rollbackIncomplete: false, projectSlug: FROM_SLUG });
+    // Story 66.2: both slugs' Claude copies are gone before the open conversations' buffers drop.
+    for (const slug of [FROM_SLUG, TO_SLUG]) {
+      expect(c.indexOf(`cache:claude:${slug}:gone`)).toBeGreaterThan(-1);
+      expect(c.indexOf(`cache:claude:${slug}:gone`)).toBeLessThan(c.indexOf('buffers:drop'));
+    }
     expect(relocationGate.isUnfinishedSlug(FROM_SLUG)).toBe(false);
     expect(relocationGate.isActive()).toBe(false);
   });

@@ -33,7 +33,7 @@ Build the shared package before the first development run. If you later edit `pa
 
 ### 1.2 System Requirements
 
-- **Node.js** >= 22.0.0 with **npm** (latest Node.js 22 patch recommended; for source development, use a Node.js 22 patch at least 22.13.0)
+- **Node.js** >= 22.0.0 with **npm** (latest Node.js 22 patch recommended — reading Codex conversations that Codex has compressed needs 22.15 or later, §16.12; for source development, use a Node.js 22 patch at least 22.13.0)
 - **At least one connected engine** — Claude, Codex, or both:
   - **Claude** — Connect a Claude account or an Anthropic API key during onboarding. Hammoc includes the Claude runtime; a separate Claude Code CLI installation is not required
   - **Codex** — Press **Install** during onboarding (or in Settings › Account) and Hammoc downloads its own pinned copy of Codex (a download of up to about 170 MB) on the machine running Hammoc, then sign in with your ChatGPT account. A separately installed Codex CLI is not required (§2.27)

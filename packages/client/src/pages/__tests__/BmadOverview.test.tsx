@@ -154,7 +154,7 @@ describe('BmadOverview', () => {
   it('renders BMad section with badge alongside base dashboard for BMad projects', () => {
     setupMocks({ project: bmadProject, data: mockBmadData });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     expect(screen.getByText('BMad v4')).toBeInTheDocument();
     expect(screen.getByTestId('project-dashboard-page')).toBeInTheDocument();
@@ -164,7 +164,7 @@ describe('BmadOverview', () => {
   it('renders only base dashboard for non-BMad projects', () => {
     setupMocks({ project: nonBmadProject });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     expect(screen.getByTestId('project-dashboard-page')).toBeInTheDocument();
     expect(screen.queryByText('BMad v4')).not.toBeInTheDocument();
@@ -174,7 +174,7 @@ describe('BmadOverview', () => {
   it('shows BMad skeleton during loading alongside base dashboard', () => {
     setupMocks({ project: bmadProject, isLoading: true });
 
-    const { container } = render(<BmadOverview />);
+    const { container } = render(<BmadOverview runs={null} />);
 
     const pulseElements = container.querySelectorAll('.animate-pulse');
     expect(pulseElements.length).toBeGreaterThan(0);
@@ -185,7 +185,7 @@ describe('BmadOverview', () => {
   it('shows inline BMad error alongside base dashboard on error', () => {
     setupMocks({ project: bmadProject, error: '스캔 실패' });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.getByText('스캔 실패')).toBeInTheDocument();
@@ -196,7 +196,7 @@ describe('BmadOverview', () => {
   it('shows the stale notice instead of the error card when cached data is visible', () => {
     setupMocks({ project: bmadProject, data: mockBmadData, error: '스캔 실패' });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     expect(screen.getByTestId('methodology-stale-notice')).toBeInTheDocument();
     expect(screen.queryByTestId('methodology-load-error')).not.toBeInTheDocument();
@@ -210,7 +210,7 @@ describe('BmadOverview', () => {
   it('calls retry when retry button is clicked', () => {
     setupMocks({ project: bmadProject, error: '에러 발생' });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     fireEvent.click(screen.getByText('다시 시도'));
     expect(mockRetry).toHaveBeenCalledTimes(1);
@@ -220,7 +220,7 @@ describe('BmadOverview', () => {
   it('shows document status, epic progress, and summary on success', () => {
     setupMocks({ project: bmadProject, data: mockBmadData });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     // BMad badge
     expect(screen.getByText('BMad v4')).toBeInTheDocument();
@@ -249,7 +249,7 @@ describe('BmadOverview', () => {
       },
     });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     const notice = screen.getByTestId('bmad-read-notice');
     expect(notice).toHaveTextContent('BMad v4 파일 읽기 오류');
@@ -261,7 +261,7 @@ describe('BmadOverview', () => {
   it('does not render BMad cards for non-BMad projects', () => {
     setupMocks({ project: nonBmadProject });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     expect(screen.queryByText('문서 현황')).not.toBeInTheDocument();
     expect(screen.queryByText('에픽 진행률')).not.toBeInTheDocument();
@@ -271,7 +271,7 @@ describe('BmadOverview', () => {
   it('shows skeleton during loading state', () => {
     setupMocks({ project: bmadProject, isLoading: true });
 
-    const { container } = render(<BmadOverview />);
+    const { container } = render(<BmadOverview runs={null} />);
 
     // Skeleton should render with animate-pulse
     expect(container.querySelector('.animate-pulse')).toBeInTheDocument();
@@ -286,7 +286,7 @@ describe('BmadOverview', () => {
     localStorage.clear();
     setupMocks({ project: bmadProject, data: mockBmadData });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
 
     expect(screen.getByTestId('methodology-engine-select')).toBeInTheDocument();
 
@@ -308,7 +308,7 @@ describe('BmadOverview', () => {
     localStorage.clear();
     setupMocks({ project: bmadProject, data: mockBmadData });
 
-    render(<BmadOverview />);
+    render(<BmadOverview runs={null} />);
     const { startSessionWithPrompt } = await import('../../utils/startSessionWithPrompt');
     fireEvent.click(screen.getByText('백엔드 아키텍처'));
 

@@ -90,6 +90,7 @@ export function toEngineJson(source: string): string {
   const lines = out.split(/(?<=\n)/);
   const kept = lines
     .filter((line) => !(line.includes(DROPPED) && line.replaceAll(DROPPED, '').trim() === ''))
+    // eslint-disable-next-line no-control-regex -- NUL is the in-band DROPPED marker this pass removes
     .map((line) => line.replace(/[ \t]*\u0000+/g, ''));
   const result = bom + kept.join('');
   const strict = parseEngineJson(result);

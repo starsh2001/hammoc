@@ -740,11 +740,11 @@ description: A shared skill
         // Caller passes { withFileTypes: true } in scanClaudeCommands.
         const optsObj = opts as { withFileTypes?: boolean } | undefined;
         if (optsObj?.withFileTypes) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           return entries.map((e) => ({
             name: e.name,
             isFile: () => e.isFile,
             isDirectory: () => !e.isFile,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- readdir is overloaded; this one mock answers both its Dirent and its string form
           })) as any;
         }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1297,6 +1297,19 @@ commands:
         expect(commandService.parseSkillFrontmatter('---\n---\nbody\n')).toBeNull();
         expect(commandService.parseSkillFrontmatter(`${BOM}---\n---\nbody\n`)).toBeNull();
         expect(commandService.parseSkillFrontmatter('---\nname: [bad\n---\n')).toBeNull();
+      });
+
+      it('reads an unquoted value holding ": " the way Claude Code does (GroveSpec 0.30.1 skills)', () => {
+        // Strict YAML refuses these blocks; the engine reads each such line's whole rest as the value.
+        expect(commandService.parseSkillFrontmatter(
+          '---\nname: grovespec-next\ndescription: Picks the next step. Two modes: by default it asks.\nuser-invocable: false\n---\nbody\n',
+        )).toEqual({ name: 'grovespec-next', description: 'Picks the next step. Two modes: by default it asks.', 'user-invocable': false });
+        expect(commandService.parseSkillFrontmatter(
+          `${BOM}---\r\nname: x\r\ndescription: First: one, the "#2" #2 one\r\nargument-hint: mode: fast\r\n---\r\n`,
+        )).toEqual({ name: 'x', description: 'First: one, the "#2" #2 one', 'argument-hint': 'mode: fast' });
+        // Nothing to quote, or still broken once quoted: no frontmatter, as before.
+        expect(commandService.parseSkillFrontmatter('---\nname: x\ndescription: Ends with key:\n---\n')).toBeNull();
+        expect(commandService.parseSkillFrontmatter('---\nname: [bad\ndescription: a: b\n---\n')).toBeNull();
       });
 
       it('treats a BOM block whose YAML is not a mapping as no frontmatter', () => {

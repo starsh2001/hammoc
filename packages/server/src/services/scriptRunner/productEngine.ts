@@ -666,6 +666,12 @@ export class ProductScriptEngine implements ScriptEngine {
       // sends out, so the wait only covers what the engine began on its own.
       await evictResidentEngine(sessionId, { afterGeneration: abortController.signal });
       this.throwIfAborted(args.abortSignal);
+      // Story 66.4 (QA REL-002): this turn's own lines start when its engine does, not at the
+      // claim — the follow-up waited out above wrote its answer after the claim. The history
+      // a read of this stream places (the hydration below, a join's) stops at stream.startedAt,
+      // so it moves here and that answer counts as a prior turn — as a fork's rekey moves it
+      // once the history copy is done (rekeyStream).
+      stream.startedAt = Date.now();
       // After a restart (or once every viewer left) the buffer is new and
       // empty — load the prior turns so a viewer joining mid-turn sees them.
       await hydrateSessionBuffer(sessionId, this.opts.projectSlug);

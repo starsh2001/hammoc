@@ -16,6 +16,8 @@ import { peekSessionSelection, clearSessionSelection } from '../utils/sessionSel
 import { isEngine1MContextDisabled, isModel1MUnavailable } from '../utils/engine1MContext.js';
 import { codexHomeDir } from '../utils/codexHome.js';
 import { claudeConfigDir } from '../utils/claudeConfigDir.js';
+import { readSessionsIndexJson } from '../utils/sessionsIndexCache.js';
+import { timeRequestStage } from '../utils/requestTiming.js';
 import type {
   SessionInfo,
   SessionsIndex,
@@ -47,6 +49,7 @@ import {
   readCodexForkBase,
   type CodexRolloutLocator,
 } from './codexHistoryParser.js';
+import { existingRolloutForm, isCompressedRollout, openRolloutStream, rolloutIdentity } from './codexRolloutFile.js';
 import { relocationGate } from './projectRelocationGate.js';
 import {
   buildRawMessageTree,
@@ -132,10 +135,17 @@ async function statUnlessGone(filePath: string): Promise<Stats | null> {
   }
 }
 
+/** A metadata line longer than this is not parsed — its setting counts as unknown. */
+const MAX_METADATA_LINE_BYTES = 2 * 1024 * 1024;
+
 /** Read metadata from the file end without a total byte cap or giant-line allocation. */
 async function* readRolloutRecordsBackwards(
   rolloutPath: string, needles: readonly string[]
 ): AsyncGenerator<Record<string, unknown>> {
+  if (isCompressedRollout(rolloutPath)) {
+    yield* readCompressedRolloutRecordsBackwards(rolloutPath, needles);
+    return;
+  }
   const handle = await fs.open(rolloutPath, 'r');
   try {
     let position = (await handle.stat()).size;
@@ -162,7 +172,7 @@ async function* readRolloutRecordsBackwards(
         if (record) yield record;
       }
       if (!skipLargeLine) {
-        if (end + partial.length > 2 * 1024 * 1024) {
+        if (end + partial.length > MAX_METADATA_LINE_BYTES) {
           partial = Buffer.alloc(0);
           skipLargeLine = true;
         } else partial = Buffer.concat([block.subarray(0, end), partial]);
@@ -175,6 +185,49 @@ async function* readRolloutRecordsBackwards(
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * ISSUE-198: the same records, newest first, from a zstd rollout — which reads only forward. The
+ * matching records are gathered in order and handed out reversed; a giant matching line ends the
+ * backward walk in the plain reader, so it drops everything gathered before it here.
+ */
+async function* readCompressedRolloutRecordsBackwards(
+  rolloutPath: string, needles: readonly string[]
+): AsyncGenerator<Record<string, unknown>> {
+  // A compressed rollout is not written to, so one read serves every later session join.
+  const st = await fs.stat(rolloutPath);
+  const key = `${rolloutPath}\0${needles.join('\0')}`;
+  let records = compressedRecordMemo.get(key);
+  if (!records || records.mtimeMs !== st.mtimeMs || records.size !== st.size) {
+    records = { mtimeMs: st.mtimeMs, size: st.size, list: await collectCompressedRolloutRecords(rolloutPath, needles) };
+    compressedRecordMemo.delete(key);
+    compressedRecordMemo.set(key, records);
+    if (compressedRecordMemo.size > 16) compressedRecordMemo.delete(compressedRecordMemo.keys().next().value as string);
+  }
+  for (let i = records.list.length - 1; i >= 0; i--) yield records.list[i];
+}
+
+const compressedRecordMemo = new Map<string, { mtimeMs: number; size: number; list: Record<string, unknown>[] }>();
+
+async function collectCompressedRolloutRecords(rolloutPath: string, needles: readonly string[]): Promise<Record<string, unknown>[]> {
+  const stream = openRolloutStream(rolloutPath);
+  const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const records: Record<string, unknown>[] = [];
+  try {
+    for await (const line of lines) {
+      if (!needles.some((needle) => line.includes(needle))) continue;
+      if (Buffer.byteLength(line) > MAX_METADATA_LINE_BYTES) {
+        records.length = 0;
+        continue;
+      }
+      try { records.push(JSON.parse(line)); } catch { /* not a record */ }
+    }
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+  return records;
 }
 
 /**
@@ -474,8 +527,9 @@ export class SessionService {
         const tmpPath = `${jsonlPath}.tmp`;
         writeFileSync(tmpPath, out.join('\n'), 'utf8');
         renameSync(tmpPath, jsonlPath);
-        // A rewrite, not an append — the incremental cache must rebuild (Story 57.1).
-        claudeTranscriptCache.invalidate(jsonlPath);
+        // A rewrite, not an append — the incremental cache must rebuild (Story 57.1). Story
+        // 66.2: the on-disk copy is removed ahead of the next read (same per-transcript order).
+        void claudeTranscriptCache.invalidate(jsonlPath);
       }
     }
 
@@ -507,7 +561,7 @@ export class SessionService {
     const jsonlPath = path.join(this.getSessionsDir(projectPath), `${sessionId}.jsonl`);
     if (!existsSync(jsonlPath)) return 0;
 
-    const records = await claudeTranscriptCache.getRecords(jsonlPath);
+    const records = await claudeTranscriptCache.getRecords(jsonlPath, undefined, { reader: 'relink' });
     const present = new Set<string>();
     const parentOf = new Map<string, string | null>();
     for (const r of records) {
@@ -598,8 +652,9 @@ export class SessionService {
       return 0;
     }
     await fs.rename(tmpPath, jsonlPath);
-    // A rewrite, not an append — the incremental cache must rebuild (Story 57.1).
-    claudeTranscriptCache.invalidate(jsonlPath);
+    // A rewrite, not an append — the incremental cache must rebuild (Story 57.1). Story
+    // 66.2: the on-disk copy is removed ahead of the next read (same per-transcript order).
+    void claudeTranscriptCache.invalidate(jsonlPath);
     log.info(`relinkOrphanedRecords: re-attached ${changed} record(s) whose parent is missing in ${sessionId}`);
     return changed;
   }
@@ -692,6 +747,10 @@ export class SessionService {
     const tmpPath = `${jsonlPath}.tmp.${Date.now()}`;
     writeFileSync(tmpPath, out.join('\n'), 'utf8');
     renameSync(tmpPath, jsonlPath);
+    // A rewrite, not an append (Story 66.2): the shrunken size alone does not always reach the
+    // cache, and an on-disk copy outlives the process. The memory entry goes now; the copy is
+    // removed ahead of the next read of this transcript (same per-transcript order).
+    void claudeTranscriptCache.invalidate(jsonlPath);
     return true;
   }
 
@@ -709,8 +768,7 @@ export class SessionService {
     const indexPath = this.getSessionsIndexPath(projectPath);
 
     try {
-      const content = await fs.readFile(indexPath, 'utf-8');
-      const index: SessionsIndex = JSON.parse(content);
+      const index = (await readSessionsIndexJson(indexPath)) as SessionsIndex;
 
       if (!index.entries || !Array.isArray(index.entries)) {
         return [];
@@ -772,8 +830,7 @@ export class SessionService {
     const indexPath = path.join(projectDir, 'sessions-index.json');
 
     try {
-      const content = await fs.readFile(indexPath, 'utf-8');
-      const index = JSON.parse(content);
+      const index = (await readSessionsIndexJson(indexPath)) as { originalPath?: string };
       return index.originalPath || null;
     } catch {
       return null;
@@ -945,7 +1002,12 @@ export class SessionService {
 
     const codex = [...index.values()].filter((e) => e.provider === 'codex');
     const rollouts = await this.pMapWithLimit(
-      codex, (e) => (e.codexRolloutPath ? fs.stat(e.codexRolloutPath).catch(() => null) : Promise.resolve(null)), 8,
+      codex, async (e) => {
+        if (!e.codexRolloutPath) return null;
+        // ISSUE-198: Codex compresses an idle rollout to `.jsonl.zst` (keeping its mtime).
+        const other = isCompressedRollout(e.codexRolloutPath) ? rolloutIdentity(e.codexRolloutPath) : `${e.codexRolloutPath}.zst`;
+        return fs.stat(e.codexRolloutPath).catch(() => fs.stat(other).catch(() => null));
+      }, 8,
     );
     codex.forEach((e, i) => {
       if (running(e.sessionId)) {
@@ -1019,7 +1081,6 @@ export class SessionService {
       groupOf,
     } = params;
     const nowIso = new Date().toISOString();
-    const nowMs = new Date(nowIso).getTime();
     const queryLower = query?.toLowerCase();
     // Sort tiers: pinned > streaming (activity is "now") > most recent activity;
     // ties (concurrent streams share "now") break by most recently started turn.
@@ -1049,8 +1110,7 @@ export class SessionService {
       // Load sessions-index.json as metadata cache (non-blocking)
       const indexMap = new Map<string, SessionIndexEntry>();
       try {
-        const indexContent = await fs.readFile(indexPath, 'utf-8');
-        const index: SessionsIndex = JSON.parse(indexContent);
+        const index = (await readSessionsIndexJson(indexPath)) as SessionsIndex;
         if (index.entries && Array.isArray(index.entries)) {
           for (const entry of index.entries) {
             indexMap.set(entry.sessionId, entry);
@@ -1067,13 +1127,13 @@ export class SessionService {
         if (cached && !cached.firstPrompt && cached.provider !== 'codex') indexMap.delete(sid);
       }
 
-      const files = await fs.readdir(projectDir);
+      const files = await timeRequestStage('sessions.list', () => fs.readdir(projectDir));
       const jsonlFiles = files.filter(f => f.endsWith('.jsonl'));
 
       // Sort keys follow the list's one time rule (RU-09.1.2 v2 #52); the rows below reuse them.
-      const activity = await this.resolveListActivity(
+      const activity = await timeRequestStage('sessions.activity', () => this.resolveListActivity(
         projectSlug, projectDir, jsonlFiles.map(f => f.replace('.jsonl', '')), indexMap, activeStreamStartTimes, nowIso,
-      );
+      ), jsonlFiles.length);
       const fileEntries: { file: string; sessionId: string; mtimeMs: number }[] = [];
       for (const file of jsonlFiles) {
         const sessionId = file.replace('.jsonl', '');
@@ -1290,8 +1350,7 @@ export class SessionService {
 
     let indexEntries: SessionIndexEntry[] = [];
     try {
-      const content = await fs.readFile(indexPath, 'utf-8');
-      const index: SessionsIndex = JSON.parse(content);
+      const index = (await readSessionsIndexJson(indexPath)) as SessionsIndex;
       if (index.entries && Array.isArray(index.entries)) indexEntries = index.entries;
     } catch {
       // Index file doesn't exist or is invalid - continue with file scan
@@ -1300,15 +1359,15 @@ export class SessionService {
     // null = the directory could not be read: keep what the index has
     let jsonlIds: string[] | null = null;
     try {
-      jsonlIds = (await fs.readdir(projectDir)).filter(f => f.endsWith('.jsonl')).map(f => f.replace('.jsonl', ''));
+      jsonlIds = (await timeRequestStage('sessions.list', () => fs.readdir(projectDir))).filter(f => f.endsWith('.jsonl')).map(f => f.replace('.jsonl', ''));
     } catch {
       // Failed to read directory - return what we have from index
     }
     // The page path's time rule too (RU-09.1.2 v2 #52) — an unreadable directory keeps the
     // index's times for its Claude entries.
-    const activity = await this.resolveListActivity(
+    const activity = await timeRequestStage('sessions.activity', () => this.resolveListActivity(
       projectSlug, projectDir, jsonlIds ?? [], new Map(indexEntries.map((e) => [e.sessionId, e])), activeStreamStartTimes, nowIso,
-    );
+    ), jsonlIds?.length ?? 0);
 
     // The page path's rules, so a refresh does not change the list (RU-09.1.2 v2 #9, #20):
     // a Claude session is listed by its file — an entry whose file is gone (deleted, or a
@@ -1581,7 +1640,7 @@ export class SessionService {
 
   /** The thread a codex session's fork history is cut from (its rollout's first line); null if none. */
   private async codexForkSourceOf(sessionId: string, cachedPath?: string): Promise<string | null> {
-    const rollout = cachedPath && existsSync(cachedPath) ? cachedPath : await this.findCodexRolloutFile(sessionId).catch(() => null);
+    const rollout = (cachedPath && existingRolloutForm(cachedPath)) || await this.findCodexRolloutFile(sessionId).catch(() => null);
     if (!rollout) return null;
     return (await readCodexForkBase(rollout).catch(() => null))?.threadId ?? null;
   }
@@ -1653,7 +1712,8 @@ export class SessionService {
     const isCodex = entry?.provider === 'codex';
     const filePath = this.getSessionFilePath(projectSlug, sessionId);
     await this.unlinkTranscript(filePath, isCodex);
-    claudeTranscriptCache.invalidate(filePath);
+    // Story 66.2: the on-disk copy goes with it, ahead of any later read of this id.
+    void claudeTranscriptCache.invalidate(filePath);
     await this.removeSessionFolder(projectSlug, sessionId);
     if (!isCodex) await this.removeClaudeEngineFolders(sessionId);
     // Story 27.2: Clean up stored images for the deleted session
@@ -1713,7 +1773,7 @@ export class SessionService {
       try {
         const filePath = this.getSessionFilePath(projectSlug, sessionId);
         await this.unlinkTranscript(filePath, !!codexEntry);
-        claudeTranscriptCache.invalidate(filePath);
+        void claudeTranscriptCache.invalidate(filePath);
         if (codexEntry) {
           deletedIds.add(sessionId);
           codexDeleting.set(sessionId, codexEntry);
@@ -1948,8 +2008,7 @@ export class SessionService {
   private async readSessionsIndex(projectSlug: string, strict = false): Promise<SessionsIndex | null> {
     const indexPath = path.join(this.claudeProjectsDir, projectSlug, 'sessions-index.json');
     try {
-      const content = await fs.readFile(indexPath, 'utf-8');
-      const index: SessionsIndex = JSON.parse(content);
+      const index = (await readSessionsIndexJson(indexPath)) as SessionsIndex;
       if (!index.entries || !Array.isArray(index.entries)) {
         if (strict) throw new Error(`Malformed sessions index: ${indexPath}`);
         return null;
@@ -2353,10 +2412,10 @@ export class SessionService {
    */
   async getCodexRolloutPath(projectSlug: string, sessionId: string): Promise<string | null> {
     const entry = await this.getSessionIndexEntry(projectSlug, sessionId);
-    if (entry?.codexRolloutPath && existsSync(entry.codexRolloutPath)) {
-      return entry.codexRolloutPath;
-    }
-    const located = await this.findCodexRolloutFile(sessionId);
+    // ISSUE-198: Codex compresses an idle rollout to `.jsonl.zst` and unpacks it on resume.
+    const cached = entry?.codexRolloutPath ? existingRolloutForm(entry.codexRolloutPath) : null;
+    const located = cached ?? await this.findCodexRolloutFile(sessionId);
+    if (located && located === entry?.codexRolloutPath) return located;
     if (located && entry) {
       // Refresh the cache best-effort (never authoritative)
       await this.updateCodexRolloutPathCache(projectSlug, sessionId, located).catch(() => {});
@@ -2385,7 +2444,8 @@ export class SessionService {
    * in the engine's sessions folder; null when there is none.
    */
   async locateCodexRollout(sessionId: string, cachedPath?: string): Promise<string | null> {
-    if (cachedPath && existsSync(cachedPath)) return cachedPath;
+    const cached = cachedPath ? existingRolloutForm(cachedPath) : null;
+    if (cached) return cached;
     if (!this.isValidPathParam(sessionId)) return null;
     return this.findCodexRolloutFile(sessionId);
   }
@@ -2399,6 +2459,7 @@ export class SessionService {
 
   private async findCodexRolloutFile(sessionId: string): Promise<string | null> {
     const suffix = `-${sessionId}.jsonl`;
+    const compressedSuffix = `${suffix}.zst`; // ISSUE-198: an idle thread's compressed form
     let readFailure: unknown;
     const listDirsDesc = async (dir: string): Promise<string[]> => {
       try {
@@ -2415,7 +2476,7 @@ export class SessionService {
         for (const day of await listDirsDesc(monthDir)) {
           const dayDir = path.join(monthDir, day);
           for (const file of await listDirsDesc(dayDir)) {
-            if (file.startsWith('rollout-') && file.endsWith(suffix)) {
+            if (file.startsWith('rollout-') && (file.endsWith(suffix) || file.endsWith(compressedSuffix))) {
               return path.join(dayDir, file);
             }
           }
@@ -2457,7 +2518,7 @@ export class SessionService {
   private async deleteCodexRollout(sessionId: string, cachedPath?: string): Promise<void> {
     try {
       const rolloutPath =
-        cachedPath && existsSync(cachedPath) ? cachedPath : await this.findCodexRolloutFile(sessionId);
+        (cachedPath && existingRolloutForm(cachedPath)) || await this.findCodexRolloutFile(sessionId);
       if (rolloutPath) await fs.unlink(rolloutPath);
     } catch (err) {
       log.warn(`Failed to delete codex rollout for ${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
@@ -2518,12 +2579,16 @@ export class SessionService {
    * @param projectSlug The project slug
    * @param sessionId The session ID
    * @param options Pagination options (limit, offset, branchSelections)
+   * @param progress Story 66.4: counts the Codex rollout bytes this call reads, as it reads them
+   *   (the buffer reload's progress notices). The Claude path is not this one's — the buffer
+   *   reload reads Claude transcripts itself.
    * @returns Messages with pagination info, or null if session not found
    */
   async getSessionMessages(
     projectSlug: string,
     sessionId: string,
-    options: PaginationOptions = {}
+    options: PaginationOptions = {},
+    progress?: { bytesRead: number },
   ): Promise<{
     messages: HistoryMessage[];
     pagination: PaginationInfo;
@@ -2560,6 +2625,7 @@ export class SessionService {
         // A fork's source history restores ahead of its own turns (RU-08 v2 #1)
         locateRollout: this.codexRolloutLocator(projectSlug),
         waitComplete: offset > 0,
+        ...(progress ? { progress } : {}),
       });
       let codexMessages = cachedMessages;
 
@@ -2598,7 +2664,7 @@ export class SessionService {
     }
 
     // Story 57.1: same incremental transcript cache as the buffer reload.
-    const rawMessages = await claudeTranscriptCache.getRecords(filePath);
+    const rawMessages = await claudeTranscriptCache.getRecords(filePath, undefined, { reader: 'history-api' });
 
     // Build tree and extract active branch (Story 25.4)
     const tree = buildRawMessageTree(rawMessages);
@@ -2721,7 +2787,7 @@ export class SessionService {
         const hasConversation = content.includes('"type":"user"') || content.includes('"type":"assistant"');
         if (!hasConversation) {
           await fs.unlink(filePath);
-          claudeTranscriptCache.invalidate(filePath);
+          void claudeTranscriptCache.invalidate(filePath);
           deleted.push(file.replace('.jsonl', ''));
         }
       } catch {

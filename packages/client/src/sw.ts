@@ -5,13 +5,28 @@ import { precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkFirst, NetworkOnly } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
-import { isCachedApiRequest } from './utils/swApiCacheRule';
+import {
+  API_CACHE_MAX_AGE_SECONDS,
+  API_CACHE_NAME,
+  LEGACY_API_CACHE_NAMES,
+  isCachedApiRequest,
+  stampCachedCopy,
+} from './utils/swApiCacheRule';
 
 // The injectManifest strategy does NOT auto-inject these — a custom SW must claim them itself. Without it a freshly built SW sits in 'waiting' behind the old
 // one, which keeps serving the previous bundle, so a rebuild never reaches the user on refresh.
 // skipWaiting() activates the new SW immediately; clients.claim() makes it control open pages at once.
 self.skipWaiting();
-self.addEventListener('activate', () => self.clients.claim());
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      // Story 66.4: copies stored before they carried their stored time would read as fresh
+      // server answers — the renamed cache starts empty instead.
+      ...LEGACY_API_CACHE_NAMES.map((name) => caches.delete(name)),
+    ]),
+  );
+});
 
 // API writes go straight to the network, never through this worker (RU-13.3 v2 #39). Once a
 // route is registered Workbox listens to every fetch, so a page's last save — the draft and
@@ -43,8 +58,6 @@ registerRoute(
   new NetworkOnly(),
 );
 
-const API_CACHE = 'api-cache';
-
 // The cached API answers below are the logged-in session's data (conversations, schedules,
 // settings). A logout ends their lifetime: without this purge they stayed answerable from the
 // cache — to whoever opened the app next while the server was unreachable — until they
@@ -53,7 +66,7 @@ const API_CACHE = 'api-cache';
 registerRoute(
   ({ url }) => url.pathname === '/api/auth/logout',
   async ({ request }) => {
-    const purge = caches.delete(API_CACHE);
+    const purge = Promise.all([API_CACHE_NAME, ...LEGACY_API_CACHE_NAMES].map((name) => caches.delete(name)));
     try {
       return await fetch(request);
     } finally {
@@ -64,17 +77,21 @@ registerRoute(
 );
 
 // Runtime caching: other API requests use NetworkFirst (network when online, cache as offline fallback).
+// Each stored copy carries the time it was stored (Story 66.4), so a page that gets a copy back
+// can tell it is one and how old it is. No network timeout: a slow server must not turn every
+// API read into a stale copy — the list screens wait for their copy on the page side instead.
 // Media and byte-range reads are left to the browser (Story BS-48): a whole video must not land in
 // this cache, and a player's range requests replayed through a worker break playback in Safari.
 registerRoute(
   ({ url, request }) =>
     isCachedApiRequest(url, request),
   new NetworkFirst({
-    cacheName: API_CACHE,
+    cacheName: API_CACHE_NAME,
     plugins: [
+      { cacheWillUpdate: stampCachedCopy },
       new ExpirationPlugin({
         maxEntries: 50,
-        maxAgeSeconds: 60 * 5, // 5 minutes
+        maxAgeSeconds: API_CACHE_MAX_AGE_SECONDS, // 5 minutes
       }),
     ],
   }),

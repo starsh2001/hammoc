@@ -28,6 +28,7 @@ describe('textarea height measuring (RU-03.3 v2 verify22 신규-A)', () => {
     const seen: Array<Record<string, string>> = [];
     let mirror: HTMLTextAreaElement | null = null;
     vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLTextAreaElement) {
+      // eslint-disable-next-line @typescript-eslint/no-this-alias -- the spied getter's receiver is the hidden measuring copy; the test keeps it to inspect after measuring
       mirror = this;
       seen.push({
         mirror: String(this.hasAttribute(TEXTAREA_MEASURE_ATTR)),
